@@ -216,7 +216,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     });
   }
 
-  let stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
+  let stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   const fatal = stage.violations.filter((item) => item.severity === 'error');
   if (fatal.length > 0) {
     const repairInput = {
@@ -238,10 +238,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         const next = normalizeStepAExtraction(parsed);
         return { ...rows, ...next };
       },
-      verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr).violations,
+      verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
     });
     rows = repaired.result;
-    stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
+    stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   }
   rows = dropV1BlockedRows(rows, stage.violations);
   attachFallbackEvidenceSpans(doc, {

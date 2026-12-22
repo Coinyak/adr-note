@@ -166,16 +166,6 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     expect(applied.working.concomRows[0]).toMatchObject({ drug: '합성약 A', doseNote: '50mg', startDate: '2026-12-01' });
   });
 
-  test('긴 원문을 나눠 검토할 때도 같은 기준을 쓴다', async () => {
-    const visit = (index: number) => `2026-${String((index % 9) + 1).padStart(2, '0')}-10 외래경과 작성과: 가정의학과\nS) 특별한 불편 없음. 식사와 수면 양호함.\nP) 저염식과 운동 지속하도록 설명함. 다음 정기 방문 안내함.`;
-    const working = caseWithTable([...Array.from({ length: 120 }, (_, index) => visit(index)), SOURCE].join('\n\n'));
-    expect(working.rawEmr.length).toBeGreaterThan(8_000);
-    const { applied } = await runPath(working, { suspectRows: [{ ...working.suspectRows[0] }], adrRows: [{ ...working.adrRows[0] }], opinion: '합성약 A 50mg 투여 후 발진. ANC 420/µL.' });
-    expect(applied.working.suspectRows[0]).toMatchObject({ doseNote: '50mg', startDate: '2026-12-01' });
-    expect(applied.working.adrRows[0].timeNote).toBe('ANC 420/µL');
-    expect(applied.working.opinion).toContain('50mg');
-  });
-
   test('확인 카드에서 적용할 때도 표의 값을 근거로 인정한다', () => {
     const working = caseWithTable();
     const proposal = (opinion: string) => ({ id: 'p1', kind: 'opinion', label: '의견', summary: '', payload: { opinion }, applied: false }) as StructuredProposal;

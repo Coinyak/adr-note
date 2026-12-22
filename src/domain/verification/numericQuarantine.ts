@@ -1,5 +1,5 @@
 import type { VerificationViolation } from './types';
-import { drugKeyForRow } from './numericEvidence';
+import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import { fieldContainsNumericViolation } from './numericGuard';
 
 export type NumericRowKind = 'adr' | 'suspect' | 'concom';
@@ -48,7 +48,6 @@ export interface NumericHoldInfo {
   };
 }
 
-type RowRecord = Record<string, unknown>;
 interface RowBuckets {
   adrRows?: readonly unknown[];
   suspectRows?: readonly unknown[];
@@ -116,40 +115,6 @@ function rowKeyOf(row: RowRecord, kind: NumericRowKind): string {
   return String(row[KEY_FIELD_BY_KIND[kind]] ?? '').trim();
 }
 
-function rowCitedSpanIds(row: RowRecord): string[] {
-  const ids: string[] = [];
-  const refs = Array.isArray(row.evidenceSpans) ? row.evidenceSpans
-    : Array.isArray(row.spanRefs) ? row.spanRefs
-      : [];
-  for (const ref of refs) {
-    const id = String((ref as RowRecord)?.spanId ?? (ref as RowRecord)?.span_id ?? '');
-    if (id) ids.push(id);
-  }
-  if (Array.isArray(row.spanIds)) ids.push(...row.spanIds.map(String));
-  if (typeof row.spanId === 'string') ids.push(row.spanId);
-  return Array.from(new Set(ids)).sort();
-}
-
-/** 이름이 같은 이전 행. 없으면 함량·제형 표기를 뺀 이름으로 찾는다. */
-function previousRowsOf(rows: readonly RowRecord[], row: RowRecord, kind: NumericRowKind): RowRecord[] {
-  const exact = rows.filter((item) => rowKeyOf(item, kind) === rowKeyOf(row, kind));
-  if (exact.length > 0 || kind === 'adr') return exact;
-  const key = drugKeyForRow(rowKeyOf(row, kind));
-  return key ? rows.filter((item) => drugKeyForRow(rowKeyOf(item, kind)) === key) : [];
-}
-
-const textOf = (record: RowRecord, name: string) => (typeof record[name] === 'string' ? String(record[name]).trim() : '');
-
-/** AI 제안 전에 평가자가 적어 둔 값. 같은 이름의 행이 여럿이면 다른 값과 인용까지 가장 많이 같은 행을 보고, 값이 갈리면 고르지 않는다. */
-function previousValueOf(rows: readonly RowRecord[], row: RowRecord, field: string): string {
-  const spans = rowCitedSpanIds(row).join();
-  const overlap = (record: RowRecord) => Object.keys(row).filter((name) => textOf(row, name) && textOf(row, name) === textOf(record, name)).length
-    + (spans && rowCitedSpanIds(record).join() === spans ? 1 : 0);
-  const best = Math.max(0, ...rows.map(overlap));
-  const values = new Set(rows.filter((record) => overlap(record) === best).map((record) => textOf(record, field)));
-  return values.size === 1 ? [...values][0] : '';
-}
-
 /**
  * V3 위반이 있는 필드만 비우거나 기존 문서의 확정값으로 되돌린다.
  * 같은 행의 정상 필드와 다른 행은 그대로 보존한다.
@@ -173,7 +138,6 @@ export function quarantineStructuredRows<T extends RowBuckets>(
     if (!Array.isArray(targetRows)) continue;
     const originals: RowRecord[] = targetRows.map((row) => ({ ...(row as RowRecord) }));
     const list: RowRecord[] = originals.map((row) => ({ ...row }));
-    const prevList = previous?.[collection];
     const sameSpans = (left: string[], right: string[]) =>
       left.length === right.length && left.every((id, index) => id === right[index]);
     const hasViolatingValue = (candidate: RowRecord, entry: NumericQuarantineEntry): boolean => {
@@ -183,7 +147,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
         ? entry.details.citedSpanIds.map(String).sort()
         : null;
       if (expectedSpans && expectedSpans.length > 0) {
-        const actual = rowCitedSpanIds(candidate);
+        const actual = citedSpanIdsOf(candidate).sort();
         if (!sameSpans(actual, expectedSpans)) return false;
       }
       return fieldContainsNumericViolation(value, entry.details);
@@ -225,14 +189,11 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const original = originals[index];
       const currentValue = original[field];
       if (typeof currentValue !== 'string') continue;
-      const ownRows = previousRowsOf((prevList ?? []) as RowRecord[], original, kind);
-      // AI가 약을 의심약·병용약 표 사이에서 옮겼으면 다른 표의 같은 약과 비교한다.
-      const otherTable = kind === 'adr' ? undefined : previous?.[kind === 'suspect' ? 'concomRows' : 'suspectRows'];
-      const sameKeyRows = ownRows.length > 0 ? ownRows : previousRowsOf((otherTable ?? []) as RowRecord[], original, kind);
-      const previousValue = previousValueOf(sameKeyRows, original, field);
-      // 평가자가 적은 값은 원문에 없어도 지우지 않는다. AI가 그대로 두었으면 남기고, 바꾸었으면 되돌린다.
-      if (previousValue && previousValue === currentValue.trim()) continue;
-      if (!previousValue && fieldEntries.every((entry) => entry.calculated)) continue;
+      // 평가자가 적은 값은 원문에 없어도 지우지 않고 되돌린다. 어느 행의 값인지 갈리면 고르지 않는다.
+      const values = new Set(previousRowsFor(originals, index, field, previousTable(previous, kind, original)).map((item) => String(item[field] ?? '').trim()));
+      const previousValue = values.size === 1 ? [...values][0] : '';
+      // 계산값은 빈칸이나 새 행에만 받는다.
+      if (!previousValue && values.size < 2 && fieldEntries.every((entry) => entry.calculated)) continue;
       const originalKey = rowKeyOf(original, kind);
       row[field] = previousValue;
       for (const entry of fieldEntries) {

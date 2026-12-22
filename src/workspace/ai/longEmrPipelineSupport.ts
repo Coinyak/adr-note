@@ -18,6 +18,7 @@ import {
   type VerificationResult,
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
+import type { ConfirmedCase } from '../../domain/verification/numericEvidence';
 
 export interface StepAClinicalReasoning {
   onset?: string;
@@ -202,6 +203,7 @@ export function verifyExtractionStage(
   spans: readonly EmrSpan[],
   annotations: readonly EmrSpanAnnotation[],
   rawText: string,
+  confirmed?: ConfirmedCase,
 ): { results: VerificationResult[]; violations: VerificationViolation[] } {
   const adrRows = rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'];
   const suspectRows = rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'];
@@ -210,6 +212,7 @@ export function verifyExtractionStage(
   const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText });
   const v3 = verifyNumericFormulationGuard({
     rawText,
+    confirmed,
     spans,
     adrRows,
     suspectRows,
