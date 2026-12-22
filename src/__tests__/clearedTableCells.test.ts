@@ -1,3 +1,4 @@
+import { act } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
@@ -10,6 +11,7 @@ import { buildAiProofreading } from '../workspace/proofreading';
 import { previewStructuredProposal } from '../workspace/proposalApplyPreview';
 import { applyStructuredProposalGuarded, applyStructuredProposalWithOverride } from '../workspace/proposalNumericGuard';
 import { applyParsedReview } from '../workspace/reviewResult';
+import { setup } from './support/useAiWorkflowHarness';
 
 /** 평가자가 지우거나 모름으로 바꾸라고 한 칸은 비우고, AI가 말없이 비운 칸은 남긴다. */
 const SUSPECT: SuspectRow = { drug: '합성약 A', kpicQuery: '합성약', dose: '2', doseNote: '25mg', freq: '3', interval: '2', startDate: '2026-12-01', endDate: '2026-12-05', indication: '폐렴', meddraCode: '10035664', action: '투여중지', rechallenge: '재투여하지 않음', lot: 'L123' };
@@ -77,7 +79,7 @@ test('첨삭: 지우라고 한 칸을 카드에 보여 주고, 적용하면 그 
 
 describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('리뷰(%s)', (_label, prefix) => {
   const review = async (answer: object) => {
-    const result = await runReview(caseOf(prefix + SOURCE), async () => replyOf(answer));
+    const result = await runReview(caseOf(prefix + SOURCE), async () => replyOf(answer), '합성약 A와 발진 표에서 말한 칸을 비워 줘');
     if (!result) throw new Error('답변을 읽지 못했습니다.');
     return result.final;
   };
@@ -101,6 +103,47 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('리뷰(%s)', (_lab
       const final = await review({ ...TABLES, suspectRows: [{ ...SUSPECT, endDate: '' }], clearedCells });
       expect(final.suspectRows).toMatchObject([SUSPECT]);
     }
+  });
+});
+
+describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('사용자가 글을 쓰지 않은 실행(%s)', (_label, prefix) => {
+  const working = caseOf(prefix + SOURCE);
+  const start = () => {
+    const live = { ok: true as const, data: { reply: replyOf(CLEARED_ANSWER), providerUsed: 'synthetic', modelUsed: 'fixed', phiMasked: false } };
+    const { result, updateCaseById } = setup({
+      curCase: working, getCaseById: () => working,
+      callAiWithAdrJsonRetry: async () => ({ live, parsed: parse(CLEARED_ANSWER) }),
+      prepareChatSession: async () => ({ send: async () => live }),
+    });
+    const saved = () => updateCaseById.mock.calls.reduce((current, [, update]) => update(current), working);
+    return { workflow: () => result.current, saved };
+  };
+
+  test('리뷰 단추: AI가 목록을 잘못 적어도 값을 남기고 비웠다고 알리지 않는다', async () => {
+    const { workflow, saved } = start();
+    const run = await act(() => workflow().runReview());
+    expect(run.ok).toBe(true);
+    expect(saved()).toMatchObject(TABLES);
+    expect(JSON.stringify(run)).not.toContain('요청에 따라');
+  });
+
+  test('채팅으로 지워 달라고 한 리뷰: 말한 칸을 비우고 알린다', async () => {
+    const { workflow, saved } = start();
+    const run = await act(() => workflow().runReview({ userPrompt: '합성약 A 종료일과 투여 조치, 발진 회복 결과를 지워줘' }));
+    expect(saved()).toMatchObject({ suspectRows: [CLEARED_SUSPECT], adrRows: [CLEARED_ADR] });
+    expect(JSON.stringify(run)).toContain('요청에 따라 표에서 비웠습니다');
+  });
+
+  test('교정 단추와 채팅 첨삭도 같다', async () => {
+    const summaryAfter = async (request?: string) => {
+      const { workflow, saved } = start();
+      await act(() => workflow().runEditProofread(request));
+      return saved().pendingProposals?.find((item) => item.kind === 'suspect');
+    };
+    const button = await summaryAfter();
+    expect(button?.summary).not.toContain('비움');
+    expect(button?.payload.clearedCells).toEqual([]);
+    expect((await summaryAfter('합성약 A 종료일과 투여 조치를 지워줘'))?.summary).toContain('비움: 합성약 A 종료일');
   });
 });
 

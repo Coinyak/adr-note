@@ -16,6 +16,7 @@ import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import { buildReportSystemPrompt, reasoningEffortNote } from '../../utils/chatPrompt';
+import { ignoreUnrequestedClears } from '../../utils/clearedCells';
 import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
@@ -381,7 +382,7 @@ async function legacyReviewCall(
       });
   if (!result.live.ok || !result.parsed?.ok) return result;
   attachReplyEvidenceSpans(result.parsed, result.live.data.reply);
-  const checked = await verifySingleReview(opts, result.parsed);
+  const checked = await verifySingleReview(opts, { ...result.parsed, data: ignoreUnrequestedClears(result.parsed.data, opts.userPrompt) });
   const rawMeddraTerms = parseReviewMeddraTermsFromReply(result.live.data.reply);
   return {
     ...result,
