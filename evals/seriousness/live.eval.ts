@@ -18,6 +18,11 @@ const only = process.env.ADR_EVAL_CASES?.split(',');
 const maxCalls = Number(process.env.ADR_EVAL_MAX_CALLS ?? '0');
 const store = process.env.ADR_EVAL_STORE ?? '.artifacts/evals/seriousness';
 
+/** 앱 백엔드가 리뷰 시스템 프롬프트 끝에 붙이는 문구. 베껴 두면 어긋나므로 원본에서 읽는다. */
+const streamBrief = JSON.parse(
+  readFileSync('src-tauri/src/llm/request/providers.rs', 'utf8').match(/STREAM_REVIEW_BRIEF: &str = (".*");/)![1],
+) as string;
+
 let liveCalls = 0;
 
 function runCommand(prompt: string): Promise<string> {
@@ -34,8 +39,9 @@ function runCommand(prompt: string): Promise<string> {
 }
 
 function askFor(round: number): AskModel {
-  return async ({ systemPrompt, userPrompt }) => {
-    const prompt = `${systemPrompt}\n\n${userPrompt}`;
+  return async ({ systemPrompt, userPrompt, reasoningEffort, injectStreamReviewBrief }) => {
+    const system = injectStreamReviewBrief ? `${systemPrompt}${streamBrief}` : systemPrompt;
+    const prompt = JSON.stringify({ systemPrompt: system, userPrompt, reasoningEffort });
     const key = createHash('sha256').update(`${model}\n${round}\n${prompt}`).digest('hex').slice(0, 24);
     const file = join(store, 'replies', `${key}.txt`);
     if (existsSync(file)) return readFileSync(file, 'utf8');
@@ -57,8 +63,10 @@ test('실제 모델의 중대성 누락과 과잉을 잰다', async () => {
     }
   }
   const lines = variants.flatMap((variant) => (['ai', 'final'] as const).map((stage) => {
-    const score = scoreRows(rows.filter((row) => row.variant === variant), stage);
-    return `${model} ${variant} ${stage === 'ai' ? 'AI 답변' : '최종 표'}: 놓침 ${formatRate(score.missed)} ${score.missed.ids.join(' ')} | 잘못 올림 ${formatRate(score.overcalled)} ${score.overcalled.ids.join(' ')}`;
+    const scored = rows.filter((row) => row.variant === variant);
+    const score = scoreRows(scored, stage);
+    const undecided = scored.filter((row) => row[stage] === 'undecided').length;
+    return `${model} ${variant} ${stage === 'ai' ? 'AI 답변' : '최종 표'}: 놓침 ${formatRate(score.missed)} ${score.missed.ids.join(' ')} | 잘못 올림 ${formatRate(score.overcalled)} ${score.overcalled.ids.join(' ')} | 미정 ${undecided}/${scored.length}`;
   }));
   const report = [`새 호출 ${liveCalls}회`, ...lines].join('\n');
   writeFileSync(join(store, `report-${model.replace(/[^\w.-]/g, '_')}.txt`), report, 'utf8');

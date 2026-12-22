@@ -18,7 +18,13 @@ export interface SeriousnessCase {
 export const SERIOUSNESS_CASES = fixture.cases as SeriousnessCase[];
 
 export type Variant = 'short' | 'long';
-export type AskModel = (request: { systemPrompt: string; userPrompt: string }) => Promise<string>;
+export interface ModelRequest {
+  systemPrompt: string;
+  userPrompt: string;
+  reasoningEffort?: string;
+  injectStreamReviewBrief?: boolean;
+}
+export type AskModel = (request: ModelRequest) => Promise<string>;
 
 /** 앱의 리뷰 버튼이 보내는 기본 요청과 같은 문장. */
 export const REVIEW_REQUEST = '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
@@ -56,7 +62,7 @@ function caseOf(item: SeriousnessCase, variant: Variant): AdrCase {
 /** 앱의 실제 프롬프트·파서·표 반영·규칙 계산을 그대로 거쳐 표에 남는 중대성을 채점한다. AI 호출만 바꿔 끼운다. */
 export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant, ask: AskModel): Promise<RowResult[]> {
   const working = caseOf(item, variant);
-  const live = async (request: { systemPrompt: string; userPrompt: string }) => ({
+  const live = async (request: ModelRequest) => ({
     ok: true as const,
     data: { reply: await ask(request), providerUsed: 'eval', modelUsed: 'eval', phiMasked: false },
   });
@@ -66,11 +72,11 @@ export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant
     llmConfig: { provider: 'openAiApi', model: 'eval', reasoningEffort: 'auto' }, providerStatuses: [],
     signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
     prepareChatSession: async () => ({ send: live }),
-    callAiWithAdrJsonRetry: async (request: { systemPrompt: string; userPrompt: string }) => {
+    callAiWithAdrJsonRetry: async (request: ModelRequest) => {
       const first = await live(request);
       const parsed = parseAdrUpdateResponse(first.data.reply);
       if (parsed.ok) return { live: first, parsed };
-      const retry = await live(request);
+      const retry = await live({ ...request, systemPrompt: `${request.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.` });
       return { live: retry, parsed: parseAdrUpdateResponse(retry.data.reply) };
     },
   } as unknown as ReviewAiCallOptions;
