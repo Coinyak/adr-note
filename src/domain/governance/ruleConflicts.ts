@@ -127,9 +127,9 @@ export function lengthBoundsByUnit(text: string): Array<LengthBounds & { unit: s
   });
 }
 
-/** '짧게 쓰지 마세요'처럼 부정한 분량 지시를 뺀 글. */
+/** '짧게 쓰지 마세요'·'2문장으로 줄이지 마세요'처럼 부정한 분량 지시를 뺀 글. '2문장을 넘기지 마세요'는 상한이라 남긴다. */
 export function dropNegatedLength(text: string): string {
-  return text.replace(/(?:간결|짧|길|상세|자세)[가-힣]*\s*[가-힣]{0,6}지\s*(?:마|말|않)/g, ' ');
+  return text.replace(/(?:간결|짧|길|상세|자세|핵심|\d+\s*(?:문장|자|줄))[가-힣]*\s*(?!넘)[가-힣]{0,6}지\s*(?:마|말|않)/g, ' ');
 }
 
 export function lengthDirection(ruleText: string): 'max' | 'min' | 'mixed' | null {

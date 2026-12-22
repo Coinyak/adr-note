@@ -26,6 +26,12 @@ describe('규칙 준수는 규칙이 가리킨 대상만 판정한다', () => {
     for (const rule of ['상세내용은 존댓말로 쓴다.', '상세내용은 1문장 이내로 쓴다.', '상세내용은 영어로 쓴다.']) {
       expect(judge(rule, '발진이 발생하였다. 이후 호전되었다.')?.compliance, rule).toBe('unverifiable');
     }
+    // 대상을 적지 않은 절은 앞 절의 대상을 이어받는다.
+    for (const rule of ['상세내용은 존댓말로 쓰고 1문장 이내로 쓴다.', '상세내용은 목록으로, 1문장 이내로 쓴다.', '상세내용은 영어로 쓴다. 1문장 이내로 쓴다.']) {
+      expect(judge(rule, '발진이 발생하였다. 이후 호전되었다.')?.compliance, rule).toBe('unverifiable');
+    }
+    expect(judge('상세내용은 시간순으로, 검토의견은 존댓말로 쓰고 1문장 이내로 쓴다.', '발진이 발생했습니다. 이후 호전되었습니다.')?.compliance).toBe('violated');
+    expect(judge('1문장 이내로 쓴다.', '발진이 발생하였다. 이후 호전되었다.')?.compliance).toBe('violated');
     expect(judge('상세내용은 존댓말로 쓴다. 검토의견은 간결체로 쓴다.', '발진이 발생했습니다.')?.compliance).toBe('violated');
     expect(judge('검토의견은 존댓말로 쓴다.', '발진이 발생하였다.')?.compliance).toBe('violated');
   });
@@ -89,8 +95,12 @@ test('출처 표기가 붙은 어미도 충족으로 보고 경고하지 않는�
 
 test('짧게 쓰지 말라는 규칙으로 로컬 의견을 줄이지 않는다', () => {
   const write = (rule?: string) => buildLocalProseOpinion(SAMPLE_CASES[0], rule ? withRule(rule) : DEFAULT_REPORT_CONFIG);
-  expect(write('검토의견을 짧게 쓰지 마세요.')).toBe(write());
-  expect(write('검토의견을 짧게 쓴다.').length).toBeLessThan(write().length);
+  for (const rule of ['검토의견을 짧게 쓰지 마세요.', '검토의견을 2문장으로 줄이지 마세요.', '검토의견을 2문장으로 제한하지 않는다.', '핵심만 쓰지 말고 근거도 적는다.', '검토의견은 12문장 이내로 쓴다.']) {
+    expect(write(rule), rule).toBe(write());
+  }
+  for (const rule of ['검토의견을 짧게 쓴다.', '검토의견은 2문장으로 쓴다.', '검토의견은 2문장을 넘기지 마세요.', '핵심만 적는다.']) {
+    expect(write(rule).length, rule).toBeLessThan(write().length);
+  }
   expect(classifySlotValues('검토의견을 짧게 쓰지 마세요.').length).toBeUndefined();
   expect(classifySlotValues('검토의견을 간결하게, 목록 없이 작성한다.').length).toBe('max');
 });

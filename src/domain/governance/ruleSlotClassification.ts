@@ -77,11 +77,16 @@ function clauseKinds(clause: string): Set<'detail' | 'opinion'> {
   return kinds;
 }
 
-/** 상세내용만 가리킨 절을 뺀 규칙. 검토의견만 볼 수 있는 결과 판정에 쓴다. 뺄 절이 없으면 원래 글을 그대로 돌려준다. */
+/**
+ * 상세내용만 가리킨 절을 뺀 규칙. 검토의견만 볼 수 있는 결과 판정에 쓴다. 뺄 절이 없으면 원래 글을 그대로 돌려준다.
+ * 대상을 적지 않은 절은 앞 절의 대상을 이어받는다.
+ */
 export function withoutDetailOnlyClauses(text: string): string {
   const clauses = text.split(CLAUSE_SPLIT_RE).filter((clause) => clause.trim());
+  let kinds = new Set<'detail' | 'opinion'>();
   const kept = clauses.filter((clause) => {
-    const kinds = clauseKinds(clause);
+    const named = clauseKinds(clause);
+    if (named.size > 0) kinds = named;
     return kinds.size !== 1 || !kinds.has('detail');
   });
   return kept.length === clauses.length ? text : kept.join('. ');

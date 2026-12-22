@@ -121,7 +121,7 @@ function getRuleFlags(reportConfig: ReportConfig, opts?: LocalOpinionRuleOptions
   const toneSlot = compiled.slots.find((slot) => slot.slot === 'toneEnding');
   const usesUserTone = Boolean(toneSlot && toneSlot.source !== 'fallback');
   const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
-  const shortSummary = /(2문장|짧게|간결하게\s*요약|핵심만)/.test(dropNegatedLength(rulesText));
+  const shortSummary = /((?<!\d)2문장|짧게|간결하게\s*요약|핵심만)/.test(dropNegatedLength(rulesText));
   const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
   const usePolite = usesUserTone
     ? toneSlot!.value.includes('존댓말')
