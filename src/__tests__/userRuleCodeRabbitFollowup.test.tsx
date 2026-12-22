@@ -2,20 +2,20 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ConfirmProposalCard } from '../components/rightpanel/ConfirmProposalCard';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import { applyStructuredProposal } from '../domain/adrUpdate';
 import { parseChatRuleCommand } from '../domain/chatActions';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../domain/chatRuleIntentGuards';
 import { detectRuleConflicts, getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { outOfScopeReason } from '../domain/governance/ruleScope';
-import { buildNumericGrounding, validateNumericFacts } from '../domain/verification/numericFacts';
+import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase, ReportConfig, StructuredProposal } from '../types/adr';
 import { selectedPairGradeParts } from '../utils/evalToolSelection';
 import { applyDeterministicOpinionStyle, validateStyleOnlyRewrite } from '../utils/opinionStyle';
 import { maskProtectedText } from '../utils/protectedText';
 import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
-import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
+import { holdUngroundedNumbers } from './support/reviewPath';
 import { summarizeCaseApplyStatus } from '../workspace/applySummary';
 import { finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
+import { applyStructuredProposalGuarded } from '../workspace/proposalNumericGuard';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 
 afterEach(() => cleanup());
@@ -116,21 +116,21 @@ describe('문체 변환과 보류 후보', () => {
   });
 
   test('보류한 의견은 버튼과 적용 함수에서 모두 막고 정상 후보는 적용한다', () => {
-    const proposal = { id: 'sp_fact_opinion_1', kind: 'opinion', label: '보류', summary: '', payload: { opinion: '체중 70kg 확인.' }, applied: false, blocked: true, confirmOnly: true, warning: '근거 없음' } as StructuredProposal;
-    const base = caseWith({ opinion: '기존 의견', pendingProposals: [proposal] });
+    const proposal = { id: 'sp_numeric_opinion_1', kind: 'opinion', label: '보류', summary: '', payload: { opinion: 'ANC 240/µL 확인.' }, applied: false, blocked: true, confirmOnly: true, warning: '근거 없음' } as StructuredProposal;
+    const base = caseWith({ rawEmr: 'ANC 420/µL 확인.', detail: 'ANC 420/µL 확인.', opinion: '기존 의견', pendingProposals: [proposal] });
     render(<ConfirmProposalCard proposal={proposal} onApplyProposal={vi.fn()} onRejectProposal={vi.fn()} />);
     expect(screen.getByRole('button', { name: '의견 적용' })).toBeDisabled();
-    expect(applyStructuredProposal(base, proposal).opinion).toBe('기존 의견');
-    expect(applyStructuredProposal(base, { ...proposal, blocked: false }).opinion).toBe('체중 70kg 확인.');
+    expect(applyStructuredProposalGuarded(base, proposal).opinion).toBe('기존 의견');
+    expect(applyStructuredProposalGuarded(base, { ...proposal, payload: { opinion: 'ANC 420/µL 확인.' } }).opinion).toBe('ANC 420/µL 확인.');
   });
 
   test('표 보류 카드는 실제 값을 보여 주고 처리할 건수에 포함한다', () => {
     const proposal = {
       id: 'sp_numeric_fact_row_suspect_1', kind: 'suspect', label: '보류', summary: '합성약 A.doseNote', confirmOnly: true, blocked: true,
-      payload: { holdRows: [{ rowKey: '합성약 A', field: 'doseNote', value: '999mg', message: '원문 근거 없음' }] },
+      payload: { holdRows: [{ rowKind: 'suspect', rowKey: '합성약 A', field: 'doseNote', reason: 'dosage', message: "용량·함량 표기('999mg')가 원문 인용에 없거나 다릅니다." }] },
     } as unknown as StructuredProposal;
     render(<ConfirmProposalCard proposal={proposal} onApplyProposal={vi.fn()} onRejectProposal={vi.fn()} />);
-    expect(screen.getByRole('list', { name: '보류한 값' })).toHaveTextContent('합성약 A · 용량: 999mg');
+    expect(screen.getByRole('list', { name: '보류한 값' })).toHaveTextContent(/합성약 A · 용량.*999mg/);
     const base = caseWith({ pendingProposals: [proposal] });
     expect(unresolvedCorrectionCount(base)).toBe(1);
     expect(summarizeCaseApplyStatus(base).tableProposals).toMatchObject({ total: 1, pending: 1 });
@@ -147,12 +147,12 @@ describe('문체 변환과 보류 후보', () => {
 
 describe('사실 근거 가드', () => {
   test('참고 기준의 수치를 환자 관측값 근거로 쓰지 않는다', () => {
-    const held = (source: string) => validateNumericFacts('환자 호중구는 <500/µL로 확인되었다.', buildNumericGrounding(source)).length > 0;
+    const held = (source: string) => !verifyNumericFormulationGuard({ rawText: source, opinion: '환자 ANC <500/µL로 확인되었다.' }).ok;
     expect(held('정상 참고 ANC <500/µL.')).toBe(true);
     expect(held('환자 ANC <500/µL 확인.')).toBe(false);
   });
 
-  const guard = (rawEmr: string, data: object) => guardReviewOutputFacts(caseWith({ rawEmr, detail: rawEmr }), data as never).data;
+  const guard = (rawEmr: string, data: object) => holdUngroundedNumbers(caseWith({ rawEmr, detail: rawEmr }), data as never).data;
 
   test('시작일의 용량과 어긋난 행만 보류하고 이후 용량 변경은 유지한다', () => {
     const source = '2026-12-20 합성약 A 50mg 투여. 2026-12-21 합성약 A 25mg 투여.';
@@ -167,7 +167,7 @@ describe('사실 근거 가드', () => {
   test('기존 행의 시작일은 그대로이고 용량만 새로 제안해도 같은 기준으로 확인한다', () => {
     const source = '2026-12-20 합성약 A 50mg 투여. 2026-12-21 합성약 A 25mg 투여.';
     const previous = { drug: '합성약 A', doseNote: '', startDate: '2026-12-21' };
-    const doseOf = (key: 'suspectRows' | 'concomRows', doseNote: string) => guardReviewOutputFacts(
+    const doseOf = (key: 'suspectRows' | 'concomRows', doseNote: string) => holdUngroundedNumbers(
       caseWith({ rawEmr: source, detail: source, [key]: [previous] } as never),
       { [key]: [{ ...previous, doseNote }] } as never,
     ).data[key]?.[0].doseNote;

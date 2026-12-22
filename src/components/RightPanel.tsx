@@ -82,7 +82,7 @@ interface RightPanelProps {
   onUndoFix: (id: string) => void;
   onApplyAllFixes: () => void;
   onUndoAllFixes: () => void;
-  onApplyProposal: (id: string) => void;
+  onApplyProposal: (id: string, payloadOverride?: Record<string, unknown>) => void;
   onRejectProposal: (id: string) => void;
   onUndoDetailProposal?: (id: string) => void;
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;

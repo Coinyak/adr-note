@@ -6,8 +6,7 @@ import { getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
 import { buildLocalProseOpinion, rebuildCaseTexts } from '../utils/ruleEngine';
-import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
-import { applyParsedReview } from '../workspace/reviewResult';
+import { holdUngroundedNumbers, runReviewPath } from './support/reviewPath';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 function caseWith(over: Partial<AdrCase> = {}): AdrCase {
@@ -37,7 +36,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       detail: '합성약 A 10mg 1일 1회 투여 후 발진. ANC 420/mm³, AST 210 U/L 확인.',
     });
     const safeOpinion = 'ANC <500/µL 및 체온 >39.0°C는 CTCAE 기준이며 ULN의 3배 기준을 검토하였다. AST 210 U/L(정상치 0-40) 상승. 1일 총용량 10mg으로 요약한다. ANC 420/µL 확인.';
-    const safe = guardReviewOutputFacts(working, {
+    const safe = holdUngroundedNumbers(working, {
       opinion: safeOpinion,
       detail: 'ANC <500/µL 기준에 해당하지 않으며 ANC 420/µL로 확인되었다.',
     } as never);
@@ -45,7 +44,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     expect(safe.data.opinion).toBe(safeOpinion);
     expect(safe.data.detail).toContain('ANC 420/µL');
 
-    const forged = guardReviewOutputFacts(working, {
+    const forged = holdUngroundedNumbers(working, {
       opinion: 'ANC 350/µL로 감소하였다.',
       detail: 'ANC 350/µL로 감소하였다.',
       adrRows: [{ term: '발진', timeNote: 'ANC <500/µL' }],
@@ -59,17 +58,17 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       rawEmr: '정상 참고 ANC <500/µL. 합성약 A 10mg 투여 후 발진.',
       detail: '정상 참고 ANC <500/µL. 합성약 A 10mg 투여 후 발진.',
     });
-    const thresholdAsPatient = guardReviewOutputFacts(referenceSource, {
+    const thresholdAsPatient = holdUngroundedNumbers(referenceSource, {
       opinion: 'ANC 500/µL 확인.',
     } as never);
     expect(thresholdAsPatient.data.opinion).toBeUndefined();
 
     // 근거 없는 1일 총용량과 비교기호로 위장한 환자 관측값은 차단한다.
-    const forgedTotal = guardReviewOutputFacts(working, {
+    const forgedTotal = holdUngroundedNumbers(working, {
       opinion: '1일 총용량 20mg으로 요약한다.',
     } as never);
     expect(forgedTotal.data.opinion).toBeUndefined();
-    const comparatorBypass = guardReviewOutputFacts(working, {
+    const comparatorBypass = holdUngroundedNumbers(working, {
       opinion: 'ANC <500/mm³ 확인.',
     } as never);
     expect(comparatorBypass.data.opinion).toBeUndefined();
@@ -79,7 +78,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       rawEmr: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
       detail: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
     });
-    const derivedSafe = guardReviewOutputFacts(derivedSource, {
+    const derivedSafe = holdUngroundedNumbers(derivedSource, {
       opinion: '1일 총용량 100mg으로 요약한다. 수치 1000 U/L(정상 상한 1000 U/L) 확인.',
     } as never);
     expect(derivedSafe.warnings).toEqual([]);
@@ -91,7 +90,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       rawEmr: '합성약 A 10mg 투여 후 발진. HR 60 bpm. 보조제 60 mg 투여.',
       detail: '합성약 A 10mg 투여 후 발진. HR 60 bpm. 보조제 60 mg 투여.',
     });
-    const blocked = guardReviewOutputFacts(otherUnits, { patient: { weight: '60' } } as never);
+    const blocked = holdUngroundedNumbers(otherUnits, { patient: { weight: '60' } } as never);
     expect(blocked.data.patient?.weight).toBeUndefined();
     expect(blocked.warnings.some((item) => item.includes('체중'))).toBe(true);
 
@@ -99,7 +98,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       rawEmr: '합성약 A 10mg 투여 후 발진. 체중 60kg, 신장 154cm.',
       detail: '합성약 A 10mg 투여 후 발진. 체중 60kg, 신장 154cm.',
     });
-    const allowed = guardReviewOutputFacts(grounded, { patient: { weight: '60', height: '154' } } as never);
+    const allowed = holdUngroundedNumbers(grounded, { patient: { weight: '60', height: '154' } } as never);
     expect(allowed.data.patient?.weight).toBe('60');
     expect(allowed.data.patient?.height).toBe('154');
     expect(allowed.warnings).toEqual([]);
@@ -268,15 +267,15 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       },
       opinion: '합성약 A 10mg 투여 후 발진. Naranjo 8점으로 판단한다.',
     };
-    const guardedA = guardReviewOutputFacts(working, response as never);
-    const guardedB = guardReviewOutputFacts(working, response as never);
+    const guardedA = holdUngroundedNumbers(working, response as never);
+    const guardedB = holdUngroundedNumbers(working, response as never);
     expect(guardedB).toEqual(guardedA);
     expect(guardedB.data.causality?.pairs?.[0].kor).toBe('');
     expect(guardedB.data.causality?.pairs?.[0].naranjo).toBe('');
     expect(guardedB.data.opinion).toBe(guardedA.data.opinion);
   });
 
-  test('단문·분해 리뷰가 공유하는 최종 적용 단계에서 근거 없는 용량 999mg이 반영되지 않는다', () => {
+  test('단문·분해 리뷰가 공유하는 최종 적용 단계에서 근거 없는 용량 999mg이 반영되지 않는다', async () => {
     const working = caseWith({
       rawEmr: '합성약 A 5mg 투여 후 발진. ANC 420/µL 확인.',
       detail: '합성약 A 5mg 투여 후 발진. ANC 420/µL 확인.',
@@ -285,27 +284,14 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
         drug: '합성약 A 5mg', doseNote: '5mg',
       }],
     });
-    const applied = applyParsedReview({
-      working,
-      parsed: {
-        ok: true as const,
-        warnings: [],
-        cleanReply: '',
-        data: {
-          suspectRows: [{ ...working.suspectRows[0], doseNote: '999mg' }],
-          detail: '합성약 A 999mg 투여 후 발진.',
-          opinion: '합성약 A 999mg 투여 후 발진으로 판단합니다.',
-        },
-      } as never,
-      sourceDetail: working.detail,
-      sourceRawEmr: working.rawEmr,
-      reportProgress: () => {},
-      reportConfig: DEFAULT_REPORT_CONFIG,
-      caseRules: [],
+    const { applied } = await runReviewPath(working, {
+      suspectRows: [{ ...working.suspectRows[0], doseNote: '999mg' }],
+      detail: '합성약 A 999mg 투여 후 발진.',
+      opinion: '합성약 A 999mg 투여 후 발진으로 판단합니다.',
     });
     expect(applied.working.suspectRows[0].doseNote).toBe('5mg');
     expect(applied.working.detail).not.toContain('999mg');
     expect(applied.working.opinion).not.toContain('999mg');
-    expect(applied.guardrailWarnings.length).toBeGreaterThan(0);
+    expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['detail', 'opinion', 'suspect']);
   });
 });

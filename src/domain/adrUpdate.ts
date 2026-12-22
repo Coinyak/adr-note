@@ -3,6 +3,8 @@ import { applyOutpatientEndDateGuardrail, applyRecordedDrugActionGuardrail, appl
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
+import { acknowledgeNumericHoldProposal, isConfirmOnlyProposal, isNumericTableHoldAck } from './proposalConfirmation';
+export { isConfirmOnlyProposal, isNumericHoldProposal } from './proposalConfirmation';
 export type { ParsedAdrEdit, ParsedPatientPatch, ParsedPairCausality, ParsedReportSplit, ParsedSymptomGroup, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
 import type {
   AdrCase,
@@ -744,9 +746,6 @@ export function buildStructuredProposals(
   return proposals;
 }
 
-import { isBlockedTextProposal, isConfirmOnlyProposal } from './proposalConfirmation';
-export { isConfirmOnlyProposal };
-
 function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaField[] {
   const next = existing.map((m) => ({ ...m }));
   const upsert = (k: string, v?: string) => {
@@ -774,7 +773,7 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
 
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {
   // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
-  if (proposal.kind === 'split' || isBlockedTextProposal(proposal)) return prev;
+  if (proposal.kind === 'split') return prev;
   if (proposal.kind === 'patient' && proposal.payload.patient) {
     const incoming = String((proposal.payload.patient as ParsedPatientPatch).weight || '').match(/\d+(?:\.\d+)?/)?.[0];
     const existing = prev.meta.find((field) => field.k === '체중')?.v.match(/\d+(?:\.\d+)?/)?.[0];
@@ -785,6 +784,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     }
   }
   let next: AdrCase = { ...prev };
+  if (isNumericTableHoldAck(proposal)) return acknowledgeNumericHoldProposal(prev, proposal);
   if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
     const nextDetail = proposal.payload.revisedDetail;
     next.originalDetail = prev.originalDetail ?? prev.detail;

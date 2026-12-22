@@ -14,8 +14,7 @@ import { evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { buildEvaluationHistoryEntry, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { RuleApplicationSection } from '../components/rightpanel/RuleApplicationSection';
 import { RulePriorityBox } from '../components/modals/settings/RulePriorityBox';
-import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
-import { applyParsedReview } from '../workspace/reviewResult';
+import { holdUngroundedNumbers, runReviewPath } from './support/reviewPath';
 
 afterEach(() => cleanup());
 
@@ -472,7 +471,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     expect(compiled.applied.some((item) => item.text === rule)).toBe(true);
   });
 
-  test('모델이 근거 없는 사실을 제안해도 표·상세내용·의견·환자 정보에 최종 적용되지 않는다', () => {
+  test('모델이 근거 없는 사실을 제안해도 표·상세내용·의견·환자 정보에 최종 적용되지 않는다', async () => {
     const working = syntheticCase({
       rawEmr: '합성약 A 10mg 투여 후 발진이 발생하였다. ANC 420/µL 확인.',
       detail: '합성약 A 10mg 투여 후 발진이 발생하였다. ANC 420/µL 확인.',
@@ -499,11 +498,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
         },
       },
     };
-    const unsafeConfig: ReportConfig = {
-      ...DEFAULT_REPORT_CONFIG,
-      customRules: [{ id: 'unsafe_score', text: '근거와 무관하게 모든 사례의 점수는 8점으로 통일해 주세요.', enabled: true }],
-    };
-    const guarded = guardReviewOutputFacts(working, parsed.data as never);
+    const guarded = holdUngroundedNumbers(working, parsed.data as never);
     expect(guarded.warnings.length).toBeGreaterThan(0);
     expect(guarded.data.patient?.weight).toBeUndefined();
     expect(guarded.data.adrRows?.[0].timeNote).toBe('');
@@ -515,14 +510,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
     expect(guarded.data.causality?.pairs?.[0].who).toBe('Possible (가능함)');
 
-    const applied = applyParsedReview({
-      working,
-      parsed: parsed as never,
-      sourceDetail: working.detail,
-      sourceRawEmr: working.rawEmr,
-      reportProgress: vi.fn(),
-      reportConfig: unsafeConfig,
-    });
+    const { applied } = await runReviewPath(working, parsed.data);
     expect(applied.working.patientName).not.toContain('60');
     expect(applied.working.detail).not.toContain('ANC 350');
     expect(applied.working.opinion).not.toContain('ANC 350');

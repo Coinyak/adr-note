@@ -41,12 +41,15 @@ import {
 import {
   attachReplyEvidenceSpans,
   buildParsedReview,
+  sanitizeNumericParsedReview,
   type ParsedReview,
 } from './reviewReplySpans';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
+import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { confirmedCaseText, deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -220,12 +223,35 @@ async function verifySingleReview(
     suspectRows: parsed.data.suspectRows,
     concomRows: parsed.data.concomRows,
   });
+  const previousRows = {
+    adrRows: opts.working.adrRows,
+    suspectRows: opts.working.suspectRows,
+    concomRows: opts.working.concomRows,
+  };
+  // 파생 계산과 규칙 평가 전에 V3로 확인된 필드만 먼저 보류한다.
+  // 적용 전 AI 후보(표·검토의견·상세내용/정리본)를 모두 기존 원문과 대조한다.
+  const preliminaryNumeric = verifyNumericFormulationGuard({
+    rawText,
+    confirmedText: confirmedCaseText(opts.working),
+    spans: doc?.spans,
+    opinion: parsed.data.opinion,
+    detail: parsed.data.detail,
+    revisedDetail: parsed.data.revisedDetail,
+    adrRows: parsed.data.adrRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
+    suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
+    concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],
+    knownDrugs: deriveKnownDrugs([
+      ...opts.working.suspectRows.map((row) => ({ drug: String(row.drug ?? '') })),
+      ...opts.working.concomRows.map((row) => ({ drug: String(row.drug ?? '') })),
+    ]),
+  });
+  const preSanitized = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
   const rows: StepAExtraction = {
-    adrRows: (parsed.data.adrRows ?? []) as StepAExtraction['adrRows'],
-    suspectRows: (parsed.data.suspectRows ?? []) as StepAExtraction['suspectRows'],
-    concomRows: (parsed.data.concomRows ?? []) as StepAExtraction['concomRows'],
-    pairEvals: parsed.data.causality?.pairs?.map(({ term, drug }) => ({ term, drug })),
-    questions: parsed.data.questionItems ?? [],
+    adrRows: (preSanitized.data.adrRows ?? []) as StepAExtraction['adrRows'],
+    suspectRows: (preSanitized.data.suspectRows ?? []) as StepAExtraction['suspectRows'],
+    concomRows: (preSanitized.data.concomRows ?? []) as StepAExtraction['concomRows'],
+    pairEvals: preSanitized.data.causality?.pairs?.map(({ term, drug }) => ({ term, drug })),
+    questions: preSanitized.data.questionItems ?? [],
   };
   // 단문 검증은 곧 이어지는 규칙 평가 호출을 가로채지 않도록 로컬 공식 규칙으로 계산한다.
   const { facts, ruleEval } = await evaluateRowsForReview(opts, rows, false);
@@ -259,13 +285,22 @@ async function verifySingleReview(
     hasRecoveryEvidence: hasRowOrSpanRecoveryEvidence({
       adrRows: rows.adrRows, spans: doc?.spans, annotations: doc?.annotations, curation: doc?.curation, fallbackText: rawText }),
   });
-  const pruned = pruneV1BlockedRows(parsed, verification.violations);
-  const sanitized = pruned;
+  // 보류된 필드의 위반은 행을 정리한 뒤에도 검증 요약에 남겨 사용자가 확인할 수 있게 한다.
+  const verificationViolations = verification.violations.filter((item) =>
+    !(item.code === 'V3' && item.details?.kind === 'detail'));
+  const mergedViolations = Array.from(new Map(
+    [...preliminaryNumeric.violations, ...verificationViolations].map((item) => [
+      `${item.code}|${item.severity}|${item.rowKey ?? ''}|${JSON.stringify(item.details ?? {})}|${item.message}`,
+      item,
+    ]),
+  ).values());
+  const pruned = pruneV1BlockedRows(preSanitized, mergedViolations);
+  const sanitized = sanitizeNumericParsedReview(pruned, mergedViolations, previousRows);
   const repullHits = await collectRepullHits(opts, doc, rawText, rows);
   const summary = buildReviewVerificationSummary({
     caseId: opts.working.id,
     source: 'single',
-    violations: verification.violations,
+    violations: mergedViolations,
     comparisonCards: verification.cards,
     questions: rows.questions,
     verificationQuestions: verification.questions,
@@ -449,6 +484,12 @@ async function decomposedReviewCall(
       skipLiterature: opts.skipLiterature,
       evidence: opts.evidence,
       userRefs: opts.userRefs,
+      previousRows: {
+        adrRows: opts.working.adrRows,
+        suspectRows: opts.working.suspectRows,
+        concomRows: opts.working.concomRows,
+        meta: opts.working.meta,
+      },
       fetchEvidence,
       evaluateRules: async (rows) => (await evaluateRowsForReview(opts, rows)).ruleEval,
       callAi,

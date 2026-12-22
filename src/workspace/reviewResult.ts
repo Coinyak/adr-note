@@ -8,6 +8,7 @@ import {
   collectCaseDateAndFieldWarnings,
   isConfirmOnlyProposal,
   type ParseAdrUpdateResult,
+  type ParsedAdrUpdate,
 } from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
@@ -15,9 +16,13 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
-import { guardReviewOutputFacts } from './ai/ruleOutputFactGuard';
+import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
+import { preserveHeldRowEdits } from './heldReviewPreservation';
+import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
+import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
@@ -102,9 +107,14 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   const validationDoubts = collectCaseDateAndFieldWarnings(working, todayIso)
     .map((message, index) => ({ id: `val_${index}`, text: message, resolved: false }));
   const existing = working.pendingProposals || [];
-  const added = confirmProposals.filter(proposal =>
-    !existing.some(previous => previous.kind === proposal.kind && previous.summary === proposal.summary)
-  );
+  const seenCandidateKeys = new Set(existing.map(proposalCandidateKey));
+  const added: StructuredProposal[] = [];
+  for (const proposal of confirmProposals) {
+    const key = proposalCandidateKey(proposal);
+    if (seenCandidateKeys.has(key)) continue;
+    seenCandidateKeys.add(key);
+    added.push(proposal);
+  }
   const derived = deriveDateGapQuestions(working, todayIso);
   const questions = mergeDerivedClarifications(
     normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
@@ -129,6 +139,24 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   };
 }
 
+/** 문항 없이 점수 요약만 온 쌍은 규칙 설정과 무관하게 자동 확정하지 않는다. */
+export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
+  const unsupported = (score?: string, items?: readonly unknown[]) => Boolean(score) && !items?.length;
+  const pairs = data.causality?.pairs;
+  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems) || unsupported(pair.naranjo, pair.naranjoItems))) return data;
+  return {
+    ...data,
+    causality: {
+      ...data.causality,
+      pairs: pairs.map((pair) => ({
+        ...pair,
+        ...(unsupported(pair.kor, pair.korItems) ? { kor: '' } : {}),
+        ...(unsupported(pair.naranjo, pair.naranjoItems) ? { naranjo: '' } : {}),
+      })),
+    },
+  };
+}
+
 /** Applies the AI review payload and returns the review-only bookkeeping it changed. */
 export function applyParsedReview(args: {
   working: AdrCase;
@@ -136,8 +164,6 @@ export function applyParsedReview(args: {
   sourceDetail: string;
   sourceRawEmr: string;
   reportProgress: (message: string) => void;
-  reportConfig?: import('../types/adr').ReportConfig;
-  caseRules?: readonly string[];
 }) {
   const opinionLine = args.parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
   if (opinionLine) args.reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
@@ -154,13 +180,26 @@ export function applyParsedReview(args: {
       (fact) => !!fact.evidence && boundedSource.includes(fact.evidence),
     ),
   };
-  // 모델이 근거 없는 규칙을 따르더라도 원문·기존 표에 없는 수치·용량·체중은 적용하지 않는다.
-  const factGuarded = guardReviewOutputFacts(args.working, args.parsed.data);
-  const parsedForApply = factGuarded.warnings.length
-    ? { ...args.parsed, data: factGuarded.data, warnings: [...(args.parsed.warnings ?? []), ...factGuarded.warnings] }
-    : args.parsed;
-  const review = applyReviewResponse(working, parsedForApply);
-  const detailCandidate = sanitizeClinicalDetail(parsedForApply.data.detail || parsedForApply.data.revisedDetail || '');
+  const heldWarnings: string[] = [];
+  let parsedForApply = args.parsed;
+  if (args.parsed.data.patient && typeof args.parsed.data.patient === 'object') {
+    const patient = { ...(args.parsed.data.patient as Record<string, unknown>) };
+    const measureSource = [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n');
+    const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(measureSource, working.meta), measureSource);
+    if (checked.cleared) {
+      heldWarnings.push(...checked.warnings);
+      const kept = Object.keys(patient).length > 0 ? patient as typeof parsedForApply.data.patient : undefined;
+      parsedForApply = { ...parsedForApply, data: { ...parsedForApply.data, patient: kept } };
+    }
+  }
+  const scored = dropUnsupportedScores(parsedForApply.data);
+  if (scored !== parsedForApply.data) heldWarnings.push('문항 근거 없이 제시된 한국형·Naranjo 점수 요약은 규칙 계산으로 대체했습니다.');
+  const preservedParsed = {
+    ...parsedForApply,
+    data: preserveHeldRowEdits(working, scored),
+  };
+  const review = applyReviewResponse(working, preservedParsed);
+  const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
   if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
@@ -173,53 +212,66 @@ export function applyParsedReview(args: {
       applied: false,
     });
   }
-  // 사실 근거 가드가 자동 반영을 멈춘 후보도 사유와 함께 확인 카드에 남긴다.
-  const heldStamp = Date.now();
-  for (const held of factGuarded.heldTexts) {
-    const isDetail = held.field !== 'opinion';
-    const existing = (working.pendingProposals || []).find(
-      (proposal) => proposal.kind === (isDetail ? 'detail' : 'opinion')
-        && String(proposal.payload.revisedDetail ?? proposal.payload.opinion ?? '') === held.value,
-    );
-    if (existing) continue;
-    confirmProposals.push({
-      id: `sp_fact_${held.field}_${heldStamp}`,
-      kind: isDetail ? 'detail' : 'opinion',
-      label: isDetail ? '사실 근거 보류 확인 (상세내용 제안)' : '사실 근거 보류 확인 (검토의견 제안)',
-      summary: held.value,
-      payload: isDetail ? { revisedDetail: held.value } : { opinion: held.value },
-      applied: false,
-      confirmOnly: true,
-      blocked: true,
-      warning: held.warning,
-    });
-  }
-  if (factGuarded.heldRows.length > 0) {
-    const tableLabel: Record<string, string> = { adr: '이상반응', suspect: '의심약', concom: '병용약' };
-    const grouped = new Map<string, typeof factGuarded.heldRows>();
-    for (const row of factGuarded.heldRows) {
-      const list = grouped.get(row.kind) ?? [];
+  // 수치·함량·날짜 보류로 필드·텍스트가 비워진 경우에도 사용자가 개별 확인·거절할 수 있게 제안을 남긴다.
+  const numericHold = numericHoldOf(args.parsed);
+  if (numericHold) {
+    const stamp = Date.now();
+    const byKind = new Map<NumericRowKind, typeof numericHold.rows>();
+    for (const row of numericHold.rows) {
+      const list = byKind.get(row.rowKind) ?? [];
       list.push(row);
-      grouped.set(row.kind, list);
+      byKind.set(row.rowKind, list);
     }
-    for (const [kind, rows] of grouped) {
+    let ordinal = 0;
+    for (const [rowKind, rows] of byKind) {
+      const collection = numericHoldCollection(rowKind);
+      const tableLabel = rowKind === 'adr' ? '이상반응 표' : rowKind === 'suspect' ? '의심약 표' : '병용약 표';
+      const sanitizedRows = numericHold.sanitized[collection];
       confirmProposals.push({
-        id: `sp_numeric_fact_row_${kind}_${heldStamp}`,
-        kind: kind as 'adr' | 'suspect' | 'concom',
-        label: `사실 근거 보류 확인 (${tableLabel[kind] ?? kind} 표)`,
-        summary: rows.map((row) => `${row.rowKey}.${row.field}`).join(' / '),
-        payload: { holdRows: rows.map((row) => ({ rowKind: row.kind, rowKey: row.rowKey, field: row.field, value: row.value, reason: 'ungrounded', message: row.warning })) },
+        id: `sp_numeric_${rowKind}_${stamp}_${ordinal++}`,
+        kind: rowKind,
+        label: `수치·함량 보류 확인 (${tableLabel})`,
+        summary: rows.map((row) => `${row.rowKey}${row.rowKey && row.field ? ' · ' : ''}${row.field}`).filter(Boolean).join(' / ') || tableLabel,
+        payload: {
+          ...(sanitizedRows !== undefined ? { [collection]: sanitizedRows } : {}),
+          holdRows: rows,
+        },
+        applied: false,
+        confirmOnly: true,
+        warning: '원문과 다른 수치·함량·날짜가 있어 해당 필드를 비우거나 기존 값으로 되돌렸습니다. 후보를 확인한 뒤 적용하거나 거절해 주세요.',
+      });
+    }
+    if (numericHold.opinion) {
+      confirmProposals.push({
+        id: `sp_numeric_opinion_${stamp}`,
+        kind: 'opinion',
+        label: '수치·날짜 보류 확인 (검토의견 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 검토의견 제안을 보류했습니다.',
+        payload: { opinion: numericHold.opinion },
         applied: false,
         confirmOnly: true,
         blocked: true,
-        warning: rows[0]?.warning || '원문 근거가 없는 수치가 있어 반영하지 않았습니다.',
+        warning: '원문과 다른 수치·날짜가 있어 검토의견 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+      });
+    }
+    if (numericHold.detail) {
+      confirmProposals.push({
+        id: `sp_numeric_detail_${stamp}`,
+        kind: 'detail',
+        label: '수치·날짜 보류 확인 (상세내용 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 상세내용 제안을 보류했습니다.',
+        payload: { revisedDetail: numericHold.detail },
+        applied: false,
+        confirmOnly: true,
+        blocked: true,
+        warning: '원문과 다른 수치·날짜가 있어 상세내용 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
       });
     }
   }
   return {
     working: review.working,
-    questionsStatus: parsedForApply.data.questionsStatus || 'omitted',
-    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...factGuarded.warnings])),
+    questionsStatus: args.parsed.data.questionsStatus || 'omitted',
+    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...heldWarnings])),
     changedCount: review.changedCount,
     confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,

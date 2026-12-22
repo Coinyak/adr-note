@@ -1,15 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import type { AdrCase, LlmConfig } from '../types/adr';
-import { parseAdrUpdateResponse } from '../domain/adrUpdate';
-import { callReviewAi } from '../workspace/ai/reviewAiCall';
-import { applyParsedReview } from '../workspace/reviewResult';
-
-const cloudConfig: LlmConfig = {
-  provider: 'openAiApi', model: '', ollamaLocalUrl: 'http://127.0.0.1:11434',
-  ollamaCloudUrl: 'https://ollama.com', customBaseUrl: '', maskPhiForCloud: false,
-  confirmPhiBeforeSend: false, enabledProviders: [], visibleModels: {}, reasoningEffort: 'auto',
-};
+import { createBlankCase } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import { runReviewPath } from './support/reviewPath';
 
 function caseWith(rawEmr: string, drugs: string[] = ['합성약 A']): AdrCase {
   return {
@@ -29,46 +21,6 @@ function caseWith(rawEmr: string, drugs: string[] = ['합성약 A']): AdrCase {
       outcome: '회복됨', sae: '비중대', action: '',
     }],
   };
-}
-
-async function runReviewPath(working: AdrCase, replyData: Record<string, unknown>) {
-  const reply = '```adr-update\n' + JSON.stringify(replyData) + '\n```';
-  const rawParsed = parseAdrUpdateResponse(reply);
-  expect(rawParsed.ok).toBe(true);
-  if (!rawParsed.ok) throw new Error('parse failed');
-  const parsed: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }> = rawParsed;
-  const result = await callReviewAi({
-    working,
-    userPrompt: '리뷰해 주세요.',
-    reportConfig: DEFAULT_REPORT_CONFIG,
-    caseRules: [],
-    policy: 'clinical',
-    userRefs: [],
-    pathBCases: [],
-    evidence: [],
-    confirmedAnswers: [],
-    llmConfig: cloudConfig,
-    providerStatuses: [],
-    signal: new AbortController().signal,
-    reportProgress: () => undefined,
-    onAttempt: () => undefined,
-    callAiWithAdrJsonRetry: async () => ({
-      live: { ok: true, data: { reply, providerUsed: 'synthetic', phiMasked: false } },
-      parsed,
-    }),
-  });
-  expect(result.parsed?.ok).toBe(true);
-  if (!result.parsed?.ok) throw new Error('verification result missing');
-  const applied = applyParsedReview({
-    working,
-    parsed: result.parsed,
-    sourceDetail: working.detail,
-    sourceRawEmr: working.rawEmr,
-    reportProgress: () => undefined,
-    reportConfig: DEFAULT_REPORT_CONFIG,
-    caseRules: [],
-  });
-  return { result, applied };
 }
 
 describe('U04 — B 단독 리뷰 전체 경로의 사실 가드·V3 판정 일치', () => {

@@ -244,7 +244,7 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     expect(good.applied.working.opinion).toContain('40mg');
     expect(good.applied.confirmProposals).toEqual([]);
   });
-  test('뒷단 사실 가드만 잡는 근거 없는 체중 수치도 후보를 사유와 함께 보존한다', async () => {
+  test('근거 없는 체중 수치도 후보를 사유와 함께 보존한다', async () => {
     const combo = TABLE_COMBOS[0][1];
     const raw = '합성약 A 50mg 1일 2회 투여 후 발진.';
     const opinion = '환자 체중 70kg 확인.';
@@ -255,7 +255,7 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     expect(applied.working.opinion).not.toContain('70kg');
     expect(applied.confirmProposals.length).toBe(1);
     expect(applied.confirmProposals[0].payload.opinion).toBe(opinion);
-    expect(applied.confirmProposals[0].warning).toMatch(/근거가 없는 수치/);
+    expect(applied.confirmProposals[0].warning).toMatch(/보류/);
     expect(prepared.pendingProposals?.some((proposal) => proposal.payload.opinion === opinion)).toBe(true);
   });
 

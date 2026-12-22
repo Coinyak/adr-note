@@ -403,12 +403,26 @@ function totalOnDay(scope: DoseScope, token: string, day: DayKey): DayVerdict {
   return scope.totalDays.get('')?.has(token) ? 'supported' : 'unrecorded';
 }
 
+/**
+ * 행의 시작일에 다른 용량이 적혀 있고, 이 용량은 그 전 날짜에만 있을 때 어긋난 용량으로 본다.
+ * 시작 뒤 용량을 바꾼 행처럼 날짜 관계가 확실하지 않으면 막지 않는다.
+ */
+function recordedOnlyBeforeStart(scope: DoseScope | null, token: string, startKey: DayKey): boolean {
+  const onStart = scope?.doseDays.get(startKey);
+  if (!scope || !onStart || onStart.has(token)) return false;
+  const days = [...scope.doseDays].filter(([, doses]) => doses.has(token)).map(([day]) => day);
+  return days.length > 0
+    && days.every((day) => day.length === startKey.length && day.startsWith('date:') && day < startKey);
+}
+
 export function validateDoseText(
   text: string,
   grounding: DoseGrounding,
-  opts?: { skipReference?: boolean; rowDrug?: string },
+  opts?: { skipReference?: boolean; rowDrug?: string; startDate?: string },
 ): DoseViolation[] {
   const violations: DoseViolation[] = [];
+  const startIso = opts?.startDate?.trim().match(/^\d{4}-\d{2}-\d{2}$/)?.[0];
+  const startKey = startIso ? resolveDayKey(`date:${startIso}`, grounding.sourceDays) : '';
   const seen = new Set<string>();
   for (const fact of extractDoseFacts(text)) {
     if (opts?.skipReference && fact.reference) continue;
@@ -423,7 +437,9 @@ export function validateDoseText(
       return daily && verdict !== 'supported' ? totalOnDay(scope, fact.key, day) : verdict;
     });
     // 기간은 양 끝 중 어느 날과도 어긋나지 않아야 하며, 기록이 없는 끝날은 다른 끝날의 근거로 판단한다.
-    if (verdicts.includes('supported') && !verdicts.includes('contradicted')) continue;
+    const beforeStart = Boolean(startKey)
+      && recordedOnlyBeforeStart(drugScopeOf(grounding, phrase, Boolean(opts?.rowDrug)), fact.key, startKey);
+    if (!beforeStart && verdicts.includes('supported') && !verdicts.includes('contradicted')) continue;
     const id = `${total ? 'total' : 'dose'}|${fact.key}|${normalizeDrugName(phrase)}|${days.join('~')}`;
     if (seen.has(id)) continue;
     seen.add(id);

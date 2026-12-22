@@ -1,5 +1,5 @@
-import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import type { AdrCase } from '../types/adr';
+import { isConfirmOnlyProposal } from '../domain/proposalConfirmation';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { appliedClarificationQuestionIds, normalizeClarificationQuestions, previewForQuestion } from './clarification';
 

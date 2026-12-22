@@ -314,8 +314,6 @@ export function useReviewWorkflow({
           if (parsed && parsed.ok) {
             const applied = applyParsedReview({
               working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
-              reportConfig: reviewConfigSnapshot,
-              caseRules: reviewCaseRulesSnapshot,
             });
             working = applied.working;
             reviewQuestionsStatus = applied.questionsStatus;

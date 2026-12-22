@@ -7,12 +7,11 @@ import { isChatRuleQuestionOrConsultation } from '../domain/chatRuleIntentGuards
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { detectRuleConflicts, lengthDirection } from '../domain/governance/ruleConflicts';
 import { buildDoseGrounding, validateDoseText } from '../domain/verification/numericDosing';
-import { buildNumericGrounding, validateNumericFacts } from '../domain/verification/numericFacts';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase, ReportConfig, StructuredProposal } from '../types/adr';
 import { applyDeterministicOpinionStyle } from '../utils/opinionStyle';
 import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
-import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
+import { holdUngroundedNumbers } from './support/reviewPath';
 import { finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 
 afterEach(() => cleanup());
@@ -48,7 +47,7 @@ describe('하루 양과 1일 총량은 같은 사실의 다른 표기로 본다'
 
   test('표의 약 이름에 제형이 붙어도 시작일과 어긋난 용량을 찾는다', () => {
     const detail = '2026-12-20 합성약A 50mg 투여. 2026-12-21 합성약A 25mg 투여.';
-    const doseOf = (doseNote: string) => guardReviewOutputFacts(
+    const doseOf = (doseNote: string) => holdUngroundedNumbers(
       { ...createBlankCase(), detail, rawEmr: detail } as AdrCase,
       { suspectRows: [{ drug: '합성약A정', startDate: '2026-12-21', doseNote }] } as never,
     ).data.suspectRows?.[0].doseNote;
@@ -65,9 +64,6 @@ test('원문에 없던 검사 단위는 값을 유지한 채 확인 안내를 �
   expect(check('ANC 420/µL 확인.', 'ANC 420이었다.')).toMatchObject({ ok: true, warnings: [] });
   expect(check('크레아티닌 1.2 mg/dL 확인.', '크레아티닌 1.2 µmol/L이었다.').ok).toBe(false);
   expect(check('ANC 420 확인.', 'ANC 240/µL이었다.').ok).toBe(false);
-  const facts = buildNumericGrounding('ANC 420 확인.');
-  expect(validateNumericFacts('ANC 420/µL', facts)).toEqual([]);
-  expect(validateNumericFacts('ANC 240/µL', facts)).not.toEqual([]);
 });
 
 test('영문 제형 약어는 함량이나 약 이름 옆에 있을 때만 제형으로 본다', () => {
