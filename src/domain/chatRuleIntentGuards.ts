@@ -32,14 +32,15 @@ export function isRuleQuestion(text: string): boolean {
   return /[?？]/.test(text.replace(QUOTED_SPAN_RE, ' ').replace(POLITE_REQUEST_ENDING_RE, ''));
 }
 
-/** 저장·등록을 직접 거부하거나, 규칙·설정의 추가·변경을 거부·취소하는 말. */
+/** 저장·등록이나 규칙·설정 자체를 거부·취소하는 말. */
 const RULE_SAVE_REFUSAL_RE =
-  /(?:저장|등록)[은는을를도]?\s*(?:하지\s*(?:마|말|않)|취소)|(?:규칙|지침|설정)\S*\s*(?:추가|적용|반영|변경)[은는을를도]?\s*(?:하지\s*(?:마|말|않)|취소)/;
+  /(?:저장|등록|규칙|지침|설정)(?:으로|에)?[은는을를도]?\s*(?:(?:추가|적용|반영|변경)[은는을를도]?\s*)?(?:하지(?:는|도)?\s*(?:마|말|않)|취소)/;
 const SHORT_CANCEL_RE =
   /^(?:아니(?:야|에요|오)?|취소(?:해|해줘|해주세요)?|그만|보류|됐어|안\s*돼|하지\s*마|멈춰)[.!?~]*$/;
 
 export function isRuleSaveRefusal(text: string): boolean {
-  return RULE_SAVE_REFUSAL_RE.test(text);
+  // 취소하면 어떻게 되는지 물은 말은 취소가 아니다.
+  return RULE_SAVE_REFUSAL_RE.test(text) && !isRuleQuestion(text);
 }
 
 /** 대기 중인 공통 규칙 저장 카드를 취소하는 말. */

@@ -526,16 +526,13 @@ const REPORT_ONLY_SCOPE_RE =
 const REPORT_ONLY_PREFIX_RE =
   /^\s*(?:이번|이)\s*(?:문서|보고서|사례|건)(?:만|에만|에서만|에\s*한해|에\s*한해서)\s*/;
 const REPORT_STYLE_CUE_RE =
-  /(?:존댓말|반말|평서체|보고체|개조식|서술형|짧게|간결|자세하게|자세히|길게|상세하게|문체|어조|말투|스타일|규칙|지침|가이드|하지\s*마|하지마|쓰지\s*마|쓰지마|말고|말라|금지|제외|빼고\s*(?:작성|써)|생략해|언급하지)/;
+  /(?:존댓말|반말|평서체|보고체|개조식|서술형|짧게|간결|자세하게|자세히|길게|상세하게|문체|어조|말투|스타일|하지\s*마|하지마|쓰지\s*마|쓰지마|말고|말라|금지|제외|빼고\s*(?:작성|써)|생략해|언급하지)/;
 const GLOBAL_SCOPE_RE =
   /(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|모든\s*(?:문서|보고서))/;
 const PROMOTE_REF_RE =
   /(?:그렇게|똑같이|동일하게|방금\s*(?:규칙|것|거|내용|설정)|이\s*(?:규칙|기준|방식)|그\s*(?:규칙|방식)|위\s*(?:규칙|내용))/;
 const PROMOTE_VERB_RE =
   /(?:해\s*줘|해줘|해주세요|적용|반영|추가|저장|등록|써\s*줘|써줘|작성)/;
-// '앞으로 모든 보고서…'는 앱이 직접 안내하는 저장 문구라서 뒤의 표현을 가리지 않는다.
-const GLOBAL_RULE_INTENT_RE =
-  /앞으로\s*모든\s*(?:보고서|문서|사례)|(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
 const CLINICAL_PASTE_CUE_RE =
   /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단|(?:복용|투여|처방|교육|안내)[^.\n]{0,16}(?:하라고|말라고|하도록|하지\s*말|말라|금지)|(?:복용|투여|처방|투약)[^.\n]{0,20}(?:기록|시간|용량|횟수|교육|안내|중단|금지))/i;
 // '앞으로'와 '모든 보고서'는 범위 표현일 뿐 규칙 의도가 아니다. 이 둘을 규칙 메타로 인정하면
@@ -543,9 +540,13 @@ const CLINICAL_PASTE_CUE_RE =
 // 공통 작성 규칙으로 저장된다. 규칙·문체를 직접 가리키는 표현만 메타로 본다.
 const EXPLICIT_RULE_META_RE =
   /(?:규칙|지침|스타일|가이드|문체|어조|말투|존댓말|반말|평서체|보고체|개조식|서술형)/;
-// '앞으로'는 시간 범위이고, 공통 적용 범위는 '모든 보고서'·'공통' 같은 표현이 정한다.
-const GLOBAL_APPLICABILITY_RE =
-  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)/;
+// 공통 규칙으로 다루는 조건은 셋뿐이다. ① 모든 보고서를 가리킨 지시 ② 규칙 저장을 직접 요청한 말
+// ③ 앞으로 계속 쓸 문체를 정한 말. '지침'·'가이드'·'존댓말' 같은 낱말 하나로는 판단하지 않는다.
+// '전체 보고서'는 지금 보고서 전체를 뜻할 때가 많아 넣지 않는다.
+const GLOBAL_APPLICABILITY_RE = /모든\s*(?:보고서|문서|사례)/;
+const EXPLICIT_RULE_SAVE_RE =
+  /(?:규칙|지침)\s*(?:(?:으로|에)\s*[^.?!\n]{0,20}|을\s*|를\s*)?(?:추가|저장|등록|넣어)(?!된|되|돼|됨|한|했|할)/;
+const LASTING_SCOPE_RE = /(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상)/;
 // 전역 적용 거부는 범위 표현에 부정 서술이 직접 붙은 경우만 본다. "모든 보고서에서
 // 환자 이름은 제외해줘"처럼 범위 뒤의 다른 대상을 제외하는 규칙과 구분하기 위해,
 // 범위와 부정 서술 사이에는 조사·부사·"이 규칙" 같은 적용 대상만 허용한다.
@@ -617,7 +618,6 @@ function isPositiveGlobalRuleClause(clause: string): boolean {
     !CURRENT_PATIENT_ONLY_RE.test(clause) &&
     !THIS_REQUEST_ONLY_RE.test(clause) &&
     GLOBAL_APPLICABILITY_RE.test(clause) &&
-    GLOBAL_RULE_INTENT_RE.test(clause) &&
     !GLOBAL_SCOPE_NEGATION_RE.test(clause)
   );
 }
@@ -695,7 +695,9 @@ export function parseChatRuleCommand(
   if (CLINICAL_PASTE_CUE_RE.test(normalized) && !EXPLICIT_RULE_META_RE.test(normalized)) {
     return null;
   }
-  if (isRuleQuestion(normalized) || isRuleSaveRefusal(normalized)) return null;
+  if (isRuleSaveRefusal(normalized)) return null;
+  // 규칙과 질문을 함께 보내면 규칙 절만 보고 질문인지 정한다.
+  if (isRuleQuestion(splitCompoundRuleRequest(trimmed)?.rule ?? normalized)) return null;
 
   const globalRuleCandidate = extractExplicitGlobalRuleText(normalized);
   if (REPORT_ONLY_SCOPE_RE.test(normalized)) {
@@ -742,39 +744,21 @@ export function parseChatRuleCommand(
   }
 
   // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
-  if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
+  const savesRule = EXPLICIT_RULE_SAVE_RE.test(normalized);
+  if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability && !savesRule) return null;
   // '이 환자에게만' 지시는 별도의 긍정 전역 규칙 요청이 없는 한 공통 설정을 바꾸지 않는다.
   if (currentPatientOnly && !globalRuleText) return null;
   // '이번에만'·'이번 요청에만' 일회성 지시도 별도의 전역 규칙 절이 없으면 저장하지 않는다.
   if (THIS_REQUEST_ONLY_RE.test(normalized) && !globalRuleText) return null;
   // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
   if (globalScopeNegated) return null;
-  // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
-  // 전역 규칙을 만들지 않는다.
-  if (
-    !globalApplicability &&
-    !/(?:규칙|지침|스타일|가이드)/.test(normalized) &&
-    !RULE_STYLE_CUE_RE.test(normalized)
-  ) {
-    return null;
-  }
-
-  if (globalRuleText) {
-    const compound = splitCompoundRuleRequest(globalRuleText);
-    if (compound) {
-      return { scope: 'global', text: compound.rule, remainingRequest: compound.remainingRequest };
-    }
-    return { scope: 'global', text: globalRuleText };
-  }
-  if (GLOBAL_RULE_INTENT_RE.test(normalized)) {
-    const compound = splitCompoundRuleRequest(trimmed);
-    if (compound) {
-      return { scope: 'global', text: compound.rule, remainingRequest: compound.remainingRequest };
-    }
-    return { scope: 'global', text: trimmed };
-  }
-
-  return null;
+  const setsLastingStyle = LASTING_SCOPE_RE.test(normalized) && RULE_STYLE_CUE_RE.test(normalized);
+  const ruleText = globalRuleText ?? (savesRule || setsLastingStyle ? trimmed : null);
+  if (!ruleText) return null;
+  const compound = splitCompoundRuleRequest(ruleText);
+  return compound
+    ? { scope: 'global', text: compound.rule, remainingRequest: compound.remainingRequest }
+    : { scope: 'global', text: ruleText };
 }
 const MEDDRA_TOPIC_RE = /(?:meddra|메드라|\bllt\s*코드|\bpt\s*코드|표준\s*용어\s*코드)/i;
 const MEDDRA_CODE_RE = /(?<![\d-])(10\d{6})(?![\d-])/;

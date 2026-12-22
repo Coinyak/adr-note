@@ -264,7 +264,13 @@ test('a question read as a rule is answered in one click without saving anything
     await page.getByRole('button', { name: '보내기' }).click();
   };
 
-  await ask('왜 존댓말 규칙이 안 지켜졌는지 설명해줘');
+  // 지침·존댓말 같은 낱말이 든 평범한 요청은 규칙 카드로 가로채지 않는다.
+  const beforeWork = await calls();
+  await ask('식약처 지침 기준으로 존댓말 규칙이 맞는지 설명해줘');
+  await expect.poll(calls).toBeGreaterThan(beforeWork);
+  await expect(page.getByTestId('chat-rule-confirm-card')).toHaveCount(0);
+
+  await ask('앞으로 모든 보고서에 존댓말을 쓰면 어때 보여');
   await expect(page.getByTestId('chat-rule-confirm-card')).toBeVisible();
   await page.screenshot({ path: info.outputPath('rule-card.png') });
   const beforeGlobal = await calls();

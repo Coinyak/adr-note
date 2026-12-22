@@ -57,6 +57,8 @@ export interface ChatRuleConfirmPrompt {
   text: string;
   /** 규칙으로 읽은 원래 말. 오인이면 이 말을 AI에 보내 답을 받는다. */
   sourceText: string;
+  /** 이 카드가 보고서 한정 규칙을 새로 넣었는지. 취소할 때 이 카드가 넣은 규칙만 뺀다. */
+  addedRule?: boolean;
   reportText?: string;
   promotedFromReport?: boolean;
   remainingRequest?: string;
@@ -430,6 +432,8 @@ export interface EvaluationHistoryEntry {
   pairs: EvaluationPairSnapshot[];
   severity: string;
   opinion: string;
+  /** false면 이 실행에서 AI가 검토의견을 쓰지 않았다(이전 의견 유지·로컬 생성·보류). */
+  aiOpinion?: boolean;
   reviewedHash?: string;
 }
 

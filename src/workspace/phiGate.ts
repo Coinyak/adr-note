@@ -1,4 +1,4 @@
-import type { LlmConfig, ProviderKind, StructuredPhiTerm } from '../types/adr';
+import type { LlmChatTurn, LlmConfig, ProviderKind, StructuredPhiTerm } from '../types/adr';
 
 import { type LlmAttemptGate, type LlmAttemptInfo } from '../services/tauri/ai';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
@@ -21,6 +21,8 @@ export interface PhiAttemptGateOptions {
   patientNames: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
   signal?: AbortSignal;
+  /** 승인 하나로 보낼 전체 내용. 비우면 지금 보내려는 프롬프트를 보여 준다. */
+  previewText?: string;
   /** The approval the caller already obtained before sendLlmChatSafe. */
   seed?: PhiGateSeed;
   initialExtraMaskTerms?: string[];
@@ -32,6 +34,15 @@ function recipientLabel(provider: LlmAttemptInfo['provider'], model: string): st
   if (provider === 'auto') return '자동 선택 AI';
   const company = PROVIDER_GROUP_META[provider]?.company ?? provider;
   return `${company} · ${model || '기본 모델'}`;
+}
+
+/** 전송 확인 화면에 보여 줄 내용. */
+export function phiPreviewText(request: { messages?: LlmChatTurn[]; userPrompt: string; systemPrompt: string }): string {
+  return [
+    ...(request.messages || []).map((turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`),
+    request.userPrompt,
+    request.systemPrompt,
+  ].filter(Boolean).join('\n\n');
 }
 
 function approvalKey(provider: ProviderKind, model: string): string {
@@ -141,13 +152,7 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
     const decision = await options.requestPhiConfirmation({
       caseId: options.caseId,
       actionLabel: options.actionLabel,
-      previewText: [
-        ...(attempt.messages || []).map(
-          (turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`,
-        ),
-        attempt.userPrompt,
-        attempt.systemPrompt,
-      ].filter(Boolean).join('\n\n'),
+      previewText: options.previewText || phiPreviewText(attempt),
       patientNames: options.patientNames,
       imagesBase64,
       structuredMaskTerms: options.structuredMaskTerms,

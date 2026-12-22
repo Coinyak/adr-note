@@ -92,6 +92,8 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
         });
       });
       expect(result.current.pendingPhiConfirm?.providerLabel).toContain('claude-synthetic');
+      // 이 승인은 뒤 단계에도 쓰이므로 지금 단계의 프롬프트가 아니라 세션이 보낼 전체 내용을 보여 준다.
+      expect(result.current.pendingPhiConfirm?.text).toBe('합성 요청\n\n합성 원문');
       await act(async () => {
         result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: ['추가어'] });
         await expect(gatePromise).resolves.toMatchObject({ proceed: true });

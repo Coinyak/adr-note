@@ -54,7 +54,7 @@ export function resolveChatIntent(params: {
     quotesReportExcerpt ||
     refersToCurrentReport;
   const explicitChatOnly =
-    options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
+    options?.choiceId === 'summary' || options?.choiceId === 'draft' || options?.choiceId === 'rule_answer' || isChatOnlyRequest(text);
   const forceLongPasteWrite =
     !isAskScope &&
     !explicitChatOnly &&

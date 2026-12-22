@@ -127,7 +127,13 @@ export function lengthBoundsByUnit(text: string): Array<LengthBounds & { unit: s
   });
 }
 
-export function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
+/** '짧게 쓰지 마세요'처럼 부정한 분량 지시를 뺀 글. */
+export function dropNegatedLength(text: string): string {
+  return text.replace(/(?:간결|짧|길|상세|자세)[가-힣]*\s*[가-힣]{0,6}지\s*(?:마|말|않)/g, ' ');
+}
+
+export function lengthDirection(ruleText: string): 'max' | 'min' | 'mixed' | null {
+  const text = dropNegatedLength(ruleText);
   const explicitMax = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
   const explicitMin = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
   const max = explicitMax.test(text);

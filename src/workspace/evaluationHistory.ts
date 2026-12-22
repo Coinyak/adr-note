@@ -29,6 +29,7 @@ export function buildEvaluationHistoryEntry(params: {
   writingSettings?: WritingSettings;
   provider: string;
   model: string;
+  aiOpinion?: boolean;
   reviewedAt?: string;
   reviewedHash?: string;
 }): EvaluationHistoryEntry {
@@ -75,6 +76,7 @@ export function buildEvaluationHistoryEntry(params: {
     pairs,
     severity: curCase.evalSummary.ctcae || pairs[0]?.ctcae || '미평가',
     opinion: curCase.opinion,
+    ...(params.aiOpinion === false ? { aiOpinion: false } : {}),
     ...(reviewedHash ? { reviewedHash } : {}),
   };
 }
@@ -99,6 +101,7 @@ export function finalizeEvaluationMetadata(
     writingSettings?: WritingSettings;
     provider: string;
     model: string;
+    aiOpinion?: boolean;
   },
 ): AdrCase {
   const entry = buildEvaluationHistoryEntry({
@@ -109,6 +112,7 @@ export function finalizeEvaluationMetadata(
     writingSettings: params.writingSettings,
     provider: params.provider,
     model: params.model,
+    aiOpinion: params.aiOpinion,
     reviewedAt: curCase.reviewedAt,
     reviewedHash: curCase.reviewedHash,
   });

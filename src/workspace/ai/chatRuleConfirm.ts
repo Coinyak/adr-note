@@ -1,7 +1,7 @@
 import type { AdrCase, ChatChoiceId, ChatMessage, ChatRuleConfirmPrompt, ChatScope, ChatSendOptions, ChatThread, ReportConfig } from '../../types/adr';
 import { parseChatRuleCommand, type ChatRuleCommand } from '../../domain/chatActions';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../../domain/chatRuleIntentGuards';
-import { applyChatRuleCommand, resolveRuleRemainingScope } from './chatRuleCommand';
+import { applyChatRuleCommand, resolveRuleRemainingScope, writeCaseRules } from './chatRuleCommand';
 
 type GlobalRuleCommand = Extract<ChatRuleCommand, { scope: 'global' }>;
 
@@ -169,6 +169,11 @@ export interface ResolvedRuleConfirm {
   reportConfigForContinuation?: ReportConfig;
 }
 
+/** 카드를 만든 문서가 지금 열려 있고, 카드가 있는 대화도 그 문서의 것인지. */
+function onCardCase(args: { curCaseId: string; owner: ChatThread }, prompt: ChatRuleConfirmPrompt): boolean {
+  return args.curCaseId === prompt.caseId && (!args.owner.caseId || args.owner.caseId === prompt.caseId);
+}
+
 /** 확인 카드의 저장·취소 선택을 한 번만 반영한다. 문서가 바뀐 경우에는 저장하지 않는다. */
 export function resolveRuleConfirmChoice(args: {
   owner: ChatThread;
@@ -191,10 +196,7 @@ export function resolveRuleConfirmChoice(args: {
   if (!prompt || prompt.status !== 'pending' || args.resolvedIds.has(args.choiceMessage.id)) return null;
   if (args.optionId !== 'rule_save' && args.optionId !== 'rule_cancel') return null;
   const approve = args.optionId === 'rule_save';
-  if (
-    approve &&
-    (args.curCaseId !== prompt.caseId || (args.owner.caseId && args.owner.caseId !== prompt.caseId))
-  ) {
+  if (approve && !onCardCase(args, prompt)) {
     args.showToast('보고서가 전환되어 공통 규칙을 저장하지 않았습니다. 원래 보고서에서 다시 승인해 주세요.');
     return null;
   }
@@ -249,17 +251,17 @@ type RuleConfirmChoiceArgs = Parameters<typeof resolveRuleConfirmChoice>[0] & {
 function answerInsteadOfRule(args: RuleConfirmChoiceArgs, prompt: ChatRuleConfirmPrompt): void {
   const { id } = args.choiceMessage;
   if (args.resolvedIds.has(id)) return;
-  if (args.curCaseId !== prompt.caseId) {
-    args.showToast('보고서가 전환되었습니다. 원래 보고서에서 다시 선택해 주세요.');
+  if (!onCardCase(args, prompt)) {
+    args.showToast('보고서가 전환되어 되돌리지 않았습니다. 원래 보고서에서 다시 선택해 주세요.');
     return;
   }
   args.resolvedIds.add(id);
-  if (prompt.status === 'applied') {
+  if (prompt.addedRule) {
     const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
-    args.setReportScopedRules(prompt.caseId, rules.filter((rule) => rule !== prompt.text));
+    writeCaseRules(args, prompt.caseId, rules.filter((rule) => rule !== prompt.text));
   }
   args.commitMessagesToThread(args.owner.id, settleRuleCard(args.owner.messages, id, 'cancelled', args.optionId, args.request));
-  args.continueChat(prompt.sourceText, { choiceMessageId: id });
+  args.continueChat(prompt.sourceText, { choiceMessageId: id, choiceId: 'rule_answer' });
 }
 
 /** 확인 카드 메시지의 선택을 처리하고, 함께 요청된 후속 작업이 있으면 한 번만 이어서 실행한다. */

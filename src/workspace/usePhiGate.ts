@@ -9,7 +9,7 @@ import {
   resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { resolveEffectiveProviderConfig } from '../utils/stageEffort';
-import { createPhiAttemptGate } from './phiGate';
+import { createPhiAttemptGate, phiPreviewText } from './phiGate';
 
 export interface PhiDecision {
   proceed: boolean;
@@ -226,6 +226,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         patientNames: opts.patientNames,
         structuredMaskTerms: opts.structuredMaskTerms,
         signal: opts.signal,
+        previewText: phiPreviewText(opts),
         seed: approvedRecipient.provider
           ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
           : undefined,
@@ -258,11 +259,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     return requestPhiConfirmationIfNeeded({
       caseId: opts.caseId,
       actionLabel: opts.actionLabel || '보고서 AI 요청',
-      previewText: [
-        ...(opts.messages || []).map((turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`),
-        opts.userPrompt,
-        opts.systemPrompt,
-      ].filter(Boolean).join('\n\n'),
+      previewText: phiPreviewText(opts),
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64,
       structuredMaskTerms: opts.structuredMaskTerms,

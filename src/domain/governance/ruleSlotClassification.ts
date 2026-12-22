@@ -77,6 +77,16 @@ function clauseKinds(clause: string): Set<'detail' | 'opinion'> {
   return kinds;
 }
 
+/** 상세내용만 가리킨 절을 뺀 규칙. 검토의견만 볼 수 있는 결과 판정에 쓴다. 뺄 절이 없으면 원래 글을 그대로 돌려준다. */
+export function withoutDetailOnlyClauses(text: string): string {
+  const clauses = text.split(CLAUSE_SPLIT_RE).filter((clause) => clause.trim());
+  const kept = clauses.filter((clause) => {
+    const kinds = clauseKinds(clause);
+    return kinds.size !== 1 || !kinds.has('detail');
+  });
+  return kept.length === clauses.length ? text : kept.join('. ');
+}
+
 /** 절마다 금지한 서식과 그 대상을 찾는다. 대상을 적지 않으면 상세내용과 검토의견 모두에 적용한다. */
 export function classifyLayoutProhibitions(clean: string): Array<{ target: 'detail' | 'opinion'; layout: LayoutValue }> {
   return clean.split(CLAUSE_SPLIT_RE).filter(Boolean).flatMap((clause) => {
@@ -130,8 +140,9 @@ export function classifyLayoutTargets(clean: string): { detail?: LayoutValue; op
     for (const kind of kinds) assigned.set(kind, layout);
   }
   if (/^글\s*구성/.test(clean)) mentioned.add('detail');
+  const prohibited = new Set(classifyLayoutProhibitions(clean).map((item) => item.target));
   for (const kind of mentioned) {
-    if (!assigned.has(kind)) assigned.set(kind, overall);
+    if (!assigned.has(kind) && !prohibited.has(kind)) assigned.set(kind, overall);
   }
   return {
     ...(assigned.get('detail') ? { detail: assigned.get('detail') } : {}),

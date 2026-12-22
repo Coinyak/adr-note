@@ -220,6 +220,7 @@ export function useReviewWorkflow({
         model: 'local',
       };
       let aiFormatError = false;
+      let aiOpinion = false;
       let aiOfflinePreview = false;
       let aiConnError = '';
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
@@ -316,6 +317,7 @@ export function useReviewWorkflow({
               working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
             });
             working = applied.working;
+            aiOpinion = applied.aiOpinion;
             reviewQuestionsStatus = applied.questionsStatus;
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             changedCount += applied.changedCount;
@@ -447,7 +449,7 @@ export function useReviewWorkflow({
           policy: reviewPolicy,
           writingSettings,
           provider: aiFormatError ? 'rules' : actualModel.provider, // 형식 오류면 의견은 규칙 엔진이 만든다.
-          model: actualModel.model,
+          model: actualModel.model, aiOpinion,
         },
       );
       if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;

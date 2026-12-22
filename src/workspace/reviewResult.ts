@@ -270,6 +270,7 @@ export function applyParsedReview(args: {
   }
   return {
     working: review.working,
+    aiOpinion: Boolean(args.parsed.data.opinion?.trim()) && !confirmProposals.some((proposal) => proposal.kind === 'opinion'),
     questionsStatus: args.parsed.data.questionsStatus || 'omitted',
     guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...heldWarnings])),
     changedCount: review.changedCount,

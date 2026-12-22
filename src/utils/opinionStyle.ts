@@ -489,7 +489,7 @@ export function validateStyleOnlyRewrite(params: {
         `문장 수 상한(${constraints.maxSentences}문장)을 초과했습니다(현재 ${afterMetrics.sentences}문장).`,
       );
     }
-    if (constraints.endingSuffix && !after.endsWith(constraints.endingSuffix)) {
+    if (constraints.endingSuffix && !endsWithEnding(after, constraints.endingSuffix)) {
       warnings.push(`마지막 문장이 '${constraints.endingSuffix}'로 끝나지 않았습니다.`);
     }
   }

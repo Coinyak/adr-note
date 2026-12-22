@@ -13,6 +13,7 @@ import {
 } from '../types/governance';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { classifySlotValues, lengthBounds } from '../domain/governance/ruleConflicts';
+import { withoutDetailOnlyClauses } from '../domain/governance/ruleSlotClassification';
 import type { AdrCase, EvaluationHistoryEntry } from '../types/adr';
 import { countOpinionMetrics } from './opinionStyle';
 
@@ -239,20 +240,20 @@ function judgeToneCompliance(
   };
 }
 
-const DETAIL_UNVERIFIABLE_REASON = '상세내용 실행 스냅샷이 없어 상세내용 서식은 확인할 수 없습니다.';
+const DETAIL_UNVERIFIABLE_REASON = '상세내용 실행 스냅샷이 없어 상세내용에 관한 규칙은 확인할 수 없습니다.';
 
 function judgeRuleCompliance(
-  ruleText: string,
+  fullRuleText: string,
   opinion: string,
   evalTools?: ReportConfig['evalTools'],
 ): { status: RuleComplianceStatus; reason: string } {
+  // 실행 이력에는 상세내용이 남지 않으므로 상세내용만 가리킨 절은 판정하지 않는다.
+  const ruleText = withoutDetailOnlyClauses(fullRuleText);
   const slots = classifySlotValues(ruleText);
-  const hasPreferenceSlot = Object.keys(slots).length > 0;
-  if (!hasPreferenceSlot) {
-    return { status: 'unverifiable', reason: '임상 판단 문장은 자동으로 판정하지 않습니다.' };
+  const mentionsDetail = Boolean(slots.detailStructure) || ruleText !== fullRuleText;
+  if (Object.keys(slots).length === 0) {
+    return { status: 'unverifiable', reason: mentionsDetail ? DETAIL_UNVERIFIABLE_REASON : '임상 판단 문장은 자동으로 판정하지 않습니다.' };
   }
-  // 실행 이력에는 상세내용이 남지 않으므로 상세내용만 대상으로 한 규칙은 판정하지 않는다.
-  if (slots.detailStructure && !slots.opinionStructure) return { status: 'unverifiable', reason: DETAIL_UNVERIFIABLE_REASON };
   const text = opinion.trim();
   if (!text) {
     return { status: 'unverifiable', reason: '검토의견이 비어 결과를 확인할 수 없습니다.' };
@@ -262,10 +263,10 @@ function judgeRuleCompliance(
   if (slots.toneEnding) {
     results.push(judgeToneCompliance(ruleText, slots.toneEnding === 'polite', text));
   }
-  if (slots.detailStructure) results.push({ status: 'unverifiable', reason: DETAIL_UNVERIFIABLE_REASON });
+  if (mentionsDetail) results.push({ status: 'unverifiable', reason: DETAIL_UNVERIFIABLE_REASON });
   if (slots.opinionStructure) {
     const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(text);
-    const prefix = slots.detailStructure ? '검토의견: ' : '';
+    const prefix = mentionsDetail ? '검토의견: ' : '';
     if (slots.opinionStructure === 'list') {
       results.push(hasListMarker
         ? { status: 'compliant', reason: `${prefix}목록·개조식 표시가 확인되었습니다.` }
@@ -278,10 +279,9 @@ function judgeRuleCompliance(
   }
   if (slots.length) {
     const normalized = ruleText.replace(/\s+/g, ' ');
-    const metrics = countOpinionMetrics(text);
     const checks = [
-      { bounds: lengthBounds(normalized, '문장'), actual: metrics.sentences, unit: '문장' },
-      { bounds: lengthBounds(normalized, '글자|자'), actual: metrics.chars, unit: '자' },
+      { bounds: lengthBounds(normalized, '문장'), actual: splitComplianceSentences(text).length, unit: '문장' },
+      { bounds: lengthBounds(normalized, '글자|자'), actual: countOpinionMetrics(text).chars, unit: '자' },
     ].filter((check) => check.bounds);
     for (const { bounds, actual, unit } of checks) {
       if (bounds?.max !== undefined && actual > bounds.max) {
@@ -292,7 +292,9 @@ function judgeRuleCompliance(
         results.push({ status: 'compliant', reason: `분량 범위 안입니다(현재 ${actual}${unit}).` });
       }
     }
-    if (checks.length === 0 && !slots.toneEnding && !slots.languageStyle) {
+    if (lengthBounds(normalized, '줄')) {
+      results.push({ status: 'unverifiable', reason: '줄 수는 화면 너비에 따라 달라 확인할 수 없습니다.' });
+    } else if (checks.length === 0 && !slots.toneEnding && !slots.languageStyle) {
       results.push({ status: 'unverifiable', reason: '분량 단위를 자동으로 판정할 수 없습니다.' });
     }
   }
@@ -409,6 +411,9 @@ export function evaluateRuleCompliance(
     }
     if (isLocalExecution(latestExecution)) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '로컬 규칙 생성 결과여서 모델 실행 준수를 판정하지 않습니다.' };
+    }
+    if (latestExecution.aiOpinion === false) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '이번 실행에서 AI가 검토의견을 쓰지 않아 규칙 준수를 판정하지 않습니다.' };
     }
     if (!ruleWasSentInExecution(item, latestExecution)) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '이 결과를 생성한 요청에 전달되지 않은 규칙입니다.' };
