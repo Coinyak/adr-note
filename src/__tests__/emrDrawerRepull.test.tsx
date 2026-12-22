@@ -57,7 +57,7 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
       expect(back.querySelector('[data-span-id="S0002"]')).toHaveAttribute('aria-current', 'true');
       expect(back).toHaveTextContent('FOCUS_SECOND_SPAN');
       expect(back.textContent).not.toContain('S0002');
-      expect(scrollSpy).toHaveBeenCalled();
+      await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScroll;
     }

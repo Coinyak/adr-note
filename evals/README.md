@@ -39,3 +39,37 @@ $env:OPENAI_API_KEY="sk-..."
 # 선택: $env:ADR_EVAL_PROVIDER="openai:gpt-4o-mini"
 npx promptfoo@latest eval -c evals/promptfoo.yaml
 ```
+
+## 실제 답변 재실행 (`evals/replay/`)
+앱에서 쓰는 모델(`deepseek-v4.1-flash:1214`)이 합성 사례에 실제로 답한 66개를 AI 호출 없이 앱의 리뷰 경로로 다시 처리합니다. 원문은 40건(중대성 26건을 두 프롬프트로, 용량 14건)입니다. `npm test`와 CI에서 항상 돌며, 가드를 바꾼 PR이 아래를 어기면 병합 전에 실패합니다.
+
+- 원문과 대조해 맞다고 확인한 답변을 보류하거나 이상반응 행을 잃지 않는다.
+- 평가자가 표에만 적은 용량을 인용한 답변은 그대로 두고, 다른 약의 용량·배수로 바꾼 답변은 되돌린다.
+- 일부러 넣은 틀린 날짜·검사값·용량을 잡는 수가 줄지 않는다.
+
+```powershell
+npx vitest run src/__tests__/realAnswerReplay.test.ts
+```
+
+`answers.json`은 한 줄에 답변 하나입니다. 새 답변은 `live.eval.ts`가 저장한 원본에서 의견·상세내용·표 행만 옮기고, 원문과 대조해 맞는지 확인한 뒤 넣습니다. 틀린 답변은 넣지 않습니다. 통과시키려고 답변을 지우거나 기준 수를 낮추지 않습니다.
+
+통과가 안전을 뜻하지는 않습니다. 한 모델의 짧은 원문뿐이고, 표가 채워진 사례는 7건입니다. 긴 원문의 표 값 보존은 `numericTableRows.test.ts`가 따로 확인합니다. 약 이름을 표와 다르게 줄여 쓴 문장에서 다른 약의 용량으로 바뀐 것은 대부분 잡지 못합니다(21건 중 6건).
+
+## 중대성 누락·과잉 평가 (`evals/seriousness/`)
+AI가 중대한 사건을 놓치는 비율과 중대하지 않은 사건을 올리는 비율을 **따로** 잽니다. 앱의 실제 리뷰 프롬프트·파서·표 반영·규칙 계산을 그대로 거치고 AI 호출만 바꿔 끼웁니다.
+
+- `cases.json`: 합성 사례 26건과 정답 28행(중대 14, 비중대 14). 정답 근거는 ICH E2A 기준이며 `reviewedBy`가 비어 있으면 임상 검토 전 초안입니다.
+- `harness.ts`·`score.ts`: 실행과 채점. `src/__tests__/seriousnessEval.test.ts`가 AI 호출 없이 검증합니다.
+- `live.eval.ts`: 실제 모델 측정. CI와 `npm test`에서는 실행하지 않습니다.
+
+모델 명령은 표준 입력으로 `systemPrompt`·`userPrompt`·`reasoningEffort`를 담은 JSON을 받아 답변만 출력해야 합니다. `ollama.mjs`는 로그인한 로컬 Ollama로 클라우드 모델을 앱과 같은 요청 형식으로 부릅니다. 로컬 모델은 앱이 문맥 길이를 따로 보내므로 지원하지 않습니다. 추론 강도는 앱이 `auto`일 때 리뷰에 쓰는 `medium`입니다. `ADR_EVAL_MAX_CALLS`를 넘기면 멈추고, 받은 답변은 `.artifacts/evals/seriousness/replies/`에 저장해 프롬프트가 같으면 다시 부르지 않습니다. 프롬프트가 같은 다른 커밋을 비교할 때는 같은 `ADR_EVAL_STORE`를 지정합니다. `ADR_EVAL_CASES`로 일부만 재면 결과 파일 이름에 `-partial`이 붙습니다.
+
+```powershell
+$env:ADR_EVAL_COMMAND='["node","evals/seriousness/ollama.mjs"]'
+$env:ADR_EVAL_MODEL="model-name"
+$env:ADR_EVAL_VARIANTS="short,long"
+$env:ADR_EVAL_MAX_CALLS="78"
+npx vitest run --config evals/vitest.config.ts
+```
+
+결과를 읽을 때는 95% 구간을 함께 봅니다. 14행에서 한 번도 놓치지 않아도 실제 누락률은 20%를 넘을 수 있습니다. 이 평가는 안전성 증명이 아니라 두 버전을 비교하고 나빠진 것을 찾는 용도입니다.
