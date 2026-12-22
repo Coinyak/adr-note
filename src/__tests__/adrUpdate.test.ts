@@ -160,7 +160,9 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(parsed.data.title).toBe('Vancomycin 유발 발진');
     expect(parsed.data.detail).toContain('첫째 줄\n둘째 줄');
     expect(parsed.data.adrRows?.[0]?.outcome).toBe('회복중');
-    expect(parsed.data.adrRows?.[0]?.sae).toBe('비중대');
+    // '경미'는 증상의 세기이지 중대성이 아니다. 비중대로 추측하지 않고 확인을 부탁한다.
+    expect(parsed.data.adrRows?.[0]?.sae).toBe('');
+    expect(parsed.warnings.join()).toContain('중대성("경미") 확인 필요');
     expect(parsed.data.suspectRows?.[0]?.action).toBe('투여중지');
     expect(parsed.data.suspectRows?.[0]?.rechallenge).toBe('재투여하지 않음');
 

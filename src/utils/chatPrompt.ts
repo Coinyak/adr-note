@@ -3,6 +3,7 @@ import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPa
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
+import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
 import { buildMeddraReviewSourceInputs, buildMeddraSourceSegments } from '../domain/meddraSources';
@@ -229,6 +230,7 @@ export function buildReportSystemPrompt(params: {
     '- 의심약이 불명확하면 attribution 질문으로 어떤 약물이 의심되는지 직접 묻고 candidates에 개별 약물명 배열을, options에 동일한 개별 약물명 선택지를 제공한다. 여러 후보를 선택할 수 있으므로 A만/B만/모두 같은 조합 선택지는 만들지 않는다. 역할이 확인되기 전에는 해당 약물을 의심약이나 병용약으로 단정하지 않는다.',
     '- 사용자 답변의 사실과 추측, 지시를 구분하고 후속 지시는 따르되 추측이나 지시를 기록 근거로 바꾸지 않는다. 원문 근거와 답변 출처를 구분한다.',
     '- 사용자가 모름(unknown) 또는 해당 없음(not_applicable)으로 확인한 날짜·기록 공백은 다시 질문하지 않고, 해당 값이 불명 또는 해당 없음으로 확인된 것으로 다룬다.',
+    SERIOUSNESS_CRITERIA_RULE,
     '- 중대성(sae), 의심약 귀속(attribution), 기록 충돌(conflict), 과거력(history), 발현(onset), 기록 공백(record_gap)은 서로 구분하고 안전상 중요한 공백은 impact:safety로 묻는다. alternative_cause는 실제 대체원인 질문에만 사용한다. 근거가 없으면 중대성은 빈 문자열, 재투여는 모름으로 두고 비중대나 재투여하지 않음을 추정하지 않는다. 단회 투여 완료만으로 약물 중단 또는 중단 후 호전을 추론하지 않으며 활력징후만으로 특정 증상의 회복을 단정하지 않는다.',
     '- 질문은 각각 한 가지 확인 사항만 묻고 question과 options를 반드시 포함한다. 메타데이터만 있는 객체는 만들지 않는다. 응답 JSON 예시: { "questions": [{ "question": "의심약을 중단했나요?", "slot": "withdrawal", "purpose": "투여 조치", "targetDrug": "합성약 A", "targetAdr": "발진", "impact": "grade", "whyItMatters": "평가에 영향", "evidenceQuote": "합성약 A 투여 후 발진", "options": [{ "label": "중단함", "value": "중단함", "structuredValue": { "kind": "drug_action", "value": "stopped" } }] }] }. 질문이 없으면 반드시 questions: []를 반환한다.',
     '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
@@ -414,7 +416,7 @@ export function buildReportSystemPrompt(params: {
       : [
           '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
           ...(evalSettings.evalTools.ctcae
-            ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다. SAE는 독립적으로 평가하고 미기재를 비중대 근거로 삼지 않는다.']
+            ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다.']
             : []),
           SHARED_PRESCRIPTION_FACT_RULES,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
