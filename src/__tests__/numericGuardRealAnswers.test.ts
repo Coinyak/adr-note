@@ -30,6 +30,18 @@ describe('원문에서 계산되는 날짜·기간·수치를 올바르게 쓴 �
   });
 });
 
+describe('다른 항목의 수치나 참고 기준치는 근거가 아니다', () => {
+  test.each([
+    ['합성약 A 투여 후 간수치 상승. ALT 180 확인.', 'AST 180이 확인되었다.'],
+    ['합성약 A 500mg 투여 후 발진.', 'ANC 500이 확인되었다.'],
+    ['합성약 A 투여 38분 후 발진. 발열 30분간 지속.', '체온 38℃였다.'],
+    ['합성약 A 투여 후 발진. 정상 참고 ANC <500/µL.', '환자 ANC <500/µL로 확인되었다.'],
+    ['합성약 A 투여 후 발진. CTCAE 기준 ANC 500 미만은 Grade 3이다.', '환자 ANC 500이 확인되었다.'],
+  ])('%s', (rawText, opinion) => {
+    expect(verifyNumericFormulationGuard({ rawText, opinion }).violations.map((item) => item.details?.reason)).toEqual(['missing_evidence']);
+  });
+});
+
 describe('증상 묶기 제안이 이상반응 행을 지우지 않는다', () => {
   const row = (term: string) => ({ term, meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '', action: '' });
   const adr = (...terms: string[]) => ({ id: 'a', kind: 'adr', label: '', summary: '', applied: false, payload: { adrRows: terms.map(row) } }) as StructuredProposal;

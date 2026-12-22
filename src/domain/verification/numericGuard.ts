@@ -123,11 +123,6 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
   return out;
 }
 
-function containsNumber(text: string, value: string): boolean {
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\d.])${escaped}(?!\\.?\\d)`).test(text.replace(/(?<=\d),(?=\d{3})/g, ''));
-}
-
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
   const tokens = new Set<string>();
@@ -278,8 +273,6 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             value: formatAnalyteEntry(entry),
           };
           if (usableSpans.length === 0) {
-            // '발열 38.9도'처럼 항목 이름을 다르게 적었을 뿐 그 수치가 원문에 있으면 없는 값이 아니다.
-            if (containsNumber(source, entry.value)) continue;
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {

@@ -230,7 +230,8 @@ const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean 
   { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
   { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
   { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
-  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온)`) },
+  // '발열 38.9도'도 체온이다. '발열 30분'과 구분하려고 온도 단위가 붙은 것만 읽는다.
+  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))`) },
   { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
   { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
   { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
