@@ -37,6 +37,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
   const source = sourceTextOf(prev);
   if (!source.trim()) return { proposal, blocked: false };
   const spans = sourceSpansOf(prev, source);
+  const knownDrugs = deriveKnownDrugs([...prev.suspectRows, ...prev.concomRows]);
   if (proposal.kind === 'adr' || proposal.kind === 'suspect' || proposal.kind === 'concom') {
     const payload = proposal.payload as {
       adrRows?: unknown[];
@@ -55,10 +56,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
       adrRows: candidate.adrRows as never,
       suspectRows: candidate.suspectRows as never,
       concomRows: candidate.concomRows as never,
-      knownDrugs: deriveKnownDrugs([
-        ...prev.suspectRows.map((row) => ({ drug: String(row.drug ?? '') })),
-        ...prev.concomRows.map((row) => ({ drug: String(row.drug ?? '') })),
-      ]),
+      knownDrugs,
     });
     const cleaned = quarantineStructuredRows(candidate, guard.violations, {
       adrRows: prev.adrRows,
@@ -85,7 +83,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;
     const detail = typeof proposal.payload.revisedDetail === 'string' ? proposal.payload.revisedDetail : undefined;
-    const guard = verifyNumericFormulationGuard({ rawText: source, confirmedText: confirmedCaseText(prev), spans, opinion, detail });
+    const guard = verifyNumericFormulationGuard({ rawText: source, confirmedText: confirmedCaseText(prev), spans, opinion, detail, knownDrugs });
     const textKinds = quarantinedTextKinds(guard.violations);
     if ((proposal.kind === 'opinion' && textKinds.has('opinion'))
       || (proposal.kind === 'detail' && textKinds.has('detail'))) {

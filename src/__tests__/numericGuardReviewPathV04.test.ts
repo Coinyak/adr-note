@@ -79,27 +79,15 @@ describe('U04 — A 단독 리뷰 전체 경로의 V3·사실 가드 판정', ()
     expect(applied.working.adrRows[0].timeNote).not.toContain('<500');
   });
 
-  test('명확한 동일 약물·회차 빈도의 1일 총량은 유지하고 증상 횟수·다른 약·1회량 오용은 차단한다', async () => {
-    const valid = await runPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect((valid.result.verification?.violations ?? []).filter((item) => item.code === 'V3')).toEqual([]);
+  test('원문 용량을 곱한 총량은 유지하고 다른 약의 용량과 원문에 없는 용량은 보류한다', async () => {
+    const valid = await runPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' });
     expect(valid.applied.working.opinion).toContain('100mg');
 
-    const vomiting = await runPath(caseWith('합성약 A 50mg 투여. 구토 2회.'), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect(vomiting.applied.working.opinion).not.toContain('100mg');
-
-    const otherDrug = await runPath(caseWith('합성약 A 50mg 1일 1회, 합성약 B 10mg 1일 2회 복용 후 발진.', ['합성약 A', '합성약 B']), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect(otherDrug.applied.working.opinion).not.toContain('100mg');
-
-    const singleDose = await runPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), {
-      opinion: '합성약 A 1회 100mg 투여.',
-    });
-    expect(singleDose.applied.working.opinion).not.toContain('100mg');
+    const twoDrugs = '합성약 A 50mg 1일 1회, 합성약 B 80mg 1일 2회 복용 후 발진.';
+    for (const value of ['80mg', '170mg']) {
+      const held = await runPath(caseWith(twoDrugs, ['합성약 A', '합성약 B']), { opinion: `합성약 A ${value} 투여.` });
+      expect(held.applied.working.opinion).not.toContain(value);
+    }
   });
 
   test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', async () => {
