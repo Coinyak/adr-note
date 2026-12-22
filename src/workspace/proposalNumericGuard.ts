@@ -105,7 +105,9 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
         item.id === proposal.id ? { ...item, applied: true, rejected: false, blocked: false } : item),
     };
   }
-  const checked = guardProposalNumeric(prev, { ...proposal, payload: keepTableValues(proposal.payload, tables) }, tables);
+  // AI의 답변으로 만든 제안에는 사용자가 비우라고 한 칸의 목록이 있다. 목록이 없으면 평가자가 정한 내용이므로 빈칸도 그대로 적용한다.
+  const payload = Array.isArray(proposal.payload.clearedCells) ? keepTableValues(proposal.payload, tables) : proposal.payload;
+  const checked = guardProposalNumeric(prev, { ...proposal, payload }, tables);
   if (checked.blocked) {
     return {
       ...prev,
@@ -126,6 +128,11 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
   };
 }
 
+/** 사용자가 고친 내용을 제안에 합친다. 고친 표의 빈칸은 사용자가 정한 것이므로 이전 값으로 채우지 않는다. */
+export function withPayloadOverride(target: StructuredProposal, payloadOverride: Record<string, unknown>): StructuredProposal {
+  return { ...target, payload: { ...target.payload, clearedCells: undefined, ...payloadOverride } };
+}
+
 /** 후보 본문을 사용자가 수정해 다시 검증·적용할 때 같은 보류 경로를 재사용한다. */
 export function applyStructuredProposalWithOverride(
   prev: AdrCase,
@@ -136,10 +143,7 @@ export function applyStructuredProposalWithOverride(
   const target = pending.find((item) => item.id === proposalId);
   if (!target) return prev;
   if (!payloadOverride) return applyStructuredProposalGuarded(prev, target);
-  const merged: StructuredProposal = {
-    ...target,
-    payload: { ...target.payload, ...payloadOverride },
-  };
+  const merged = withPayloadOverride(target, payloadOverride);
   const base: AdrCase = {
     ...prev,
     pendingProposals: pending.map((item) => (item.id === proposalId ? merged : item)),

@@ -16,7 +16,7 @@ import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../ut
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
-import { keepTableValues } from '../domain/verification/previousRows';
+import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
@@ -92,7 +92,9 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
         ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, facts?.dechallengeImproved),
       ]
     : [];
-  const guardrailWarnings = Array.from(new Set([...actionGuard.warnings, ...opinionWarnings]));
+  const cleared = clearedCellLabels(parsed.data);
+  const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
+  const guardrailWarnings = Array.from(new Set([...actionGuard.warnings, ...opinionWarnings, ...clearedNotice]));
   return {
     working,
     changedCount,

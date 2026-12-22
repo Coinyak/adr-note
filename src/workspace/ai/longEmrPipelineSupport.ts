@@ -10,6 +10,7 @@ import {
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
 import { parseChecklistItems } from '../../utils/adrResponseParser';
+import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
   verifyFullTemporalGuard,
@@ -44,6 +45,7 @@ export interface StepAExtraction {
   adrRows: AdrRow[];
   suspectRows: SuspectRow[];
   concomRows: ConcomRow[];
+  clearedCells?: ClearedCell[];
   pairEvals?: StepAPairLink[];
   meddraTerms?: unknown[];
   clinicalReasoning?: StepAClinicalReasoning;
@@ -162,6 +164,7 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null)
     questions: Array.isArray(source.questions) ? source.questions : [],
   };
   if (Array.isArray(source.meddraTerms)) extraction.meddraTerms = source.meddraTerms;
+  if (Array.isArray(source.clearedCells)) extraction.clearedCells = parseClearedCells(source.clearedCells);
   return extraction;
 }
 

@@ -8,7 +8,7 @@ const PLACEHOLDER_STRINGS = new Set([
 
 /** 값을 적지 않고 비웠거나 모른다고만 적은 칸. */
 export function isUnknownText(value: string): boolean {
-  return /^(?:확인되지\s*않음|확인\s*불가|알\s*수\s*없음?|미상|모름|불명|unknown|n\/a|-+)?$/i.test(value.trim());
+  return /^(?:확인되지\s*않음|확인\s*불가|알\s*수\s*없음?|미상|모름|불명|unknown|n\/a|not\s*(?:known|available)|-+)?$/i.test(value.trim());
 }
 
 export function isPlaceholderText(val?: string | null): boolean {

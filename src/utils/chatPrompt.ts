@@ -6,6 +6,7 @@ import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { CHAT_STYLE_RULES } from './chatPromptHelpers';
+import { CLEARED_CELLS_RULE } from './clearedCells';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
 import { buildMeddraReviewSourceInputs, buildMeddraSourceSegments } from '../domain/meddraSources';
 export { CHAT_STYLE_RULES, buildCasualSystemPrompt, buildQuestionSystemPrompt } from './chatPromptHelpers';
@@ -155,6 +156,7 @@ const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_SWITCH_DRUG_RULE,
   SHARED_PAST_HISTORY_RULE,
   SHARED_TIMING_RULE,
+  CLEARED_CELLS_RULE,
 ].join('\n');
 
 /** 문서에 저장된 최종 평가를 짧게 요약해 채팅·첨삭·리뷰가 같은 값을 참조하게 한다. */

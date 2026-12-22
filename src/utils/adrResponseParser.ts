@@ -18,6 +18,7 @@ import type {
   SuspectRow,
 } from '../types/adr';
 import { isPlaceholderText, isUnknownText } from './casePlaceholder';
+import { parseClearedCells, type ClearedCell } from './clearedCells';
 
 export interface ParsedAdrEdit {
   orig: string;
@@ -80,6 +81,7 @@ export interface ParsedAdrUpdate {
   adrRows?: AdrRow[];
   suspectRows?: SuspectRow[];
   concomRows?: ConcomRow[];
+  clearedCells?: ClearedCell[];
   reportSplit?: ParsedReportSplit;
   symptomGroups?: ParsedSymptomGroup[];
   causality?: {
@@ -440,10 +442,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
     const p = obj.patient as Record<string, unknown>;
-    const knownPatientValue = (value: unknown) => {
-      const text = asTrimmedString(value);
-      return /^(확인되지\s*않음|확인\s*불가|미상|불명|모름|알\s*수\s*없음|unknown|not\s*(known|available))$/i.test(text) ? '' : text;
-    };
+    const knownPatientValue = (value: unknown) => (isUnknownText(asTrimmedString(value)) ? '' : asTrimmedString(value));
     const patient: ParsedPatientPatch = {
       weight: knownPatientValue(p.weight),
       ward: knownPatientValue(p.ward),
@@ -485,6 +484,7 @@ function cleanOptionalField(v: unknown): string {
   return s === '없음' || isUnknownText(s) ? '' : s;
 }
 
+  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells);
   if (Array.isArray(obj.suspectRows)) {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {

@@ -1,6 +1,6 @@
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
-import { applyStructuredProposalGuarded } from './proposalNumericGuard';
+import { applyStructuredProposalGuarded, withPayloadOverride } from './proposalNumericGuard';
 
 export interface StructuredProposalPreview {
   target?: StructuredProposal;
@@ -17,9 +17,7 @@ export function previewStructuredProposal(
 ): StructuredProposalPreview {
   const original = (latestCase.pendingProposals || []).find((item) => item.id === id);
   if (!original) return { applied: false };
-  const target: StructuredProposal = payloadOverride
-    ? { ...original, payload: { ...original.payload, ...payloadOverride } }
-    : original;
+  const target = payloadOverride ? withPayloadOverride(original, payloadOverride) : original;
   const base: AdrCase = payloadOverride
     ? {
         ...latestCase,
