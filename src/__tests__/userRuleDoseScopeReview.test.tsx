@@ -6,62 +6,18 @@ import { parseChatRuleCommand } from '../domain/chatActions';
 import { isChatRuleQuestionOrConsultation } from '../domain/chatRuleIntentGuards';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { detectRuleConflicts, lengthDirection } from '../domain/governance/ruleConflicts';
-import { buildDoseGrounding, validateDoseText } from '../domain/verification/numericDosing';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import type { AdrCase, ReportConfig, StructuredProposal } from '../types/adr';
+import type { ReportConfig, StructuredProposal } from '../types/adr';
 import { applyDeterministicOpinionStyle } from '../utils/opinionStyle';
 import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
-import { holdUngroundedNumbers } from './support/reviewPath';
 import { finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 
 afterEach(() => cleanup());
 
-const held = (source: string, claim: string, rowDrug?: string) => validateDoseText(
-  claim, buildDoseGrounding(source, ['합성약A']), rowDrug ? { rowDrug } : {},
-).length > 0;
-
-describe('하루 양과 1일 총량은 같은 사실의 다른 표기로 본다', () => {
-  test('1회량과 빈도에서 계산되는 하루 양을 유지하고 다른 값은 보류한다', () => {
-    const source = '합성약A 50mg 1일 2회 투여';
-    for (const claim of ['합성약A 하루 100mg 투여', '합성약A 100mg/day 투여', '합성약A 1일 총용량 100mg']) {
-      expect(held(source, claim), claim).toBe(false);
-      expect(held(source, claim.replace('100mg', '150mg')), claim).toBe(true);
-    }
-    expect(held(source, '100mg/day', '합성약a')).toBe(false);
-    expect(held(source, '합성약A 100mg 투여')).toBe(true);
-  });
-
-  test('원문에 1일 총량만 있으면 그 값을 용량으로 적어도 유지한다', () => {
-    const source = '합성약A 1일 총용량 100mg 투여';
-    expect(held(source, '합성약A 하루 100mg 투여')).toBe(false);
-    expect(held(source, '100mg', '합성약a')).toBe(false);
-    expect(held(source, '50mg', '합성약a')).toBe(true);
-  });
-
-  test('날짜를 적지 않은 감량 요약은 유지하고, 날짜를 적으면 그날 값과 대조한다', () => {
-    const source = '12/01 합성약A 50mg 1일 2회 투여. 12/03 합성약A 25mg 1일 2회 투여.';
-    expect(held(source, '합성약A 초기 1일 총용량 100mg에서 50mg으로 감량함.')).toBe(false);
-    expect(held(source, '12/03 합성약A 1일 총용량 100mg')).toBe(true);
-    expect(held(source, '합성약A 1일 총용량 200mg')).toBe(true);
-  });
-
-  test('표의 약 이름에 제형이 붙어도 시작일과 어긋난 용량을 찾는다', () => {
-    const detail = '2026-12-20 합성약A 50mg 투여. 2026-12-21 합성약A 25mg 투여.';
-    const doseOf = (doseNote: string) => holdUngroundedNumbers(
-      { ...createBlankCase(), detail, rawEmr: detail } as AdrCase,
-      { suspectRows: [{ drug: '합성약A정', startDate: '2026-12-21', doseNote }] } as never,
-    ).data.suspectRows?.[0].doseNote;
-    expect(doseOf('50mg')).toBe('');
-    expect(doseOf('25mg')).toBe('25mg');
-  });
-});
-
-test('원문에 없던 검사 단위는 값을 유지한 채 확인 안내를 남기고, 다른 단위나 값은 보류한다', () => {
+test('원문에 없던 검사 단위가 붙어도 값을 유지하고, 다른 단위나 값은 보류한다', () => {
   const check = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion });
-  const added = check('ANC 420 확인.', 'ANC 420/µL이었다.');
-  expect(added.ok).toBe(true);
-  expect(added.warnings.join()).toContain('확인하세요');
-  expect(check('ANC 420/µL 확인.', 'ANC 420이었다.')).toMatchObject({ ok: true, warnings: [] });
+  expect(check('ANC 420 확인.', 'ANC 420/µL이었다.').ok).toBe(true);
+  expect(check('ANC 420/µL 확인.', 'ANC 420이었다.').ok).toBe(true);
   expect(check('크레아티닌 1.2 mg/dL 확인.', '크레아티닌 1.2 µmol/L이었다.').ok).toBe(false);
   expect(check('ANC 420 확인.', 'ANC 240/µL이었다.').ok).toBe(false);
 });

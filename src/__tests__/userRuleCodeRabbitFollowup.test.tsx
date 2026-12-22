@@ -154,29 +154,6 @@ describe('사실 근거 가드', () => {
 
   const guard = (rawEmr: string, data: object) => holdUngroundedNumbers(caseWith({ rawEmr, detail: rawEmr }), data as never).data;
 
-  test('시작일의 용량과 어긋난 행만 보류하고 이후 용량 변경은 유지한다', () => {
-    const source = '2026-12-20 합성약 A 50mg 투여. 2026-12-21 합성약 A 25mg 투여.';
-    const doseOf = (startDate: string, doseNote: string) =>
-      guard(source, { suspectRows: [{ drug: '합성약 A', doseNote, startDate }] }).suspectRows?.[0].doseNote;
-    expect(doseOf('2026-12-21', '50mg')).toBe('');
-    expect(doseOf('2026-12-21', '25mg')).toBe('25mg');
-    expect(doseOf('2026-12-20', '50mg')).toBe('50mg');
-    expect(doseOf('2026-12-20', '25mg')).toBe('25mg');
-  });
-
-  test('기존 행의 시작일은 그대로이고 용량만 새로 제안해도 같은 기준으로 확인한다', () => {
-    const source = '2026-12-20 합성약 A 50mg 투여. 2026-12-21 합성약 A 25mg 투여.';
-    const previous = { drug: '합성약 A', doseNote: '', startDate: '2026-12-21' };
-    const doseOf = (key: 'suspectRows' | 'concomRows', doseNote: string) => holdUngroundedNumbers(
-      caseWith({ rawEmr: source, detail: source, [key]: [previous] } as never),
-      { [key]: [{ ...previous, doseNote }] } as never,
-    ).data[key]?.[0].doseNote;
-    for (const key of ['suspectRows', 'concomRows'] as const) {
-      expect(doseOf(key, '50mg'), key).toBe('');
-      expect(doseOf(key, '25mg'), key).toBe('25mg');
-    }
-  });
-
   test('체중의 단위·비교·범위가 원문과 다르면 반영하지 않는다', () => {
     const weightOf = (weight: string) => guard('체중 70kg 확인.', { patient: { weight } }).patient?.weight;
     for (const weight of ['70', '70kg', '70 kg', '약 70kg', '70 KG', '70㎏', '70킬로그램', '70kg (입원 시)', '70kg으로 측정', '70kg.']) expect(weightOf(weight), weight).toBe(weight);

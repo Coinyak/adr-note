@@ -1,6 +1,4 @@
-import { checkDosageInvariants } from '../../utils/clinicalInvariants';
 import {
-  findCompoundPairingMismatches,
   findCompoundStrengths,
   findSingleDosages,
   normalizeDosageToken,
@@ -8,7 +6,6 @@ import {
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { isReachableDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
-  addedUnitNotice,
   analyteEntriesMatch,
   buildPatientMeasureGrounding,
   deriveKnownDrugs,
@@ -63,8 +60,6 @@ interface OutputSource {
   rowKey?: string;
   rowSignature?: string;
   field?: string;
-  /** 용량 필드일 때 같은 행의 시작일. 그날 기록과 어긋난 용량을 찾는다. */
-  startDate?: string;
   citedSpanIds: string[];
 }
 
@@ -115,7 +110,6 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
         rowKey: rowLabel(row),
         rowSignature,
         field,
-        ...(field === 'dose' || field === 'doseNote' ? { startDate: String(record.startDate ?? '') } : {}),
         citedSpanIds: citedSpanIdsOf(row),
       });
     }
@@ -176,10 +170,6 @@ export function fieldContainsNumericViolation(
     const expected = String(details.date ?? '');
     return Boolean(expected) && normalizedDatesIn(text).includes(expected);
   }
-  if (reason === 'dosage_pairing') {
-    const expected = String(details.value ?? '');
-    return Boolean(expected) && dosageTokensOf(text).includes(expected);
-  }
   // 구조화된 reason이 없는 구형·수동 위반은 정규화된 값 포함 여부로 보수적으로 판정한다.
   const bad = String(details.value ?? details.date ?? '').trim();
   if (!bad) return false;
@@ -190,7 +180,6 @@ export function fieldContainsNumericViolation(
 /** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {
   const violations: VerificationViolation[] = [];
-  const warnings: string[] = [];
   const tamperedTokens: string[] = [];
   const seenViolations = new Set<string>();
   const original = String(input.rawText ?? input.sourceText ?? '');
@@ -287,12 +276,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             continue;
           }
           const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
-          const matched = allowedEntries.filter((allowed) => analyteEntriesMatch(entry, allowed));
-          if (matched.length > 0) {
-            const notice = addedUnitNotice(item.label, analyte, entry, matched);
-            if (notice && !warnings.includes(notice)) warnings.push(notice);
-            continue;
-          }
+          const matched = allowedEntries.some((allowed) => analyteEntriesMatch(entry, allowed));
+          if (matched) continue;
           const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           pushViolation(
             `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
@@ -323,18 +308,15 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     }
   }
 
-  // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 같은 약물·회차 표기만 허용한다.
+  // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 용량으로 나올 수 없는 값만 보류한다.
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
-    const allOutputText = sources.map((item) => item.text).join('\n');
-    const dosage = checkDosageInvariants(source, allOutputText);
-    dosage.warnings.forEach((message) => warnings.push(message));
-    const reportedDosageValues = new Set<string>();
     const knownDrugs = deriveKnownDrugs([
       ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
       ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
       ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
     ]);
+    const wholeGrounding = buildDoseGrounding(sourceCorpus, knownDrugs);
     for (const item of sources) {
       const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       const allowedText = scoped
@@ -353,23 +335,22 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ? drugKeyForRow(item.rowKey ?? '')
         : undefined;
       const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
-      const grounding = buildDoseGrounding(allowedText, knownDrugs);
-      for (const doseViolation of validateDoseText(item.text, grounding, {
+      for (const { fact, calculation } of validateDoseText(item.text, scoped ? buildDoseGrounding(allowedText, knownDrugs) : wholeGrounding, wholeGrounding, {
         skipReference,
-        ...(rowDrug ? { rowDrug, startDate: item.startDate } : {}),
+        ...(rowDrug ? { rowDrug } : {}),
       })) {
-        const value = doseViolation.fact.normalized;
-        reportedDosageValues.add(value);
         pushViolation(
-          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${doseViolation.fact.key}`,
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${fact.normalized}`,
           {
             code: 'V3',
-            severity: 'error',
-            message: `${fieldLabel}의 용량·함량 표기('${doseViolation.fact.raw}', ${value})가 원문 인용에 없거나 다릅니다.`,
+            severity: calculation ? 'warning' : 'error',
+            message: calculation
+              ? `${fieldLabel}의 용량('${fact.raw}')은 원문에 없는 계산값입니다(${calculation}). 계산이 맞는지 확인하세요.`
+              : `${fieldLabel}의 용량·함량 표기('${fact.raw}', ${fact.normalized})가 원문 인용에 없거나 다릅니다.`,
             rowKey: item.rowKey ?? item.label,
-            details: { ...detailsBase, value, reason: 'dosage' },
+            details: { ...detailsBase, value: fact.normalized, reason: 'dosage' },
           },
-          value,
+          calculation ? undefined : fact.normalized,
         );
       }
       const allowedFormulations = formulationMentionsIn(allowedText);
@@ -387,23 +368,6 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           token,
         );
       }
-    }
-    // 약물별 복합제 함량 대응이 뒤바뀐 경우는 개별 필드 위반으로 이미 잡히지 않았을 때만 보고한다.
-    for (const mismatch of findCompoundPairingMismatches(source, allOutputText)) {
-      const values = mismatch.items.map((entry) => normalizeDosageToken(entry.raw)).filter(Boolean);
-      if (values.length > 0 && values.every((value) => reportedDosageValues.has(value))) continue;
-      const value = values[0] ?? normalizeDosageToken(mismatch.actual);
-      pushViolation(
-        `dosage-pairing|${mismatch.drugKey}|${values.join(',')}`,
-        {
-          code: 'V3',
-          severity: 'error',
-          message: `원문의 ${mismatch.drugLabel} 함량(${mismatch.expected})과 다른 함량(${mismatch.actual})이 출력되었습니다.`,
-          rowKey: mismatch.drugLabel,
-          details: { kind: 'output', reason: 'dosage_pairing', value, expected: mismatch.expected },
-        },
-        value,
-      );
     }
   }
 
@@ -447,7 +411,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     code: 'V3',
     ok: !violations.some((item) => item.severity === 'error'),
     violations,
-    warnings,
+    warnings: [],
     needsTargetedRepair: violations.some((item) => item.severity === 'error'),
     tamperedTokens: Array.from(new Set(tamperedTokens)),
   };

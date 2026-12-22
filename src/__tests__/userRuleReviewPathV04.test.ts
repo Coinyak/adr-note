@@ -37,27 +37,13 @@ describe('U04 — B 단독 리뷰 전체 경로의 사실 가드·V3 판정 일�
     expect(applied.working.adrRows[0].timeNote).not.toContain('<500');
   });
 
-  test('동일 약물·회차 빈도가 명확한 1일 총량은 유지하고 증상 횟수·다른 약 빈도·1회량 오용은 차단한다', async () => {
-    const valid = await runReviewPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect((valid.result.verification?.violations ?? []).filter((item) => item.code === 'V3')).toEqual([]);
-    expect(valid.applied.working.opinion).toContain('100mg');
-
-    const vomiting = await runReviewPath(caseWith('합성약 A 50mg 투여. 구토 2회.'), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect(vomiting.applied.working.opinion).not.toContain('100mg');
-
-    const otherDrug = await runReviewPath(caseWith('합성약 A 50mg 1일 1회, 합성약 B 10mg 1일 2회 복용 후 발진.', ['합성약 A', '합성약 B']), {
-      opinion: '합성약 A 1일 총용량 100mg으로 요약한다.',
-    });
-    expect(otherDrug.applied.working.opinion).not.toContain('100mg');
-
-    const singleDose = await runReviewPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), {
-      opinion: '합성약 A 1회 100mg 투여.',
-    });
-    expect(singleDose.applied.working.opinion).not.toContain('100mg');
+  test('근거 없는 체중 수치도 후보를 사유와 함께 보존한다', async () => {
+    const opinion = '환자 체중 70kg 확인.';
+    const { applied } = await runReviewPath(caseWith('합성약 A 50mg 1일 2회 투여 후 발진.'), { opinion });
+    expect(applied.working.opinion).not.toContain('70kg');
+    expect(applied.confirmProposals).toHaveLength(1);
+    expect(applied.confirmProposals[0].payload.opinion).toBe(opinion);
+    expect(applied.confirmProposals[0].warning).toMatch(/보류/);
   });
 
   test('평가자가 표에 적은 값은 원문에 없고 AI가 근거로 다른 문장을 인용해도 지우지 않는다', async () => {

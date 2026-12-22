@@ -1,5 +1,3 @@
-import { dayMarkersIn } from './numericDayContext';
-
 /**
  * 날짜는 산술로만 확인한다. 어느 약·사건의 날짜인지는 AI가 해석하고,
  * 앱은 원문의 날짜와 간격을 더하고 빼서 나올 수 없는 날짜·기간만 찾는다.
@@ -7,6 +5,12 @@ import { dayMarkersIn } from './numericDayContext';
 const DAY_MS = 86_400_000;
 const ISO_DATE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
 const INTERVAL_RE = /(\d+)\s*(일|주|개월|달|days?\b|weeks?\b|months?\b)(?!\s*\d+\s*회)/gi;
+// 'M/D'는 '1/2정', '10/20mg', '3/4회' 같은 분수·복합 함량·혈압과 겹치므로 단위가 붙거나 더 긴 수의 일부이면 날짜로 보지 않는다.
+const DATE_RE = new RegExp([
+  '(?<y1>\\d{4})[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?!\\d)',
+  '(?:(?<y2>\\d{4})\\s*년\\s*)?(?<!\\d)(?<m2>\\d{1,2})\\s*월\\s*(?<d2>\\d{1,2})\\s*일',
+  '(?<![\\d/.])(?<!(?:BP|혈압)\\s*[:=]?\\s*)(?<m3>\\d{1,2})/(?<d3>\\d{1,2})(?![\\d/.]|\\s*(?:정|알|캡슐|포|병|회|배|T\\b|C\\b|tabs?\\b|caps?\\b|mg|mcg|ug|µg|μg|g\\b|ml|mmhg|iu|%))',
+].join('|'), 'gi');
 const OUTPUT_INTERVAL_RE = /(\d+)\s*(일|주)\s*(?:간|후|뒤|만에|째)/g;
 
 export function normalizeDate(y: string, m: string, d: string): string {
@@ -15,6 +19,19 @@ export function normalizeDate(y: string, m: string, d: string): string {
 
 export function normalizedDatesIn(text: string): string[] {
   return Array.from(text.matchAll(ISO_DATE_RE), (m) => normalizeDate(m[1], m[2], m[3]));
+}
+
+/** 원문의 날짜 표기. 연도가 없으면 '12-21', 있으면 '2026-12-21'로 돌려준다. */
+export function dateMarkersIn(text: string): Array<{ start: number; end: number; date: string }> {
+  return Array.from(text.matchAll(DATE_RE)).flatMap((match) => {
+    const groups = match.groups ?? {};
+    const month = Number(groups.m1 ?? groups.m2 ?? groups.m3);
+    const day = Number(groups.d1 ?? groups.d2 ?? groups.d3);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return [];
+    const year = groups.y1 ?? groups.y2;
+    const monthDay = `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return [{ start: match.index, end: match.index + match[0].length, date: year ? `${year}-${monthDay}` : monthDay }];
+  });
 }
 
 interface DateBlock {
@@ -33,7 +50,7 @@ export interface SourceDates {
 const dayNumber = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
 
 function offsetsIn(text: string): Set<number> {
-  const dates = dayMarkersIn(text);
+  const dates = dateMarkersIn(text);
   const offsets = new Set<number>();
   for (const match of text.matchAll(INTERVAL_RE)) {
     // '12월 3일'의 '3일'은 간격이 아니다.
@@ -49,13 +66,12 @@ function offsetsIn(text: string): Set<number> {
 }
 
 export function readSourceDates(source: string): SourceDates {
-  const keys = dayMarkersIn(source).filter(({ key }) => key.startsWith('date:')).map(({ key }) => key.slice(5));
+  const keys = dateMarkersIn(source).map(({ date }) => date);
   const years = [...new Set(keys.filter((key) => key.length === 10).map((key) => key.slice(0, 4)))];
   const blocks = source.split(/\n\s*\n/).map((text) => ({
-    days: new Set(dayMarkersIn(text).filter(({ key }) => key.startsWith('date:')).flatMap(({ key }) => {
-      const date = key.slice(5);
-      return (date.length === 10 ? [date] : years.map((year) => `${year}-${date}`)).map(dayNumber);
-    }).filter(Number.isFinite)),
+    days: new Set(dateMarkersIn(text)
+      .flatMap(({ date }) => (date.length === 10 ? [date] : years.map((year) => `${year}-${date}`)).map(dayNumber))
+      .filter(Number.isFinite)),
     offsets: offsetsIn(text),
   }));
   return { blocks, monthDays: new Set(years.length > 0 ? [] : keys) };

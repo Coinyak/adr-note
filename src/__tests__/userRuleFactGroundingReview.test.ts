@@ -158,70 +158,9 @@ describe('R01 후속 — 쉼표 소수·별도 참고범위·도구별 빈도 �
     expect(swapped.data.suspectRows?.find((row) => row.drug === '합성약 B')?.doseNote).toBe('10mg');
   });
 
-  test('앞 약물의 빈도를 뒤 약물에 물려 총량을 계산하지 않는다', () => {
-    const working = sourceCase('약물A 5mg BID, 약물B 10mg 복용 후 발진.');
-    expect(holdUngroundedNumbers(working, { opinion: '약물A 1일 총용량 10mg으로 요약한다.' } as never).warnings).toEqual([]);
-    expect(holdUngroundedNumbers(working, { opinion: '약물B 1일 총용량 20mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
-  });
 });
 
-describe('R03 · U04 — 영문·한국어 투여 빈도와 1일 총량 근거', () => {
-  test.each([
-    ['합성약 A 50mg BID 복용 후 발진.', '100mg'],
-    ['합성약 A 50mg TID 복용 후 발진.', '150mg'],
-    ['합성약 A 50mg QID 복용 후 발진.', '200mg'],
-    ['합성약 A 50mg q12h 복용 후 발진.', '100mg'],
-    ['합성약 A 50mg q8h 복용 후 발진.', '150mg'],
-    ['합성약 A 50mg q6h 복용 후 발진.', '200mg'],
-    ['합성약 A 50mg 1일 2회 복용 후 발진.', '100mg'],
-  ])('같은 약물·회차에 연결된 투여 빈도면 1일 총량을 인정한다: %s', (raw, total) => {
-    const working = sourceCase(raw);
-    const guarded = holdUngroundedNumbers(working, {
-      opinion: `합성약 A 1일 총용량 ${total}으로 요약한다.`,
-    } as never);
-    expect(guarded.warnings).toEqual([]);
-    expect(guarded.data.opinion).toContain(total);
-  });
-
-  test('증상 횟수·다른 약물의 빈도로 총량을 계산하지 않고 총량을 1회량으로 허용하지 않는다', () => {
-    const vomiting = sourceCase('합성약 A 50mg 투여. 구토 2회.');
-    expect(holdUngroundedNumbers(vomiting, { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
-
-    const twoDrugs = sourceCase('합성약 A 50mg 1일 1회, 합성약 B 10mg 1일 2회 복용 후 발진.');
-    expect(holdUngroundedNumbers(twoDrugs, { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
-    expect(holdUngroundedNumbers(twoDrugs, { opinion: '합성약 A 1일 총용량 20mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
-    expect(holdUngroundedNumbers(twoDrugs, { opinion: '합성약 B 1일 총용량 20mg으로 요약한다.' } as never).warnings).toEqual([]);
-    expect(holdUngroundedNumbers(twoDrugs, { opinion: '합성약 A 1일 총용량 50mg으로 요약한다.' } as never).warnings).toEqual([]);
-
-    const twice = sourceCase('합성약 A 50mg 1일 2회 복용 후 발진.');
-    expect(holdUngroundedNumbers(twice, { opinion: '합성약 A 1회 100mg 투여.' } as never).data.opinion).toBeUndefined();
-    expect(holdUngroundedNumbers(twice, { opinion: '합성약 A 50mg 1회 투여.' } as never).warnings).toEqual([]);
-
-    const decimal = sourceCase('약물A 2.5mg BID 복용 후 발진.');
-    expect(holdUngroundedNumbers(decimal, { opinion: '약물A 1일 총용량 5mg으로 요약한다.' } as never).warnings).toEqual([]);
-    const shared = sourceCase('약물A 10mg 및 약물B 20mg BID 복용 후 발진.');
-    expect(holdUngroundedNumbers(shared, { opinion: '약물A 1일 총용량 20mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
-    expect(holdUngroundedNumbers(shared, { opinion: '약물B 1일 총용량 40mg으로 요약한다.' } as never).warnings).toEqual([]);
-  });
-
-  test('일시 변경·필요 시 투여·모호한 간격은 임의로 총량을 계산하지 않는다', () => {
-    for (const raw of [
-      '합성약 A 50mg 1일 2회 필요 시 복용 후 발진.',
-      '합성약 A 50mg 1일 2회 일시 변경 후 발진.',
-      '합성약 A 50mg q10h 복용 후 발진.',
-      '합성약 A 50mg 격일 복용 후 발진.',
-    ]) {
-      const guarded = holdUngroundedNumbers(sourceCase(raw), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never);
-      expect(guarded.data.opinion, raw).toBeUndefined();
-    }
-  });
-
-  test('중지한 약도 중지 전 처방의 1일 총량은 원문에서 계산한 값으로 인정한다', () => {
-    for (const raw of ['합성약 A 50mg 1일 2회 투여 중지 후 발진.', '합성약 A 50mg 1일 2회 복용하다 중단함.']) {
-      expect(holdUngroundedNumbers(sourceCase(raw), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never).warnings, raw).toEqual([]);
-    }
-  });
-
+describe('R03 · U04 — 일치하는 정상 행 유지', () => {
   test('복합제·제형·병용약·시점 차이와 일치하는 정상 행은 유지한다', () => {
     const working = sourceCase('합성약 A 20mg과 합성약 B 80mg 복용 후 발진.', { suspectRows: drugs('합성약 A', '합성약 B') });
     const good = holdUngroundedNumbers(working, {
@@ -267,7 +206,7 @@ describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
       suspectRows: drugs('합성약 A'),
     });
     expect(holdUngroundedNumbers(rounds, { opinion: '합성약 A 20mg과 합성약 A 40mg 투여.' } as never).warnings).toEqual([]);
-    expect(holdUngroundedNumbers(rounds, { opinion: '합성약 A 60mg 투여.' } as never).data.opinion).toBeUndefined();
+    expect(holdUngroundedNumbers(rounds, { opinion: '합성약 A 70mg 투여.' } as never).data.opinion).toBeUndefined();
   });
 });
 

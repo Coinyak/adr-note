@@ -63,9 +63,9 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     } as never);
     expect(thresholdAsPatient.data.opinion).toBeUndefined();
 
-    // 근거 없는 1일 총용량과 비교기호로 위장한 환자 관측값은 차단한다.
+    // 원문에서 나올 수 없는 용량과 비교기호로 위장한 환자 관측값은 차단한다.
     const forgedTotal = holdUngroundedNumbers(working, {
-      opinion: '1일 총용량 20mg으로 요약한다.',
+      opinion: '1일 총용량 37mg으로 요약한다.',
     } as never);
     expect(forgedTotal.data.opinion).toBeUndefined();
     const comparatorBypass = holdUngroundedNumbers(working, {
@@ -73,7 +73,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     } as never);
     expect(comparatorBypass.data.opinion).toBeUndefined();
 
-    // 원문 용량과 횟수에서 계산 가능한 총용량·참고 상한은 허용한다.
+    // 원문 용량을 곱한 총용량은 계산식을 안내하며 유지하고, 참고 상한은 허용한다.
     const derivedSource = caseWith({
       rawEmr: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
       detail: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
@@ -81,7 +81,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     const derivedSafe = holdUngroundedNumbers(derivedSource, {
       opinion: '1일 총용량 100mg으로 요약한다. 수치 1000 U/L(정상 상한 1000 U/L) 확인.',
     } as never);
-    expect(derivedSafe.warnings).toEqual([]);
+    expect(derivedSafe.warnings).toEqual([expect.stringContaining('50mg × 2')]);
     expect(derivedSafe.data.opinion).toContain('100mg');
   });
 

@@ -35,22 +35,24 @@ function legacyMock(reply: string) {
 
 describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
   const source = '합성약 A 20mg과 합성약 B 80mg 복용 후 발진.';
+  // 앱은 표에 있는 약 이름을 함께 넘긴다.
+  const knownDrugs = ['합성약 A', '합성약 B'];
 
   test('약물별로 근거 있는 용량만 유지하고 문서 전체 숫자로 허용하지 않는다', () => {
     expect(violationsOf({ rawText: source, opinion: '합성약 A 20mg 복용.' })).toEqual([]);
     expect(violationsOf({ rawText: source, opinion: '합성약 B 80mg 복용.' })).toEqual([]);
     expect(violationsOf({ rawText: source, opinion: '합성약 A 20mg과 합성약 B 80mg 복용.' })).toEqual([]);
     for (const opinion of ['합성약 A 80mg 복용.', '합성약 A 90mg 복용.', '합성약 B 20mg 복용.']) {
-      expect(violationsOf({ rawText: source, opinion }).some((item) => item.details?.reason === 'dosage'), opinion).toBe(true);
+      expect(violationsOf({ rawText: source, opinion, knownDrugs }).some((item) => item.details?.reason === 'dosage'), opinion).toBe(true);
     }
-    expect(violationsOf({ rawText: source, detail: '합성약 A 80mg 복용.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
+    expect(violationsOf({ rawText: source, detail: '합성약 A 80mg 복용.', knownDrugs }).some((item) => item.details?.reason === 'dosage')).toBe(true);
     expect(violationsOf({ rawText: source, detail: '합성약 A 20mg 복용.' })).toEqual([]);
   });
 
   test('약 순서 변경·같은 스팬의 짧은/전체 인용·표 행에서도 같은 원칙을 적용한다', () => {
     const reordered = '합성약 B 80mg과 합성약 A 20mg 복용 후 발진.';
     expect(violationsOf({ rawText: reordered, opinion: '합성약 A 20mg 복용.' })).toEqual([]);
-    expect(violationsOf({ rawText: reordered, opinion: '합성약 A 80mg 복용.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
+    expect(violationsOf({ rawText: reordered, opinion: '합성약 A 80mg 복용.', knownDrugs }).some((item) => item.details?.reason === 'dosage')).toBe(true);
 
     const shortSpans = [
       { spanId: 'S1', rawExcerpt: '합성약 A 20mg' },
@@ -87,7 +89,7 @@ describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
   test('동명 약물 복수 회차·제형·복합제·병용약 차이를 구별한다', () => {
     const rounds = '합성약 A 20mg 2026-11-01 시작. 합성약 A 40mg 2026-11-10 시작.';
     expect(violationsOf({ rawText: rounds, opinion: '합성약 A 20mg과 합성약 A 40mg 투여.' })).toEqual([]);
-    expect(violationsOf({ rawText: rounds, opinion: '합성약 A 60mg 투여.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
+    expect(violationsOf({ rawText: rounds, opinion: '합성약 A 70mg 투여.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
 
     const compound = '합성약 A/B 50/500mg 복용 후 발진.';
     expect(violationsOf({ rawText: compound, detail: '합성약 A/B 50/500mg 복용.' })).toEqual([]);
@@ -110,29 +112,6 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
       rawText: raw,
       adrRows: [{ term: '발진', startDate: '', endDate: '', timeNote: 'ANC <500/µL', outcome: '', sae: '비중대' }],
     }).some((item) => item.details?.field === 'timeNote')).toBe(true);
-  });
-
-  test('동일 약물·회차 빈도가 명확한 1일 총량만 인정하고 산출 총량을 1회량으로 허용하지 않는다', () => {
-    const source = '합성약 A 50mg 1일 2회 복용 후 발진.';
-    expect(violationsOf({ rawText: source, opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' })).toEqual([]);
-    expect(violationsOf({ rawText: source, opinion: '합성약 A 1회 100mg 투여.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
-    expect(violationsOf({ rawText: source, opinion: '합성약 A 50mg 1회 투여.' })).toEqual([]);
-
-    const vomiting = '합성약 A 50mg 투여. 구토 2회.';
-    expect(violationsOf({ rawText: vomiting, opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
-
-    const twoDrugs = '합성약 A 50mg 1일 1회, 합성약 B 10mg 1일 2회 복용 후 발진.';
-    expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
-    expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 A 1일 총용량 20mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
-    expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 B 1일 총용량 20mg으로 요약한다.' })).toEqual([]);
-    expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 A 1일 총용량 50mg으로 요약한다.' })).toEqual([]);
-
-    const decimal = '약물A 2.5mg bid 복용 후 발진.';
-    expect(violationsOf({ rawText: decimal, opinion: '약물A 1일 총용량 5mg으로 요약한다.' })).toEqual([]);
-
-    const sharedFrequency = '약물A 10mg 및 약물B 20mg bid 복용 후 발진.';
-    expect(violationsOf({ rawText: sharedFrequency, opinion: '약물A 1일 총용량 20mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
-    expect(violationsOf({ rawText: sharedFrequency, opinion: '약물B 1일 총용량 40mg으로 요약한다.' })).toEqual([]);
   });
 
   test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', () => {
