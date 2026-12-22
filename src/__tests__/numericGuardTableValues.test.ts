@@ -113,6 +113,15 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
   });
 
+  test('한 칸에 용량이 둘이어도 모두 그 행의 약에만 속한다', async () => {
+    const working = caseWith('합성약 A와 합성약 B 복용 후 발진.', ['합성약 A', '합성약 B']);
+    working.suspectRows = working.suspectRows.map((row, index) => ({ ...row, doseNote: ['25mg → 50mg', '40mg'][index] }));
+    const kept = await runPath(working, { opinion: '합성약 A 50mg으로 증량 후 발진. 합성약 B 40mg 병용.' });
+    expect(kept.applied.confirmProposals).toEqual([]);
+    const wrong = await runPath(working, { opinion: '합성약 B 50mg 복용 후 발진.' });
+    expect(wrong.applied.confirmProposals.map((item) => item.kind)).toEqual(['opinion']);
+  });
+
   test('계산값은 빈칸에만 넣고 평가자가 적은 용량을 바꾸지 않는다', async () => {
     const working = caseWith('합성약 A 50mg 1일 2회 투여 후 발진.');
     const rows = (doseNote: string) => [{ ...working.suspectRows[0], doseNote }];

@@ -49,7 +49,6 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
-import { confirmedCaseText, deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -232,7 +231,7 @@ async function verifySingleReview(
   // 적용 전 AI 후보(표·검토의견·상세내용/정리본)를 모두 기존 원문과 대조한다.
   const preliminaryNumeric = verifyNumericFormulationGuard({
     rawText,
-    confirmedText: confirmedCaseText(opts.working),
+    confirmed: opts.working,
     spans: doc?.spans,
     opinion: parsed.data.opinion,
     detail: parsed.data.detail,
@@ -240,10 +239,6 @@ async function verifySingleReview(
     adrRows: parsed.data.adrRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
     suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
     concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],
-    knownDrugs: deriveKnownDrugs([
-      ...opts.working.suspectRows.map((row) => ({ drug: String(row.drug ?? '') })),
-      ...opts.working.concomRows.map((row) => ({ drug: String(row.drug ?? '') })),
-    ]),
   });
   const preSanitized = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
   const rows: StepAExtraction = {
