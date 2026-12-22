@@ -26,6 +26,7 @@ export function ReviewAuxDetails({
         caseRules: reportScopedRules,
         policy,
         writingSettings,
+        requestScope: 'review',
       })
     : null;
   return (

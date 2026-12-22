@@ -6,7 +6,7 @@ import type {
   QuestionsStatus,
   StructuredProposal,
 } from './evaluation';
-import type { WritingFormat } from './settings';
+import type { ReportConfig, WritingFormat } from './settings';
 
 export * from './llm';
 export * from './evaluation';
@@ -175,6 +175,8 @@ export interface ChatSendOptions {
   choiceId?: ChatChoiceId;
   emrCandidateText?: string;
   structuredContext?: ChatStructuredContext;
+  /** 공통 규칙 승인 뒤 남은 요청을 이어서 실행할 때 승인 시점의 설정. 다른 요청으로 넘어가지 않게 인자로 전달한다. */
+  approvedRuleConfig?: ReportConfig;
 }
 
 export type ChatContextAction =
@@ -398,6 +400,10 @@ export interface EvaluationRuleSetSnapshot {
   policy?: 'clinical' | 'strict';
   /** Common rule texts are snapshotted because ids can be edited or reused later. */
   commonRules?: { id: string; text: string }[];
+  /** 충돌·범위 밖 규칙을 뺀, 실제 요청에 전달한 규칙. 없으면 이전 버전의 기록이다. */
+  deliveredRules?: { scope: string; text: string }[];
+  /** 실행 당시 선택한 평가 도구. 이후 설정 변경으로 과거 결과를 다시 판정하지 않는다. */
+  evalTools?: ReportConfig['evalTools'];
   writingFormat?: WritingFormat;
 }
 

@@ -448,7 +448,7 @@ export function useReviewWorkflow({
           caseRules: reviewCaseRulesSnapshot,
           policy: reviewPolicy,
           writingSettings,
-          provider: actualModel.provider,
+          provider: aiFormatError ? 'rules' : actualModel.provider, // 형식 오류면 의견은 규칙 엔진이 만든다.
           model: actualModel.model,
         },
       );
@@ -494,9 +494,9 @@ export function useReviewWorkflow({
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const toolSelection = resolveEvalToolSelection(reportConfig);
       const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
-      const gradePartsOf = (pair: { who: string; kor: string; naranjo: string }) =>
+      const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
         selectedPairGradeParts(pair, toolSelection, toolFormat);
-      const primaryGradeOf = (pair: { who: string; kor: string; naranjo: string }) =>
+      const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
         gradePartsOf(pair)[0] ?? '평가 결과';
       const pairLines = pairEvals.map((p, i) => {
         const gradeParts = gradePartsOf(p);

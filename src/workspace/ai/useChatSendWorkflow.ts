@@ -49,7 +49,9 @@ import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
 import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
 import { createThreadReplyAppender } from './chatThreadReply';
-import { handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
+import { cancelPendingRuleConfirmFromText, handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
+import { resolveRuleRemainingScope } from './chatRuleCommand';
+import { isExplicitRuleConfirmCancel } from '../../domain/chatRuleIntentGuards';
 import { buildPassiveRagBlocks } from './chatPassiveRag';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
@@ -170,7 +172,6 @@ export function useChatSendWorkflow({
   lastAppliedChange,
 }: UseChatSendWorkflowOptions) {
   const chatWriteSeqRef = useRef(0);
-  const pendingRuleConfigRef = useRef<ReportConfig | null>(null);
   const resolvedRuleConfirmIdsRef = useRef(new Set<string>());
   const [pendingWriteNotices, setPendingWriteNotices] = useState<PendingChatWriteNotice[]>([]);
   const processedWriteNoticeIdsRef = useRef(new Set<string>());
@@ -439,7 +440,7 @@ export function useChatSendWorkflow({
       selectedThread,
       fallbackAppliedChange: lastAppliedChange,
     });
-    let effectiveScope = requestIntent.effectiveScope;
+    let effectiveScope = options?.approvedRuleConfig ? resolveRuleRemainingScope(text, requestIntent.effectiveScope) : requestIntent.effectiveScope;
     const { isAskScope, medicalTerms, medicalQuestion, refersToCase, forceLongPasteWrite, readOnlyRequest, contextPlan } = requestIntent;
 
     if (options?.editedMessageId) {
@@ -539,7 +540,8 @@ export function useChatSendWorkflow({
       !isAskScope &&
       attachments.length === 0 &&
       imagesBase64.length === 0 &&
-      handleProposalFollowup(targetCaseSnap, threadId, afterUser, text)
+      ((isExplicitRuleConfirmCancel(text) && cancelPendingRuleConfirmFromText({ text, chatThreadsRef, threadId, commitMessagesToThread, appendReplyToThread, showToast })) ||
+        handleProposalFollowup(targetCaseSnap, threadId, afterUser, text))
     ) {
       return;
     }
@@ -562,8 +564,7 @@ export function useChatSendWorkflow({
     }
 
     // 복합 규칙 명령은 같은 호출 안에서 저장한 규칙을 남은 요청에도 즉시 적용한다.
-    let activeReportConfig = pendingRuleConfigRef.current ?? reportConfig;
-    pendingRuleConfigRef.current = null;
+    let activeReportConfig = options?.approvedRuleConfig ?? reportConfig;
     let activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.
@@ -1023,7 +1024,7 @@ export function useChatSendWorkflow({
       getLatestReportConfig: () => latestSettingsRef.current.reportConfig ?? reportConfig,
       reportScopedRulesRef, setReportScopedRules, updateReportConfig, commitMessagesToThread,
       appendReplyToThread, showToast,
-      continueChat: (nextRequest, config) => { pendingRuleConfigRef.current = config; void handleSendChat(nextRequest, []); },
+      continueChat: (nextRequest, config) => { void handleSendChat(nextRequest, [], [], [], config ? { approvedRuleConfig: config } : undefined); },
     })) return;
 
     const payload = pendingChoicePayloadsRef.current.get(messageId);

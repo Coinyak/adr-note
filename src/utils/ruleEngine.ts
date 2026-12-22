@@ -111,6 +111,7 @@ function getRuleFlags(reportConfig: ReportConfig, opts?: LocalOpinionRuleOptions
     caseRules: opts?.caseRules ?? [],
     policy: opts?.policy ?? 'clinical',
     writingSettings: opts?.writingSettings,
+    requestScope: 'review',
   });
   const activeRules = compiled.applied
     .filter((rule) => rule.scope !== 'tier1_safety' && rule.scope !== 'tier1_guideline')

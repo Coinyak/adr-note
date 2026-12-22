@@ -1,5 +1,7 @@
 import type { AdrCase } from '../../types/adr';
 import type { ParsedAdrUpdate } from '../../domain/adrUpdate';
+import { resolveDayKey } from '../../domain/verification/numericDayContext';
+import { extractDoseFacts } from '../../domain/verification/numericDosing';
 import {
   buildNumericGrounding,
   deriveKnownDrugs,
@@ -57,6 +59,35 @@ function addMetaGrounding(working: AdrCase, grounding: NumericGrounding): void {
     if (/체중|몸무게|weight/i.test(field.k)) grounding.keys.add(`measure:${number}:kg`);
     if (/신장|키|height/i.test(field.k)) grounding.keys.add(`measure:${number}:cm`);
   }
+}
+
+/**
+ * 행의 시작일에 다른 용량이 적혀 있고, 이 용량은 그 전 날짜에만 있을 때 어긋난 용량으로 본다.
+ * 시작 뒤 용량을 바꾼 행처럼 날짜 관계가 확실하지 않으면 막지 않는다.
+ */
+function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: string, grounding: NumericGrounding): boolean {
+  const iso = String(startDate ?? '').trim().match(/^\d{4}-\d{2}-\d{2}$/)?.[0];
+  const byDay = grounding.dose.doseByDrugDay.get(rowDrug);
+  if (!iso || !byDay) return false;
+  const startKey = resolveDayKey(`date:${iso}`, grounding.dose.sourceDays);
+  const onStart = byDay.get(startKey);
+  if (!onStart) return false;
+  return extractDoseFacts(value).some((fact) => {
+    if (onStart.has(fact.key)) return false;
+    const evidenceDays = [...byDay].filter(([, doses]) => doses.has(fact.key)).map(([day]) => day);
+    return evidenceDays.length > 0
+      && evidenceDays.every((day) => day.length === startKey.length && day.startsWith('date:') && day < startKey);
+  });
+}
+
+/** 단위·비교 표현·범위가 붙은 체중·신장은 첫 숫자만 맞아도 통과시키지 않고 원문 표현과 대조한다. */
+function measureExpressionDiffers(value: string, expectedUnit: 'kg' | 'cm', corpus: string): boolean {
+  const unit = value.match(/\d\s*([a-zA-Z가-힣]+)/)?.[1]?.toLowerCase();
+  const otherUnit = Boolean(unit && /^(?:g|mg|kg|cm|mm|m|lb|lbs|파운드|그램)$/.test(unit) && unit !== expectedUnit);
+  const qualified = /[<>≤≥]|미만|이하|이상|초과|\d\s*(?:kg|cm)?\s*[~–-]\s*\d/i.test(value);
+  if (!otherUnit && !qualified) return false;
+  const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase();
+  return !compact(corpus).includes(compact(value));
 }
 
 export interface RuleOutputFactGuardHeldText {
@@ -118,11 +149,15 @@ export function guardReviewOutputFacts(
         if (SKIP_ROW_FIELDS.has(field) || typeof value !== 'string' || !value.trim()) continue;
         const prev = previousRow?.[field];
         // 이미 있던 같은 필드 값은 변경이 아니므로 유지한다.
-        if (typeof prev === 'string' && prev.trim() === value.trim()) continue;
+        const wrongDay = kind !== 'adr' && (field === 'dose' || field === 'doseNote')
+          && row.startDate !== previousRow?.startDate
+          && doseContradictsStartDate(value, row.startDate, rowDrug, grounding);
+        if (!wrongDay && typeof prev === 'string' && prev.trim() === value.trim()) continue;
         const missing = validateNumericFacts(value, grounding, { skipReference: false, rowDrug });
-        if (missing.length === 0) continue;
+        if (!wrongDay && missing.length === 0) continue;
         const prevSafe = typeof prev === 'string'
           && prev.trim()
+          && !(wrongDay && prev.trim() === value.trim())
           && validateNumericFacts(prev, grounding, { skipReference: false, rowDrug }).length === 0;
         held[field] = prevSafe ? prev : '';
         changed = true;
@@ -184,7 +219,7 @@ export function guardReviewOutputFacts(
       if (!rawNumber) continue;
       const expectedUnit = field === 'weight' ? 'kg' : 'cm';
       const key = `measure:${normalizeNumberToken(rawNumber)}:${expectedUnit}`;
-      if (grounding.keys.has(key)) continue;
+      if (grounding.keys.has(key) && !measureExpressionDiffers(value, expectedUnit, corpus)) continue;
       delete patient[field];
       changed = true;
       warnings.push(`환자 ${field === 'weight' ? '체중' : '신장'}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);

@@ -237,4 +237,40 @@ describe('N06 — 공통 규칙 확인의 문서 전환·중복 승인 보호', 
     const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
     expect(nextConfig.customRules.filter((rule) => rule.text === '앞으로 모든 보고서는 존댓말로 작성해줘')).toHaveLength(1);
   });
+
+  test('방금 만든 규칙 저장을 취소하면 문서 제안을 되돌리지 않고 확인 카드만 취소한다', async () => {
+    const updateReportConfig = vi.fn();
+    const { result, chatThreadsRef } = setupWithStatefulChat({ updateReportConfig });
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 작성해줘', []);
+    });
+    await act(async () => {
+      await result.current.handleSendChat('방금 공통 규칙 저장을 취소해줘', []);
+    });
+    const messages = chatThreadsRef.current[0].messages;
+    expect(messages.find((message) => message.ruleConfirm)?.ruleConfirm?.status).toBe('cancelled');
+    expect(messages[messages.length - 1].text).toBe('공통 규칙을 저장하지 않고 취소했어요.');
+    expect(updateReportConfig).not.toHaveBeenCalled();
+  });
+
+  test('리뷰 범위에서 승인한 뒤 남은 초안 요청은 승인한 규칙으로 초안을 작성한다', async () => {
+    const callAi = vi.fn(async (_opts: { userPrompt: string; systemPrompt: string }) => ({
+      live: { ok: true, data: { reply: '초안 완료', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '초안 완료', data: { detail: '합성 초안 본문' }, warnings: [] },
+    } as never));
+    const { result, chatThreadsRef } = setupWithStatefulChat({
+      chatScope: 'review', updateReportConfig: vi.fn(), callAiWithAdrJsonRetry: callAi as never,
+    });
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 작성하고 초안 만들어줘', []);
+    });
+    const confirm = chatThreadsRef.current[0].messages.find((message) => message.ruleConfirm?.status === 'pending');
+    expect(confirm?.ruleConfirm?.remainingRequest).toBe('초안 만들어줘');
+    await act(async () => {
+      result.current.handleResolveChatChoice(confirm!.id, 'rule_save', '공통 규칙 저장');
+    });
+    await waitFor(() => expect(callAi).toHaveBeenCalledTimes(1));
+    expect(callAi.mock.calls[0][0].systemPrompt).toContain('쓰기 (초안 작성)');
+    expect(callAi.mock.calls[0][0].systemPrompt).toContain('앞으로 모든 보고서는 존댓말로');
+  });
 });

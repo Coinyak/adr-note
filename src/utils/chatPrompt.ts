@@ -266,7 +266,7 @@ export function buildReportSystemPrompt(params: {
     caseRules: reportRules,
     policy,
     writingSettings,
-    requestScope: scope === 'write' || scope === 'edit' || scope === 'review' ? scope : 'review',
+    requestScope: readOnly ? 'question' : scope === 'write' || scope === 'edit' || scope === 'review' ? scope : 'review',
   });
   // 각 규칙·평가 기준·슬롯 값은 RuleCompiler 출력에 한 번만 담긴다.
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);

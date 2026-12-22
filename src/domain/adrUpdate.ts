@@ -775,6 +775,8 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {
   // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
   if (proposal.kind === 'split') return prev;
+  // 근거를 확인하지 못해 보류한 본문·의견은 어떤 적용 경로에서도 그대로 저장하지 않는다.
+  if (proposal.blocked && (proposal.kind === 'opinion' || proposal.kind === 'detail')) return prev;
   if (proposal.kind === 'patient' && proposal.payload.patient) {
     const incoming = String((proposal.payload.patient as ParsedPatientPatch).weight || '').match(/\d+(?:\.\d+)?/)?.[0];
     const existing = prev.meta.find((field) => field.k === '체중')?.v.match(/\d+(?:\.\d+)?/)?.[0];

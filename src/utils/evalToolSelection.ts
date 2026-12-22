@@ -26,7 +26,7 @@ export function resolveEvalToolSelection(
 }
 
 export function selectedPairGradeParts(
-  pair: { who: string; kor: string; naranjo: string },
+  pair: { who: string; kor: string; naranjo: string; ctcae?: string },
   tools: EvalToolSelection,
   format: {
     who: (value: string) => string;
@@ -37,5 +37,6 @@ export function selectedPairGradeParts(
     tools.who ? `WHO-UMC ${format.who(pair.who)}` : '',
     tools.kor ? `한국형 ${pair.kor}` : '',
     tools.naranjo ? `Naranjo ${format.naranjo(pair.naranjo)}` : '',
+    tools.ctcae && pair.ctcae ? `CTCAE ${pair.ctcae}` : '',
   ].filter(Boolean);
 }

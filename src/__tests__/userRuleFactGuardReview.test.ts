@@ -165,6 +165,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
           caseRules: [],
           profileRuleIds: [],
           commonRules: config.customRules.filter((rule) => rule.enabled).map((rule) => ({ id: rule.id, text: rule.text })),
+          evalTools: config.evalTools,
         },
         pairs: [],
         severity: '미평가',
@@ -181,7 +182,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     };
     const noMention = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. (근거: S0001)' }), config);
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical' });
-    const compliance = evaluateRuleCompliance(plan, noMention, config);
+    const compliance = evaluateRuleCompliance(plan, noMention);
     expect(compliance.find((item) => item.text === 'WHO-UMC를 표기한다.')?.compliance).toBe('compliant');
     expect(compliance.find((item) => item.text === '검토의견은 존댓말로 쓴다.')?.compliance).toBe('compliant');
 
@@ -191,11 +192,11 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     };
     const concisePlan = analyzeRuleApplicationPlan({ reportConfig: conciseConfig, policy: 'clinical' });
     const conciseCase = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. [S0001]' }), conciseConfig);
-    expect(evaluateRuleCompliance(concisePlan, conciseCase, conciseConfig)
+    expect(evaluateRuleCompliance(concisePlan, conciseCase)
       .find((item) => item.text === '검토의견은 간결체로 쓴다.')?.compliance).toBe('compliant');
 
     const violatedPolite = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. (S1)' }), config);
-    expect(evaluateRuleCompliance(plan, violatedPolite, config)
+    expect(evaluateRuleCompliance(plan, violatedPolite)
       .find((item) => item.text === '검토의견은 존댓말로 쓴다.')?.compliance).toBe('violated');
   });
 

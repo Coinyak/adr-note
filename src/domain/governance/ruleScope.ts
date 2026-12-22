@@ -18,11 +18,7 @@ export function outOfScopeReason(text: string, requestScope?: GovernanceRequestS
     return '채팅 답변 전용 규칙으로 보고서 요청 범위 밖입니다.';
   }
   if (!requestScope || requestScope === 'settings') return null;
-  for (const item of STAGE_TARGET_RULES) {
-    if (!item.re.test(text)) continue;
-    if (requestScope !== item.target) {
-      return `${item.label} 단계 전용 규칙으로 현재 ${requestScope} 요청 범위 밖입니다.`;
-    }
-  }
-  return null;
+  const targets = STAGE_TARGET_RULES.filter((item) => item.re.test(text));
+  if (targets.length === 0 || targets.some((item) => item.target === requestScope)) return null;
+  return `${targets.map((item) => item.label).join('·')} 단계 전용 규칙으로 현재 ${requestScope} 요청 범위 밖입니다.`;
 }

@@ -2,6 +2,13 @@ import React from 'react';
 
 import type { StructuredProposal } from '../../types/adr';
 
+interface HeldRowView { rowKey?: string; field?: string; value?: string; message?: string }
+
+const HOLD_FIELD_LABELS: Record<string, string> = {
+  dose: '1회량', doseNote: '용량', freq: '1일 횟수', interval: '투여 간격', timeNote: '발현 시점',
+  startDate: '시작일', endDate: '종료일', indication: '적응증', note: '비고', drug: '의약품명', term: '이상반응명',
+};
+
 /**
  * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 제안 영역 (보고서 분리 · 증상 묶기).
  * 인과성·중증도 카드 하단에 인라인으로 배치한다.
@@ -13,6 +20,7 @@ export const ConfirmProposalCard: React.FC<{
   onUndoDetailProposal?: (id: string) => void;
 }> = ({ proposal, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
   const applied = proposal.applied;
+  const holdRows = Array.isArray(proposal.payload.holdRows) ? proposal.payload.holdRows as HeldRowView[] : [];
   if (proposal.id.startsWith('sp_numeric_')
     && (proposal.kind === 'adr' || proposal.kind === 'suspect' || proposal.kind === 'concom')) {
     return (
@@ -21,8 +29,17 @@ export const ConfirmProposalCard: React.FC<{
           <div className="fix-title"><span className="dot-ind amber" /><span>{proposal.label}</span></div>
           <span className="fix-state">{applied ? '확인됨 ✓' : '확인 필요'}</span>
         </div>
-        <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>
-        {proposal.warning && (
+        {holdRows.length > 0 ? (
+          <ul aria-label="보류한 값" style={{ margin: 0, paddingLeft: 16, fontSize: 11.5, color: 'var(--ink)' }}>
+            {holdRows.map((row, index) => (
+              <li key={`${row.rowKey}-${row.field}-${index}`}>
+                {row.rowKey} · {HOLD_FIELD_LABELS[row.field ?? ''] ?? row.field}: <strong>{row.value}</strong>
+                {row.message ? <div style={{ fontSize: 11, color: 'var(--red)' }}>{row.message}</div> : null}
+              </li>
+            ))}
+          </ul>
+        ) : <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>}
+        {proposal.warning && holdRows.length === 0 && (
           <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
         )}
         {!applied && (
@@ -55,7 +72,7 @@ export const ConfirmProposalCard: React.FC<{
         <div className="fix-btns">
           {!applied ? (
             <>
-              <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>{isDetail ? '정리본 적용' : '의견 적용'}</button>
+              <button type="button" className="fix-sugg" disabled={proposal.blocked} title={proposal.blocked ? '원문에서 근거를 확인하지 못해 그대로 적용할 수 없습니다. 원문을 확인한 뒤 직접 작성하거나 거부해 주세요.' : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>{isDetail ? '정리본 적용' : '의견 적용'}</button>
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
             </>
           ) : (

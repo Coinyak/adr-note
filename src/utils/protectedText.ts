@@ -44,11 +44,10 @@ export function maskProtectedText(
   for (const pattern of patterns) {
     masked = masked.replace(pattern, (match) => store(match));
   }
-  return {
-    masked,
-    store,
-    restore: (value) => value.replace(/\uE100(\d+)\uE101/g, (_, idx) => tokens[Number(idx)] ?? ''),
-  };
+  // 인용문 안에 먼저 가린 약명이 있을 수 있다. 안쪽 토큰은 항상 먼저 만들어지므로 재귀는 끝난다.
+  const restore = (value: string): string =>
+    value.replace(/\uE100(\d+)\uE101/g, (_, idx) => restore(tokens[Number(idx)] ?? ''));
+  return { masked, store, restore };
 }
 
 export interface ProtectedFactTokens {

@@ -35,7 +35,7 @@ export function extractAnalytePairs(text: string): Map<string, Set<string>> {
   return out;
 }
 
-const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/g;
+const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi;
 
 /** V3. Numeric & Formulation Guard: 같은 스팬의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {

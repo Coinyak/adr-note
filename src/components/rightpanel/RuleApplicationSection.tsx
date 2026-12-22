@@ -29,7 +29,7 @@ export function RuleApplicationSection({
     writingSettings,
     requestScope: 'review',
   });
-  const compliance = evaluateRuleCompliance(rulePlan, curCase, reportConfig);
+  const compliance = evaluateRuleCompliance(rulePlan, curCase);
   const violatedCount = compliance.filter((item) => item.compliance === 'violated').length;
   // 규칙 개수나 배열 위치가 아니라 실제 적용·제외 항목으로 사용자 규칙 존재를 판단한다.
   const hasUserRules = rulePlan.applied.some((item) => item.source !== 'system')

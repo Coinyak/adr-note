@@ -77,6 +77,17 @@ function clauseKinds(clause: string): Set<'detail' | 'opinion'> {
   return kinds;
 }
 
+/** 절마다 금지한 서식과 그 대상을 찾는다. 대상을 적지 않으면 상세내용과 검토의견 모두에 적용한다. */
+export function classifyLayoutProhibitions(clean: string): Array<{ target: 'detail' | 'opinion'; layout: LayoutValue }> {
+  return clean.split(CLAUSE_SPLIT_RE).filter(Boolean).flatMap((clause) => {
+    const kinds = clauseKinds(clause);
+    const targets = kinds.size > 0 ? [...kinds] : (['detail', 'opinion'] as const);
+    return ([['list', LAYOUT_LIST_RE], ['prose', LAYOUT_PROSE_RE]] as const)
+      .filter(([, re]) => matchesOf(clause, re).some((match) => isKeywordNegated(clause, match.index, match.length, LAYOUT_ANY_RE)))
+      .flatMap(([layout]) => targets.map((target) => ({ target, layout })));
+  });
+}
+
 /**
  * 상세내용과 검토의견 서식을 서로 다른 대상으로 분리해 판정한다.
  * 한 문장 안에서 두 대상을 요청한 경우 대상별 절의 서식만 각각 적용한다.

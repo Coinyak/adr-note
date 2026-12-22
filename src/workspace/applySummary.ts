@@ -41,7 +41,8 @@ export { appliedClarificationQuestionIds } from './clarification';
 export function summarizeCaseApplyStatus(curCase: AdrCase): CaseApplyStatusSummary {
   const fixes = curCase.fixes || [];
   const proposals = curCase.pendingProposals || [];
-  const tableProps = proposals.filter((p) => !isConfirmOnlyProposal(p));
+  // 개별 확인이 필요한 표 후보도 일괄 적용만 막을 뿐, 처리할 항목으로는 센다.
+  const tableProps = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
   const detailProps = proposals.filter((p) => p.kind === 'detail');
   const questions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
   const appliedIds = appliedClarificationQuestionIds(curCase);

@@ -243,7 +243,7 @@ function judgeRuleCompliance(
   ruleText: string,
   opinion: string,
   detail: string,
-  reportConfig?: ReportConfig,
+  evalTools?: ReportConfig['evalTools'],
 ): { status: RuleComplianceStatus; reason: string } {
   const slots = classifySlotValues(ruleText);
   const hasPreferenceSlot = Object.keys(slots).length > 0;
@@ -286,19 +286,21 @@ function judgeRuleCompliance(
   }
   if (slots.length) {
     const normalized = ruleText.replace(/\s+/g, ' ');
-    const bounds = lengthBounds(normalized);
-    const unit = /문장/.test(normalized) ? 'sentence' : /(?:자|글자)/.test(normalized) ? 'char' : null;
-    if (bounds && unit) {
-      const metrics = countOpinionMetrics(text);
-      const actual = unit === 'sentence' ? metrics.sentences : metrics.chars;
-      if (bounds.max !== undefined && actual > bounds.max) {
-        results.push({ status: 'violated', reason: `분량 상한(${bounds.max})을 초과했습니다(현재 ${actual}).` });
-      } else if (bounds.min !== undefined && actual < bounds.min) {
-        results.push({ status: 'violated', reason: `분량 하한(${bounds.min})에 미달했습니다(현재 ${actual}).` });
+    const metrics = countOpinionMetrics(text);
+    const checks = [
+      { bounds: lengthBounds(normalized, '문장'), actual: metrics.sentences, unit: '문장' },
+      { bounds: lengthBounds(normalized, '글자|자'), actual: metrics.chars, unit: '자' },
+    ].filter((check) => check.bounds);
+    for (const { bounds, actual, unit } of checks) {
+      if (bounds?.max !== undefined && actual > bounds.max) {
+        results.push({ status: 'violated', reason: `분량 상한(${bounds.max}${unit})을 초과했습니다(현재 ${actual}${unit}).` });
+      } else if (bounds?.min !== undefined && actual < bounds.min) {
+        results.push({ status: 'violated', reason: `분량 하한(${bounds.min}${unit})에 미달했습니다(현재 ${actual}${unit}).` });
       } else {
-        results.push({ status: 'compliant', reason: `분량 범위 안입니다(현재 ${actual}).` });
+        results.push({ status: 'compliant', reason: `분량 범위 안입니다(현재 ${actual}${unit}).` });
       }
-    } else if (!slots.toneEnding && !slots.languageStyle) {
+    }
+    if (checks.length === 0 && !slots.toneEnding && !slots.languageStyle) {
       results.push({ status: 'unverifiable', reason: '분량 단위를 자동으로 판정할 수 없습니다.' });
     }
   }
@@ -308,14 +310,14 @@ function judgeRuleCompliance(
       results.push(mentioned
         ? { status: 'violated', reason: '검토의견에 평가 도구 약어가 표시되었습니다.' }
         : { status: 'compliant', reason: '평가 도구 약어가 표시되지 않았습니다.' });
-    } else if (!reportConfig) {
-      results.push({ status: 'unverifiable', reason: '평가 도구 설정이 없어 확인할 수 없습니다.' });
+    } else if (!evalTools) {
+      results.push({ status: 'unverifiable', reason: '실행 당시 평가 도구 설정이 기록되지 않아 확인할 수 없습니다.' });
     } else {
       const enabled = [
-        reportConfig.evalTools?.who ? 'WHO-UMC' : '',
-        reportConfig.evalTools?.kor ? '한국형' : '',
-        reportConfig.evalTools?.naranjo ? 'Naranjo' : '',
-        reportConfig.evalTools?.ctcae ? 'CTCAE' : '',
+        evalTools.who ? 'WHO-UMC' : '',
+        evalTools.kor ? '한국형' : '',
+        evalTools.naranjo ? 'Naranjo' : '',
+        evalTools.ctcae ? 'CTCAE' : '',
       ].filter(Boolean);
       if (enabled.length === 0) {
         results.push(mentioned
@@ -335,9 +337,13 @@ function judgeRuleCompliance(
     const korean = (text.match(/[가-힣]/g) ?? []).length;
     const latin = (text.match(/[A-Za-z]/g) ?? []).length;
     if (slots.languageStyle === 'en') {
-      results.push(korean > 10
-        ? { status: 'violated', reason: '영어 작성 요청과 달리 한국어가 포함되어 있습니다.' }
-        : { status: 'compliant', reason: '영어 작성이 확인되었습니다.' });
+      if (korean > 10 || (korean > 0 && latin === 0)) {
+        results.push({ status: 'violated', reason: '영어 작성 요청과 달리 한국어가 포함되어 있습니다.' });
+      } else {
+        results.push(latin > korean
+          ? { status: 'compliant', reason: '영어 작성이 확인되었습니다.' }
+          : { status: 'unverifiable', reason: '작성 언어를 확정할 글이 부족합니다.' });
+      }
     } else {
       results.push(korean === 0 && latin > 0
         ? { status: 'violated', reason: '한국어 작성 요청과 달리 영문만 있습니다.' }
@@ -366,6 +372,9 @@ function ruleWasSentInExecution(
   entry: EvaluationHistoryEntry,
 ): boolean {
   const ruleSet = entry.ruleSet;
+  if (ruleSet.deliveredRules) {
+    return ruleSet.deliveredRules.some((rule) => rule.scope === item.scope && rule.text === item.text);
+  }
   if (item.scope === 'case') return ruleSet.caseRules.includes(item.text);
   if (item.scope === 'profile') {
     if (item.id === 'profile-criteria') return (ruleSet.criteria ?? '').trim() === item.text;
@@ -394,7 +403,6 @@ function ruleNeedsDetailSnapshot(ruleText: string): boolean {
 export function evaluateRuleCompliance(
   plan: RuleApplicationPlan,
   caseItem: AdrCase | undefined,
-  reportConfig?: ReportConfig,
 ): AppliedRuleCompliance[] {
   const latestExecution = caseItem?.evaluationHistory?.[caseItem.evaluationHistory.length - 1];
   return plan.applied.map((item) => {
@@ -424,7 +432,7 @@ export function evaluateRuleCompliance(
       item.text,
       caseItem.opinion || '',
       caseItem.detail || '',
-      reportConfig,
+      latestExecution.ruleSet.evalTools,
     );
     return { ...item, target, compliance: judged.status, complianceReason: judged.reason };
   });

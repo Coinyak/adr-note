@@ -20,6 +20,7 @@ export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow 
   return null;
 }
 
+const QUOTED_SPAN_RE = /“([^”]*)”|"([^"\n]*)"|‘([^’]*)’|'([^'\n]*)'/g;
 const REQUEST_ENDING_RE =
   /(?:줘|주세요|주십시오|주실래요|줄래요|줄래|주라|하라|해라|하세요|하십시오|바랍니다|바래요|부탁해요|부탁합니다)\s*[.!?]?\s*$/;
 const INTERROGATIVE_CUE_RE =
@@ -37,7 +38,8 @@ const INTERROGATIVE_ENDING_RE = /(?:까|나요|는가|은가|나|니|는지|은�
 
 /** 질문·상담·가상 검토 요청은 규칙 저장 명령이 아니다. */
 export function isChatRuleQuestionOrConsultation(text: string): boolean {
-  const normalized = text.replace(/\s+/g, ' ').trim();
+  // 출력할 문구로 인용한 "확인했나요?"의 물음표는 바깥 지시의 의도가 아니다.
+  const normalized = text.replace(QUOTED_SPAN_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
   if (RULE_EVALUATION_REQUEST_RE.test(normalized)) return true;
   if (REQUEST_ENDING_RE.test(normalized)) return false;
@@ -52,14 +54,19 @@ export function isChatRuleQuestionOrConsultation(text: string): boolean {
 const SAVE_ACTION_NEGATION_RE =
   /(?:저장|추가|등록|적용|반영|설정|변경)(?:을|를|은|는|도|만)?\s*(?:하지(?:는|도)?\s*(?:마|말|않)|하지마|말지|말고|말아|안\s*(?:돼|되|해|할)|필요\s*없|금지)|(?:바꾸|고치|넣)지\s*(?:마|말|않)|(?:취소|그만|보류)(?:해|해줘|해주세요)?\s*[.!]?$/;
 
+/** '모든 보고서에서 글머리 번호는 추가하지 마'처럼 보고서에 무엇을 넣지 말라는 규칙 내용. */
+const CONTENT_PROHIBITION_RE =
+  /(?:보고서|문서|검토\s*의견|상세\s*내용|본문)[^.]*(?:추가|반영|변경|바꾸|고치|넣)(?:을|를|은|는|도|만)?\s*(?:하지\s*(?:마|말|않)|하지마|지\s*(?:마|말|않))/;
+const RULE_OBJECT_RE = /(?:규칙|지침|설정|스타일|저장|등록|존댓말|반말|간결체|보고체|문체)/;
+
 /** 저장·적용·추가를 부정하거나 취소하는 발화는 설정을 바꾸지 않는다. */
 export function isChatRuleSaveNegation(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
+  if (CONTENT_PROHIBITION_RE.test(normalized) && !RULE_OBJECT_RE.test(normalized)) return false;
   return SAVE_ACTION_NEGATION_RE.test(normalized);
 }
 
-const QUOTED_SPAN_RE = /“([^”]*)”|"([^"\n]*)"|‘([^’]*)’|'([^'\n]*)'/g;
 const QUOTED_RULE_COMMAND_RE =
   /(?:(?:앞으로|모든\s*(?:보고서|문서|사례)|공통)[^.]*(?:존댓말|반말|문체|규칙|지침|스타일|작성|써|적용|추가|저장|하지\s*마|말고))|(?:(?:존댓말|반말|문체|규칙|지침|스타일)[^.]{0,20}(?:작성해|써줘|쓰지\s*마|하지\s*마|적용해|추가해|저장해|해줘))/;
 
@@ -82,6 +89,11 @@ export function isRuleConfirmCancelCommand(text: string): boolean {
   if (isChatRuleSaveNegation(normalized)) return true;
   return (
     /^(?:아니(?:야|에요|에|오)?|취소|그만|보류|됐어|안\s*돼|하지\s*마|저장\s*마|멈춰|취소해|취소해줘)[.!?~]*$/.test(normalized) ||
-    /(?:저장|추가|등록|적용|반영)\s*(?:하지\s*마|하지\s*말|하지마|말아|보류|취소)/.test(normalized)
+    /(?:저장|등록|적용)\s*(?:하지\s*마|하지\s*말|하지마|말아|보류|취소)/.test(normalized)
   );
+}
+
+/** '방금 공통 규칙 저장을 취소해줘'처럼 규칙 저장을 직접 가리킨 취소. 문서 제안 되돌리기보다 먼저 처리한다. */
+export function isExplicitRuleConfirmCancel(text: string): boolean {
+  return /(?:규칙|지침|설정)/.test(text) && isRuleConfirmCancelCommand(text);
 }

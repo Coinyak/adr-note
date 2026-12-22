@@ -202,15 +202,25 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
     expectCompositeRulesOnce(systemPrompt, 'fallback');
   });
 
-  test('참고자료 사본은 호출 뒤 원본 배열이 바뀌어도 전달 내용이 달라지지 않는다', async () => {
+  test('분해 전송을 기다리는 동안 원본이 바뀌어도 대체 경로는 요청 시점의 참고자료를 전달한다', async () => {
     const refs: UserRefItem[] = [{ id: 'r1', name: '합성 지침 원본', role: '원내 지침', summary: '원본 요약 내용' }];
-    const raw = syntheticEmrOfLength(8000);
     const legacyPrompts: Array<{ systemPrompt: string; userPrompt: string }> = [];
-    const call = callReviewAi(baseOptions(raw, 'case_ref_snapshot', {
+    let started!: () => void;
+    let release!: () => void;
+    const requested = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const call = callReviewAi(baseOptions(syntheticEmrOfLength(8001), 'case_ref_snapshot', {
       userRefs: refs,
+      sendChatRequest: vi.fn(async () => {
+        started();
+        await gate;
+        return { ok: false as const, offlinePreview: true as const };
+      }),
       callAiWithAdrJsonRetry: legacyMock(legacyPrompts),
     }));
+    await requested;
     refs[0].summary = '호출 뒤 변경된 요약';
+    release();
     await call;
     expect(legacyPrompts).toHaveLength(1);
     expect(legacyPrompts[0].systemPrompt).toContain('원본 요약 내용');

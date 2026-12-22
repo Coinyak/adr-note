@@ -104,8 +104,12 @@ export interface NumericGrounding {
 
 export function buildNumericGrounding(source: string, knownDrugs: readonly string[] = []): NumericGrounding {
   const keys = new Set<string>();
-  for (const fact of extractNumericFacts(source)) {
+  const facts = extractNumericFacts(source);
+  const references = facts.filter((fact) => fact.reference);
+  for (const fact of facts) {
     if (fact.reference || fact.kind === 'dose') continue;
+    // '정상 참고 ANC <500/µL'의 '500/µL'처럼 참고 수치와 겹치는 일반 수치도 관측값 근거로 쓰지 않는다.
+    if (references.some((item) => fact.start < item.end && item.start < fact.end)) continue;
     keys.add(fact.key);
   }
   return {

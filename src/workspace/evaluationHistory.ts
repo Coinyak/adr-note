@@ -40,6 +40,8 @@ export function buildEvaluationHistoryEntry(params: {
       ? reportConfig.activeEvaluationCriteria
       : profile?.criteria ?? ''
   ).trim();
+  const delivered = analyzeRuleApplicationPlan({ reportConfig, caseRules, policy: policy ?? 'clinical', writingSettings, requestScope: 'review' })
+    .applied.filter((rule) => rule.source !== 'system' && rule.scope !== 'fallback');
   const ruleSet: EvaluationRuleSetSnapshot = {
     profileId,
     profileName: reportConfig.activeEvaluationProfileName || profile?.name || undefined,
@@ -53,6 +55,8 @@ export function buildEvaluationHistoryEntry(params: {
       .filter((rule) => rule.enabled)
       .map((rule) => ({ id: rule.id, text: rule.text.trim() }))
       .filter((rule) => rule.text),
+    deliveredRules: delivered.map(({ scope, text }) => ({ scope, text })),
+    evalTools: { ...reportConfig.evalTools },
     ...(writingSettings?.format ? { writingFormat: writingSettings.format } : {}),
   };
   const pairs: EvaluationPairSnapshot[] = (curCase.evalSummary.pairEvals || []).map((pair) => ({

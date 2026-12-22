@@ -55,7 +55,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
     expect(section).toHaveTextContent('실행 기록');
 
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    const compliance = evaluateRuleCompliance(plan, caseItem, config);
+    const compliance = evaluateRuleCompliance(plan, caseItem);
     expect(compliance.find((item) => item.text === politeRule)?.compliance).toBe('unverifiable');
   });
 
@@ -107,7 +107,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
     const current = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다.' }), config);
     const editedDetail = { ...current, detail: '사용자가 상세내용을 직접 수정하였다.' };
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    expect(evaluateRuleCompliance(plan, editedDetail, config)
+    expect(evaluateRuleCompliance(plan, editedDetail)
       .find((item) => item.text === rule)?.compliance).toBe('unverifiable');
   });
 
@@ -120,7 +120,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
       evaluationHistory: [...(current.evaluationHistory || []), ...(stale.evaluationHistory || [])],
     };
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    expect(evaluateRuleCompliance(plan, delayed, config)
+    expect(evaluateRuleCompliance(plan, delayed)
       .find((item) => item.text === politeRule)?.compliance).toBe('unverifiable');
     render(<RuleApplicationSection reportConfig={config} reportScopedRules={[]} policy="clinical" curCase={delayed} />);
     const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
@@ -157,14 +157,14 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
       config,
     );
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    expect(evaluateRuleCompliance(plan, conciseCase, config)
+    expect(evaluateRuleCompliance(plan, conciseCase)
       .find((item) => item.text === conciseRule)?.compliance).toBe('compliant');
 
     const politeCase = executed(
       caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다.' }),
       config,
     );
-    expect(evaluateRuleCompliance(plan, politeCase, config)
+    expect(evaluateRuleCompliance(plan, politeCase)
       .find((item) => item.text === conciseRule)?.compliance).toBe('violated');
   });
 
@@ -178,7 +178,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
       config,
     );
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    const judged = evaluateRuleCompliance(plan, mixed, config).find((item) => item.text === rule);
+    const judged = evaluateRuleCompliance(plan, mixed).find((item) => item.text === rule);
     expect(judged?.compliance).toBe('violated');
     expect(judged?.complianceReason).toContain('존댓말 어미로 끝나지 않습니다');
 
@@ -186,14 +186,14 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
       caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. 이후 증상은 호전되었습니다.' }),
       config,
     );
-    expect(evaluateRuleCompliance(plan, allPolite, config)
+    expect(evaluateRuleCompliance(plan, allPolite)
       .find((item) => item.text === rule)?.compliance).toBe('compliant');
 
     const unknown = executed(
       caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. 합성 이상반응.' }),
       config,
     );
-    expect(evaluateRuleCompliance(plan, unknown, config)
+    expect(evaluateRuleCompliance(plan, unknown)
       .find((item) => item.text === rule)?.compliance).toBe('unverifiable');
   });
 
@@ -226,7 +226,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
       config,
     );
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
-    const judged = evaluateRuleCompliance(plan, caseItem, config).find((item) => item.text === both);
+    const judged = evaluateRuleCompliance(plan, caseItem).find((item) => item.text === both);
     expect(judged?.compliance).toBe('unverifiable');
     expect(judged?.complianceReason).toContain('상세내용');
     expect(judged?.complianceReason).toContain('스냅샷');
@@ -243,7 +243,7 @@ describe('U03 — 실행 근거가 있는 규칙만 결과 준수를 평가한�
     const unexecuted = caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다.' });
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical', requestScope: 'review' });
     expect(plan.applied.some((item) => item.text === rule)).toBe(true);
-    const judged = evaluateRuleCompliance(plan, unexecuted, config).find((item) => item.text === rule);
+    const judged = evaluateRuleCompliance(plan, unexecuted).find((item) => item.text === rule);
     expect(judged?.compliance).toBe('unverifiable');
     expect(judged?.complianceReason).toContain('실행 기록');
   });

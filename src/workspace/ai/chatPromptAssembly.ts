@@ -79,7 +79,10 @@ export function assembleChatPrompt(args: {
     caseRules: args.caseReportRules,
     policy: args.policy,
     writingSettings: args.writingSettings,
-    requestScope: args.effectiveScope === 'ask' ? 'question' : args.effectiveScope === 'write' || args.effectiveScope === 'edit' || args.effectiveScope === 'review' ? args.effectiveScope : 'chat',
+    // 실제로 조립한 프롬프트와 같은 범위로 기록해야 '전달한 규칙 보기'가 전달 내역과 일치한다.
+    requestScope: args.intent !== 'report' || args.readOnlyRequest || args.caseContextQuestion
+      ? 'question'
+      : args.effectiveScope === 'ask' ? 'write' : args.effectiveScope,
   });
   const ruleBlock = buildRuleApplicationPrompt(rulePlan);
   const ruleContext = [args.contextPrompt, ruleBlock].filter(Boolean).join('\n\n');

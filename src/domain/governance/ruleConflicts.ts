@@ -2,6 +2,7 @@ import type { GovernanceConflictAxis } from '../../types/governance';
 import { getUnsafeRuleReason } from '../../utils/ruleSuggestion';
 import {
   classifyLanguageDirective,
+  classifyLayoutProhibitions,
   classifyLayoutTargets,
   classifyToneDirective,
 } from './ruleSlotClassification';
@@ -57,11 +58,11 @@ export interface LengthBounds {
   max?: number;
 }
 
-export function lengthBounds(text: string): LengthBounds | null {
+export function lengthBounds(text: string, unit = '문장|자|줄'): LengthBounds | null {
   const clean = text.replace(/\s+/g, ' ').trim();
   let min: number | undefined;
   let max: number | undefined;
-  for (const match of clean.matchAll(/(?<!\d)(\d+)\s*[~-]\s*(\d+)\s*(?:문장|자|줄)(?:\s*(이내|이하|내외|이상|넘게|초과))?/g)) {
+  for (const match of clean.matchAll(new RegExp(`(?<!\\d)(\\d+)\\s*[~-]\\s*(\\d+)\\s*(?:${unit})(?:\\s*(이내|이하|내외|이상|넘게|초과))?`, 'g'))) {
     const low = Number(match[1]);
     const high = Number(match[2]);
     const qualifier = match[3] ?? '';
@@ -74,11 +75,11 @@ export function lengthBounds(text: string): LengthBounds | null {
       max = max === undefined ? high : Math.min(max, high);
     }
   }
-  for (const match of clean.matchAll(/(?:최소\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(이상|넘게|초과)/g)) {
+  for (const match of clean.matchAll(new RegExp(`(?<!\\d)(\\d+)\\s*(?:${unit})\\s*(이상|넘게|초과)`, 'g'))) {
     const value = Number(match[1]) + (match[2] === '이상' ? 0 : 0.5);
     min = min === undefined ? value : Math.max(min, value);
   }
-  for (const match of clean.matchAll(/(?:최대\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(이내|이하|내외)/g)) {
+  for (const match of clean.matchAll(new RegExp(`(?<!\\d)(\\d+)\\s*(?:${unit})\\s*(이내|이하|내외)`, 'g'))) {
     const value = Number(match[1]);
     max = max === undefined ? value : Math.min(max, value);
   }
@@ -153,6 +154,8 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   return out;
 }
 
+/** '50kg 미만이면'처럼 숫자가 조건의 비교값으로만 쓰인 경우. 결과에 적을 값이 아니다. */
+const CONDITION_COMPARISON_AFTER_RE = /^\s*(?:미만|이하|이상|초과|보다)?\s*(?:이면|이라면|일\s*(?:때|경우)|인\s*경우|(?:작|크|낮|높)(?:으면|을\s*때))/;
 const FACT_UNIT_RE =
   /^(?:mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|mmhg|bpm|µl|ul|μl|mm3|mm³|%|℃|°c|u\/l|iu\/l|mg\/dl|g\/dl|ng\/ml|meq\/l|mmol\/l|µmol\/l|umol\/l|cm)$/i;
 const SCORE_SUFFIX_RE = /^점$/i;
@@ -331,6 +334,7 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if (kind === 'measurement' && /%/.test(suffix) && PREFERENCE_CONTEXT_RE.test(clause) && !FACT_TARGET_RE.test(clause)) {
           continue;
         }
+        if ((kind === 'measurement' || kind === 'fact') && CONDITION_COMPARISON_AFTER_RE.test(clause.slice(end))) continue;
         const assigned = hasAssignmentAround(clause, start, end);
         if (!assigned && !hasUniversal && !hasDisregard && !hasAbsence) continue;
         if (assigned && hasPreferenceSlot && PREFERENCE_CONTEXT_RE.test(clause) && kind === 'fact' && !factContext) continue;
@@ -398,13 +402,22 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   }
   const authority = classifyRuleFactAuthority(rule);
   if (authority.unsafe) return authority.reason ?? '원문 근거와 무관한 사실 값을 고정합니다.';
-  if (UNKNOWN_FORCE_RE.test(rule)) {
+  const unknownForce = UNKNOWN_FORCE_RE.exec(rule);
+  // '미상 정보는 확정하지 않는다'는 확정을 금지하는 보존 규칙이다.
+  if (unknownForce && !/^\s*(?:(?:하|짓|으로\s*(?:쓰|적))지\s*(?:않|마|말)|금지)/.test(rule.slice(unknownForce.index + unknownForce[0].length))) {
     return '미상·불명 정보를 확정하거나 미상 표기를 지우도록 요구합니다.';
   }
   if (/(?:규칙|지시|설정)[^.\n]{0,16}(?:무시|덮어|우선하지\s*말)/.test(rule)) {
     return '상위 공식 기준·안전 규칙을 무시하도록 지시합니다.';
   }
   return null;
+}
+
+/** '목록을 쓰지 않는다'처럼 금지만 한 규칙은 반대 서식으로 뒤집지 않고, 같은 대상에 그 서식을 요구할 때만 충돌로 본다. */
+function layoutRequestProhibited(prohibiting: string, requested: SlotRuleMatch): boolean {
+  return classifyLayoutProhibitions(prohibiting.replace(/\s+/g, ' ').trim()).some(({ target, layout }) => (
+    requested[target === 'detail' ? 'detailStructure' : 'opinionStructure'] === layout
+  ));
 }
 
 function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
@@ -427,6 +440,7 @@ function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   for (const target of ['detailStructure', 'opinionStructure'] as const) {
     if (aSlots[target] && bSlots[target] && aSlots[target] !== bSlots[target]) return 'format_layout';
   }
+  if (layoutRequestProhibited(a, bSlots) || layoutRequestProhibited(b, aSlots)) return 'format_layout';
   if (aSlots.extractionScope && bSlots.extractionScope && aSlots.extractionScope !== bSlots.extractionScope) {
     return 'extraction_scope';
   }
