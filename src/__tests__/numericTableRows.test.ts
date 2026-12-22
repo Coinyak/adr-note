@@ -91,6 +91,14 @@ describe('같은 이름의 행이 여럿일 때 되돌릴 행', () => {
     expect(result.working.adrRows.map((row) => row.timeNote)).toEqual(['ANC 420/µL', 'ANC 240/µL']);
   });
 
+  test('AI가 두 행에 같은 문장을 인용해도 평가자의 두 값을 모두 지킨다', async () => {
+    const adrRows = [adrRow('발진', 'ANC 420/µL', { outcome: '회복됨', sae: '비중대', ...cites('S0001') }), adrRow('발진', 'ANC 240/µL', { outcome: '회복중', ...cites('S0002') })];
+    const suspectRows = [drugRow('합성약 A', '')];
+    const result = await review(caseOf(source, { adrRows, suspectRows }), { adrRows: [{ ...adrRows[0], timeNote: 'ANC 999/µL', ...cites('S0002') }, adrRows[1]], suspectRows });
+    expect(result.working.adrRows.map((row) => row.timeNote)).toEqual(['ANC 420/µL', 'ANC 240/µL']);
+    expect(result.held).toEqual(['adr']);
+  });
+
   test.each([['시작일이 다르면', '2026-12-05'], ['용량만 다르면', '2026-12-01']])('%s 첫 회차를 둘째 회차의 용량으로 바꿔도 되돌린다', async (_label, second) => {
     const suspectRows = [drugRow('합성약 A', '50mg', { startDate: '2026-12-01' }), drugRow('합성약 A', '25mg', { startDate: second })];
     const working = caseOf(source, { suspectRows, adrRows: [adrRow('발진', '')] });
