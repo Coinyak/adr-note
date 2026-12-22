@@ -1,5 +1,7 @@
 export type EmrSpanPool = 'active' | 'flagged' | 'folded';
 export type EmrPolarity = 'affirmed' | 'negated' | 'uncertain' | 'conditional';
+/** 사건·조치 언급 하나의 판정. ambiguous는 값을 지우거나 확정하지 않고 확인 표시로 남긴다. */
+export type ContextVerdict = 'confirmed' | 'negated' | 'ambiguous';
 export type EmrTemporality = 'current' | 'historical' | 'scheduled_future' | 'unknown';
 export type EmrAdminStatus =
   | 'administered'

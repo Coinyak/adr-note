@@ -1,4 +1,4 @@
-import type { EmrAdminStatus, EmrEntity, EmrPolarity, EmrRiskSignal, EmrSpan, EmrSpanAnnotation, EmrSpanPool, EmrTemporality } from '../../types/emrIndex';
+import type { ContextVerdict, EmrAdminStatus, EmrEntity, EmrPolarity, EmrRiskSignal, EmrSpan, EmrSpanAnnotation, EmrSpanPool, EmrTemporality } from '../../types/emrIndex';
 import { RE_DATE_ALL, RE_TIME, normalizeDate } from './segmenter';
 
 function hasAny(text: string, needles: readonly string[]): boolean {
@@ -14,6 +14,25 @@ function classifyPolarity(text: string): EmrPolarity {
     return 'negated';
   }
   return 'affirmed';
+}
+
+const MENTION_NEGATED_AFTER_RE =
+  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:(?:하|되)지(?:는|도)?\s*(?:않|못)|(?:한\s*적\s*(?:이|은|도)?\s*)?없(?:음|다|었|이)|안\s*(?:함|했|됨)|아님)/;
+const MENTION_NEGATED_BEFORE_RE = /\b(?:not|never|without)\s+(?:been\s+)?$/i;
+/** 이중 부정·조건·의문이 이어져 부정으로 확정할 수 없는 표현('중단하지 않을 수 없어'). */
+const NEGATION_REOPENED_RE = /^[^.\n]{0,12}(?:않|못하|없)(?:을\s*수\s*없|으면|았으면|는지|았는지|을지|도록)/;
+const MENTION_UNSETTLED_AFTER_RE =
+  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:할\s*)?(?:예정|계획|고려|검토|권고|권유|권하|권했|권함|지시|여부|필요|거부|원하|원함|시\s|하면|할지|할\s*수\s*있)/;
+
+/**
+ * 언급 하나에 직접 붙은 표현만 보고 실제 사건인지 판정한다. 같은 문장의 떨어진 부정은 다른 서술에 걸릴 수
+ * 있으므로 근거로 쓰지 않는다. 표현 목록을 늘려 뜻을 추측하지 말고, 확실하지 않으면 ambiguous로 둔다.
+ */
+export function judgeMention(text: string, start: number, end: number): ContextVerdict {
+  const after = text.slice(end);
+  if (MENTION_NEGATED_BEFORE_RE.test(text.slice(0, start))) return 'negated';
+  if (MENTION_NEGATED_AFTER_RE.test(after)) return NEGATION_REOPENED_RE.test(after) ? 'ambiguous' : 'negated';
+  return MENTION_UNSETTLED_AFTER_RE.test(after) ? 'ambiguous' : 'confirmed';
 }
 
 function classifyTemporality(text: string, span: EmrSpan, referenceDate?: string): EmrTemporality {
