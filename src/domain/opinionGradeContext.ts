@@ -26,9 +26,17 @@ export interface ClauseContext {
 
 const SENTENCE_BOUND_RE = /[.!?。\n;]/;
 const CLAUSE_DELIM_RE =
-  /[,，;]|(?:했으나|였으나|으나|지만|는데|하며|이며|면서|하고|했다가|였다가|그러나|하지만|반면)\s*/g;
-const PAST_OR_REFERENCE_RE =
-  /(?:과거|기존|이전|당시|초기|종전|예전|참고치|참고\s*값|비교|대안|예시|previously|formerly|\bpast\b|\binitial\b|reference)/i;
+  /[,，;]|(?:했으나|였으나|으나|지만|는데|하며|되며|이며|면서|하고|되고|했다가|였다가|그러나|하지만|반면)\s*/g;
+const PAST_TIME_SOURCE = '과거|기존|이전|당시|초기|종전|예전|previously|formerly|past|initial(?:ly)?';
+/** 시점 표현이 증상·노출이 아니라 등급 평가를 바로 꾸미는 경우('과거에는 Probable', '기존 보고서의 Probable'). */
+const PAST_EVALUATION_BEFORE_RE = new RegExp(
+  `(?:${PAST_TIME_SOURCE})(?:에는|에|엔|의|은|는)?\\s*(?:(?:타원|외부|인과성|평가|판정|등급|결과|의견|보고서?|리뷰|검토|assessment|evaluation)(?:에서는|에서|에는|에|상|은|는|의|을|를|시)?\\s*)*(?:was\\s*)?$`,
+  'i',
+);
+/** '이전에는 … 평가했다'처럼 절 전체가 과거 평가인 경우. 관형절('이전에는 없던 증상')은 제외한다. */
+const PAST_CLAUSE_ADVERB_RE = /(?:과거|기존|이전|당시|초기|종전|예전)(?:에는|엔)(?!\s*(?:없|알려|발생|보이|나타))/;
+const PAST_PREDICATE_RE = /(?:했|하였|였|되었|됐|보았|봤)/;
+const REFERENCE_VALUE_RE = /(?:참고치|참고\s*값|대안|예시|비교(?!적)|reference)/i;
 const CURRENT_CONTEXT_RE =
   /(?:현재|최근|금번|이번|최종|결론|now|currently|\bfinal\b|\bcurrent\b)/i;
 const REJECTION_AFTER_RE =
@@ -67,7 +75,11 @@ export function localContext(text: string, start: number, end: number): ClauseCo
 export function isNonFinalMention(text: string, start: number, end: number): boolean {
   const ctx = localContext(text, start, end);
   if (HYPOTHETICAL_RE.test(ctx.clause)) return true;
-  if (PAST_OR_REFERENCE_RE.test(ctx.clause) && !CURRENT_CONTEXT_RE.test(ctx.clause)) return true;
+  if (!CURRENT_CONTEXT_RE.test(ctx.clause)) {
+    if (PAST_EVALUATION_BEFORE_RE.test(ctx.before)) return true;
+    if (PAST_CLAUSE_ADVERB_RE.test(ctx.before) && PAST_PREDICATE_RE.test(ctx.after)) return true;
+    if (REFERENCE_VALUE_RE.test(ctx.clause)) return true;
+  }
   return REJECTION_AFTER_RE.test(ctx.after);
 }
 

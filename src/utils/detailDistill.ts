@@ -137,9 +137,13 @@ const CONTEXT_QUALIFIER: Record<string, string> = {
   추정: '추정',
 };
 
+const NEGATED_ENDING_RE = /(?:없(?:음|다|었음|었다|습니다)|않(?:음|다|았음|았다|습니다)|아님|아니다|부인(?:함|하였음|하였다)?|음성)\s*$/;
+
 /** 내부 문맥 표식은 한국어 상태 표기로 바꿔 부정·과거·불확실 의미가 사라지지 않게 한다. */
-function contextQualifier(_match: string, marker: string): string {
+function contextQualifier(_match: string, marker: string, offset: number, source: string): string {
   const normalized = marker.replace(/\s+/g, ' ').trim();
+  // '오심 없음 (부정)'처럼 이중 부정으로 읽히지 않게, 이미 부정 서술어로 끝난 문장에는 겹쳐 쓰지 않는다.
+  if (normalized.toLowerCase() === 'negated' && NEGATED_ENDING_RE.test(source.slice(0, offset))) return '';
   const label = CONTEXT_QUALIFIER[normalized] ?? CONTEXT_QUALIFIER[normalized.toLowerCase()] ?? normalized;
   return `(${label})`;
 }
