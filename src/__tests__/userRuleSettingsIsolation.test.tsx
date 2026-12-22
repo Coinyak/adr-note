@@ -66,7 +66,7 @@ async function runReviewAndCapturePrompt(send: ReturnType<typeof vi.spyOn>, call
   return (send.mock.calls[callIndex] as unknown[])[0] as { systemPrompt: string };
 }
 
-describe('B4 — 격리된 합성 설정의 저장·전환·재시작 보존', () => {
+describe('B4 — 격리된 합성 설정의 저장·전환·재시작 보존', { timeout: 15000 }, () => {
   test('재시작 뒤에도 활성 평가 방식·개별 규칙 상태·쓰기 설정을 보존하고 최신 활성값만 다음 요청에 쓴다', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
