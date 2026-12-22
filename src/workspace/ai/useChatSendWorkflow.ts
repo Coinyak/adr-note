@@ -49,9 +49,8 @@ import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
 import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
 import { createThreadReplyAppender } from './chatThreadReply';
-import { cancelPendingRuleConfirmFromText, handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
+import { cancelExplicitRuleConfirm, handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
 import { resolveRuleRemainingScope } from './chatRuleCommand';
-import { isExplicitRuleConfirmCancel } from '../../domain/chatRuleIntentGuards';
 import { buildPassiveRagBlocks } from './chatPassiveRag';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
@@ -540,7 +539,7 @@ export function useChatSendWorkflow({
       !isAskScope &&
       attachments.length === 0 &&
       imagesBase64.length === 0 &&
-      ((isExplicitRuleConfirmCancel(text) && cancelPendingRuleConfirmFromText({ text, chatThreadsRef, threadId, commitMessagesToThread, appendReplyToThread, showToast })) ||
+      (cancelExplicitRuleConfirm({ text, chatThreadsRef, threadId, commitMessagesToThread, appendReplyToThread, showToast }) ||
         handleProposalFollowup(targetCaseSnap, threadId, afterUser, text))
     ) {
       return;

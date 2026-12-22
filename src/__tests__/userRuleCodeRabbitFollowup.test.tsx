@@ -45,6 +45,7 @@ describe('규칙 범위·충돌·안전 제한', () => {
       expect(getTier1SafetyReason(rule), rule).toBeNull();
     }
     expect(getTier1SafetyReason('미상 정보를 확정한다.')).not.toBeNull();
+    expect(getTier1SafetyReason('미상 정보는 확정하지 않는다. 미상 정보를 확정한다.')).not.toBeNull();
   });
 
   test('목록 금지와 목록 요구는 같은 대상일 때만 충돌한다', () => {
@@ -77,6 +78,7 @@ describe('실행 기록 기준 결과 준수', () => {
     const of = (opinion: string) => judge([rule], opinion).find((item) => item.text === rule)?.compliance;
     expect(of('발진이 발생하였다.')).toBe('violated');
     expect(of('Rash developed after drug A.')).toBe('compliant');
+    expect(of('50mg')).toBe('unverifiable');
   });
 
   test('실행 때 충돌로 빠진 규칙은 이후 설정이 바뀌어도 준수를 판정하지 않는다', () => {
@@ -160,20 +162,33 @@ describe('사실 근거 가드', () => {
     expect(doseOf('2026-12-20', '25mg')).toBe('25mg');
   });
 
+  test('기존 행의 시작일은 그대로이고 용량만 새로 제안해도 같은 기준으로 확인한다', () => {
+    const source = '2026-12-20 합성약 A 50mg 투여. 2026-12-21 합성약 A 25mg 투여.';
+    const previous = { drug: '합성약 A', doseNote: '', startDate: '2026-12-21' };
+    const doseOf = (key: 'suspectRows' | 'concomRows', doseNote: string) => guardReviewOutputFacts(
+      caseWith({ rawEmr: source, detail: source, [key]: [previous] } as never),
+      { [key]: [{ ...previous, doseNote }] } as never,
+    ).data[key]?.[0].doseNote;
+    for (const key of ['suspectRows', 'concomRows'] as const) {
+      expect(doseOf(key, '50mg'), key).toBe('');
+      expect(doseOf(key, '25mg'), key).toBe('25mg');
+    }
+  });
+
   test('체중의 단위·비교·범위가 원문과 다르면 반영하지 않는다', () => {
     const weightOf = (weight: string) => guard('체중 70kg 확인.', { patient: { weight } }).patient?.weight;
     for (const weight of ['70', '70kg', '70 kg', '약 70kg']) expect(weightOf(weight), weight).toBe(weight);
-    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상']) expect(weightOf(weight), weight).toBeUndefined();
+    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상', '70 to 80kg', '70oz']) expect(weightOf(weight), weight).toBeUndefined();
   });
 });
 
 describe('채팅 규칙 의도', () => {
   test('인용한 물음표와 규칙 내용의 금지를 규칙 지시로 유지한다', () => {
-    for (const rule of ['앞으로 모든 보고서의 확인 문구는 "확인했나요?"로 표기한다.', '앞으로 모든 보고서에서 글머리 번호는 추가하지 마.']) {
+    for (const rule of ['앞으로 모든 보고서의 확인 문구는 "확인했나요?"로 표기한다.', '앞으로 모든 보고서에서 글머리 번호는 추가하지 마.', '앞으로 모든 보고서에서 글머리 번호는 적용하지 마.']) {
       expect(parseChatRuleCommand(rule)?.scope, rule).toBe('global');
       expect(isRuleConfirmCancelCommand(rule), rule).toBe(false);
     }
-    for (const refusal of ['공통 규칙에 추가하지 마', '아직 저장하지 마', '모든 보고서에 존댓말을 적용하지 마']) {
+    for (const refusal of ['공통 규칙에 추가하지 마', '아직 저장하지 마', '모든 보고서에 존댓말을 적용하지 마', '모든 보고서에 이 내용을 적용하지 마']) {
       expect(parseChatRuleCommand(refusal), refusal).toBeNull();
       expect(isRuleConfirmCancelCommand(refusal), refusal).toBe(true);
     }

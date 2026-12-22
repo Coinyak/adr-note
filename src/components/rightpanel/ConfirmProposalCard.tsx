@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { isBlockedTextProposal } from '../../domain/proposalConfirmation';
 import type { StructuredProposal } from '../../types/adr';
 
 interface HeldRowView { rowKey?: string; field?: string; value?: string; message?: string }
@@ -72,7 +73,7 @@ export const ConfirmProposalCard: React.FC<{
         <div className="fix-btns">
           {!applied ? (
             <>
-              <button type="button" className="fix-sugg" disabled={proposal.blocked} title={proposal.blocked ? '원문에서 근거를 확인하지 못해 그대로 적용할 수 없습니다. 원문을 확인한 뒤 직접 작성하거나 거부해 주세요.' : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>{isDetail ? '정리본 적용' : '의견 적용'}</button>
+              <button type="button" className="fix-sugg" disabled={isBlockedTextProposal(proposal)} title={isBlockedTextProposal(proposal) ? '원문에서 근거를 확인하지 못해 그대로 적용할 수 없습니다. 원문을 확인한 뒤 직접 작성하거나 거부해 주세요.' : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>{isDetail ? '정리본 적용' : '의견 적용'}</button>
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
             </>
           ) : (

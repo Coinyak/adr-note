@@ -15,3 +15,8 @@ export function isConfirmOnlyProposal(
   }
   return kindOrProposal === 'detail' || kindOrProposal === 'split' || kindOrProposal === 'symptomGroup';
 }
+
+/** 근거를 확인하지 못해 보류한 본문·의견. 어떤 적용 경로에서도 그대로 저장하지 않는다. */
+export function isBlockedTextProposal(proposal: Pick<StructuredProposal, 'kind' | 'blocked'>): boolean {
+  return Boolean(proposal.blocked) && (proposal.kind === 'opinion' || proposal.kind === 'detail');
+}

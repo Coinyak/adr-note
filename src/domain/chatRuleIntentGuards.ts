@@ -56,14 +56,18 @@ const SAVE_ACTION_NEGATION_RE =
 
 /** '모든 보고서에서 글머리 번호는 추가하지 마'처럼 보고서에 무엇을 넣지 말라는 규칙 내용. */
 const CONTENT_PROHIBITION_RE =
-  /(?:보고서|문서|검토\s*의견|상세\s*내용|본문)[^.]*(?:추가|반영|변경|바꾸|고치|넣)(?:을|를|은|는|도|만)?\s*(?:하지\s*(?:마|말|않)|하지마|지\s*(?:마|말|않))/;
-const RULE_OBJECT_RE = /(?:규칙|지침|설정|스타일|저장|등록|존댓말|반말|간결체|보고체|문체)/;
+  /(?:보고서|문서|검토\s*의견|상세\s*내용|본문)[^.]*[가-힣A-Za-z](?:은|는|을|를)\s*(?:추가|적용|반영|변경|바꾸|고치|넣)(?:을|를|은|는|도|만)?\s*(?:하지\s*(?:마|말|않)|하지마|지\s*(?:마|말|않))/;
+const RULE_OBJECT_RE = /(?:(?:이|그|위|방금)\s*(?:내용|것|건|방식)|규칙|지침|설정|스타일|저장|등록|존댓말|반말|간결체|보고체|문체)/;
+
+function isContentProhibition(normalized: string): boolean {
+  return CONTENT_PROHIBITION_RE.test(normalized) && !RULE_OBJECT_RE.test(normalized);
+}
 
 /** 저장·적용·추가를 부정하거나 취소하는 발화는 설정을 바꾸지 않는다. */
 export function isChatRuleSaveNegation(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
-  if (CONTENT_PROHIBITION_RE.test(normalized) && !RULE_OBJECT_RE.test(normalized)) return false;
+  if (isContentProhibition(normalized)) return false;
   return SAVE_ACTION_NEGATION_RE.test(normalized);
 }
 
@@ -86,6 +90,7 @@ export function hasQuotedChatRuleDirective(text: string): boolean {
 export function isRuleConfirmCancelCommand(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized || normalized.length > 80) return false;
+  if (isContentProhibition(normalized)) return false;
   if (isChatRuleSaveNegation(normalized)) return true;
   return (
     /^(?:아니(?:야|에요|에|오)?|취소|그만|보류|됐어|안\s*돼|하지\s*마|저장\s*마|멈춰|취소해|취소해줘)[.!?~]*$/.test(normalized) ||

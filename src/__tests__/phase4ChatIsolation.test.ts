@@ -298,3 +298,39 @@ test('rule context snapshot retains blank lines in evaluation criteria and the c
   expect(prompt.ruleContextSnapshot).toContain('마지막 활성 공통 규칙');
   expect(prompt.ruleContextSnapshot).not.toContain('[적용하지 않는 규칙]');
 });
+
+test('casual chat records no delivered rules because its prompt carries none', () => {
+  const curCase = makeCase({ id: 'case_casual_snapshot', detail: '합성 본문' });
+  const reportConfig = {
+    ...DEFAULT_REPORT_CONFIG,
+    activeEvaluationProfileId: 'profile_snapshot',
+    activeEvaluationCriteria: '첫 문장 기준\n\n둘째 문장 기준',
+    activeEvaluationStyleRules: ['검토의견은 존댓말로 쓴다.'],
+    customRules: [{ id: 'safe', text: '마지막 활성 공통 규칙', enabled: true }],
+  };
+  const prompt = assembleChatPrompt({
+    text: '안녕',
+    intent: 'casual',
+    readOnlyRequest: false,
+    caseContextQuestion: false,
+    effectiveScope: 'review',
+    reportConfig,
+    policy: 'clinical',
+    caseReportRules: [],
+    targetCaseSnap: curCase,
+    currentMessages: [],
+    medicalTerms: { medical: false },
+    userRefs: [],
+    pathBCases: [],
+    fetchLiteratureSafe: vi.fn(),
+    signal: new AbortController().signal,
+    llmConfig,
+    providerStatuses: [],
+    hasImages: false,
+    contextPrompt: '[구조화된 대화 맥락]\n합성 맥락',
+    shouldContinue: () => true,
+  });
+  if (!prompt || prompt instanceof Promise) throw new Error('synchronous prompt expected');
+  expect(prompt.systemPrompt).not.toContain('마지막 활성 공통 규칙');
+  expect(prompt.ruleContextSnapshot).not.toContain('마지막 활성 공통 규칙');
+});

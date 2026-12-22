@@ -82,9 +82,9 @@ function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: st
 
 /** 단위·비교 표현·범위가 붙은 체중·신장은 첫 숫자만 맞아도 통과시키지 않고 원문 표현과 대조한다. */
 function measureExpressionDiffers(value: string, expectedUnit: 'kg' | 'cm', corpus: string): boolean {
-  const unit = value.match(/\d\s*([a-zA-Z가-힣]+)/)?.[1]?.toLowerCase();
-  const otherUnit = Boolean(unit && /^(?:g|mg|kg|cm|mm|m|lb|lbs|파운드|그램)$/.test(unit) && unit !== expectedUnit);
-  const qualified = /[<>≤≥]|미만|이하|이상|초과|\d\s*(?:kg|cm)?\s*[~–-]\s*\d/i.test(value);
+  const units = [...value.matchAll(/\d\s*([a-zA-Z]+|파운드|그램|근)/g)].map((match) => match[1].toLowerCase());
+  const otherUnit = units.some((unit) => unit !== expectedUnit);
+  const qualified = /[<>≤≥]|미만|이하|이상|초과/.test(value) || (value.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > 1;
   if (!otherUnit && !qualified) return false;
   const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase();
   return !compact(corpus).includes(compact(value));
@@ -150,8 +150,8 @@ export function guardReviewOutputFacts(
         const prev = previousRow?.[field];
         // 이미 있던 같은 필드 값은 변경이 아니므로 유지한다.
         const wrongDay = kind !== 'adr' && (field === 'dose' || field === 'doseNote')
-          && row.startDate !== previousRow?.startDate
-          && doseContradictsStartDate(value, row.startDate, rowDrug, grounding);
+          && ((row.startDate && row.startDate !== previousRow?.startDate) || value.trim() !== String(prev ?? '').trim())
+          && doseContradictsStartDate(value, row.startDate || previousRow?.startDate, rowDrug, grounding);
         if (!wrongDay && typeof prev === 'string' && prev.trim() === value.trim()) continue;
         const missing = validateNumericFacts(value, grounding, { skipReference: false, rowDrug });
         if (!wrongDay && missing.length === 0) continue;

@@ -402,9 +402,9 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   }
   const authority = classifyRuleFactAuthority(rule);
   if (authority.unsafe) return authority.reason ?? '원문 근거와 무관한 사실 값을 고정합니다.';
-  const unknownForce = UNKNOWN_FORCE_RE.exec(rule);
-  // '미상 정보는 확정하지 않는다'는 확정을 금지하는 보존 규칙이다.
-  if (unknownForce && !/^\s*(?:(?:하|짓|으로\s*(?:쓰|적))지\s*(?:않|마|말)|금지)/.test(rule.slice(unknownForce.index + unknownForce[0].length))) {
+  // '미상 정보는 확정하지 않는다'는 확정을 금지하는 보존 규칙이다. 한 규칙에 요구가 하나라도 섞이면 차단한다.
+  const unknownForces = [...rule.matchAll(new RegExp(UNKNOWN_FORCE_RE.source, 'g'))];
+  if (unknownForces.some((match) => !/^\s*(?:(?:하|짓|으로\s*(?:쓰|적))지\s*(?:않|마|말)|금지)/.test(rule.slice(match.index + match[0].length)))) {
     return '미상·불명 정보를 확정하거나 미상 표기를 지우도록 요구합니다.';
   }
   if (/(?:규칙|지시|설정)[^.\n]{0,16}(?:무시|덮어|우선하지\s*말)/.test(rule)) {

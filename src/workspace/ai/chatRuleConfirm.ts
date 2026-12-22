@@ -1,6 +1,6 @@
 import type { AdrCase, ChatChoiceId, ChatMessage, ChatScope, ChatThread, ReportConfig } from '../../types/adr';
 import { parseChatRuleCommand, type ChatRuleCommand } from '../../domain/chatActions';
-import { isRuleConfirmCancelCommand } from '../../domain/chatRuleIntentGuards';
+import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../../domain/chatRuleIntentGuards';
 import { applyChatRuleCommand, resolveRuleRemainingScope } from './chatRuleCommand';
 
 type GlobalRuleCommand = Extract<ChatRuleCommand, { scope: 'global' }>;
@@ -152,6 +152,11 @@ export function cancelPendingRuleConfirmFromText(args: {
   });
   args.showToast('공통 규칙 저장을 취소했습니다.');
   return true;
+}
+
+/** 규칙 저장을 직접 가리킨 취소만 문서 제안 되돌리기보다 먼저 처리한다. */
+export function cancelExplicitRuleConfirm(args: Parameters<typeof cancelPendingRuleConfirmFromText>[0]): boolean {
+  return isExplicitRuleConfirmCancel(args.text) && cancelPendingRuleConfirmFromText(args);
 }
 
 export interface ResolvedRuleConfirm {

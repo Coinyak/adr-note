@@ -335,7 +335,8 @@ function judgeRuleCompliance(
   }
   if (slots.languageStyle) {
     const korean = (text.match(/[가-힣]/g) ?? []).length;
-    const latin = (text.match(/[A-Za-z]/g) ?? []).length;
+    // '50mg' 같은 단위는 작성 언어의 근거가 아니다.
+    const latin = (text.replace(/\d[\d.,]*\s*[A-Za-zµμ%/]+/g, ' ').match(/[A-Za-z]/g) ?? []).length;
     if (slots.languageStyle === 'en') {
       if (korean > 10 || (korean > 0 && latin === 0)) {
         results.push({ status: 'violated', reason: '영어 작성 요청과 달리 한국어가 포함되어 있습니다.' });
