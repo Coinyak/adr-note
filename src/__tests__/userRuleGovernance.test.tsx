@@ -637,7 +637,8 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
       />,
     );
     const box = screen.getByRole('region', { name: '규칙 적용 우선순위' });
-    expect(box).toHaveTextContent('전달 여부와 실제 결과 준수는 구분');
+    expect(box).toHaveTextContent('지켰는지는 자동으로 판정하지 않으니');
+    expect(box).not.toHaveTextContent(/준수/);
     expect(box).toHaveTextContent('비활성 · 사용자 지정 해제');
     expect(box).toHaveTextContent('안전 제한 ·');
     expect(box).toHaveTextContent('상위 규칙 우선');

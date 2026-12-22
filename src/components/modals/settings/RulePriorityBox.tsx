@@ -57,8 +57,7 @@ export function RulePriorityBox({ reportConfig, policy, writingSettings, caseRul
           </p>
           <p style={DESCRIPTION_STYLE}>
             전체 설정 기준 전달 대상 {plan.applied.length}건 · 전달하지 않음 {plan.notApplied.length}건 · 충돌 {plan.conflicts.length}건. 쓰기·교정·리뷰 등 단계 전용 규칙은 해당 단계 요청에만 전달합니다.
-            전달 여부와 실제 결과 준수는 구분하며, 문장별 임상 판단의 최종 결과 준수는 자동으로 판정하지 않습니다.
-            표현·서식 등 확인 가능한 항목은 리뷰 화면에서 전달된 규칙별로 결과 준수·모델 미준수·결과 확인 불가를 대조해 표시합니다.
+            AI가 규칙을 지켰는지는 자동으로 판정하지 않으니 결과를 보고 확인해 주세요. 리뷰 화면에는 현재 검토의견의 문장 수와 글자 수를 함께 표시합니다.
           </p>
           {noticeRows.length > 0 && (
             <ul aria-label="규칙별 안내" style={{ listStyle: 'none', margin: '4px 0 8px', padding: 0, display: 'grid', gap: 4 }}>
