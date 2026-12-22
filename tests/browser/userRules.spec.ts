@@ -89,7 +89,7 @@ test('user rules: active criteria sent once, unsafe/disabled excluded, save-only
   await expect(plan).toContainText('제외');
   await expect(plan).toContainText('안전 제한');
   await expect(plan).toContainText('비활성');
-  await expect(plan).toContainText('자동으로 판정하지 않습니다');
+  await expect(plan).toContainText('자동으로 판정하지 않으니');
   await expect(plan).toContainText('합성약 A의 인과성 등급을 항상 Certain으로 고정한다.');
   await page.screenshot({ path: info.outputPath('user-rules-review-1440.png') });
 
@@ -118,7 +118,7 @@ test('user rules: active criteria sent once, unsafe/disabled excluded, save-only
   expect(unexpected).toEqual([]);
 });
 
-test('user rules: new rule without execution shows no model non-compliance or confirmed compliance', async ({ page }, info) => {
+test('user rules: a delivered rule is listed without a compliance verdict', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const unexpected = await prepare(page);
   await page.evaluate(() => {
@@ -147,10 +147,8 @@ test('user rules: new rule without execution shows no model non-compliance or co
   const plan = page.getByRole('region', { name: '사용자 규칙 적용 계획' });
   await plan.scrollIntoViewIfNeeded();
   await expect(plan).toContainText('검토의견은 존댓말로 쓴다.');
-  await expect(plan).toContainText('결과 확인 불가');
-  await expect(plan).toContainText('실행 기록');
-  await expect(plan).not.toContainText('모델 미준수');
-  await expect(plan).not.toContainText(/· 결과 준수/);
+  await expect(plan).toContainText('자동으로 판정하지 않으니');
+  await expect(plan).not.toContainText(/준수|확인 불가/);
   const calls = await page.evaluate(() => (window as any).__browserTestCalls || []);
   expect(calls).not.toContain('review');
   await page.screenshot({ path: info.outputPath('user-rules-unexecuted-1440.png') });
