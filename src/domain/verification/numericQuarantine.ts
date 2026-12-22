@@ -1,4 +1,5 @@
 import type { VerificationViolation } from './types';
+import { drugKeyForRow } from './numericEvidence';
 import { fieldContainsNumericViolation } from './numericGuard';
 
 export type NumericRowKind = 'adr' | 'suspect' | 'concom';
@@ -126,6 +127,22 @@ function rowCitedSpanIds(row: RowRecord): string[] {
   return Array.from(new Set(ids)).sort();
 }
 
+/** 이름이 같은 이전 행. 없으면 함량·제형 표기를 뺀 이름으로 찾는다. */
+function previousRowsOf(rows: readonly RowRecord[], row: RowRecord, kind: NumericRowKind): RowRecord[] {
+  const exact = rows.filter((item) => rowKeyOf(item, kind) === rowKeyOf(row, kind));
+  if (exact.length > 0 || kind === 'adr') return exact;
+  const key = drugKeyForRow(rowKeyOf(row, kind));
+  return key ? rows.filter((item) => drugKeyForRow(rowKeyOf(item, kind)) === key) : [];
+}
+
+/** AI가 바꾸지 않은 필드인지 본다. 같은 이름의 행이 여럿이면 다른 값까지 가장 많이 같은 행과 비교한다. */
+function unchangedFromPrevious(rows: readonly RowRecord[], row: RowRecord, field: string): boolean {
+  const textOf = (record: RowRecord, name: string) => (typeof record[name] === 'string' ? String(record[name]).trim() : '');
+  const overlap = (record: RowRecord) => Object.keys(row).filter((name) => textOf(row, name) && textOf(row, name) === textOf(record, name)).length;
+  const best = Math.max(0, ...rows.map(overlap));
+  return best > 0 && rows.filter((record) => overlap(record) === best).every((record) => textOf(record, field) === textOf(row, field));
+}
+
 /**
  * V3 위반이 있는 필드만 비우거나 기존 문서의 확정값으로 되돌린다.
  * 같은 행의 정상 필드와 다른 행은 그대로 보존한다.
@@ -201,10 +218,12 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const original = originals[index];
       const currentValue = original[field];
       if (typeof currentValue !== 'string') continue;
+      const previousRows = Array.isArray(prevList) ? prevList.map((item) => item as RowRecord) : [];
+      const sameKeyRows = previousRowsOf(previousRows, original, kind);
+      // AI가 바꾸지 않은 기존 값은 평가자가 확정한 값이다. 원문에 없어도 지우지 않고 검증 안내로만 남긴다.
+      if (unchangedFromPrevious(sameKeyRows, original, field)) continue;
       const originalKey = rowKeyOf(original, kind);
       const originalSpans = rowCitedSpanIds(original);
-      const previousRows = Array.isArray(prevList) ? prevList.map((item) => item as RowRecord) : [];
-      const sameKeyRows = previousRows.filter((record) => rowKeyOf(record, kind) === originalKey);
       const previousCandidates = sameKeyRows.filter((record) =>
         sameSpans(rowCitedSpanIds(record), originalSpans));
       let previousRow: RowRecord | undefined;

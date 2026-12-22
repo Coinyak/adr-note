@@ -24,7 +24,7 @@ import {
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
-import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
+import { confirmedCaseText, deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   quarantineStructuredRows,
   quarantinedTextKinds,
@@ -83,6 +83,7 @@ export interface LongEmrPipelineInput {
     adrRows?: readonly unknown[];
     suspectRows?: readonly unknown[];
     concomRows?: readonly unknown[];
+    meta?: ReadonlyArray<{ k: string; v: string }>;
   };
   facts?: ClinicalFactsPayload; lockedKorItems?: readonly CausalityChecklistItem[];
   ruleEval?: PipelineRuleEval;
@@ -390,6 +391,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string, candidateDetail = aiDetail) => {
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
+      confirmedText: confirmedCaseText(input.previousRows ?? {}),
       spans: opinionSpans,
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,
