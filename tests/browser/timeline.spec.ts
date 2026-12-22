@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fetchDevServerModule } from './support/devServerModule';
 
 async function prepareTimeline(page: Page) {
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.hostname !== '127.0.0.1' || url.port !== '1421') return route.abort();
     if (url.pathname.includes('/src/services/tauri/save.ts')) {
-      const response = await route.fetch();
-      const body = await response.text();
+      const { response, body } = await fetchDevServerModule(route);
       const marker = 'if (!isTauriEnv()) return null;\n  return tauriInvoke<string[]>(\'load_cases_cmd\');';
       // Vite serves transformed JavaScript, so match its emitted function body instead.
       const emitted = 'if (!isTauriEnv()) return null;\n  return tauriInvoke("load_cases_cmd");';
