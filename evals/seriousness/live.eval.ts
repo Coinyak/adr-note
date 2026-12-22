@@ -66,11 +66,15 @@ test('실제 모델의 중대성 누락과 과잉을 잰다', async () => {
     const scored = rows.filter((row) => row.variant === variant);
     const score = scoreRows(scored, stage);
     const undecided = scored.filter((row) => row[stage] === 'undecided').length;
-    return `${model} ${variant} ${stage === 'ai' ? 'AI 답변' : '최종 표'}: 놓침 ${formatRate(score.missed)} ${score.missed.ids.join(' ')} | 잘못 올림 ${formatRate(score.overcalled)} ${score.overcalled.ids.join(' ')} | 미정 ${undecided}/${scored.length}`;
+    // 긴 원문은 여러 AI 답변을 앱이 검증하며 합친 행이라 순수한 AI 답변이 아니다.
+    const label = stage === 'final' ? '최종 표' : variant === 'long' ? '검증을 거친 AI 행' : 'AI 답변';
+    return `${model} ${variant} ${label}: 놓침 ${formatRate(score.missed)} ${score.missed.ids.join(' ')} | 잘못 올림 ${formatRate(score.overcalled)} ${score.overcalled.ids.join(' ')} | 미정 ${undecided}/${scored.length}`;
   }));
   const report = [`새 호출 ${liveCalls}회`, ...lines].join('\n');
-  writeFileSync(join(store, `report-${model.replace(/[^\w.-]/g, '_')}.txt`), report, 'utf8');
-  writeFileSync(join(store, `rows-${model.replace(/[^\w.-]/g, '_')}.json`), JSON.stringify(rows, null, 2), 'utf8');
+  // 일부 사례만 다시 재도 전체 결과를 덮어쓰지 않는다.
+  const name = `${model.replace(/[^\w.-]/g, '_')}${only ? '-partial' : ''}`;
+  writeFileSync(join(store, `report-${name}.txt`), report, 'utf8');
+  writeFileSync(join(store, `rows-${name}.json`), JSON.stringify(rows, null, 2), 'utf8');
   console.log(report);
   expect(rows.length).toBeGreaterThan(0);
 }, 0);

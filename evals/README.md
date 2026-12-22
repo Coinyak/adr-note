@@ -47,7 +47,7 @@ AI가 중대한 사건을 놓치는 비율과 중대하지 않은 사건을 올�
 - `harness.ts`·`score.ts`: 실행과 채점. `src/__tests__/seriousnessEval.test.ts`가 AI 호출 없이 검증합니다.
 - `live.eval.ts`: 실제 모델 측정. CI와 `npm test`에서는 실행하지 않습니다.
 
-모델 명령은 표준 입력으로 `systemPrompt`·`userPrompt`·`reasoningEffort`를 담은 JSON을 받아 답변만 출력해야 합니다. `ollama.mjs`는 로컬 Ollama(로그인했다면 `:cloud` 모델 포함)를 앱과 같은 요청 형식으로 부릅니다. `ADR_EVAL_MAX_CALLS`를 넘기면 멈추고, 받은 답변은 `.artifacts/evals/seriousness/replies/`에 저장해 프롬프트가 같으면 다시 부르지 않습니다. 프롬프트가 같은 다른 커밋을 비교할 때는 같은 `ADR_EVAL_STORE`를 지정합니다.
+모델 명령은 표준 입력으로 `systemPrompt`·`userPrompt`·`reasoningEffort`를 담은 JSON을 받아 답변만 출력해야 합니다. `ollama.mjs`는 로그인한 로컬 Ollama로 클라우드 모델을 앱과 같은 요청 형식으로 부릅니다. 로컬 모델은 앱이 문맥 길이를 따로 보내므로 지원하지 않습니다. 추론 강도는 앱이 `auto`일 때 리뷰에 쓰는 `medium`입니다. `ADR_EVAL_MAX_CALLS`를 넘기면 멈추고, 받은 답변은 `.artifacts/evals/seriousness/replies/`에 저장해 프롬프트가 같으면 다시 부르지 않습니다. 프롬프트가 같은 다른 커밋을 비교할 때는 같은 `ADR_EVAL_STORE`를 지정합니다. `ADR_EVAL_CASES`로 일부만 재면 결과 파일 이름에 `-partial`이 붙습니다.
 
 ```powershell
 $env:ADR_EVAL_COMMAND='["node","evals/seriousness/ollama.mjs"]'
