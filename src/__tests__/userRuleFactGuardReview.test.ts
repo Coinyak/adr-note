@@ -33,8 +33,8 @@ function caseWith(over: Partial<AdrCase> = {}): AdrCase {
 describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계', () => {
   test('정상 참고 기준치·ULN·1일 총용량·동등 단위는 과차단하지 않고, 환자 관측값 변조는 계속 차단한다', () => {
     const working = caseWith({
-      rawEmr: '합성약 A 10mg 투여 후 발진. ANC 420/mm³, AST 210 U/L 확인.',
-      detail: '합성약 A 10mg 투여 후 발진. ANC 420/mm³, AST 210 U/L 확인.',
+      rawEmr: '합성약 A 10mg 1일 1회 투여 후 발진. ANC 420/mm³, AST 210 U/L 확인.',
+      detail: '합성약 A 10mg 1일 1회 투여 후 발진. ANC 420/mm³, AST 210 U/L 확인.',
     });
     const safeOpinion = 'ANC <500/µL 및 체온 >39.0°C는 CTCAE 기준이며 ULN의 3배 기준을 검토하였다. AST 210 U/L(정상치 0-40) 상승. 1일 총용량 10mg으로 요약한다. ANC 420/µL 확인.';
     const safe = guardReviewOutputFacts(working, {

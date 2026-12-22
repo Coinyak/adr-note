@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { dayMarkersIn } from '../domain/verification/numericDayContext';
+import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
+import { buildNumericGrounding, validateNumericFacts } from '../domain/verification/numericFacts';
 import { buildDoseGrounding, validateDoseText } from '../domain/verification/numericDosing';
 
 const held = (source: string, claim: string) =>
@@ -49,6 +51,62 @@ describe('날짜 표기와 무관하게 회차별 용량·총량을 분리한다
     }
     expect(dayMarkersIn('12/21 투여').map((marker) => marker.key)).toEqual(['date:12-21']);
   });
+});
+
+describe('약을 특정할 수 없으면 원문 전체와 대조하고, 특정되면 그 약의 기록과 대조한다', () => {
+  const heldWith = (source: string, claim: string, known: string[] = [], rowDrug?: string) =>
+    validateDoseText(claim, buildDoseGrounding(source, known), rowDrug ? { rowDrug } : {}).length > 0;
+  const two = '합성약 A 50mg 투여. 합성약 B 25mg 투여.';
+
+  test('역할 표현이나 앞뒤 수식어가 붙어도 같은 약으로 본다', () => {
+    const source = '합성약 A 10mg 복용.';
+    for (const claim of ['의심약 합성약 A 10mg 복용.', '의심약 10mg 복용.', '병용 중인 합성약 A 10mg 복용.', '초회 투여 10mg 후 발진.', '합성약 A정 10mg 복용.']) {
+      expect(heldWith(source, claim), claim).toBe(false);
+      expect(heldWith(source, claim.replace('10mg', '20mg')), claim).toBe(true);
+    }
+    expect(heldWith('의심약 합성약 A 25mg 투여. 합성약 A 50mg 투여.', '합성약 A 25mg 투여.')).toBe(false);
+  });
+
+  test('이름이 확인된 다른 약의 용량은 계속 보류한다', () => {
+    for (const known of [[], ['합성약 A', '합성약 B']]) {
+      expect(heldWith(two, '합성약 B 50mg 투여.', known)).toBe(true);
+      expect(heldWith(two, '의심약 합성약 B 50mg 투여.', known)).toBe(true);
+      expect(heldWith(two, '합성약 B정 50mg 투여.', known)).toBe(true);
+    }
+    expect(heldWith(two, '50mg', [], '합성약b(성분명)')).toBe(true);
+    expect(heldWith('메틸합성론 40mg 투여. 합성론 10mg 투여.', '합성론 40mg 투여.')).toBe(true);
+  });
+
+  test('기간은 양 끝 날짜의 기록과 모두 맞아야 한다', () => {
+    const changed = '12/20 합성약 A 50mg 투여. 12/21 합성약 A 25mg 투여.';
+    expect(heldWith(changed, '12/20~12/21 합성약 A 25mg 투여.')).toBe(true);
+    expect(heldWith(changed, '12/20~12/21 합성약 A 50mg 투여.')).toBe(true);
+    expect(heldWith('12/20 합성약 A 25mg 투여. 12/21 합성약 A 25mg 투여.', '12/20~12/21 합성약 A 25mg 투여.')).toBe(false);
+  });
+
+  test('1회량만으로 1일 총량을 인정하지 않고 하루 양으로 적힌 값은 인정한다', () => {
+    for (const source of ['합성약 A 50mg 필요 시 복용.', '합성약 A 50mg 투여.', '12/20 합성약 A 50mg 필요 시 복용.']) {
+      for (const claim of ['합성약 A 1일 총용량 50mg', '1일 총용량 50mg', '12/20 합성약 A 1일 총용량 50mg']) {
+        expect(heldWith(source, claim), `${source} / ${claim}`).toBe(true);
+      }
+    }
+    for (const source of ['합성약 A 하루 50mg 복용.', '합성약 A 50mg/day 투여.', '합성약 A 50mg 1일 1회 투여.', '합성약 A 25mg BID 투여.']) {
+      expect(heldWith(source, '합성약 A 1일 총용량 50mg'), source).toBe(false);
+    }
+  });
+});
+
+test('원문에 없던 검사 단위는 값을 유지한 채 확인 안내를 남기고, 다른 단위나 값은 보류한다', () => {
+  const check = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion });
+  const added = check('ANC 420 확인.', 'ANC 420/µL이었다.');
+  expect(added.ok).toBe(true);
+  expect(added.warnings.join()).toContain('확인하세요');
+  expect(check('ANC 420/µL 확인.', 'ANC 420이었다.')).toMatchObject({ ok: true, warnings: [] });
+  expect(check('크레아티닌 1.2 mg/dL 확인.', '크레아티닌 1.2 µmol/L이었다.').ok).toBe(false);
+  expect(check('ANC 420 확인.', 'ANC 240/µL이었다.').ok).toBe(false);
+  const facts = buildNumericGrounding('ANC 420 확인.');
+  expect(validateNumericFacts('ANC 420/µL', facts)).toEqual([]);
+  expect(validateNumericFacts('ANC 240/µL', facts)).not.toEqual([]);
 });
 
 describe('투약 빈도는 같은 투약 지시에만 연결한다', () => {

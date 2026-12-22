@@ -242,5 +242,6 @@ export function analyteEntriesMatch(
 ): boolean {
   if (output.value !== source.value) return false;
   if (output.comparator !== source.comparator) return false;
-  return !output.unit || output.unit === source.unit;
+  // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
+  return !output.unit || !source.unit || output.unit === source.unit;
 }

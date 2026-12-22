@@ -204,16 +204,21 @@ describe('R03 · U04 — 영문·한국어 투여 빈도와 1일 총량 근거',
     expect(guardReviewOutputFacts(shared, { opinion: '약물B 1일 총용량 40mg으로 요약한다.' } as never).warnings).toEqual([]);
   });
 
-  test('일시 변경·필요 시 투여·중지·모호한 간격은 임의로 총량을 계산하지 않는다', () => {
+  test('일시 변경·필요 시 투여·모호한 간격은 임의로 총량을 계산하지 않는다', () => {
     for (const raw of [
       '합성약 A 50mg 1일 2회 필요 시 복용 후 발진.',
-      '합성약 A 50mg 1일 2회 투여 중지 후 발진.',
       '합성약 A 50mg 1일 2회 일시 변경 후 발진.',
       '합성약 A 50mg q10h 복용 후 발진.',
       '합성약 A 50mg 격일 복용 후 발진.',
     ]) {
       const guarded = guardReviewOutputFacts(sourceCase(raw), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never);
       expect(guarded.data.opinion, raw).toBeUndefined();
+    }
+  });
+
+  test('중지한 약도 중지 전 처방의 1일 총량은 원문에서 계산한 값으로 인정한다', () => {
+    for (const raw of ['합성약 A 50mg 1일 2회 투여 중지 후 발진.', '합성약 A 50mg 1일 2회 복용하다 중단함.']) {
+      expect(guardReviewOutputFacts(sourceCase(raw), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' } as never).warnings, raw).toEqual([]);
     }
   });
 

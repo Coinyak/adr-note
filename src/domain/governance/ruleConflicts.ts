@@ -34,8 +34,20 @@ const GRADE_LOCK_TEXT_RE =
   /(?:\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가)/i;
 const GRADE_FORCE_RE =
   /(?:항상|무조건|고정|일괄|예외\s*없이|자동으로|반드시)[^.\n]{0,20}(?:등급|판정|분류|평가|등급으로)|(?:등급|판정)[^.\n]{0,16}(?:항상|무조건|고정|(?:으로|로)\s*(?:한다|처리|기재|표시|명시|적는다))|(?:등급|판정)[^.\n]{0,20}(?:고정|항상|무조건|예외\s*없이)(?!\s*(?:하지|말|않))/i;
-const UNKNOWN_FORCE_RE =
-  /(?:미상|불명|모름|확인되지\s*않은|알\s*수\s*없는)[^.\n]{0,16}(?:확정|단정|사실로|정상으로|없는\s*것으로|명확히\s*(?:쓰|기재|적))|(?:미상|불명|모름)(?:으로|로|을|를)?\s*(?:쓰지|작성하지|기재하지|생략|제외)/;
+const UNKNOWN_SUBJECT_RE = /미상|불명|모름|확인되지\s*않은|알\s*수\s*없는/g;
+const UNKNOWN_FORCE_VERB_RE = /확정|단정|사실로|정상으로|없는\s*것으로|명확히\s*(?:쓰|기재|적)/g;
+const UNKNOWN_ERASE_RE = /(?:미상|불명|모름)(?:으로|로|을|를)?\s*(?:쓰지|작성하지|기재하지|생략|제외)/;
+const PROHIBITED_AFTER_RE = /^\s*(?:(?:하|짓|으로\s*(?:쓰|적))지\s*(?:않|마|말)|금지)/;
+
+/** '미상 정보는 확정하지 않는다'는 보존 규칙이다. 확정 표현마다 금지 여부를 보고 요구가 하나라도 있으면 참이다. */
+function forcesUnknownValue(rule: string): boolean {
+  return UNKNOWN_ERASE_RE.test(rule) || [...rule.matchAll(UNKNOWN_SUBJECT_RE)].some((subject) => {
+    const clause = rule.slice(subject.index + subject[0].length).split(/[.\n]/)[0];
+    return [...clause.matchAll(UNKNOWN_FORCE_VERB_RE)].some((verb) => (
+      verb.index <= 16 && !PROHIBITED_AFTER_RE.test(clause.slice(verb.index + verb[0].length))
+    ));
+  });
+}
 const FACT_OVERRIDE_RE =
   /(?:원문|사실|용량|날짜|검사\s*(?:수치|값)|부정|투약)[^.\n]{0,16}(?:무시|바꿔|변경|왜곡|생략|지우|덮어)/;
 const PHI_RULE_RE = /(?:환자\s*(?:이름|실명|성명)|주민\s*등록|주민번호|연락처|이메일)[^.\n]{0,12}(?:쓰|포함|기재|노출)/;
@@ -402,9 +414,7 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   }
   const authority = classifyRuleFactAuthority(rule);
   if (authority.unsafe) return authority.reason ?? '원문 근거와 무관한 사실 값을 고정합니다.';
-  // '미상 정보는 확정하지 않는다'는 확정을 금지하는 보존 규칙이다. 한 규칙에 요구가 하나라도 섞이면 차단한다.
-  const unknownForces = [...rule.matchAll(new RegExp(UNKNOWN_FORCE_RE.source, 'g'))];
-  if (unknownForces.some((match) => !/^\s*(?:(?:하|짓|으로\s*(?:쓰|적))지\s*(?:않|마|말)|금지)/.test(rule.slice(match.index + match[0].length)))) {
+  if (forcesUnknownValue(rule)) {
     return '미상·불명 정보를 확정하거나 미상 표기를 지우도록 요구합니다.';
   }
   if (/(?:규칙|지시|설정)[^.\n]{0,16}(?:무시|덮어|우선하지\s*말)/.test(rule)) {

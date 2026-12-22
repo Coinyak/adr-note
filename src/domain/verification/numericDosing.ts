@@ -28,7 +28,8 @@ export function totalContextAt(text: string, start: number): boolean {
   return TOTAL_PHRASE_BEFORE_END_RE.test(before);
 }
 
-export function extractDrugKeyNear(text: string, start: number, knownDrugs: readonly string[]): string {
+/** 용량 앞에 적힌 약 이름 후보. 띄어쓰기를 남겨 '의심약 합성약 A'의 단어 경계를 구분한다. */
+function drugPhraseNear(text: string, start: number, knownDrugs: readonly string[]): string {
   const boundary = Math.max(
     text.lastIndexOf('.', start - 1),
     text.lastIndexOf('!', start - 1),
@@ -37,7 +38,7 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
     text.lastIndexOf('。', start - 1),
   );
   const windowStart = Math.max(boundary + 1, start - 48);
-  let best: { key: string; distance: number } | null = null;
+  let best: { phrase: string; distance: number } | null = null;
   for (const name of knownDrugs) {
     const regex = drugRegexFor(name);
     for (const match of text.slice(windowStart, start).matchAll(regex)) {
@@ -45,7 +46,7 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
       const matchEnd = matchStart + match[0].length;
       const distance = start - matchEnd;
       if (distance < 0 || distance > 36) continue;
-      if (!best || distance < best.distance) best = { key: normalizeDrugName(name), distance };
+      if (!best || distance < best.distance) best = { phrase: name, distance };
     }
   }
   let prefix = text.slice(windowStart, start);
@@ -70,13 +71,34 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
     // 조사가 붙은 약명('합성약 A를')은 조사를 뗀 같은 약명으로 정규화한다.
     words[words.length - 1] = words[words.length - 1].replace(/([가-힣A-Za-z0-9])(?:을|를|은|는|이|가|의|에서|으로|로|와|과|및|도|만)$/, '$1');
   }
-  if (words.length === 0) return best?.key ?? '';
+  if (words.length === 0) return best?.phrase ?? '';
   const phrase = words.slice(-3).join(' ');
   const match = phrase.match(/([가-힣A-Za-z][가-힣A-Za-z0-9-]*(?:\s+[A-Za-z0-9가-힣][가-힣A-Za-z0-9-]*){0,2})$/);
-  if (!match) return best?.key ?? '';
-  const generic = normalizeDrugName(match[1]);
-  if (!best) return generic;
-  return generic === best.key || best.distance <= 12 ? best.key : generic;
+  if (!match) return best?.phrase ?? '';
+  return best && best.distance <= 12 ? best.phrase : match[1];
+}
+
+/** 약 이름 후보에 들어 있는 연속된 단어 묶음. 긴 것부터 돌려준다. */
+function wordRunsOf(phrase: string): string[] {
+  const words = phrase.trim().split(/\s+/).filter(Boolean);
+  const runs: string[] = [];
+  for (let size = words.length; size > 0; size -= 1) {
+    for (let from = words.length - size; from >= 0; from -= 1) runs.push(normalizeDrugName(words.slice(from, from + size).join(' ')));
+  }
+  return runs;
+}
+
+/** '합성약 A'와 '합성약 A정'·'합성약 A (성분명)'처럼 뒤에 제형·성분만 붙은 이름. '합성약 AB'는 다른 이름이다. */
+function sameNameStem(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 2 && long.startsWith(short)
+    && !(/[a-z0-9]$/.test(short) && /^[a-z0-9]/.test(long.slice(short.length)));
+}
+
+/** '하루 50mg'·'50mg/day'처럼 하루 양으로 적힌 용량. '1일 2회 50mg'은 1회량이므로 해당하지 않는다. */
+function dailyAmountAt(text: string, fact: Pick<DoseFact, 'start' | 'end'>): boolean {
+  return /(?:1일|하루(?:에)?|일일|daily)\s*$/i.test(text.slice(Math.max(0, fact.start - 10), fact.start))
+    || /^\s*\/\s*(?:일|day|d)(?![A-Za-z가-힣])/i.test(text.slice(fact.end, fact.end + 8));
 }
 
 export interface DoseFact {
@@ -123,6 +145,8 @@ export function extractDoseFacts(text: string): DoseFact[] {
 
 export interface DoseGrounding {
   knownDrugs: string[];
+  /** 공백을 없앤 원문. 약 이름이 원문에 실제로 있는지 확인한다. */
+  normalizedSource: string;
   doseUnion: Set<string>;
   doseByDrug: Map<string, Set<string>>;
   totalUnion: Set<string>;
@@ -171,7 +195,7 @@ function frequencyDescribesEvent(text: string, frequencyEnd: number): boolean {
 }
 
 const PRN_OR_STOP_RE =
-  /(?:필요\s*시|필요할\s*때|\bprn\b|as\s+needed|중지|중단|보류|일시(?:적|로)?|temporar|간헐|격일|매주|주\s*\d*\s*회|weekly|once\s+a\s+week|q\d+\s*[-~]\s*\d+h)/i;
+  /(?:필요\s*시|필요할\s*때|\bprn\b|as\s+needed|보류|일시(?:적|로)?|temporar|간헐|격일|매주|주\s*\d*\s*회|weekly|once\s+a\s+week|q\d+\s*[-~]\s*\d+h)/i;
 
 function frequencyHitsIn(text: string): Array<{ start: number; end: number; count: number }> {
   const hits: Array<{ start: number; end: number; count: number }> = [];
@@ -221,6 +245,7 @@ function computedTotalToken(doseToken: string, count: number): string {
 export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = []): DoseGrounding {
   const grounding: DoseGrounding = {
     knownDrugs: [...knownDrugs],
+    normalizedSource: normalizeDrugName(text),
     doseUnion: new Set<string>(),
     doseByDrug: new Map<string, Set<string>>(),
     totalUnion: new Set<string>(),
@@ -234,27 +259,32 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   };
   const markers = dayMarkersIn(text);
   const facts = extractDoseFacts(text);
-  for (const fact of facts) {
-    if (fact.reference) continue;
+  const phrases = facts.map((fact) => drugPhraseNear(text, fact.start, knownDrugs));
+  const names = new Set([...phrases, ...knownDrugs].map(normalizeDrugName).filter(Boolean));
+  // '의심약 합성약 A 25mg'은 다른 곳에 적힌 '합성약 A'의 용량이기도 하다.
+  const drugsAt = (index: number) => wordRunsOf(phrases[index]).filter((run) => names.has(run));
+  const addTotal = (index: number, days: readonly DayKey[], token: string) => {
+    grounding.totalUnion.add(token);
+    days.forEach((day) => addToken(grounding.totalUnionDay, day, token));
+    for (const drug of drugsAt(index)) {
+      addToken(grounding.totalByDrug, drug, token);
+      days.forEach((day) => addDayToken(grounding.totalByDrugDay, drug, day, token));
+    }
+  };
+  facts.forEach((fact, index) => {
+    if (fact.reference) return;
     const days = dayKeysAt(text, fact.start, markers);
     days.forEach((day) => grounding.sourceDays.add(day));
-    const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
-    if (totalContextAt(text, fact.start)) {
-      grounding.totalUnion.add(fact.key);
-      days.forEach((day) => addToken(grounding.totalUnionDay, day, fact.key));
-      if (drug) {
-        addToken(grounding.totalByDrug, drug, fact.key);
-        days.forEach((day) => addDayToken(grounding.totalByDrugDay, drug, day, fact.key));
-      }
-      continue;
-    }
+    const total = totalContextAt(text, fact.start);
+    if (total || dailyAmountAt(text, fact)) addTotal(index, days, fact.key);
+    if (total) return;
     grounding.doseUnion.add(fact.key);
     days.forEach((day) => addToken(grounding.doseUnionDay, day, fact.key));
-    if (drug) {
+    for (const drug of drugsAt(index)) {
       addToken(grounding.doseByDrug, drug, fact.key);
       days.forEach((day) => addDayToken(grounding.doseByDrugDay, drug, day, fact.key));
     }
-  }
+  });
   const frequencies = frequencyHitsIn(text);
   if (frequencies.length > 0) {
     const isBoundary = (index: number) => {
@@ -308,15 +338,8 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
       if (PRN_OR_STOP_RE.test(text.slice(localStart, localEnd))) continue;
       const totalToken = computedTotalToken(fact.normalized, hit.count);
       if (!totalToken) continue;
-      const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
       grounding.hasExplicitFrequency = true;
-      const days = dayKeysAt(text, fact.start, markers);
-      grounding.totalUnion.add(totalToken);
-      days.forEach((day) => addToken(grounding.totalUnionDay, day, totalToken));
-      if (drug) {
-        addToken(grounding.totalByDrug, drug, totalToken);
-        days.forEach((day) => addDayToken(grounding.totalByDrugDay, drug, day, totalToken));
-      }
+      addTotal(index, dayKeysAt(text, fact.start, markers), totalToken);
     }
   }
   return grounding;
@@ -328,51 +351,61 @@ export interface DoseViolation {
   message: string;
 }
 
-function doseAllowed(fact: DoseFact, grounding: DoseGrounding, drug: string): boolean {
-  if (drug) {
-    if (grounding.doseByDrug.size > 0) return Boolean(grounding.doseByDrug.get(drug)?.has(fact.key));
-    return grounding.doseUnion.has(fact.key);
+type DayTokens = ReadonlyMap<string, ReadonlySet<string>>;
+
+interface DoseScope {
+  doses: ReadonlySet<string>;
+  doseDays: DayTokens;
+  totalDays: DayTokens;
+}
+
+/**
+ * 대조할 근거 범위를 고른다. 원문에서 확인되는 약이면 그 약의 기록과 대조하고,
+ * '의심약'·'초회 투여'처럼 어느 약인지 확인되지 않으면 다른 약으로 단정하지 않고 원문 전체와 대조한다.
+ */
+function scopeFor(grounding: DoseGrounding, phrase: string, isDrugName: boolean): DoseScope {
+  const byDrug = (key: string): DoseScope => ({
+    doses: grounding.doseByDrug.get(key) ?? new Set(),
+    doseDays: grounding.doseByDrugDay.get(key) ?? new Map(),
+    totalDays: grounding.totalByDrugDay.get(key) ?? new Map(),
+  });
+  const recorded = [...new Set([...grounding.doseByDrug.keys(), ...grounding.totalByDrug.keys()])];
+  const runs = wordRunsOf(phrase);
+  const exact = runs.find((run) => recorded.includes(run));
+  if (exact) return byDrug(exact);
+  for (const run of runs) {
+    const stem = recorded.filter((key) => sameNameStem(key, run));
+    if (stem.length === 1) return byDrug(stem[0]);
   }
-  return grounding.doseUnion.has(fact.key);
+  const key = runs[0] ?? '';
+  const named = isDrugName || grounding.knownDrugs.some((name) => normalizeDrugName(name) === key);
+  if (key && named && recorded.length > 0 && grounding.normalizedSource.includes(key)) return byDrug(key);
+  return { doses: grounding.doseUnion, doseDays: grounding.doseUnionDay, totalDays: grounding.totalUnionDay };
 }
 
-function dayAllowsToken(
-  map: Map<string, Set<string>> | undefined,
-  token: string,
-  day: DayKey,
-): boolean {
-  if (!map || map.size === 0) return false;
-  if (day) return Boolean(map.get(day)?.has(token));
-  if (map.get('')?.has(token)) return true;
-  const sets = [...map.values()].filter((set) => set.size > 0);
-  if (sets.length === 0) return false;
-  // 날짜 한정이 없는 총량 주장은 근거가 있는 모든 날에 같은 값일 때만 허용한다.
-  return sets.every((set) => set.has(token));
-}
+/** supported: 근거 있음, contradicted: 그날 다른 기록이 있음, unrecorded: 그날 기록이 없음. */
+type DayVerdict = 'supported' | 'contradicted' | 'unrecorded';
 
-function doseDayAllows(
-  fact: DoseFact,
-  grounding: DoseGrounding,
-  drug: string,
-  day: DayKey,
-): boolean | null {
-  // null이면 날짜별 근거가 없으므로 기존 전체 판정으로 돌아간다.
-  if (!day) return null;
-  const byDay = drug ? grounding.doseByDrugDay.get(drug) : grounding.doseUnionDay;
-  if (!byDay || byDay.size === 0) return null;
-  if (byDay.has(day)) return Boolean(byDay.get(day)?.has(fact.key));
+function doseOnDay(scope: DoseScope, token: string, day: DayKey): DayVerdict {
+  if (!day) return scope.doses.has(token) ? 'supported' : 'contradicted';
+  const recorded = scope.doseDays.get(day);
+  if (recorded) return recorded.has(token) ? 'supported' : 'contradicted';
   // 그날의 용량 기록이 따로 없으면 날짜를 적지 않은 처방 용량만 근거로 인정한다.
-  return byDay.get('')?.has(fact.key) ? null : false;
+  return scope.doseDays.get('')?.has(token) ? 'supported' : 'unrecorded';
 }
 
-/** 그날의 용량·총량 기록이 따로 없을 때만 날짜를 적지 않은 처방의 총량을 근거로 인정한다. */
-function undatedTotalAllows(
-  totals: Map<string, Set<string>> | undefined,
-  doses: Map<string, Set<string>> | undefined,
-  token: string,
-  day: DayKey,
-): boolean {
-  return !totals?.has(day) && !doses?.has(day) && Boolean(totals?.get('')?.has(token));
+/** 1일 총량은 원문에 적힌 총량이나 같은 투약 지시의 빈도로 계산한 값만 인정한다. 1회량은 총량의 근거가 아니다. */
+function totalOnDay(scope: DoseScope, token: string, day: DayKey): DayVerdict {
+  if (!day) {
+    if (scope.totalDays.get('')?.has(token)) return 'supported';
+    // 날짜 한정이 없는 총량 주장은 근거가 있는 모든 날에 같은 값일 때만 허용한다.
+    const sets = [...scope.totalDays.values()];
+    return sets.length > 0 && sets.every((set) => set.has(token)) ? 'supported' : 'contradicted';
+  }
+  const recorded = scope.totalDays.get(day);
+  if (recorded) return recorded.has(token) ? 'supported' : 'contradicted';
+  if (scope.doseDays.has(day)) return 'contradicted';
+  return scope.totalDays.get('')?.has(token) ? 'supported' : 'unrecorded';
 }
 
 export function validateDoseText(
@@ -384,79 +417,22 @@ export function validateDoseText(
   const seen = new Set<string>();
   for (const fact of extractDoseFacts(text)) {
     if (opts?.skipReference && fact.reference) continue;
-    const claimedDays = dayKeysAt(text, fact.start);
-    const day = resolveDayKey(claimedDays[claimedDays.length - 1], grounding.sourceDays);
-    if (totalContextAt(text, fact.start)) {
-      const drug = opts?.rowDrug
-        ? normalizeDrugName(opts.rowDrug)
-        : extractDrugKeyNear(text, fact.start, grounding.knownDrugs);
-      let allowed = false;
-      if (drug) {
-        if (day) {
-          if (
-            grounding.totalByDrugDay.get(drug)?.get(day)?.has(fact.key)
-            || undatedTotalAllows(grounding.totalByDrugDay.get(drug), grounding.doseByDrugDay.get(drug), fact.key, day)
-          ) {
-            allowed = true;
-          } else if ((grounding.totalByDrugDay.get(drug)?.size ?? 0) === 0) {
-            allowed = doseDayAllows(fact, grounding, drug, day) === true;
-          }
-        } else if (dayAllowsToken(grounding.totalByDrugDay.get(drug), fact.key, '')) {
-          allowed = true;
-        } else if ((grounding.totalByDrugDay.get(drug)?.size ?? 0) === 0
-          && grounding.doseByDrug.get(drug)?.has(fact.key)) {
-          allowed = true;
-        }
-      } else if (day) {
-        if (
-          grounding.totalUnionDay.get(day)?.has(fact.key)
-          || undatedTotalAllows(grounding.totalUnionDay, grounding.doseUnionDay, fact.key, day)
-        ) {
-          allowed = true;
-        } else if (grounding.totalUnionDay.size === 0
-          && grounding.doseUnionDay.get(day)?.has(fact.key)) {
-          allowed = true;
-        }
-      } else if (dayAllowsToken(grounding.totalUnionDay, fact.key, '')) {
-        allowed = true;
-      } else if (grounding.totalUnionDay.size === 0 && grounding.doseUnion.has(fact.key)) {
-        allowed = true;
-      }
-      if (allowed) continue;
-      const id = `total|${fact.key}|${drug}|${day}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      violations.push({
-        fact,
-        reason: 'dosage',
-        message: `1일 총용량 표기('${fact.raw}')가 같은 약물·회차의 용량과 투여 빈도 근거와 일치하지 않습니다.`,
-      });
-      continue;
-    }
-    const drug = opts?.rowDrug
-      ? normalizeDrugName(opts.rowDrug)
-      : extractDrugKeyNear(text, fact.start, grounding.knownDrugs);
-    const dayResult = doseDayAllows(fact, grounding, drug, day);
-    if (dayResult === true) continue;
-    if (dayResult === false) {
-      const id = `dose|${fact.key}|${drug}|${day}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      violations.push({
-        fact,
-        reason: 'dosage',
-        message: `용량·함량 표기('${fact.raw}')가 같은 약물·회차의 원문 인용에 없거나 다릅니다.`,
-      });
-      continue;
-    }
-    if (doseAllowed(fact, grounding, drug)) continue;
-    const id = `dose|${fact.key}|${drug}`;
+    const phrase = opts?.rowDrug || drugPhraseNear(text, fact.start, grounding.knownDrugs);
+    const scope = scopeFor(grounding, phrase, Boolean(opts?.rowDrug));
+    const total = totalContextAt(text, fact.start);
+    const days = dayKeysAt(text, fact.start).map((day) => resolveDayKey(day, grounding.sourceDays));
+    const verdicts = days.map((day) => (total ? totalOnDay : doseOnDay)(scope, fact.key, day));
+    // 기간은 양 끝 중 어느 날과도 어긋나지 않아야 하며, 기록이 없는 끝날은 다른 끝날의 근거로 판단한다.
+    if (verdicts.includes('supported') && !verdicts.includes('contradicted')) continue;
+    const id = `${total ? 'total' : 'dose'}|${fact.key}|${normalizeDrugName(phrase)}|${days.join('~')}`;
     if (seen.has(id)) continue;
     seen.add(id);
     violations.push({
       fact,
       reason: 'dosage',
-      message: `용량·함량 표기('${fact.raw}')가 같은 약물·회차의 원문 인용에 없거나 다릅니다.`,
+      message: total
+        ? `1일 총용량 표기('${fact.raw}')가 같은 약물·회차의 용량과 투여 빈도 근거와 일치하지 않습니다.`
+        : `용량·함량 표기('${fact.raw}')가 같은 약물·회차의 원문 인용에 없거나 다릅니다.`,
     });
   }
   return violations;

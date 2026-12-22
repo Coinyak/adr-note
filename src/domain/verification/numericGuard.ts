@@ -90,8 +90,16 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         if (matchingSpans.length === 0) continue;
         const allowedEntries = matchingSpans.flatMap(([, map]) => map.get(analyte) ?? []);
         for (const entry of outputEntries) {
-          if (allowedEntries.some((allowed) => analyteEntriesMatch(entry, allowed))) continue;
           const value = formatAnalyteEntry(entry);
+          const matched = allowedEntries.filter((allowed) => analyteEntriesMatch(entry, allowed));
+          if (matched.length > 0) {
+            // 원문에 단위가 없으면 값은 유지하고, 새로 붙은 단위만 확인하도록 안내한다.
+            if (entry.unit && matched.every((allowed) => !allowed.unit)) {
+              const notice = `${label}의 ${analyte} 단위(${entry.unit})가 원문에는 적혀 있지 않습니다. 확인하세요.`;
+              if (!warnings.includes(notice)) warnings.push(notice);
+            }
+            continue;
+          }
           const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           pushViolation(
             `analyte|${label}|${analyte}|${value}`,

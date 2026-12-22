@@ -31,7 +31,7 @@ export const areas = Object.fromEntries(Object.entries({
   settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'userRuleFactGuardReview', 'userRuleSettingsIsolation']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
-  clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
+  clinical: ['평가 방식과 근거', ['clinicalGolden', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
   timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
 

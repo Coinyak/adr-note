@@ -82,8 +82,9 @@ function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: st
 
 /** 단위·비교 표현·범위가 붙은 체중·신장은 첫 숫자만 맞아도 통과시키지 않고 원문 표현과 대조한다. */
 function measureExpressionDiffers(value: string, expectedUnit: 'kg' | 'cm', corpus: string): boolean {
-  const units = [...value.matchAll(/\d\s*([a-zA-Z]+|파운드|그램|근)/g)].map((match) => match[1].toLowerCase());
-  const otherUnit = units.some((unit) => unit !== expectedUnit);
+  const units = [...value.matchAll(/\d\s*([a-zA-Z]+|[가-힣]*(?:그램|미터|리터|파운드|온스|인치|피트|근))/g)].map((match) => match[1].toLowerCase());
+  const expected = expectedUnit === 'kg' ? ['kg', '킬로그램'] : ['cm', '센티미터'];
+  const otherUnit = units.some((unit) => !expected.includes(unit));
   const qualified = /[<>≤≥]|미만|이하|이상|초과/.test(value) || (value.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > 1;
   if (!otherUnit && !qualified) return false;
   const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase();

@@ -1,8 +1,10 @@
 import {
   comparatorAround,
+  analyteEntriesMatch,
   extractAnalyteEntries,
   isReferenceNumericContext,
   normalizeNumberToken,
+  type AnalyteEntry,
   type EvidenceComparator,
 } from './numericEvidence';
 import {
@@ -23,6 +25,8 @@ export interface NumericFact {
   comparator: EvidenceComparator;
   normalized: string;
   reference: boolean;
+  /** 검사 항목 수치일 때의 항목 이름과 값. */
+  analyte?: { name: string; entry: AnalyteEntry };
 }
 
 const MEASURE_UNIT_PATTERN =
@@ -59,6 +63,7 @@ export function extractNumericFacts(text: string): NumericFact[] {
         comparator: entry.comparator,
         normalized: `${entry.value}${entry.unit}`,
         reference: isReferenceNumericContext(text, entry.start, entry.end),
+        analyte: { name: analyte, entry },
       });
     }
   }
@@ -99,11 +104,13 @@ export function extractNumericFacts(text: string): NumericFact[] {
 export interface NumericGrounding {
   knownDrugs: string[];
   keys: Set<string>;
+  analytes: Array<{ name: string; entry: AnalyteEntry }>;
   dose: DoseGrounding;
 }
 
 export function buildNumericGrounding(source: string, knownDrugs: readonly string[] = []): NumericGrounding {
   const keys = new Set<string>();
+  const analytes: NumericGrounding['analytes'] = [];
   const facts = extractNumericFacts(source);
   const references = facts.filter((fact) => fact.reference);
   for (const fact of facts) {
@@ -111,10 +118,12 @@ export function buildNumericGrounding(source: string, knownDrugs: readonly strin
     // '정상 참고 ANC <500/µL'의 '500/µL'처럼 참고 수치와 겹치는 일반 수치도 관측값 근거로 쓰지 않는다.
     if (references.some((item) => fact.start < item.end && item.start < fact.end)) continue;
     keys.add(fact.key);
+    if (fact.analyte) analytes.push(fact.analyte);
   }
   return {
     knownDrugs: [...knownDrugs],
     keys,
+    analytes,
     dose: buildDoseGrounding(source, [...knownDrugs]),
   };
 }
@@ -135,9 +144,14 @@ export function validateNumericFacts(
   const seen = new Set<string>();
   const facts = extractNumericFacts(text);
   const doseSpans = facts.filter((fact) => fact.kind === 'dose').map((fact) => [fact.start, fact.end] as const);
+  const groundedAnalyteSpans = facts.filter(({ analyte }) => analyte && grounding.analytes.some((source) => (
+    source.name === analyte.name && analyteEntriesMatch(analyte.entry, source.entry)
+  )));
   for (const fact of facts) {
     if (opts?.skipReference && fact.reference) continue;
     if (fact.kind === 'dose') continue;
+    // 근거가 확인된 검사값과 그 안의 '420/µL' 같은 일반 수치는 따로 막지 않는다.
+    if (groundedAnalyteSpans.some((item) => fact.start >= item.start && fact.end <= item.end)) continue;
     if (fact.kind === 'measure' && doseSpans.some(([start, end]) => fact.start < end && start < fact.end)) continue;
     if (grounding.keys.has(fact.key)) continue;
     const id = `${fact.kind}:${fact.key}`;
