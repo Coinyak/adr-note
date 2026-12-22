@@ -6,7 +6,7 @@ import {
   normalizeDosageToken,
 } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
-import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries, sourceRelativeSupportsEvent } from './numericDates';
+import { isReachableDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
   addedUnitNotice,
   analyteEntriesMatch,
@@ -123,6 +123,11 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
   return out;
 }
 
+function containsNumber(text: string, value: string): boolean {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\d.])${escaped}(?!\\.?\\d)`).test(text.replace(/(?<=\d),(?=\d{3})/g, ''));
+}
+
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
   const tokens = new Set<string>();
@@ -175,14 +180,6 @@ export function fieldContainsNumericViolation(
   if (reason === 'date') {
     const expected = String(details.date ?? '');
     return Boolean(expected) && normalizedDatesIn(text).includes(expected);
-  }
-  if (reason === 'relative_date') {
-    const rawExpected = String(details.value ?? '');
-    const legacy = rawExpected.match(/^([\d.]+)(초|분|시간|일|주|개월|년)(후|뒤|만에|전|이내|경|째)$/);
-    const expected = legacy
-      ? canonicalRelativeDate(Number(legacy[1]), legacy[2], legacy[3])
-      : rawExpected;
-    return Boolean(expected) && normalizedRelativeDates(text).includes(expected);
   }
   if (reason === 'dosage_pairing') {
     const expected = String(details.value ?? '');
@@ -281,6 +278,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             value: formatAnalyteEntry(entry),
           };
           if (usableSpans.length === 0) {
+            // '발열 38.9도'처럼 항목 이름을 다르게 적었을 뿐 그 수치가 원문에 있으면 없는 값이 아니다.
+            if (containsNumber(source, entry.value)) continue;
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
@@ -415,83 +414,48 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     }
   }
 
-  // 3) 날짜: 원문·인용 스팬·명시적 기준일+상대 간격으로 확인되는 날짜만 허용한다.
-  if (sourceCorpus.trim()) {
-    const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
-    // 날짜·상대 기간 근거는 중복 없이 문서 원문 하나만 사용한다(스팬을 이어 붙여 만든 가짜 인접 관계 금지).
-    const dateCorpus = source.trim()
-      ? source
-      : Array.from(new Set(spanList.map(spanText).filter(Boolean))).join('\n');
-    const sourceDates = new Set<string>(Array.from(dateCorpus.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
-    for (const derived of deriveAnchoredDates(dateCorpus)) sourceDates.add(derived);
-    const sourceRelativeDates = new Set(normalizedRelativeDates(dateCorpus, true));
+  // 3) 날짜: 원문의 날짜와 간격으로 계산할 수 없는 날짜만 보류하고, 기간은 안내만 남긴다.
+  const dateCorpus = source.trim() ? source : sourceCorpus;
+  if (dateCorpus.trim()) {
+    const sourceDates = readSourceDates(dateCorpus);
     for (const item of sources) {
-      for (const match of item.text.matchAll(dateRe)) {
-        const normalized = normalizeDate(match[1], match[2], match[3]);
-        if (sourceDates.has(normalized)) continue;
-        pushViolation(
-          `date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${normalized}`,
-          {
-            code: 'V3',
-            severity: 'error',
-            message: `${item.label}${item.field ? `.${item.field}` : ''}에 원문·인용 스팬에 없는 날짜(${normalized})가 생성되었습니다.`,
-            rowKey: item.rowKey ?? item.label,
-            details: {
-              kind: item.kind,
-              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-              ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-              ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
-              ...(item.field ? { field: item.field } : {}),
-              citedSpanIds: item.citedSpanIds,
-              date: normalized,
-              reason: 'date',
-            },
-          },
-          normalized,
-        );
+      const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
+      const target = {
+        kind: item.kind,
+        ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+        ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+        ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
+        ...(item.field ? { field: item.field } : {}),
+        citedSpanIds: item.citedSpanIds,
+      };
+      for (const date of normalizedDatesIn(item.text)) {
+        if (isReachableDate(date, sourceDates)) continue;
+        pushViolation(`date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${date}`, {
+          code: 'V3',
+          severity: 'error',
+          message: `${fieldLabel}에 원문의 날짜로 확인되지 않는 날짜(${date})가 생성되었습니다.`,
+          rowKey: item.rowKey ?? item.label,
+          details: { ...target, date, reason: 'date' },
+        }, date);
       }
-      for (const relativeEntry of relativeDateEntries(item.text)) {
-        const relative = relativeEntry.value;
-        const beforeText = item.text.slice(Math.max(0, relativeEntry.index - 48), relativeEntry.index);
-        const afterText = item.text.slice(relativeEntry.end, relativeEntry.end + 40);
-        const relativeContext = {
-          beforeText,
-          afterText,
-          ...(item.kind === 'adr' && item.rowKey ? { rowKey: item.rowKey } : {}),
-        };
-        if ((sourceRelativeDates.has(relative) && sourceRelativeSupportsEvent(dateCorpus, relative, relativeContext))
-          || datePairSupportsRelative(dateCorpus, relative, relativeContext)) continue;
-        const message = `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`;
-        pushViolation(
-          `relative-date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${relative}`,
-          {
-            code: 'V3',
-            severity: 'error',
-            message,
-            rowKey: item.rowKey ?? item.label,
-            details: {
-              kind: item.kind,
-              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-              ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-              ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
-              ...(item.field ? { field: item.field } : {}),
-              citedSpanIds: item.citedSpanIds,
-              value: relative,
-              reason: 'relative_date',
-            },
-          },
-          relative,
-        );
+      for (const interval of unmatchedIntervals(item.text, sourceDates)) {
+        pushViolation(`interval|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${interval}`, {
+          code: 'V3',
+          severity: 'warning',
+          message: `${fieldLabel}의 기간('${interval}')을 원문의 날짜·간격과 맞춰 보지 못했습니다. 계산이 맞는지 참고하세요.`,
+          rowKey: item.rowKey ?? item.label,
+          details: { ...target, value: interval, reason: 'interval' },
+        });
       }
     }
   }
 
   return {
     code: 'V3',
-    ok: violations.length === 0,
+    ok: !violations.some((item) => item.severity === 'error'),
     violations,
     warnings,
-    needsTargetedRepair: violations.length > 0,
+    needsTargetedRepair: violations.some((item) => item.severity === 'error'),
     tamperedTokens: Array.from(new Set(tamperedTokens)),
   };
 }
