@@ -2,7 +2,7 @@
 const COMPOUND_CANDIDATE_RE =
   /\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*\/\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
 const SINGLE_DOSAGE_RE =
-  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu)(?:\s*\/\s*(?:ml|l|mg|g))?\b/gi;
+  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu|units?|단위)(?:\s*\/\s*(?:ml|l|mg|g))?(?![A-Za-z0-9_])/gi;
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;
@@ -93,6 +93,7 @@ export function normalizeDosageToken(raw) {
     .replace(/\s+/g, '')
     .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
     .replace(/(?<=\d)(?:ug|[µμ]g)/gi, 'mcg')
+    .replace(/(?<=\d)(?:units?|단위)/gi, 'iu')
     .toLowerCase();
 }
 
@@ -182,34 +183,18 @@ function groupCompoundsByDrug(text) {
   return groups;
 }
 
-/** 약물별로 원문과 출력의 복합제 함량 대응이 바뀐 항목을 구조화해 찾는다. */
-export function findCompoundPairingMismatches(sourceText, outputText) {
-  const sourceGroups = groupCompoundsByDrug(String(sourceText || ''));
-  const outputGroups = groupCompoundsByDrug(String(outputText || ''));
-  const mismatches = [];
-  for (const [drug, sourceGroup] of sourceGroups) {
-    const outputGroup = outputGroups.get(drug);
-    if (!outputGroup || outputGroup.items.length === 0) continue;
-    const mismatched = outputGroup.items.filter(
-      (out) => !sourceGroup.items.some((src) => compoundStrengthMatches(src, out)),
-    );
-    if (mismatched.length === 0) continue;
-    mismatches.push({
-      drugKey: drug,
-      drugLabel: sourceGroup.label,
-      expected: sourceGroup.items.map((item) => item.raw).join(', '),
-      actual: mismatched.map((item) => item.raw).join(', '),
-      items: mismatched,
-    });
-  }
-  return mismatches;
-}
-
 /** 약물별로 원문과 출력의 복합제 함량 대응이 바뀌었는지 찾는다. */
 export function findCompoundPairingViolations(sourceText, outputText) {
-  return findCompoundPairingMismatches(sourceText, outputText).map(
-    (mismatch) => `원문의 ${mismatch.drugLabel} 함량(${mismatch.expected})과 다른 함량(${mismatch.actual})이 출력되었습니다.`,
-  );
+  const sourceGroups = groupCompoundsByDrug(String(sourceText || ''));
+  const outputGroups = groupCompoundsByDrug(String(outputText || ''));
+  return [...sourceGroups].flatMap(([drug, { label, items }]) => {
+    const mismatched = (outputGroups.get(drug)?.items ?? []).filter(
+      (out) => !items.some((src) => compoundStrengthMatches(src, out)),
+    );
+    if (mismatched.length === 0) return [];
+    const rawOf = (list) => list.map((item) => item.raw).join(', ');
+    return [`원문의 ${label} 함량(${rawOf(items)})과 다른 함량(${rawOf(mismatched)})이 출력되었습니다.`];
+  });
 }
 
 export function maskCompoundStrengths(text) {

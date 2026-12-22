@@ -28,7 +28,7 @@ export function normalizeAnalyteUnit(raw: string): string {
   return unit;
 }
 
-const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)\s*$/i;
+const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)[\s(:]*$/i;
 const REF_AFTER_RE =
   /^(?:은|는|이|가|로|으로|의|이란|라는)?\s*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
 const REF_COORD_RE =
@@ -72,7 +72,8 @@ export function normalizeDrugName(raw: string): string {
 
 function stripStrengthFromDrug(raw: string): string {
   return String(raw || '')
-    .replace(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|µg|μg|g|ml|iu)(?:\/[A-Za-z]+)?/gi, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu)(?:\/[A-Za-z]+)?/gi, ' ')
     .replace(/\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi, ' ')
     .replace(/\b(?:PO|IV|IM|SC|SQ|PR|oral)\b/gi, ' ')
     .replace(/(?:경구|정맥|피하|근육)\s*(?:투여|주사)?/g, ' ')
@@ -279,16 +280,4 @@ export function analyteEntriesMatch(
   if (output.comparator !== source.comparator) return false;
   // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
   return !output.unit || !source.unit || output.unit === source.unit;
-}
-
-/** 원문에 단위가 없던 검사값에 단위가 붙었을 때의 확인 안내. 값은 그대로 유지한다. */
-export function addedUnitNotice(
-  label: string,
-  analyte: string,
-  output: Pick<AnalyteEntry, 'unit'>,
-  matched: ReadonlyArray<Pick<AnalyteEntry, 'unit'>>,
-): string | null {
-  return output.unit && matched.length > 0 && matched.every((source) => !source.unit)
-    ? `${label}의 ${analyte} 단위(${output.unit})가 원문에는 적혀 있지 않습니다. 확인하세요.`
-    : null;
 }
