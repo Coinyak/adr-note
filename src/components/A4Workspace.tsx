@@ -87,7 +87,6 @@ interface A4WorkspaceProps {
     check: StyleInvarianceCheck;
   }) => boolean | void;
   onUndoOpinionStyle?: () => void;
-  onOpenKaers?: () => void;
   onOpenEvidence: () => void;
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
@@ -138,7 +137,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onSuggestRulesFromDiff,
   onApplyOpinionStyle,
   onUndoOpinionStyle,
-  onOpenKaers,
   onOpenEvidence,
   onParsePatientInfo,
   onFetchLiveLiterature,
@@ -490,7 +488,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         visibleFixCount={visibleFixes.length}
         reviewBusy={reviewBusy}
         onRunReview={onRunReview}
-        onOpenKaers={onOpenKaers}
       />
 
       <div className="doc-toolbar" role="toolbar" aria-label="문서 서식">

@@ -58,7 +58,7 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 
 ### 화면 회귀 비교
 
-필수 브라우저 CI는 Ubuntu 24.04와 저장소에 고정된 Playwright Chromium에서 1024px·1440px의 세로 및 가로 타임라인을 기준 이미지와 자동 비교한다. 첫 기준은 [0.1.13 배포 검증 캡처](https://github.com/Coinyak/adr-note/actions/runs/47084206649)의 합성 사례다. 브라우저 아티팩트에서 현재 화면과 실패 시 생성되는 차이 이미지를 볼 수 있다. Windows 로컬에서는 같은 사용자 조작과 구조 검사를 실행하고 새로운 캡처를 남긴다.
+필수 브라우저 CI는 Ubuntu 24.04와 저장소에 고정된 Playwright Chromium에서 1024px·1440px의 세로 및 가로 타임라인을 기준 이미지와 자동 비교한다. 첫 기준은 [0.1.13 배포 검증 캡처](https://github.com/Coinyak/adr-note/actions/runs/47084206649)의 합성 사례다. 브라우저 아티팩트에서 현재 화면과 실패 시 생성되는 차이 이미지를 볼 수 있다. Windows 로컬에서는 같은 사용자 조작과 구조 검사를 실행하고 새로운 캡처를 남긴다. 세로 타임라인은 찍기 전에 정수 위치로 맞춘다. 위쪽 카드의 높이가 바뀔 때마다 소수점 반올림으로 1px이 달라져 기준 이미지를 다시 만들던 일을 막기 위해서다.
 
 의도한 화면 변경이면 CI와 동일한 Ubuntu·한글 글꼴·Chromium 환경에서 `ADR_VISUAL_SNAPSHOTS=1 npx playwright test tests/browser/timeline.spec.ts --update-snapshots=changed`를 실행한다. 변경 전후 이미지를 검토하고 같은 PR에 기준 이미지를 넣는다. 평소 검사에서 기준 이미지를 자동 갱신하지 않는다.
 

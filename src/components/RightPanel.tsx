@@ -1,11 +1,6 @@
 import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
 import { appliedClarificationQuestionIds, normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
-import {
-  computeSingleBendConnector,
-  findJumpTargetElement,
-  type JumpConnectorGeometry,
-} from '../utils/jumpConnector';
 import React from 'react';
 import type {
   AdrCase,
@@ -23,11 +18,10 @@ import {
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
-import { Mascot } from './Mascot';
 import { PairEvalListItem } from './PairEvalListItem';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
-import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
+import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
 import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
 import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
@@ -36,6 +30,7 @@ import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
 import { ProofreadTabPanel } from './rightpanel/ProofreadTabPanel';
+import { KaersTabPanel } from './rightpanel/KaersTabPanel';
 import { MeddraStandardTermsPanel } from './meddra/MeddraStandardTermsPanel';
 
 /** 사용자 정의 평가 기준을 줄바꿈 기준으로 분리해 접힘/펼침 목록으로 만든다. */
@@ -46,6 +41,8 @@ function splitCriteriaLines(text: string): string[] {
     .map((item) => item.replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '').trim())
     .filter(Boolean);
 }
+
+export type RightPanelTab = 'review' | 'proofread' | 'kaers';
 
 interface RightPanelProps {
   curCase: AdrCase;
@@ -71,7 +68,6 @@ interface RightPanelProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   onOpenReportConfig: () => void;
-  onOpenKaers?: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
   onOpenRefModal: (tab: string) => void;
   onOpenTimelineModal?: () => void;
@@ -104,8 +100,8 @@ interface RightPanelProps {
   onApplyReviewCausalityFix?: (caseId: string) => void;
   onOpenSpan?: (spanId: string) => void;
   onRestoreCheckpoint?: (checkpointId: string) => void;
-  rightTab?: 'review' | 'proofread';
-  onSelectRightTab?: (tab: 'review' | 'proofread') => void;
+  rightTab?: RightPanelTab;
+  onSelectRightTab?: (tab: RightPanelTab) => void;
 }
 
 export const RightPanel: React.FC<RightPanelProps> = ({
@@ -132,7 +128,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRunEdit,
   onRunReview,
   onOpenReportConfig,
-  onOpenKaers: _onOpenKaers,
   onOpenEvalModal,
   onOpenRefModal,
   onOpenTimelineModal,
@@ -168,9 +163,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   rightTab,
   onSelectRightTab,
 }) => {
-  const [internalRightTab, setInternalRightTab] = React.useState<'review' | 'proofread'>('review');
+  const [internalRightTab, setInternalRightTab] = React.useState<RightPanelTab>('review');
   const activeRightTab = rightTab ?? internalRightTab;
-  const selectRightTab = (tab: 'review' | 'proofread') => {
+  const selectRightTab = (tab: RightPanelTab) => {
     if (onSelectRightTab) onSelectRightTab(tab);
     else setInternalRightTab(tab);
   };
@@ -187,39 +182,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
-  const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
-  const [activeJump, setActiveJump] = React.useState<{ jump: ChatFieldJump; sourceEl: HTMLElement } | null>(null);
-  const [jumpLine, setJumpLine] = React.useState<JumpConnectorGeometry | null>(null);
-  React.useEffect(() => {
-    setActiveJump(null);
-  }, [curCase.id, curStep]);
-  React.useEffect(() => {
-    if (!activeJump) {
-      setJumpLine(null);
-      return;
-    }
-    const updateLine = () => {
-      const targetEl = findJumpTargetElement(activeJump.jump);
-      if (!targetEl) { setJumpLine(null); return; }
-      const targetRect = targetEl.getBoundingClientRect();
-      if (targetRect.bottom <= 0 || targetRect.top >= window.innerHeight) { setJumpLine(null); return; }
-      setJumpLine(computeSingleBendConnector(activeJump.sourceEl.getBoundingClientRect(), targetRect));
-    };
-    updateLine();
-    window.addEventListener('scroll', updateLine, true);
-    window.addEventListener('resize', updateLine);
-    return () => {
-      window.removeEventListener('scroll', updateLine, true);
-      window.removeEventListener('resize', updateLine);
-    };
-  }, [activeJump]);
   const kaersAudit = React.useMemo(() => auditKaersCompleteness(curCase), [curCase]);
-  const kaersGapItems = React.useMemo(
-    () => kaersAudit.items.filter((item) => item.status !== 'present'),
-    [kaersAudit]
-  );
-  const visibleKaersAuditItems = kaersAuditFilter === 'all' ? kaersAudit.items : kaersGapItems;
-
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
   return (
@@ -249,6 +212,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             >
               교정
               {correctionCount > 0 && <span className="right-head-tab-count"> {correctionCount}</span>}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="rightTabKaers"
+              aria-selected={activeRightTab === 'kaers'}
+              className={`right-head-tab ${activeRightTab === 'kaers' ? 'active' : ''}`}
+              title={kaersAudit.requiredMissingCount > 0 ? `KAERS 필수 누락 ${kaersAudit.requiredMissingCount}건` : 'KAERS 보고 완성도와 8탭 복사'}
+              onClick={() => selectRightTab('kaers')}
+            >
+              KAERS
+              {kaersAudit.requiredMissingCount > 0 && <span className="right-head-tab-count is-missing"> {kaersAudit.requiredMissingCount}</span>}
             </button>
           </div>
         )}
@@ -329,6 +304,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             onApplySafeAbbr={onApplySafeAbbr}
             onApplyMeddraTerm={onApplyMeddraTerm}
             onRestoreCheckpoint={onRestoreCheckpoint}
+          />
+        )}
+
+        {curStep >= 2 && activeRightTab === 'kaers' && (
+          <KaersTabPanel
+            curCase={curCase}
+            audit={kaersAudit}
+            reportConfig={reportConfig}
+            reviewVerification={reviewVerification}
+            onCopyText={onCopyText}
+            onJumpToField={onJumpToField}
           />
         )}
 
@@ -521,140 +507,24 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
 
-            <section className="card review-check-card" aria-label="KAERS / ICH E2B(R3) 보고 완성도 감사">
-              <div className="review-check-head">
-                <div className="review-check-hero">
-                  <Mascot className="speech-mascot" />
-                  <div className="review-check-hero-title">선생님, 아래 항목을 한 번 확인해 보세요</div>
+            {curCase.evalSummary.doubts.length > 0 && (
+              <section className="card" aria-label="날짜 · 임상 확인">
+                <div className="card-head">
+                  <div className="card-title"><span className="dot-ind amber" />날짜 · 임상 확인 ({curCase.evalSummary.doubts.length}건)</div>
                 </div>
-                <span className={`citation-badge ${kaersAudit.requiredMissingCount > 0 ? 'fabricated' : kaersGapItems.length === 0 ? 'ok' : 'mismatch'}`}>
-                  완성도 {kaersAudit.scorePercent}%
-                </span>
-              </div>
-              <div className="review-check-sub">KAERS / ICH E2B(R3) 보고 완성도 · 제출 전 확인</div>
-
-              <div className="kaers-progress-track" aria-hidden="true">
-                <div
-                  className={`kaers-progress-fill ${kaersAudit.requiredMissingCount > 0 ? 'danger' : kaersGapItems.length === 0 ? 'ok' : 'warn'}`}
-                  style={{ width: `${kaersAudit.scorePercent}%` }}
-                />
-              </div>
-
-              <div className="kaers-audit-summary">
-                <span className="kaers-stat"><span className="dot-ind green" />충족 {kaersAudit.presentCount}</span>
-                <span className="kaers-stat"><span className="dot-ind amber" />부분 {kaersAudit.partialCount}</span>
-                <span className="kaers-stat"><span className="dot-ind red" />누락 {kaersAudit.missingCount}</span>
-                {kaersAudit.requiredMissingCount > 0 && (
-                  <span className="kaers-req-tag">필수 누락 {kaersAudit.requiredMissingCount}건</span>
-                )}
-              </div>
-
-              <div className="kaers-audit-filters">
-                <button
-                  type="button"
-                  className={`btn-xs ${kaersAuditFilter === 'gaps' ? 'primary' : ''}`}
-                  onClick={() => setKaersAuditFilter('gaps')}
-                >
-                  보완 필요 ({kaersGapItems.length})
-                </button>
-                <button
-                  type="button"
-                  className={`btn-xs ${kaersAuditFilter === 'all' ? 'primary' : ''}`}
-                  onClick={() => setKaersAuditFilter('all')}
-                >
-                  전체 ({kaersAudit.items.length})
-                </button>
-              </div>
-
-              {visibleKaersAuditItems.length > 0 ? (
-                <div className="kaers-audit-list">
-                  {visibleKaersAuditItems.map((item) => {
-                    const statusMeta = KAERS_AUDIT_STATUS_LABELS[item.status];
-                    return (
-                      <div key={item.id} className="kaers-audit-item">
-                        <div className="kaers-audit-top">
-                          <div className="kaers-audit-title-group">
-                            <span className={`kaers-status-dot ${item.status}`} aria-hidden="true" />
-                            <span className="kaers-audit-code">{item.code}</span>
-                            <span className="kaers-audit-name">{item.title}</span>
-                            {item.required && <span className="kaers-req-tag">필수</span>}
-                          </div>
-                          <span className={`citation-badge ${statusMeta.badgeClass}`} data-status={item.status}>
-                            {statusMeta.text}
-                          </span>
-                        </div>
-                        <div className="kaers-audit-summary-txt">{item.summary}</div>
-                        <div className="kaers-audit-foot-row">
-                          <div className="kaers-audit-evidence">
-                            근거 위치: {item.evidenceLocation}
-                            {item.evidenceExcerpt ? ` · ${item.evidenceExcerpt}` : ''}
-                          </div>
-                          {item.status !== 'present' && item.jumpTarget && onJumpToField && (
-                            <button
-                              type="button"
-                              className="btn-xs kaers-jump-btn"
-                              aria-label={`${item.title} 이동`}
-                              title={`${item.title} 이동`}
-                              onMouseEnter={(e) => {
-                                const sourceEl = e.currentTarget;
-                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
-                              }}
-                              onMouseLeave={(e) => {
-                                const sourceEl = e.currentTarget;
-                                setActiveJump((prev) => (prev?.sourceEl === sourceEl ? null : prev));
-                              }}
-                              onFocus={(e) => {
-                                const sourceEl = e.currentTarget;
-                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
-                              }}
-                              onBlur={(e) => {
-                                const sourceEl = e.currentTarget;
-                                setActiveJump((prev) => (prev?.sourceEl === sourceEl ? null : prev));
-                              }}
-                              onClick={(e) => {
-                                const sourceEl = e.currentTarget;
-                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
-                                onJumpToField(item.jumpTarget!);
-                              }}
-                            >
-                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                                <circle cx="12" cy="10" r="3" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
+                <div className="doubt-items">
+                  {curCase.evalSummary.doubts.map((d) => (
+                    <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
+                      <div>{d.text}</div>
+                      <div className="doubt-item-btns">
+                        <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
+                        <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <div className="review-check-empty-ok">
-                  KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.
-                </div>
-              )}
-
-              {curCase.evalSummary.doubts.length > 0 ? (
-                <div className="review-doubt-sub">
-                  <div className="review-doubt-sub-title">날짜 · 임상 확인 ({curCase.evalSummary.doubts.length}건)</div>
-                  <div className="doubt-items">
-                    {curCase.evalSummary.doubts.map((d) => (
-                      <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
-                        <div>{d.text}</div>
-                        <div className="doubt-item-btns">
-                          <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
-                          <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : kaersGapItems.length === 0 ? (
-                <div className="review-check-empty-ok" style={{ marginTop: 6 }}>
-                  제출 전 확인할 누락·보완 사항이 없습니다.
-                </div>
-              ) : null}
-            </section>
+              </section>
+            )}
 
             <ForbiddenAbbrWarnings warnings={reviewKopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
 
@@ -737,13 +607,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </>
         )}
       </div>
-      {jumpLine && (
-        <svg className="kaers-jump-connector" aria-hidden="true">
-          <polyline points={jumpLine.points} />
-          <circle cx={jumpLine.startX} cy={jumpLine.startY} r="2.5" />
-          <circle cx={jumpLine.endX} cy={jumpLine.endY} r="3.5" />
-        </svg>
-      )}
     </aside>
   );
 };

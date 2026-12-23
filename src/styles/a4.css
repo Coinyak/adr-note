@@ -98,15 +98,6 @@
     box-shadow: 0 1px 3px rgba(15, 23, 42, .12); transition: all .14s ease;
   }
   .btn-primary-sm:hover { background: var(--accent-hover); box-shadow: 0 2px 6px rgba(15, 23, 42, .16); }
-  .btn-kaers-crimson {
-    height: 28px; padding: 0 11px; border-radius: 7px;
-    background: #8b1e2b; border: 1px solid #701521; color: #fff;
-    font-size: 12px; font-weight: 700;
-    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    white-space: nowrap; flex-shrink: 0; line-height: 1; outline: none; transition: all .14s ease;
-  }
-  .btn-kaers-crimson:hover { background: #701521; border-color: #580f18; }
-  .btn-kaers-crimson:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, #8b1e2b 32%, transparent); }
   .btn-primary-sm:focus-visible, .btn-ghost-sm:focus-visible, .ruby-switch:focus-visible, .step-pill:focus-visible {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
   }
@@ -731,12 +722,12 @@
     .tb-btn { padding-inline: 3px; min-width: 24px; }
     .tb-select { padding-left: 4px; padding-right: 20px; }
     .workspace-toolbar .tb-sep { margin: 0; width: 3px; }
-    .workspace-toolbar :is(.btn-primary-sm, .btn-ghost-sm, .ruby-switch, .btn-kaers-crimson) { padding-inline: 8px; font-size: 12px; }
+    .workspace-toolbar :is(.btn-primary-sm, .btn-ghost-sm, .ruby-switch) { padding-inline: 8px; font-size: 12px; }
   }
   @media (max-width: 960px) {
     .step-pill { padding-inline: 5px; }
     .workspace-toolbar .doc-toolbar { flex-wrap: wrap; max-width: 100%; }
     .workspace-toolbar { gap: 5px; padding-inline: 7px; }
     .workspace-toolbar .step-cta-group { gap: 4px; }
-    .workspace-toolbar :is(.btn-primary-sm, .btn-ghost-sm, .ruby-switch, .btn-kaers-crimson) { padding-inline: 6px; }
+    .workspace-toolbar :is(.btn-primary-sm, .btn-ghost-sm, .ruby-switch) { padding-inline: 6px; }
   }

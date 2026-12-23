@@ -13,7 +13,6 @@ interface A4StepHeaderProps {
   visibleFixCount: number;
   reviewBusy: boolean;
   onRunReview: () => void;
-  onOpenKaers?: () => void;
 }
 
 const VISIBLE_STEPS: Array<{ step: WorkflowStep; label: string }> = [
@@ -33,7 +32,6 @@ export const A4StepHeader: React.FC<A4StepHeaderProps> = ({
   visibleFixCount,
   reviewBusy,
   onRunReview,
-  onOpenKaers,
 }) => {
   const isReviewStep = curStep >= 2;
   return (
@@ -68,11 +66,6 @@ export const A4StepHeader: React.FC<A4StepHeaderProps> = ({
           >
             <span className="sw-track"><span className="sw-knob" /></span>
             <span>글 위 제안 {inlineFixCount}건</span>
-          </button>
-        )}
-        {isReviewStep && onOpenKaers && (
-          <button type="button" className="btn-kaers-crimson" onClick={onOpenKaers}>
-            KAERS 8탭 도우미
           </button>
         )}
         <button
