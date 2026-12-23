@@ -1,5 +1,5 @@
 import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
-import { POOL_LABELS, formatSpanId, saveEmrIndexLocal } from '../../domain/emrIndex/index';
+import { POOL_LABELS, formatSpanId, loadEmrIndexLocal, saveEmrIndexLocal } from '../../domain/emrIndex/index';
 import {
   indexEmrSafe,
   loadEmrIndexSafe,
@@ -48,7 +48,6 @@ export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepu
   const query = request.query.trim();
   if (!query) return { caseId: request.caseId, query, hits: [], contextBlock: '', includedFoldedCount: 0, sourceId: null };
   let doc = request.doc ?? await loadEmrIndexSafe(request.caseId);
-  if (request.doc) saveEmrIndexLocal(request.doc);
   if ((!doc || doc.source.rawText !== (request.rawText ?? doc.source.rawText)) && (request.rawText ?? '').trim()) {
     doc = await indexEmrSafe(request.caseId, request.rawText!, {
       sourceId: doc?.source.sourceId,
@@ -59,11 +58,10 @@ export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepu
   if (!doc) {
     return { caseId: request.caseId, query, hits: [], contextBlock: '', includedFoldedCount: 0, sourceId: null };
   }
-  saveEmrIndexLocal(doc);
+  // 리뷰가 들고 있던 예전 사본으로 그 뒤에 한 제외를 덮어쓰지 않는다.
+  if (loadEmrIndexLocal(request.caseId)?.source.rawText !== doc.source.rawText) saveEmrIndexLocal(doc);
   const limit = Math.max(1, Math.min(30, request.limit ?? 8));
-  const isExcluded = (item: { pool: string }) => request.skipExcluded === true && item.pool === 'folded';
-  const found = await searchEmrSpansSafe(request.caseId, query, 'all', limit + doc.curation.filter(isExcluded).length);
-  const hits = found.filter((hit) => !isExcluded(hit)).slice(0, limit);
+  const hits = await searchEmrSpansSafe(request.caseId, query, request.skipExcluded ? 'included' : 'all', limit);
   const includedFoldedCount = hits.filter((hit) => hit.pool === 'folded').length;
   return {
     caseId: request.caseId,

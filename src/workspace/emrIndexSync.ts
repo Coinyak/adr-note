@@ -1,6 +1,6 @@
 import type { AdrCase } from '../types/adr';
 import type { EmrIndexStats } from '../types/emrIndex';
-import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
+import { reindexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
 import { indexEmrSafe } from '../services/tauri/emr';
 
 export interface EmrIndexStamp {
@@ -17,12 +17,11 @@ export interface EmrIndexMeta {
 /** 원문 인덱스를 즉시 로컬에 반영하고 SQLite/데스크톱 저장소에 비동기로 연동한다. */
 export function stampForRawEmr(caseId: string, rawText: string, meta?: EmrIndexMeta): EmrIndexStamp | null {
   if (!caseId || !rawText.trim()) return null;
-  const local = indexEmrLocal(rawText, caseId, {
+  const local = reindexEmrLocal(rawText, caseId, {
     sourceId: meta?.sourceId,
     primaryDept: meta?.primaryDept,
     referenceDate: meta?.referenceDate,
   });
-  saveEmrIndexLocal(local);
   void indexEmrSafe(caseId, rawText, {
     sourceId: meta?.sourceId ?? local.source.sourceId,
     primaryDept: meta?.primaryDept,

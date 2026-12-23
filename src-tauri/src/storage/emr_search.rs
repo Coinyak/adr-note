@@ -50,7 +50,7 @@ fn latest_source_id(conn: &Connection, case_id: &str) -> Result<Option<String>, 
 }
 
 /// FTS5 trigram 검색(3자 미만·FTS 오류 시 LIKE 폴백)으로 접힌 스팬까지 재조회한다.
-/// 최신 `source_id`와 풀 필터를 SQL 단계에 적용해 구버전 누수와 `LIMIT` 절단을 막는다.
+/// `included`는 평가자가 제외하지 않은 문단 전체다. 최신 `source_id`와 풀 필터를 SQL 단계에 적용해 구버전 누수와 `LIMIT` 절단을 막는다.
 pub fn search_emr_spans(
     conn: &Connection,
     case_id: &str,
@@ -85,7 +85,8 @@ pub fn search_emr_spans(
              WHERE emr_spans_fts MATCH ?1
                AND emr_spans_fts.case_id = ?2
                AND emr_spans_fts.source_id = ?3
-               AND (?4 IS NULL OR COALESCE(emr_curation_state.pool, 'active') = ?4)
+               AND (?4 IS NULL OR COALESCE(emr_curation_state.pool, 'active') = ?4
+                 OR (?4 = 'included' AND COALESCE(emr_curation_state.pool, 'active') <> 'folded'))
              LIMIT ?5",
         ) {
             let map_row = |row: &rusqlite::Row<'_>| {
@@ -113,7 +114,8 @@ pub fn search_emr_spans(
                  WHERE emr_spans.case_id = ?1
                    AND emr_spans.source_id = ?2
                    AND emr_spans.raw_excerpt LIKE ?3 ESCAPE '\\'
-                   AND (?4 IS NULL OR COALESCE(emr_curation_state.pool, 'active') = ?4)
+                   AND (?4 IS NULL OR COALESCE(emr_curation_state.pool, 'active') = ?4
+                 OR (?4 = 'included' AND COALESCE(emr_curation_state.pool, 'active') <> 'folded'))
                  ORDER BY emr_spans.seq ASC LIMIT ?5",
             )
             .map_err(|e| e.to_string())?;
@@ -186,11 +188,6 @@ pub fn search_emr_spans(
             .optional()
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| "active".to_string());
-        if let Some(filter) = pool {
-            if current_pool != filter {
-                continue;
-            }
-        }
         let snippet = make_snippet(&span.raw_excerpt, q, 180);
         out.push(EmrSpanSearchHit { span, annotation, pool: current_pool, snippet });
         if out.len() >= limit {

@@ -9,7 +9,7 @@ import {
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
-import { numbersAsText, parseChecklistItems } from '../../utils/adrResponseParser';
+import { readRowCells, parseChecklistItems } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
@@ -155,7 +155,7 @@ const ADR_BLANK = { term: '', meddra: '', startDate: '', endDate: '', timeNote: 
 const DRUG_BLANK = { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', meddraCode: '', action: '' };
 /** AI가 빠뜨리거나 글자가 아닌 형식으로 보낸 칸은 빈칸으로 둔다. 칸 하나 때문에 리뷰 전체가 멈추지 않게 한다. */
 const fillRow = <T extends object>(row: T, blank: Omit<T, 'evidenceSpans'>): T => {
-  const cells = numbersAsText(row) as Record<string, unknown>;
+  const cells = readRowCells(row);
   return { ...cells, ...Object.fromEntries(Object.keys(blank).map((key) => [key, typeof cells[key] === 'string' ? cells[key] : ''])) } as T;
 };
 

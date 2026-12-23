@@ -1,10 +1,11 @@
 import type { EmrIndexDocument, EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
 import {
-  indexEmrLocal,
   loadEmrIndexLocal,
+  reindexEmrLocal,
   saveEmrIndexLocal,
   searchEmrSpansLocal,
   updateEmrSpanPoolLocal,
+  type EmrPoolFilter,
   type IndexEmrOptions,
 } from '../../domain/emrIndex/index';
 import { isTauriEnv, tauriInvoke } from './core';
@@ -30,7 +31,7 @@ export async function indexEmrSafe(
       // 폴백 인덱스는 동일한 무손실·ConText 규칙을 로컬에서 수행한다.
     }
   }
-  return saveEmrIndexLocal(indexEmrLocal(rawText, caseId, options));
+  return reindexEmrLocal(rawText, caseId, options);
 }
 
 export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument | null> {
@@ -52,7 +53,7 @@ export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument
 export async function searchEmrSpansSafe(
   caseId: string,
   query: string,
-  pool?: EmrSpanPool | 'all',
+  pool?: EmrPoolFilter,
   limit = 30,
 ): Promise<EmrSpanSearchHit[]> {
   if (isTauriEnv()) {
