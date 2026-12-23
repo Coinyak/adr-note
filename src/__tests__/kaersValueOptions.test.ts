@@ -39,7 +39,8 @@ const drugOf = (patch: Record<string, string>) => {
 };
 
 describe('AI가 문장으로 답한 값의 뜻을 추측하지 않는다', () => {
-  test.each(['회복 여부 불명', '회복 여부 알 수 없음', '호전 여부 불명', '후유증 없음', '사망하지 않음', '비치명적'])(
+  test.each(['회복 여부 불명', '회복 여부 알 수 없음', '호전 여부 불명', '후유증 없음', '사망하지 않음', '비치명적',
+    '회복(후유증 남음)', '회복(되지 않음)', '사망(하지 않음)'])(
     '결과 "%s"는 비워 두고 원래 문구로 확인을 부탁한다', (phrase) => {
       const { value, warnings } = outcomeOf(phrase);
       expect(value).toBe('');
@@ -47,7 +48,7 @@ describe('AI가 문장으로 답한 값의 뜻을 추측하지 않는다', () =>
     },
   );
 
-  test.each(['중단 여부 불명', '중단하지 않음', '중단 없이 계속 투여', '감량하지 않음', '유지하지 않고 중단'])(
+  test.each(['중단 여부 불명', '중단하지 않음', '중단 없이 계속 투여', '감량하지 않음', '유지하지 않고 중단', '중단(하지 않음)'])(
     '조치 "%s"는 알 수 없음으로 두고 확인을 부탁한다', (phrase) => {
       const { row, warnings } = drugOf({ action: phrase });
       expect(row?.action).toBe('알 수 없음');
@@ -71,10 +72,9 @@ describe('선택지와 같은 값은 그대로 받는다', () => {
     for (const option of KAERS_RECHALLENGE_OPTS) expect(drugOf({ rechallenge: option })).toMatchObject({ row: { rechallenge: option }, warnings: [] });
   });
 
-  test('띄어쓰기·하이픈 차이와 뒤에 붙인 괄호 설명만 흡수한다', () => {
-    expect(outcomeOf('회복 중 (11/24 발진 감소)').value).toBe('회복중');
+  test('띄어쓰기·하이픈 차이만 흡수한다', () => {
+    expect(outcomeOf('회복 중').value).toBe('회복중');
     expect(drugOf({ action: '투여 중지' }).row?.action).toBe('투여중지');
-    expect(drugOf({ action: '중단(피로감)' }).row?.action).toBe('투여중지');
     expect(drugOf({ rechallenge: '재투여함-결과모름' }).row?.rechallenge).toBe('재투여함 - 결과 모름');
   });
 });

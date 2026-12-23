@@ -1,6 +1,5 @@
 import { isDirectEntryOption } from './clarificationOptions';
-import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge } from './kaersValues';
-import { normalizeSae } from './saeValue';
+import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge, normalizeSae } from './kaersValues';
 import type {
   AdrRow,
   ClarificationFact,
@@ -427,7 +426,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         endDate: asTrimmedString(r.endDate),
         timeNote: asTrimmedString(r.timeNote),
         outcome: normalizeOutcome(r.outcome, warnings, `이상반응 "${term}"`),
-        sae: normalizeSae(r.sae, warnings, term),
+        sae: normalizeSae(r.sae, warnings, `이상반응 "${term}"`),
         action: asTrimmedString(r.action),
       });
     }
@@ -516,7 +515,7 @@ function cleanOptionalField(v: unknown): string {
           kor: asTrimmedString(pr.kor) || '미평가',
           naranjo: asTrimmedString(pr.naranjo) || '미평가',
           ctcae: asTrimmedString(pr.ctcae) || '미평가',
-          sae: normalizeSae(pr.sae, warnings, term),
+          sae: normalizeSae(pr.sae, warnings, `이상반응 "${term}"`),
           outcome: normalizeOutcome(pr.outcome, warnings, `이상반응 "${term}"`),
           naranjoItems: parseChecklistItems(pr.naranjoItems),
           korItems: parseChecklistItems(pr.korItems),

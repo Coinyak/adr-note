@@ -264,9 +264,7 @@ export function reconcileAdrSeverity(c: AdrCase): AdrCase {
 /** 절에 이상반응명이나 그 일부 단어가 있는지 본다. 다른 사건의 기록을 이 반응에 옮겨 붙이지 않기 위한 확인이다. */
 export function clauseMentionsTerm(clause: string, term: string): boolean {
   const text = clause.toLowerCase();
-  const name = term.trim().toLowerCase();
-  return Boolean(name) && (text.includes(name)
-    || name.split(/[\s,;/·()]+/).some((token) => token.length >= 2 && text.includes(token)));
+  return term.toLowerCase().split(/[\s,;/·()]+/).some((token) => token.length >= 2 && text.includes(token));
 }
 
 /** AI가 비중대로 둔 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */

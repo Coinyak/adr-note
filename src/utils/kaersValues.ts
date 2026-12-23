@@ -2,6 +2,7 @@ import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
   KAERS_RECHALLENGE_OPTS,
+  KAERS_SAE_OPTS,
 } from '../constants/kaers';
 
 /** 값 전체가 이 표현과 같을 때만 선택지로 바꾼다. '회복 여부 불명'처럼 목록에 없는 문장은 뜻을 추측하지 않는다. */
@@ -37,12 +38,8 @@ function keyOf(value: string): string {
 }
 
 function pickOption(value: string, options: readonly string[], aliases: Aliases): string | undefined {
-  const text = value.normalize('NFKC');
-  // '중단(피로감)'처럼 뒤에 괄호로 붙인 설명은 빼고 비교한다.
-  const keys = [keyOf(text), keyOf(text.replace(/[([][\s\S]*$/, ''))];
-  return options.find((option) => (
-    [option, ...(aliases[option] ?? [])].some((word) => keys.includes(keyOf(word)))
-  ));
+  const key = keyOf(value);
+  return options.find((option) => [option, ...(aliases[option] ?? [])].some((word) => keyOf(word) === key));
 }
 
 function normalizeWith(
@@ -60,6 +57,19 @@ function normalizeWith(
     return fallback.unmatched;
   };
 }
+
+const seriousAs = (...kinds: string[]) => kinds.flatMap((kind) => [kind, `중대 (${kind})`]);
+const SAE_ALIASES: Aliases = {
+  '중대 (사망)': seriousAs('사망'),
+  '중대 (생명위협)': seriousAs('생명위협', '생명을 위협함'),
+  '중대 (입원/연장)': seriousAs('입원', '입원/연장', '입원 연장', '입원/입원연장', '입원·입원기간 연장'),
+  '중대 (장애/기능저하)': seriousAs('장애', '장애/기능저하'),
+  '중대 (선천적 기형)': seriousAs('선천적 기형', '선천성 기형'),
+  '중대 (의학적으로 중요)': ['중대', ...seriousAs('의학적으로 중요', '의학적 중요')],
+};
+export const normalizeSae = normalizeWith(
+  KAERS_SAE_OPTS, SAE_ALIASES, { empty: '', unmatched: '' }, (value) => `중대성("${value}")`,
+);
 
 /** 이상반응의 회복 결과. label은 `이상반응 "발진"`처럼 경고 앞에 붙는 대상이다. */
 export const normalizeOutcome = normalizeWith(

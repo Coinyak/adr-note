@@ -31,7 +31,7 @@ describe('앱은 서술을 추측해 중대성이나 CTCAE 등급을 만들지 �
   });
 });
 
-describe('AI가 적은 중대성은 선택지 모양일 때만 맞추고 나머지는 추측하지 않는다', () => {
+describe('AI가 적은 중대성은 값 전체가 선택지와 같을 때만 맞추고 나머지는 추측하지 않는다', () => {
   const parse = (sae: string) => {
     const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify({ adrRows: [{ term: '발진', sae }] })}\n\`\`\``);
     if (!parsed.ok) throw new Error('parse');
@@ -43,8 +43,13 @@ describe('AI가 적은 중대성은 선택지 모양일 때만 맞추고 나머�
     ['중대 (입원/입원연장)', '중대 (입원/연장)', false],
     ['중대', '중대 (의학적으로 중요)', false],
     ['생명위협', '중대 (생명위협)', false],
-    ['비중대 (경미)', '비중대', false],
-    ['중대 (입원 여부 확인 필요)', '중대 (입원/연장)', true],
+    ['비중대', '비중대', false],
+    ['비중대 아님', '', true],
+    ['비중대 (입원 필요)', '', true],
+    ['비중대 (경미)', '', true],
+    ['중대 (입원하지 않음)', '', true],
+    ['중대 (사망하지 않음)', '', true],
+    ['중대 (입원 여부 확인 필요)', '', true],
     ['중대하지 않음', '', true],
     ['입원하지 않음', '', true],
     ['생명을 위협하지 않음', '', true],
