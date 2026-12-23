@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaudeMd, checkSkillLinks, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
+import { areaContext, areas, testPathFor, unmappedRows, validateArea, wikiPath, wikiRows, workspaceTestTargets } from './areas.mjs';
+import { checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaudeMd, checkSkillLinks, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 import './file-size-guard-checks.mjs';
 import './tauri-commands-checks.mjs';
@@ -82,6 +83,40 @@ test('nonliteral dynamic imports cannot bypass the runtime boundary', () => {
 test('area evidence identifies an existing workspace row', () => {
   const registry = { writing: { tests: ['existing.test.ts'], evidence: '없는 행' } };
   assert.throws(() => validateArea('writing', registry, () => true, '| 쓰기 원문과 첨삭본 |'), /evidence.*missing/i);
+});
+
+test('area evidence accepts several rows and names every missing one', () => {
+  const wiki = '| 영역 | 유지할 동작 |\n| --- | --- |\n| 쓰기 원문 | 가 |\n| 본문 메모 | 나 |';
+  const registry = (evidence) => ({ writing: { tests: ['existing.test.ts'], evidence } });
+  const validate = (evidence) => validateArea('writing', registry(evidence), () => true, wiki);
+  assert.ok(validate(['쓰기 원문', '본문 메모']));
+  assert.ok(validate('쓰기 원문'));
+  assert.throws(() => validate(['쓰기 원문', '없는 행', '사라진 행']), /missing.*없는 행, 사라진 행/i);
+  assert.throws(() => validate([]), /missing.*empty/i);
+  // 머리글이나 다른 행의 본문에 같은 글자가 있어도 행으로 보지 않는다.
+  assert.throws(() => validate(['영역']), /missing/i);
+  assert.throws(() => validate(['가']), /missing/i);
+});
+
+test('context prints only the linked rows verbatim, then the tests to run', () => {
+  const rows = ['| 쓰기 원문 | `질문 \\| 실행` 유지 | 코드 |', '| 본문 메모 | 나 | 코드 |', '| 채팅 | 다 | 코드 |'];
+  const wiki = ['# 제목', '', '| 영역 | 유지할 동작 | 코드 |', '| --- | --- | --- |', ...rows, '', '표 밖 문단'].join('\r\n');
+  const registry = { writing: { evidence: ['본문 메모', '쓰기 원문'], tests: ['a.test.ts', 'b.test.ts'] } };
+  const output = areaContext('writing', registry, () => true, wiki);
+  assert.ok(output.indexOf(rows[1]) < output.indexOf(rows[0]));
+  assert.ok(output.endsWith('npm run verify -- quick writing\n- a.test.ts\n- b.test.ts'));
+  assert.doesNotMatch(output, /채팅|표 밖 문단|유지할 동작 \| 코드/);
+  assert.throws(() => areaContext('unknown', registry, () => true, wiki), /unknown area.*writing/i);
+});
+
+test('every workspace row is well formed and reachable from an area', () => {
+  const wiki = fs.readFileSync(wikiPath, 'utf8');
+  const lines = wiki.split(/\r?\n/).filter((line) => line.startsWith('|'));
+  const broken = lines.filter((line) => line.match(/(?<!\\)\|/g).length !== 4).map((line) => line.slice(0, 40));
+  assert.deepEqual(broken, [], 'escape | inside code as \\|');
+  assert.equal(wikiRows(wiki).size, lines.filter((line) => !/^\| (?:---|영역 \|)/.test(line)).length, 'row titles must be unique');
+  assert.deepEqual(unmappedRows(), [], 'link new rows in scripts/areas.mjs');
+  assert.deepEqual(unmappedRows({ writing: { evidence: '가' } }, '| 가 | 1 |\n| 나 | 2 |'), ['나']);
 });
 
 test('all Tauri packages are restricted to the bridge', () => {
