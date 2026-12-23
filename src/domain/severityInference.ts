@@ -261,14 +261,21 @@ export function reconcileAdrSeverity(c: AdrCase): AdrCase {
   return adrRows.some((row, index) => row !== c.adrRows[index]) ? { ...c, adrRows } : c;
 }
 
+/** 절에 이상반응명이나 그 일부 단어가 있는지 본다. 다른 사건의 기록을 이 반응에 옮겨 붙이지 않기 위한 확인이다. */
+export function clauseMentionsTerm(clause: string, term: string): boolean {
+  const text = clause.toLowerCase();
+  const name = term.trim().toLowerCase();
+  return Boolean(name) && (text.includes(name)
+    || name.split(/[\s,;/·()]+/).some((token) => token.length >= 2 && text.includes(token)));
+}
+
 /** AI가 비중대로 둔 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */
 export function severityRecordNotices(c: AdrCase): string[] {
   const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
   return active.filter(isUnratedRow).flatMap((row) => {
-    const tokens = row.term.toLowerCase().split(/[\s,;/·()]+/).filter((token) => token.length >= 2);
     const record = clausesOf(c.detail).find((clause) => (
       (clauseHasObjectiveSevereEvidence(clause) || hasNarrativeSeriousOutcome(clause))
-      && (active.length <= 1 || tokens.some((token) => clause.toLowerCase().includes(token))
+      && (active.length <= 1 || clauseMentionsTerm(clause, row.term)
         || (NEUTROPENIA_TERM_RE.test(row.term) && /ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause)))
     ));
     return record ? [`${row.term.trim()}: 원문에 "${record}"라는 기록이 있습니다. 표의 중대성(${row.sae.trim() || '미입력'})을 볼 때 참고하세요.`] : [];

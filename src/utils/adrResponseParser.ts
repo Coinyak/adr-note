@@ -1,9 +1,5 @@
 import { isDirectEntryOption } from './clarificationOptions';
-import {
-  KAERS_DRUG_ACTIONS,
-  KAERS_OUTCOMES,
-  KAERS_RECHALLENGE_OPTS,
-} from '../constants/kaers';
+import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge } from './kaersValues';
 import { normalizeSae } from './saeValue';
 import type {
   AdrRow,
@@ -148,47 +144,6 @@ function escapeRawNewlinesInJsonStrings(input: string): string {
     out += ch;
   }
   return out;
-}
-
-function normalizeOutcome(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '';
-  if ((KAERS_OUTCOMES as readonly string[]).includes(s)) return s;
-  if (/회복되지|미회복|호전\s*없|호전되지|미호전/.test(s)) return '회복되지 않음';
-  if (/회복\s*중|호전/.test(s)) return '회복중';
-  if (/후유/.test(s)) return '회복되었으나 후유증 남음';
-  if (/사망/.test(s) || (/치명적/.test(s) && !/비\s*치명|치명적이지\s*않/.test(s))) return '치명적(사망)';
-  if (/회복|소실|완치/.test(s)) return '회복됨';
-  if (/모름|미상|알\s*수\s*없/.test(s)) return '알 수 없음';
-  warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);
-  return '';
-}
-
-function normalizeDrugAction(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '알 수 없음';
-  if ((KAERS_DRUG_ACTIONS as readonly string[]).includes(s)) return s;
-  if (/유지|동일|변경\s*없/.test(s)) return '용량변경없음';
-  if (/중단|중지/.test(s)) return '투여중지';
-  if (/감량|감소/.test(s)) return '용량감소';
-  if (/증량|증가/.test(s)) return '용량증가';
-  if (/해당/.test(s)) return '해당사항 없음';
-  if (/모름|미상|알 수 없음/.test(s)) return '알 수 없음';
-  warnings.push(`약물 "${label}" 투여 조치("${s}") 확인 필요`);
-  return '알 수 없음';
-}
-
-function normalizeRechallenge(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '모름';
-  if ((KAERS_RECHALLENGE_OPTS as readonly string[]).includes(s)) return s;
-  if (/재발\s*안|재발\s*없|음성/.test(s)) return '재투여함 - 재발 안됨';
-  if (/재발|양성/.test(s)) return '재투여함 - 이상사례 재발';
-  if (/결과\s*모름/.test(s)) return '재투여함 - 결과 모름';
-  if (/하지\s*않|미시행|안\s*함|없음/.test(s)) return '재투여하지 않음';
-  if (/모름|미상/.test(s)) return '모름';
-  warnings.push(`약물 "${label}" 재투여 여부("${s}") 확인 필요`);
-  return '모름';
 }
 
 function asTrimmedString(val: unknown): string {
@@ -471,7 +426,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         timeNote: asTrimmedString(r.timeNote),
-        outcome: normalizeOutcome(r.outcome, warnings, term),
+        outcome: normalizeOutcome(r.outcome, warnings, `이상반응 "${term}"`),
         sae: normalizeSae(r.sae, warnings, term),
         action: asTrimmedString(r.action),
       });
@@ -503,8 +458,8 @@ function cleanOptionalField(v: unknown): string {
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: normalizeDrugAction(r.action, warnings, drug),
-        rechallenge: normalizeRechallenge(r.rechallenge, warnings, drug),
+        action: normalizeDrugAction(r.action, warnings, `의심약 "${drug}"`),
+        rechallenge: normalizeRechallenge(r.rechallenge, warnings, `의심약 "${drug}"`),
         lot: asTrimmedString(r.lot),
       });
     }
@@ -529,7 +484,7 @@ function cleanOptionalField(v: unknown): string {
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: normalizeDrugAction(r.action, warnings, drug),
+        action: normalizeDrugAction(r.action, warnings, `병용약 "${drug}"`),
         note: asTrimmedString(r.note),
       });
     }
@@ -562,7 +517,7 @@ function cleanOptionalField(v: unknown): string {
           naranjo: asTrimmedString(pr.naranjo) || '미평가',
           ctcae: asTrimmedString(pr.ctcae) || '미평가',
           sae: normalizeSae(pr.sae, warnings, term),
-          outcome: normalizeOutcome(pr.outcome, warnings, term),
+          outcome: normalizeOutcome(pr.outcome, warnings, `이상반응 "${term}"`),
           naranjoItems: parseChecklistItems(pr.naranjoItems),
           korItems: parseChecklistItems(pr.korItems),
         });

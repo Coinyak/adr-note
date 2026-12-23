@@ -193,8 +193,7 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
     if (known(facts.toxicLevelDetected)) slots.add(7);
     if (known(facts.doseDependent)) slots.add(8);
     if (known(facts.priorExposureAdr)) slots.add(9);
-    // 객관적 증거는 양성이 확인된 경우만 확정 사실로 본다(근거 미검출은 AI 판단 여지).
-    if (facts.objectiveEvidence === true) slots.add(10);
+    // 10번(객관적 증거)은 본문의 검사 기록이 이 반응을 확인한 것인지 앱이 확정할 수 없어 AI 판단에 맡긴다.
   }
   return slots;
 }
