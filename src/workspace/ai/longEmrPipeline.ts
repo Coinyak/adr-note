@@ -246,22 +246,18 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   }
   rows = dropV1BlockedRows(rows, stage.violations);
-  attachFallbackEvidenceSpans(doc, {
-    adrRows: rows.adrRows,
-    suspectRows: rows.suspectRows,
-    concomRows: rows.concomRows,
-  });
   // V3로 확인된 필드는 파생 계산·의견·저장에 쓰기 전에 그 필드만 보류한다.
   const rowQuarantine = quarantineStructuredRows(rows, stage.violations, input.previousRows);
   rows = keepTableValues(ignoreUnrequestedClears(rowQuarantine.rows, input.reviewInstruction), input.previousRows);
-  // 보류 후 남은 행·스팬 기준으로 V1을 다시 확인해 정상 행은 유지한다.
+  // 보류 후 남은 행으로 V1을 다시 확인한다. 평가자의 기존 행은 AI에게 보내지 않은 구간을 근거로 가질 수 있어 원문 전체에서 찾는다.
   const finalV1 = verifySpanConTextGuard({
     adrRows: rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'],
     suspectRows: rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'],
     concomRows: rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'],
-    spans,
-    annotations,
+    spans: allSpans,
+    annotations: allAnnotations,
   });
+  attachFallbackEvidenceSpans(doc, rows);
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
       `${item.code}|${item.severity}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${item.message}`;

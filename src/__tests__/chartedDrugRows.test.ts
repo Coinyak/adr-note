@@ -1,9 +1,12 @@
+import { act } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase } from '../data/seedCases';
+import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { indexEmrLocal } from '../domain/emrIndex';
 import type { AdrCase } from '../types/adr';
 import { FAST_PATH_MAX_CHARS } from '../utils/promptStages';
+import { setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
 /** 긴 입원 차트에서 AI가 찾은 약을 앱이 근거 없이 지우지 않는다. 원문은 모두 합성이다. */
 const ORDERS = [
@@ -110,4 +113,47 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(concoms).toEqual([]);
     });
   });
+});
+
+test('확인 안내를 저장되는 리뷰 대화에도 남긴다', async () => {
+  const curCase: AdrCase = { ...createBlankCase(), id: 'charted_chat', isBlank: false, detail: ORDERS, rawEmr: ORDERS };
+  const [span] = indexEmrLocal(ORDERS, curCase.id).spans.filter((item) => item.rawExcerpt.includes('합성약 K 100mg hold'));
+  const reply = `\`\`\`adr-update\n${JSON.stringify({
+    opinion: '합성약 K와 가려움증의 관련성을 평가하였다.', adrRows: [{ term: '가려움증', outcome: '알 수 없음', sae: '비중대' }],
+    suspectRows: [{ drug: '합성약 K', evidenceSpans: [{ spanId: span.spanId, quote: '합성약 K 100mg hold d/t 시술' }] }],
+  })}\n\`\`\``;
+  const live = { ok: true as const, data: { reply, providerUsed: 'synthetic', modelUsed: 'fixed', phiMasked: false } };
+  const { result, chatThreadsRef } = setupWithStatefulChat({ curCase, getCaseById: () => curCase, callAiWithAdrJsonRetry: async () => ({ live, parsed: parseAdrUpdateResponse(reply) }) });
+  await act(() => result.current.runReview());
+  expect(JSON.stringify(chatThreadsRef.current)).toContain('원문을 확인해 주세요. 투약 여부: 합성약 K.');
+});
+
+test.each([['짧은 원문', 0], ['긴 원문', 40]])('%s: AI가 근거를 비워 보내도 앱이 고른 문단과 다르다며 약 이름과 용량을 지우지 않는다', async (_label, visits) => {
+  const source = [
+    ...routine(2024, visits),
+    '2026-12-03 12:00 간호기록 작성과: 간호부\n합성약 A 2g 정맥 투약함. 합성약 E 5mg 환자가 복용 거부하여 투약하지 않음.',
+    '2026-12-04 13:10 간호기록 작성과: 간호부\n합성약 A 투약 중 전신 발진 발생함. 의사 확인 후 합성약 A 중단함.',
+    ...routine(2023, visits),
+  ].join('\n\n');
+  const reply = { opinion: '합성약 A 투여 후 발진이 발생하였다.', adrRows: [{ term: '전신 발진', startDate: '2026-12-04', outcome: '알 수 없음', sae: '비중대' }], suspectRows: [{ drug: '합성약 A 2g', dose: '2g', startDate: '2026-12-03' }] };
+  const working: AdrCase = { ...createBlankCase(), id: 'charted_uncited', isBlank: false, detail: source, rawEmr: source };
+  const result = await runReview(working, async () => `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``);
+  expect(result?.final.suspectRows).toMatchObject([{ drug: '합성약 A 2g', dose: '2g' }]);
+  expect(result?.violations.filter((item) => item.code === 'V1' || item.code === 'V3')).toEqual([]);
+  // 화면에서 원문을 열어 볼 근거는 검증이 끝난 뒤에 붙인다.
+  expect(result?.final.suspectRows[0].evidenceSpans?.length).toBeGreaterThan(0);
+});
+
+test('AI에게 보내지 않은 문단에만 적힌 약과 이상반응도, 앱이 붙인 근거를 이유로 지우지 않는다', async () => {
+  const hidden = '2026-12-04 09:00 간호기록 작성과: 간호부\nBP 120/80. 합성정 10mg 복용 후 전신 발진 발생함.';
+  const source = [...routine(2024, 40), hidden, ...routine(2023, 40)].join('\n\n');
+  const { spans, curation } = indexEmrLocal(source, 'charted_hidden');
+  const span = spans.find((item) => item.rawExcerpt.includes('합성정 10mg'))!;
+  expect(curation.find((item) => item.spanId === span.spanId)?.pool).toBe('folded');
+  const reply = { opinion: '합성정 복용 후 발진이 발생하였다.', adrRows: [{ term: '전신 발진', outcome: '알 수 없음', sae: '비중대' }], suspectRows: [{ drug: '합성정 10mg' }] };
+  const working: AdrCase = { ...createBlankCase(), id: 'charted_hidden', isBlank: false, detail: source, rawEmr: source };
+  const result = await runReview(working, async () => `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``);
+  expect(result?.final.suspectRows.map((row) => [row.drug, row.evidenceSpans?.[0].spanId])).toEqual([['합성정 10mg', span.spanId]]);
+  expect(result?.final.adrRows.map((row) => row.term)).toEqual(['전신 발진']);
+  expect(result?.violations.filter((item) => item.code === 'V1')).toEqual([]);
 });

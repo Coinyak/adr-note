@@ -235,7 +235,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
       const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       for (const [analyte, entries] of outputEntries) {
-        const allSpansWithAnalyte = [...spanEntries.entries()].filter(([, map]) => map.has(analyte));
+        // 표의 행은 원문과 비교한다. 평가자의 표('confirmed')를 원문으로 치면 다른 행의 값이나 원문과 다른 값을 알리지 못한다.
+        const allSpansWithAnalyte = [...spanEntries.entries()].filter(([id, map]) => map.has(analyte) && !(item.rowKey && id === 'confirmed'));
         const citedWithAnalyte = allSpansWithAnalyte.filter(([spanId]) => cited.includes(spanId));
         // 인용 스팬을 지정한 행은 그 인용 안에 있는 값만 허용한다(다른 인용의 값으로 대체하지 않는다).
         const usableSpans = scopedToCitations

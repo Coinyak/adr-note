@@ -49,6 +49,7 @@ import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
+import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { keepTableValues } from '../../domain/verification/previousRows';
 import {
@@ -224,11 +225,9 @@ async function verifySingleReview(
 ): Promise<{ parsed: ParsedReview; verification: ReviewVerificationSummary }> {
   const rawText = opts.working.rawEmr.trim() ? opts.working.rawEmr : opts.working.detail;
   const doc = await loadVerificationDoc(opts, rawText);
-  attachFallbackEvidenceSpans(doc, {
-    adrRows: parsed.data.adrRows,
-    suspectRows: parsed.data.suspectRows,
-    concomRows: parsed.data.concomRows,
-  });
+  for (const name of ['adrRows', 'suspectRows', 'concomRows'] as const) {
+    if (parsed.data[name]) Object.assign(parsed.data, { [name]: alignEvidenceRefs<object>(parsed.data[name], doc?.spans ?? []) });
+  }
   const previousRows = {
     adrRows: opts.working.adrRows,
     suspectRows: opts.working.suspectRows,
@@ -300,6 +299,7 @@ async function verifySingleReview(
   ).values());
   const pruned = pruneV1BlockedRows(preSanitized, mergedViolations);
   const sanitized = sanitizeNumericParsedReview(pruned, mergedViolations, previousRows);
+  attachFallbackEvidenceSpans(doc, sanitized.data);
   const repullHits = await collectRepullHits(opts, doc, rawText, rows);
   const summary = buildReviewVerificationSummary({
     caseId: opts.working.id,

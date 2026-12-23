@@ -1,5 +1,7 @@
 import type { EmrSpan } from '../../types/emrIndex';
+import { drugNameMatches } from '../../utils/drugNameMatch';
 import { judgeMention, tagEmrSpan } from '../emrIndex/contextTagger';
+import { deriveKnownDrugs } from './numericEvidence';
 import type {
   AnnotationLike,
   RowWithSpans,
@@ -17,7 +19,7 @@ export function spanText(span: SpanLike): string {
   return String(span.rawExcerpt ?? span.raw_excerpt ?? '');
 }
 
-export function annotationMap(annotations: readonly AnnotationLike[] = []): Map<string, AnnotationLike> {
+function annotationMap(annotations: readonly AnnotationLike[] = []): Map<string, AnnotationLike> {
   const map = new Map<string, AnnotationLike>();
   for (const annotation of annotations) {
     const id = String(annotation.spanId ?? annotation.span_id ?? '');
@@ -100,9 +102,12 @@ function citedLines(text: string, quote: string): string {
   return text.slice(text.lastIndexOf('\n', start) + 1, end < 0 ? undefined : end);
 }
 
+/** 등급과 괄호 병기를 뺀 이상반응 이름. */
+const symptomOf = (term: string) => (extractAdrGradeSpec(term)?.base ?? term.toLowerCase()).replace(/[(（][^)）]*[)）]/g, ' ').trim();
+
 /** 증상 이름이 나올 때마다 '발진 없음'처럼 부정이 바로 붙어 있는지 본다. 같은 문단의 '호흡곤란 없음'은 세지 않는다. */
 function isDenied(term: string, text: string): boolean {
-  const name = term.trim().toLowerCase();
+  const name = symptomOf(term);
   const lower = text.toLowerCase();
   let at = name ? lower.indexOf(name) : -1;
   if (at < 0) return false;
@@ -132,13 +137,16 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[]) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
+    if (!rowKey.trim()) return;
     if (refs.length === 0) {
       warnings.push(`${rowKey}: 원문 스팬 근거가 연결되지 않았습니다.`);
       return;
     }
     const cited: Array<{ text: string; lines: string; tag: AnnotationLike | undefined }> = [];
     const missing: VerificationViolation[] = [];
-    for (const ref of refs) {
+    // 문구를 하나라도 적은 행에서는 번호만 적은 인용을 근거로 세지 않는다.
+    const quoted = refs.filter((ref) => (ref.quote ?? '').trim());
+    for (const ref of quoted.length > 0 ? quoted : refs) {
       const spanId = refId(ref);
       if (!spanId) continue;
       const span = spans.get(spanId);
@@ -160,15 +168,19 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       violations.push(...missing);
       return;
     }
+    // 다른 약이나 증상의 기록을 함께 인용했으면 이 이름이 적힌 줄만 보고 판단한다.
+    const name = kind === 'adr' ? symptomOf(rowKey) : deriveKnownDrugs([row])[0] ?? rowKey;
+    const own = cited.filter(({ lines }) => (kind === 'adr' ? lines.toLowerCase().includes(name) : drugNameMatches(lines, name)));
+    const basis = own.length > 0 ? own : cited;
     if (kind !== 'adr') {
       const unconfirmed = ['held', 'ordered_only', 'not_administered', 'scheduled_future'];
-      if (cited.every(({ tag }) => tag?.temporality === 'scheduled_future' || unconfirmed.includes(tag?.adminStatus ?? tag?.admin_status ?? ''))) {
+      if (basis.every(({ tag }) => tag?.temporality === 'scheduled_future' || unconfirmed.includes(tag?.adminStatus ?? tag?.admin_status ?? ''))) {
         unsure.administration.add(rowKey);
       }
       return;
     }
-    if (cited.every(({ lines, tag }) => tag?.temporality === 'historical' || isDenied(rowKey, lines))) unsure.occurrence.add(rowKey);
-    if (!gradeIsCited(rowKey, cited.map(({ text }) => text))) unsure.grade.add(rowKey);
+    if (basis.every(({ lines, tag }) => tag?.temporality === 'historical' || isDenied(rowKey, lines))) unsure.occurrence.add(rowKey);
+    if (hasSpanPool && !gradeIsCited(rowKey, cited.map(({ text }) => text))) unsure.grade.add(rowKey);
   };
 
   for (const row of input.adrRows ?? []) checkRefs('adr', row, refsOfRow(row));

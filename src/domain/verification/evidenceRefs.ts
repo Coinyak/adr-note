@@ -21,6 +21,7 @@ export function alignEvidenceRefs<T extends object>(rows: readonly T[], spans: r
     const refs = (row as { evidenceSpans?: SpanRefLike[] }).evidenceSpans;
     if (!Array.isArray(refs)) return row;
     const aligned = refs.map(align).filter((ref) => ref !== null);
-    return aligned.length > 0 ? { ...row, evidenceSpans: aligned } : row;
+    const lostAllQuotes = refs.some((ref) => (ref.quote ?? '').trim()) && !aligned.some((ref) => (ref.quote ?? '').trim());
+    return aligned.length > 0 && !lostAllQuotes ? { ...row, evidenceSpans: aligned } : row;
   });
 }

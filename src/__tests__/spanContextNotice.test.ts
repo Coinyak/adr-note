@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { indexEmrLocal } from '../domain/emrIndex';
+import { alignEvidenceRefs } from '../domain/verification/evidenceRefs';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 import type { EmrSpan } from '../types/emrIndex';
 import { buildStepAPrompt } from '../utils/promptStages';
+import { repullEmrSpans } from '../workspace/ai/emrRepull';
 import { buildTargetedRepairPrompt } from '../workspace/ai/targetedRepair';
 
 /** V1은 원문에 없는 인용만 막고, 단어로 추측한 투약 여부·부정·과거력·등급은 알리기만 한다. */
@@ -20,6 +22,9 @@ describe('같은 문단의 다른 약이나 증상 때문에 행을 막거나 �
     ['전신 발진', '전신 발진 발생함.\n호흡곤란 부인함.'],
     ['전신 발진', '전신 발진 발생함.\n과거력: 고혈압.'],
     ['발진', '발진 없음. 2시간 뒤 발진 발생함.'],
+    ['발진 (Grade 2)', 'Grade 2 발진 발생함.'],
+    ['발진', '환자 부인이 발진 발견함.'],
+    ['발진', '발진 발생함, 두통(-)'],
   ])('%s: %s', (term, body) => expect(check('adrRows', term, body)).toEqual({ ok: true, notice: '' }));
 
   test.each([
@@ -32,6 +37,10 @@ describe('같은 문단의 다른 약이나 증상 때문에 행을 막거나 �
 describe('추측만으로는 막지 않고 확인할 이름을 알린다', () => {
   test.each([
     ['adrRows', '발진', '발진 없음. 활력징후 안정적임.', '발생 여부: 발진.'],
+    ['adrRows', '발진 (Grade 2)', 'Grade 2 발진 없음.', '발생 여부: 발진 (Grade 2).'],
+    ['adrRows', '호흡곤란', '호흡곤란 부인함.', '발생 여부: 호흡곤란.'],
+    ['adrRows', '발진 (rash)', '발진(-), 두통(-)', '발생 여부: 발진 (rash).'],
+    ['adrRows', 'rash', 'Patient denies rash.', '발생 여부: rash.'],
     ['adrRows', '두드러기', '과거력: 2019년 두드러기 있었음.', '발생 여부: 두드러기.'],
     ['adrRows', '호중구감소증 (Grade 3)', '호중구감소증 확인됨. 두통은 Grade 3임.', '등급 근거: 호중구감소증 (Grade 3).'],
     ['suspectRows', '합성약 E', '합성약 E 5mg 복용 거부함.', '투약 여부: 합성약 E.'],
@@ -40,6 +49,11 @@ describe('추측만으로는 막지 않고 확인할 이름을 알린다', () =>
 
   test('한 줄에 약이 둘이면 거부한 약을 가려내지 못해도 투약한 약을 막지는 않는다', () => {
     expect(check('suspectRows', '합성약 A', '합성약 A 40mg 투약함. 합성약 E 5mg 복용 거부함.').ok).toBe(true);
+  });
+
+  test('다른 약의 투약 기록을 함께 인용해도 거부한 약의 안내를 빠뜨리지 않는다', () => {
+    const body = '합성약 A 40mg 투약함.\n합성약 E 5mg 복용 거부함.';
+    expect(check('suspectRows', '합성약 E', body, ['합성약 E 5mg 복용 거부함', '합성약 A 40mg 투약함']).notice).toContain('투약 여부: 합성약 E.');
   });
 
   test('등급이 원문에 있으면 알리지 않는다', () => {
@@ -54,10 +68,19 @@ describe('추측만으로는 막지 않고 확인할 이름을 알린다', () =>
 test('원문에 있는 인용이 하나도 없는 행만 오류로 막는다', () => {
   expect(check('suspectRows', '합성약 Z', '합성약 A 투약함.', ['합성약 Z 매일 복용함']).ok).toBe(false);
   expect(check('suspectRows', '합성약 A', '합성약 A 투약함.', ['합성약 A 투약함', '합성약 A 매일 복용함'])).toEqual({ ok: true, notice: '' });
+  // 구간 번호만 적은 인용은 원문에 없는 문구를 대신하지 못한다.
+  const { spans, annotations } = indexEmrLocal(`${NOTE}합성약 A 투약함.`, 'blank_quote');
+  const [row] = alignEvidenceRefs([{ drug: '합성약 Z', evidenceSpans: [{ spanId: spans[0].spanId, quote: '' }, { spanId: spans[0].spanId, quote: '합성약 Z 매일 복용함' }] }], spans);
+  expect(verifySpanConTextGuard({ suspectRows: [row], spans, annotations }).ok).toBe(false);
 });
 
-test('AI에게 보내는 원문에 앱의 추측을 붙이지 않는다', () => {
-  const { spans } = indexEmrLocal(`${NOTE}합성약 A 투약함. 합성약 E 복용 거부함.\n과거력: 고혈압. 발진 없음.`, 'prompt');
+test('AI에게 보내는 원문에 앱의 추측을 붙이지 않는다', async () => {
+  const raw = `${NOTE}합성약 A 투약함. 합성약 E 복용 거부함.\n과거력: 고혈압. 발진 없음.`;
+  const doc = indexEmrLocal(raw, 'prompt');
+  const { spans } = doc;
+  const { contextBlock, hits } = await repullEmrSpans({ caseId: 'prompt', query: '합성약 E', rawText: raw, doc, limit: 5 });
+  expect(hits.length).toBeGreaterThan(0);
+  expect(contextBlock).not.toMatch(/negated|historical|not_administered|ordered_only|\bheld\b/);
   const repair = buildTargetedRepairPrompt({ stage: 'A', violations: [], rows: {}, spans });
   for (const prompt of [buildStepAPrompt({ spans }), repair]) {
     for (const span of spans as EmrSpan[]) expect(prompt).toContain(`[${span.spanId}] ${span.rawExcerpt}`);
