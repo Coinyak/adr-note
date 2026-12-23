@@ -4,7 +4,7 @@ import {
   normalizeDosageToken,
 } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
-import { isReachableDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
+import { isReachableDate, isWrittenDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
   analyteEntriesMatch,
   buildPatientMeasureGrounding,
@@ -169,7 +169,7 @@ export function fieldContainsNumericViolation(
   return normalize(text).includes(normalize(bad));
 }
 
-/** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
+/** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량을 차단하고, 찾지 못한 날짜·기간을 알린다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {
   const violations: VerificationViolation[] = [];
   const tamperedTokens: string[] = [];
@@ -190,7 +190,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     if (!text.trim()) continue;
     const id = spanIdOf(span) || String(spanEntries.size);
     const usable = new Map<string, AnalyteEntry[]>();
-    for (const [analyte, list] of extractAnalyteEntries(text)) {
+    for (const [analyte, list] of extractAnalyteEntries(text, true)) {
       const filtered = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
       if (filtered.length > 0) usable.set(analyte, filtered);
     }
@@ -378,7 +378,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     }
   }
 
-  // 3) 날짜: 원문의 날짜와 간격으로 계산할 수 없는 날짜만 보류하고, 기간은 안내만 남긴다.
+  // 3) 날짜와 기간: 원문에서 찾거나 계산하지 못했다고 틀린 것은 아니다. 값을 지우거나 의견을 보류하지 않고 알린다.
+  //    평가자가 적은 날짜가 있는 칸만 그 날짜를 남긴다.
   const dateCorpus = source.trim() ? source : sourceCorpus;
   if (dateCorpus.trim()) {
     const sourceDates = readSourceDates(dateCorpus);
@@ -392,15 +393,16 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ...(item.field ? { field: item.field } : {}),
         citedSpanIds: item.citedSpanIds,
       };
+      const written = (item.candidates ?? []).some((row) => normalizedDatesIn(String(row[item.field ?? ''] ?? '')).length > 0);
       for (const date of normalizedDatesIn(item.text)) {
-        if (isReachableDate(date, sourceDates)) continue;
+        if (isWrittenDate(date, dateCorpus) || isReachableDate(date, sourceDates)) continue;
         pushViolation(`date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${date}`, {
           code: 'V3',
-          severity: 'error',
-          message: `${fieldLabel}에 원문의 날짜로 확인되지 않는 날짜(${date})가 생성되었습니다.`,
+          severity: written ? 'error' : 'warning',
+          message: `${fieldLabel}의 날짜(${date})를 원문에서 찾지 못했습니다. ${written ? '평가자가 적은 날짜를 남겼습니다.' : '맞는지 확인해 주세요.'}`,
           rowKey: item.rowKey ?? item.label,
           details: { ...target, date, reason: 'date' },
-        }, date);
+        }, written ? date : undefined);
       }
       for (const interval of unmatchedIntervals(item.text, sourceDates)) {
         pushViolation(`interval|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${interval}`, {

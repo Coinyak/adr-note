@@ -1,5 +1,4 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
-import { applyRecordedDrugActionGuardrail, applySwitchDrugConcomGuardrail } from '../utils/clinicalRowGuardrails';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
@@ -608,33 +607,6 @@ export function buildStructuredProposals(
   const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
     rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
   data = { ...data, adrRows: normalizeRows(data.adrRows), suspectRows: normalizeRows(data.suspectRows), concomRows: normalizeRows(data.concomRows) };
-  // 교체 처방약을 병용약에서 제외한다.
-  const suspectRows = [
-    ...(data.suspectRows ?? []),
-    ...curCase.suspectRows,
-  ];
-  const adrOnsetDates = [
-    ...(data.adrRows ?? []).map((row) => row.startDate),
-    ...curCase.adrRows.map((row) => row.startDate),
-  ];
-  let actionGuardWarnings: string[] = [];
-  if (data.suspectRows) {
-    // 원문·기존 표에 근거 없는 투여중지/용량증감 조치는 비우고 사용자 확인 대상으로 남긴다.
-    const actionGuarded = applyRecordedDrugActionGuardrail(data.suspectRows, source, curCase.suspectRows);
-    actionGuardWarnings = actionGuarded.warnings;
-    data = { ...data, suspectRows: actionGuarded.rows };
-  }
-  let concomRemovedBySwitchGuard = false;
-  if (data.concomRows) {
-    const guardedConcom = applySwitchDrugConcomGuardrail(
-      data.concomRows,
-      source,
-      suspectRows,
-      adrOnsetDates,
-    );
-    concomRemovedBySwitchGuard = guardedConcom.length < data.concomRows.length;
-    data = { ...data, concomRows: guardedConcom };
-  }
   const proposals: StructuredProposal[] = [];
   if (opts?.includeDetailProposal && data.revisedDetail && data.revisedDetail.trim() && data.revisedDetail.trim() !== curCase.detail.trim()) {
     const polished = data.revisedDetail.trim();
@@ -694,17 +666,15 @@ export function buildStructuredProposals(
       summary: data.suspectRows.map((r) => `${r.drug} [${r.action}]`).join(', '),
       payload: { suspectRows: data.suspectRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
-      warning: [...actionGuardWarnings, ...valueWarnings].join(' / ') || undefined,
+      warning: valueWarnings.join(' / ') || undefined,
     });
   }
-  if (data.concomRows && (data.concomRows.length > 0 || (concomRemovedBySwitchGuard && curCase.concomRows.length > 0))) {
+  if (data.concomRows && data.concomRows.length > 0) {
     proposals.push({
       id: `sp_concom_${Date.now()}`,
       kind: 'concom',
       label: `6. 병용의약품 표 (${data.concomRows.length}건)`,
-      summary: data.concomRows.length > 0
-        ? data.concomRows.map((r) => r.drug).join(', ')
-        : '교체 처방약 제외로 병용약 없음',
+      summary: data.concomRows.map((r) => r.drug).join(', '),
       payload: { concomRows: data.concomRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
       warning: warnings.filter((w) => w.startsWith('병용약')).join(' / ') || undefined,

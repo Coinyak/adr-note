@@ -4,57 +4,7 @@ import type { AdrCase } from '../types/adr';
 import { reconcileAdrSeverity, severityRecordNotices } from '../domain/severityInference';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { verifyParity } from '../domain/verification/parityGuard';
-import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import { sanitizeClinicalDetail } from '../utils/detailDistill';
-
-const stopActionOf = (source: string, drug = '합성약 A') =>
-  applyRecordedDrugActionGuardrail([{ drug, action: '투여중지' }], source).rows[0].action;
-
-describe('약물 조치 — 실제 중단은 지우지 않고 중단하지 않은 경우만 비운다', () => {
-  test.each([
-    '합성약 A 복용 중 발진 발생하여 중단함.',
-    '합성약 A 10mg 복용 후 발진이 심해 바로 중단.',
-    '합성약 A 투여 후 발진 발생하였고 주치의 판단하에 중단.',
-    '합성약 A 복용 후 발진. 환자 스스로 중단함.',
-    '합성약 A 복용 후 발진. 환자가 임의로 중단함.',
-    '합성약 A 투여 후 발진. 외래에서 중단함.',
-    '합성약 A 투여 후 발진. 의심약 중단.',
-    '합성약 A 투여 후 발진. 원인약제 중단함.',
-    '합성약 A 투여 후 발진. 해당 약물을 중단함.',
-    '합성약 A, 합성약 B 모두 중단.',
-    '합성약 A 10mg, 합성약 B 5mg 중단.',
-    '발진으로 합성약 A, 합성약 B, 합성약 C를 중단함.',
-    '합성약 A 중단 시 발진이 호전됨.',
-    '합성약 A 중단하고 합성약 B 유지함.',
-    '합성약 A를 중단하였다가 재투여 후 계속 복용 중.',
-    '합성약 A를 합성약 B로 교체함.',
-    '합성약 A 투여 후 발진. 즉시 약물 중단하고 항히스타민제 투여.',
-    '발진이 나타났을 때 합성약 A를 중단함.',
-  ])('실제 중단을 유지한다: %s', (source) => {
-    expect(stopActionOf(source)).toBe('투여중지');
-  });
-
-  test('원문에 조치 기록이 없거나 직접 부정됐거나 표의 다른 약에 적힌 조치만 비운다', () => {
-    for (const source of ['합성약 A was not discontinued.', '합성약 A를 중단하지 않음.', '합성약 AB를 중단함.', '합성약 A 복용 후 발진 발생.']) {
-      expect(stopActionOf(source), source).toBe('');
-    }
-    const rows = ['합성약 A', '합성약 B'].map((drug) => ({ drug, action: '투여중지' }));
-    expect(applyRecordedDrugActionGuardrail(rows, '합성약 A 유지. 합성약 B 중단.').rows.map((row) => row.action)).toEqual(['', '투여중지']);
-  });
-
-  test.each([
-    '합성약 A 중단 시 반동 위험이 있어 유지함.',
-    '합성약 A 중단을 권하였으나 환자가 원치 않아 계속 복용.',
-    '합성약 A 중단을 거부하고 계속 복용.',
-    '합성약 A 투여 중단을 보류함.',
-    '합성약 A 과거 중단력 있음, 현재 복용 중.',
-    '합성약 A 중단 필요성 설명함.',
-  ])('시행 여부나 대상이 애매하면 AI 값을 남기고 확인 안내를 단다: %s', (source) => {
-    const result = applyRecordedDrugActionGuardrail([{ drug: '합성약 A', action: '투여중지' }], source);
-    expect(result.rows[0].action).toBe('투여중지');
-    expect(result.warnings.join()).toContain('확인하세요');
-  });
-});
 
 describe('중대성 — 코드는 숫자만 판정하고 서술은 원문 그대로 참고로 보여 준다', () => {
   const caseOf = (detail: string, sae = '비중대'): AdrCase => ({

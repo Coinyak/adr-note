@@ -4,76 +4,11 @@ import { hasNarrativeSeriousOutcome, hasObjectiveSevereEvidence } from '../domai
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { verifyParity } from '../domain/verification/parityGuard';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
-import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 
 /**
  * 가드를 바꿀 때 계속 통과해야 하는 합성 문장 묶음이다. 한 줄은 같은 뜻의 변형이다.
  * 새 오탐을 고칠 때는 보고된 문장만 넣지 말고 어순·조사·표기를 바꾼 변형을 함께 추가한다.
  */
-const actionKept = (source: string, action = '투여중지') =>
-  applyRecordedDrugActionGuardrail([{ drug: '합성약 A', action }], source).rows[0].action === action;
-
-describe('실제로 시행한 약물 조치는 지우지 않는다', () => {
-  test.each([
-    ['발진 뒤 중단', ['합성약 A 복용 중 발진 발생하여 중단함.', '합성약 A 복용 후 발진이 심해 바로 중단.', '합성약 A 투여 후 발진. 즉시 약물 중단.']],
-    ['행위자·장소', ['합성약 A 복용 후 발진. 환자 스스로 중단함.', '합성약 A 투여 후 발진. 외래에서 중단함.', '합성약 A 투여 후 발진. 주치의 판단하에 중단.']],
-    ['일반 명사로 가리킨 약', ['합성약 A 투여 후 발진. 의심약 중단.', '합성약 A 투여 후 발진. 원인약제 중단함.', '합성약 A 투여 후 발진. 해당 약물을 중단함.']],
-    ['여러 약을 함께 중단', ['합성약 A, 합성약 B 모두 중단.', '합성약 A와 합성약 B를 중단함.']],
-    ['약 이름이 조치 뒤', ['투여 중단: 합성약 A', 'D/C 합성약 A 50mg', 'Discontinued 합성약 A on 2026-03-05']],
-    ['중단 뒤 증상 지속', ['합성약 A 중단 후에도 호전되지 않음.', '합성약 A 중단에도 증상 호전 없음.', '합성약 A 중단 3일째 호전되지 않음.']],
-    ['중단 뒤 증상 소실·재투여 계획', ['합성약 A를 중단하여 발진 없어짐.', '합성약 A 중단함 재투여 예정.', '합성약 A 중단 (향후 재투여 여부 검토 예정)']],
-  ])('%s', (_label, sources) => {
-    for (const source of sources) expect(actionKept(source), source).toBe(true);
-  });
-
-  test('표의 두 약이 한 문장에 있으면 어느 쪽 조치도 지우지 않고 한 번만 확인을 부탁한다', () => {
-    const rows = ['합성약 A', '합성약 B'].map((drug) => ({ drug, action: '투여중지' }));
-    for (const source of [
-      '합성약 A, 합성약 B 모두 중단.', '발진으로 합성약 A, 합성약 B를 중단함.', '합성약 A 10mg, 합성약 B 0.5mg 중단.',
-      '합성약 A, 합성약 B 투여 후 발진 발생하여 모두 중단함.', '합성약 A와 합성약 B 중단함.', '합성약 A를 합성약 B로 교체하였다.',
-    ]) {
-      const result = applyRecordedDrugActionGuardrail(rows, source);
-      expect(result.rows, source).toEqual(rows);
-      expect(result.warnings, source).toHaveLength(1);
-      expect(result.warnings[0], source).toContain('"합성약 A"');
-    }
-  });
-
-  test('감량은 약 이름의 위치와 관계없이 유지한다', () => {
-    for (const source of ['합성약 A 50mg에서 25mg으로 감량함.', '감량: 합성약 A 50mg → 25mg']) {
-      expect(actionKept(source, '용량감소'), source).toBe(true);
-    }
-  });
-
-  test('조치에 직접 붙은 부정은 비운다', () => {
-    for (const source of ['합성약 A 중단하지 않고 유지.', '합성약 A를 중단하지는 않음.', '합성약 A 중단 없이 투여함.', '합성약 A 중단 불필요.', '합성약 A was not discontinued.']) {
-      expect(actionKept(source), source).toBe(false);
-    }
-  });
-
-  test('시행 여부가 애매하면 값을 유지하고 확인 안내를 남긴다', () => {
-    for (const source of ['합성약 A 중단 예정.', '합성약 A 중단을 권하였으나 환자가 계속 복용.', '합성약 A 중단 시 반동 위험이 있어 유지함.', '합성약 A를 중단하지 않을 수 없어 조치함.']) {
-      const result = applyRecordedDrugActionGuardrail([{ drug: '합성약 A', action: '투여중지' }], source);
-      expect(result.rows[0].action, source).toBe('투여중지');
-      expect(result.warnings, source).toHaveLength(1);
-      expect(result.warnings[0], source).toContain('확인하세요');
-    }
-  });
-
-  test('계획 뒤에 실제 시행이 있으면 안내 없이 유지한다', () => {
-    const result = applyRecordedDrugActionGuardrail(
-      [{ drug: '합성약 A', action: '투여중지' }], '합성약 A 중단 예정이었고 다음 날 실제로 중단함.',
-    );
-    expect(result).toEqual({ rows: [{ drug: '합성약 A', action: '투여중지' }], warnings: [] });
-  });
-
-  test('원문에 조치 기록이 전혀 없으면 비운다', () => {
-    for (const source of ['합성약 A 복용 후 발진 발생.', '합성약 A 투여 중 두통 호소.']) {
-      expect(actionKept(source), source).toBe(false);
-    }
-  });
-});
-
 describe('환자의 실제 중대 사건을 버리지 않는다', () => {
   test.each([
     ['재입원·입원 연장', ['발진으로 재입원함.', '이상반응으로 입원기간이 5일 연장됨.']],

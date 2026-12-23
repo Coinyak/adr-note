@@ -12,7 +12,6 @@ import {
 } from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
-import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
@@ -30,11 +29,6 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   let working = source;
   let changedCount = 0;
   const sourceText = [source.rawEmr, source.detail].join('\n');
-  const actionGuard = applyRecordedDrugActionGuardrail(
-    parsed.data.suspectRows ?? [],
-    sourceText,
-    source.suspectRows,
-  );
   const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings)
     .map((item) => ({ ...item, payload: keepTableValues(item.payload, source) }));
   for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal))) {
@@ -95,7 +89,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     : [];
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
-  const guardrailWarnings = Array.from(new Set([...actionGuard.warnings, ...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
+  const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
   return {
     working,
     changedCount,

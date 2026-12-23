@@ -51,6 +51,15 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('%s', (_label, pref
     expect(final).toMatchObject(TABLES);
   });
 
+  test('원문에 없는 AI의 날짜는 평가자가 적은 날짜를 바꾸지 못하고, 빈칸에는 확인 안내와 함께 남는다', async () => {
+    const answer = { suspectRows: [{ ...SUSPECT, startDate: '2027-05-10', endDate: '2027-05-20' }], concomRows: [CONCOM], adrRows: [ADR] };
+    const { final, violations } = await review(caseOf(prefix + SOURCE, { ...TABLES, suspectRows: [{ ...SUSPECT, endDate: '' }] }), answer);
+    expect(final.suspectRows).toMatchObject([{ startDate: SUSPECT.startDate, endDate: '2027-05-20' }]);
+    expect(violations.filter((item) => item.details?.reason === 'date').map((item) => item.message)).toEqual(expect.arrayContaining([
+      expect.stringContaining('날짜(2027-05-20)를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.'),
+    ]));
+  });
+
   test('AI가 다른 값을 낸 칸은 지금처럼 AI의 값으로 바뀐다', async () => {
     const { final } = await review(caseOf(prefix + SOURCE), {
       suspectRows: [blanked(SUSPECT, '', { freq: '2', action: '용량변경없음' })], concomRows: [CONCOM], adrRows: [blanked(ADR, '', { outcome: '회복중', sae: '비중대' })],
@@ -154,12 +163,6 @@ describe('같은 약이 여러 행일 때', () => {
     const { final } = await review(caseOf(SOURCE), { ...TABLES, suspectRows: [SUSPECT, { drug: '합성약 A', startDate: '2026-12-10' }] });
     expect(final.suspectRows[1]).toMatchObject({ startDate: '2026-12-10', endDate: '', doseNote: '', freq: '', indication: '' });
   });
-});
-
-test('기록에 없어 받지 않은 AI의 투여 조치 대신 평가자가 적은 조치를 남긴다', async () => {
-  const written = { ...SUSPECT, action: '용량변경없음' };
-  const { final } = await review(caseOf(SOURCE, { ...TABLES, suspectRows: [written] }), { ...TABLES, suspectRows: [{ ...SUSPECT, action: '용량증가' }] });
-  expect(final.suspectRows[0].action).toBe('용량변경없음');
 });
 
 test('투여 목적이 바뀌면 이전 목적의 MedDRA 코드를 남기지 않는다', async () => {

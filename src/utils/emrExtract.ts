@@ -422,12 +422,3 @@ export function buildEmrExtract(raw: string, options?: Partial<EmrExtractOptions
     switchPairs: switches,
   };
 }
-
-/** 교체·대체 처방약(switch drug)은 발현 당시 병용약이 아니므로 병용약 목록에서 제외한다. */
-export function removeSwitchDrugsFromConcom<T extends { drug: string }>(
-  rows: T[],
-  switchPairs: Array<{ from: string; to: string }>,
-): T[] {
-  if (switchPairs.length === 0) return rows;
-  return rows.filter((row) => !switchPairs.some((pair) => sameDrug(pair.to, row.drug)));
-}
