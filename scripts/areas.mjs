@@ -35,6 +35,7 @@ export const areas = Object.fromEntries(Object.entries({
   proofreading: [[
     '첨삭과 글 위 표시',
     '상세내용 H.1 정리',
+    '본문 정리 제안',
     '확인 질문과 리뷰 종료',
     '확인 질문의 판단 위임과 답변 충돌',
     '날짜와 약물 표',
@@ -45,7 +46,6 @@ export const areas = Object.fromEntries(Object.entries({
     'AI가 비운 칸과 평가자의 값',
     '보류한 제안과 규칙 승인 뒤 처리',
     '검토의견 문장 다듬기와 규칙 저장',
-    '본문 정리 제안과 확인할 내용의 예전 문구',
   ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
   review: [[
     '평가 방식과 근거',
@@ -104,7 +104,6 @@ export const areas = Object.fromEntries(Object.entries({
     '평가 방식 설정 화면',
     '긴 글에서 규칙 후보 뽑기',
     '검토의견 문장 다듬기와 규칙 저장',
-    '검토의견 표현 규칙의 예전 범위 이름',
     '채팅 맥락과 규칙 우선순위',
     '채팅에서 규칙으로 다루는 말',
     'AI 제공자 연결',
