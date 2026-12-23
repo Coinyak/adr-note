@@ -381,7 +381,14 @@ export function checkAgentDocs(root = process.cwd()) {
   const claudePath = path.join(root, 'CLAUDE.md');
   const errors = fs.existsSync(claudePath) ? checkClaudeMd(fs.readFileSync(claudePath, 'utf8')) : ['CLAUDE.md is missing; add a single @AGENTS.md import pointer'];
   errors.push(...checkSkillSync(root));
+  const skills = listFiles(path.join(root, '.agents', 'skills')).filter(file => file.endsWith('/SKILL.md'));
+  errors.push(...checkSkillLinks(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), skills));
   return errors;
+}
+
+export function checkSkillLinks(agentsSource, skills) {
+  return skills.filter(file => !agentsSource.includes(`(.agents/skills/${file})`))
+    .map(file => `AGENTS.md must link .agents/skills/${file} so every agent finds the same skills.`);
 }
 
 export function scanSource(dir = 'src') {

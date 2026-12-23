@@ -1,6 +1,8 @@
 # ADR Note 작업 지침
 
-Windows에서는 이 폴더를 ADR Note 작업 저장소로 사용하고, 변경 사항을 GitHub와 동기화한다. 기존 작업과 내려받은 설치 파일은 보존한다.
+Windows에서는 이 폴더를 ADR Note 작업 저장소로 사용하고, 변경 사항을 GitHub와 동기화한다. 기존 작업과 내려받은 설치 파일(`windows-preview-*`, `windows-release-*`, `build-before-command.json`, `.adr-note/`)은 보존한다.
+
+이 파일은 Claude·Codex·Antigravity 등 모든 에이전트가 함께 쓰는 유일한 지침이다. `CLAUDE.md`와 각 도구의 전역 설정에는 규칙을 적지 않고 이 파일을 읽으라는 안내만 둔다. 규칙을 바꿀 때는 이 파일이나 여기서 연결한 스킬·위키를 고친다. 뒤처진 브랜치에서는 예전 규칙을 읽게 되므로, 시작할 때 `git fetch origin`과 `git diff HEAD...origin/main -- AGENTS.md .agents/skills`로 `main`에 더 새 지침이 있는지 확인하고, 있으면 `main`의 지침을 따른다.
 
 작업을 시작할 때 [개발 위키](docs/development-wiki/index.md)에서 관련 페이지를 찾는다. UI, 첨삭, 리뷰, 저장 흐름을 건드릴 때는 [현재 동작과 유지할 조건](docs/development-wiki/workspace.md)을 읽고 해당 구현과 테스트를 먼저 확인한다.
 
@@ -12,11 +14,11 @@ Windows에서는 이 폴더를 ADR Note 작업 저장소로 사용하고, 변경
   - 정적 분석 결과만으로 삭제하지 않는다. 동적 호출, 기존 저장 파일 호환, 실패 시 대체 경로 등에서 여전히 필요한지 확인한다. 정리 전후에 같은 입력으로 유지할 동작을 검증하고, 정리한 내용과 판단을 보류한 항목의 이유를 PR이나 작업 결과에 간단히 남긴다.
 - 기존 기능 삭제, 기본값 변경, 저장 형식 변경이 diff에 들어가면 사용자 요청 또는 위키의 어느 결정에 따른 것인지 확인한다. 요청과 무관한 변경은 뺀다. 예전 파일에서 필요한 부분만 옮기고 사용자의 작업 중 변경을 보존한다.
 - 실행·저장·외부 CLI·설치·업데이트에 영향이 있으면 [설치본 검증](docs/development-wiki/desktop-verification.md)에서 해당 경로를 고른다. Windows 설치 문제의 완료 근거에는 해당 설치 파일과 Windows에서 재현한 결과가 필요하다. Windows 하위 프로세스는 `background_process`를 거쳐 정적 콘솔 가드레일(`npm run verify -- frontend`)과 설치 앱 무콘솔 스모크 검사를 통과해야 한다.
-- 변경 전후에는 [개발 중 검증](docs/development-wiki/quality-workflow.md)의 기능별 명령을 사용한다. PR에 변경을 추가하면 최신 커밋의 필수 검사 결과를 확인한다.
+- 변경 전후에는 [개발 중 검증](docs/development-wiki/quality-workflow.md)의 기능별 명령을 사용한다. 검증 절차는 [adr-quality](.agents/skills/adr-quality/SKILL.md), UI 확인은 [adr-ui-regression](.agents/skills/adr-ui-regression/SKILL.md), PR·설치본·인수인계는 [adr-release-handoff](.agents/skills/adr-release-handoff/SKILL.md)를 따른다. PR에 변경을 추가하면 최신 커밋의 필수 검사 결과를 확인한다.
 - 작업 전 대상 파일의 크기와 책임을 확인한다. 새 기능이 독립된 책임을 만들면 같은 PR에서 분리한다. 상한을 넘은 파일은 더 키우지 않으며 줄어든 크기를 다음 변경의 기준으로 삼는다. 새 테스트는 기능별로 두고 PR에 주요 파일의 전후 줄 수와 분리한 책임을 기록한다. 검사를 통과하려고 기준을 높이거나 코드를 압축하지 않는다. 자세한 기준·계산법·명령·실패 해결법은 [파일 크기 가드레일](docs/development-wiki/quality-workflow.md#파일-크기-가드레일)에 있다.
 - 같은 실수나 결함이 반복되면 [adr-correct](.agents/skills/adr-correct/SKILL.md) 순서대로 코드 구조 → 타입·린트·검사 규칙 → 회귀 테스트 → 최소한의 자연어 지침 순으로 막는다.
-- 작업한 버전에서 실제로 실행한 테스트, 확인한 화면과 환경, 미검증 항목을 구분해 기록한다. 수정 요청이 기존 동작이나 판단을 바꾸면 관련 위키 항목도 갱신한다.
-- 환자 정보, EMR 원문, 실제 사례가 보이는 화면, API 키를 위키와 PR에 넣지 않는다. 재현에는 합성 데이터를 쓴다.
+- 작업한 버전의 기준 커밋, 실제로 실행한 테스트, 확인한 화면과 환경, 미검증 항목을 구분해 기록한다. 수정 요청이 기존 동작이나 판단을 바꾸면 관련 위키 항목도 갱신한다.
+- 환자 정보, EMR 원문, 실제 사례가 보이는 화면, API 키를 코드·테스트·위키·PR에 넣지 않는다. 재현에는 합성 데이터를 쓴다.
 - 문서도 코드와 같은 PR에 갱신한다. 사용자에게 보이는 동작, 설치·다운로드 단계, 요구 사항, 스크린샷, 설정, 데이터 위치·형식이 바뀌면 같은 PR에 `README.md`(한국어 정본)와 `README.en.md`, `CHANGELOG.md`(Unreleased)를 함께 갱신하거나, PR 본문에 문서 변경이 필요 없는 이유를 적는다. 문서가 갱신되거나 여전히 정확함이 확인될 때까지 PR은 완료가 아니다. 문서와 코드가 다르면 코드를 따른다. `node scripts/check-docs.mjs`로 README 버전 하드코딩과 내부 링크를 확인한다.
 - 코드를 변경할 때마다 [GitHub Pages 알고리즘 모식도](https://coinyak.github.io/adr-note/)와 실제 동작을 대조한다. 처리 순서·분기·AI와 앱의 역할·검증 규칙·사용자 확인 절차 등이 달라지면 같은 작업에서 데스크톱·모바일 도식과 단계별 해설, 예시, 버전 표시를 함께 갱신한다. 영향이 없으면 이유를 작업 결과나 PR에 한 줄로 남긴다.
   - 배포 원본은 `gh-pages` 브랜치 루트의 `index.html`이다. 최신 원격 브랜치에서 별도 작업 트리로 수정한다. 기준 버전과 커밋은 `main`에서 확인하고 미병합 변경은 개발 중으로 구분한다. 병합·릴리스 때 구분과 링크를 다시 확인한다. 비공개 시험자료·결과·파생 사례, 환자 정보와 비밀값은 공개 이력에 넣지 않는다.
