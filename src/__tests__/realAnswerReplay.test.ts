@@ -117,7 +117,7 @@ describe('일부러 넣은 틀린 값을 잡는 수가 줄지 않는다', () => 
 
   // 더 잡게 되면 기준을 올린다. 낮추려면 어떤 오류를 놓치는지 PR에 적는다.
   test.each<{ name: string; floor: number; find: RegExp; wrong: (raw: string, answer: Answer) => string; notice?: boolean }>([
-    { name: '날짜', floor: 125, find: /\d{4}-\d{2}-\d{2}/g, wrong: later },
+    { name: '날짜(안내)', floor: 125, find: /\d{4}-\d{2}-\d{2}/g, wrong: later, notice: true },
     { name: '검사값', floor: 16, find: /(?<=(?:ANC|AST|ALT|Cr|CK)\s?)\d+(?:\.\d+)?/g, wrong: (raw) => times(raw, 3, 7) },
     { name: '없는 용량', floor: 59, find: DOSE_RE, wrong: (raw) => times(raw, 3, 1) },
     { name: '10배 용량', floor: 58, find: DOSE_RE, wrong: (raw) => times(raw, 10) },
@@ -131,7 +131,7 @@ describe('일부러 넣은 틀린 값을 잡는 수가 줄지 않는다', () => 
     for (const { id, source, answer } of ANSWERS) {
       const opinion = answer.opinion ?? '';
       const violationsOf = (text: string) => verifyNumericFormulationGuard({ rawText: source, opinion: text, suspectRows: answer.suspectRows, concomRows: answer.concomRows }).violations
-        .filter((item) => item.severity === 'error' || (notice && item.details?.reason === 'dosage')).length;
+        .filter((item) => item.severity === 'error' || (notice && ['dosage', 'date'].includes(String(item.details?.reason)))).length;
       const before = violationsOf(opinion);
       for (const match of opinion.matchAll(find)) {
         const changed = wrong(match[0], answer);

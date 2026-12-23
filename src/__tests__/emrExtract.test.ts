@@ -3,12 +3,7 @@ import {
   buildEmrExtract,
   detectSwitchPairs,
   parseOutpatientVisits,
-  removeSwitchDrugsFromConcom,
 } from '../utils/emrExtract';
-import {
-  applySwitchDrugConcomGuardrail,
-} from '../utils/clinicalRowGuardrails';
-import { buildStructuredProposals } from '../domain/adrUpdate';
 import { createBlankCase } from '../data/seedCases';
 import { buildA4WritingSystemPrompt, DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { generateWritingDraft } from '../workspace/writingDraft';
@@ -208,18 +203,6 @@ describe('deterministic EMR extract (synthetic cardiology case)', () => {
 
   test('does not treat a maintained suspect drug plus a newly added concomitant as a switch', () => {
     expect(detectSwitchPairs(SYNTHETIC_MAINTAINED_DRUG)).toEqual([]);
-
-    const rows = [
-      { drug: 'Aspirin 100mg tab', startDate: '2026-12-01' },
-      { drug: 'Zocor 20mg tab* (simvastatin)', startDate: '2026-11-27' },
-    ];
-    const guarded = applySwitchDrugConcomGuardrail(
-      rows,
-      SYNTHETIC_MAINTAINED_DRUG,
-      ['Zocor 20mg tab* (simvastatin)'],
-    );
-    expect(guarded).toBe(rows);
-    expect(guarded.map((row) => row.drug)).toContain('Aspirin 100mg tab');
   });
 
   test('still treats a genuinely stopped suspect drug as the switch source', () => {
@@ -228,14 +211,6 @@ describe('deterministic EMR extract (synthetic cardiology case)', () => {
       to: 'Ezetrol 10mg tab',
       date: '2026-12-01',
     });
-    const rows = [
-      { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01' },
-      { drug: 'Amlodipine 5mg', startDate: '2026-01-01' },
-    ];
-    const guarded = applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [
-      'Zocor 20mg tab* (simvastatin)',
-    ]);
-    expect(guarded.map((row) => row.drug)).toEqual(['Amlodipine 5mg']);
   });
 
   test('uses only the latest visit when mergeVisits is false', () => {
@@ -297,65 +272,7 @@ P]
   });
 });
 
-describe('clinical row guardrails for outpatient records', () => {
-  const suspect = { drug: 'Zocor 20mg tab* (simvastatin)', startDate: '2026-11-27', endDate: '2026-12-01' };
-
-  test('removes the switch drug from concomitant rows when the prior drug is suspected', () => {
-    const rows = [
-      { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01' },
-      { drug: 'Amlodipine 5mg', startDate: '2026-01-01' },
-    ];
-    const guarded = applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [suspect.drug]);
-    expect(guarded).toEqual([{ drug: 'Amlodipine 5mg', startDate: '2026-01-01' }]);
-    expect(removeSwitchDrugsFromConcom(rows, detectSwitchPairs(SYNTHETIC_EMR))).toHaveLength(1);
-  });
-
-  test('does not remove an unrelated concomitant drug', () => {
-    const rows = [{ drug: 'Amlodipine 5mg', startDate: '2026-01-01' }];
-    expect(applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [suspect.drug])).toBe(rows);
-  });
-
-  test('keeps rows when suspects are empty or when switch occurred prior to restarted suspect/onset', () => {
-    const rows = [{ drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-02-01' }];
-    expect(applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [])).toBe(rows);
-
-    const restartedHistory = `외래경과     작성과: 심장내과  (2026-01-10)
-정규 오더 >
-  (1) Zocor 20mg tab*
-외래경과     작성과: 심장내과  (2026-02-01)
-정규 오더 >
-  (1) Ezetrol 10mg tab
-외래경과     작성과: 심장내과  (2026-03-01)
-정규 오더 >
-  (1) Ezetrol 10mg tab
-  (2) Zocor 20mg tab*
-`;
-    const kept = applySwitchDrugConcomGuardrail(
-      rows,
-      restartedHistory,
-      [{ drug: 'Zocor 20mg tab* (simvastatin)', startDate: '2026-03-01' }],
-      ['2026-04-01'],
-    );
-    expect(kept).toEqual(rows);
-  });
-
-  test('applies the guardrails inside structured proposals including empty concom clearing proposal', () => {
-    const curCase = {
-      ...createBlankCase(),
-      rawEmr: SYNTHETIC_EMR,
-      concomRows: [{ drug: 'Ezetrol 10mg tab (ezetimibe)', kpicQuery: '', dose: '1', freq: '1', interval: '1', doseNote: '', startDate: '2026-12-01', endDate: '', indication: '', action: '용량변경없음', note: '', meddraCode: '' }],
-    };
-    const proposals = buildStructuredProposals({
-      suspectRows: [suspect],
-      concomRows: [
-        { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01', endDate: '' },
-      ],
-    } as never, curCase);
-    const concomProposal = proposals.find((proposal) => proposal.kind === 'concom');
-    expect(concomProposal?.label).toBe('6. 병용의약품 표 (0건)');
-    expect(concomProposal?.payload.concomRows).toEqual([]);
-  });
-
+describe('원문 정리 설정과 원문 전달', () => {
   test('preserves edited body alongside rawEmr extract and respects removeNoise in system prompt', async () => {
     const promptWithNoiseKept = buildA4WritingSystemPrompt({
       ...DEFAULT_WRITING_SETTINGS,

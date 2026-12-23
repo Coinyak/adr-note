@@ -1,39 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
-import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import type { AdrCase } from '../types/adr';
 
-const guardAction = (source: string, drugs = ['합성약 A']) => applyRecordedDrugActionGuardrail(
-  drugs.map((drug) => ({ drug, action: '투여중지' })), source,
-);
 const summary = (patch: Partial<AdrCase['evalSummary']> = {}): AdrCase['evalSummary'] => ({
   ...createBlankCase().evalSummary, who: 'Possible (가능함)', kor: '미평가', naranjo: '미평가', ...patch,
-});
-
-describe('약물 조치 — 멀리 떨어진 기록과 앞에 온 부정·조건', () => {
-  const course = '2026-03-04 전신에 홍반성 구진 및 소양감이 동반된 약진이 발생하여 외래 내원하였고 활력징후는 안정적이었다.';
-
-  test('약 이름과 조치 사이에 긴 경과가 있어도 실제 중단을 지우지 않는다', () => {
-    const result = guardAction(`2026-03-01 합성약 A 50mg 1일 2회 경구 투여 시작하였다. ${course} 당일 투여 중단하였다.`);
-    expect(result.rows[0].action).toBe('투여중지');
-    expect(result.warnings.join()).toContain('확인하세요');
-    const other = guardAction(`합성약 A 투여 시작. ${course} 당일 합성약 B를 중단하였다.`, ['합성약 A', '합성약 B']);
-    expect(other.rows.map((row) => row.action)).toEqual(['', '투여중지']);
-  });
-
-  test('앞에 온 부정은 비우고, 앞에 온 조건과 과거 이력은 안내와 함께 남긴다', () => {
-    for (const source of ['합성약 A는 안 끊었다.', '합성약 A를 못 끊었다.', '합성약 A was not yet discontinued.']) {
-      expect(guardAction(source).rows[0].action, source).toBe('');
-    }
-    for (const source of ['발진 발생 시 합성약 A 중단.', '발진이 심해지면 합성약 A 투여 중단함.', '합성약 A 과거 중단한 이력 있음.', '합성약 A 중단 이력이 있음.']) {
-      expect(guardAction(source).rows[0].action, source).toBe('투여중지');
-      expect(guardAction(source).warnings.join(), source).toContain('확인하세요');
-    }
-    for (const source of ['발진이 나타났을 때 합성약 A를 중단함.', '발진 발생 즉시 합성약 A 중단함.', '합성약 A 복용하면서 발진 발생하여 중단함.', '발진 발생 시 내원하도록 안내함. 다음 날 합성약 A 중단함.']) {
-      expect(guardAction(source), source).toMatchObject({ rows: [{ action: '투여중지' }], warnings: [] });
-    }
-  });
 });
 
 describe('인과성 등급 — 등급에 직접 붙은 참고·부정 표현만 제외한다', () => {

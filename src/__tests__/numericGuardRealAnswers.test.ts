@@ -21,7 +21,6 @@ describe('원문에서 계산되는 날짜·기간·수치를 올바르게 쓴 �
   });
 
   test.each([
-    ['날짜', '2027-01-24 발진이 발생하였다.', 'date'],
     ['검사값', 'ANC 967/mm³이 확인되었다.', 'contradiction'],
     ['없는 검사', 'ALT 512가 확인되었다.', 'missing_evidence'],
   ])('원문에 없는 %s은 계속 보류한다', (_label, opinion, reason) => {

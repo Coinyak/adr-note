@@ -30,14 +30,14 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     concomRows: rows.concomRows as never,
   }).violations.filter((item) => item.severity === 'error');
 
-  test('같은 행의 용량만 고치는 부분 수리를 채택하고 남은 날짜 오류만 보류한다', async () => {
-    const candidate = suspiciousRow({ doseNote: '999mg', startDate: '2026-09-09' });
+  test('같은 행의 용량만 고치는 부분 수리를 채택하고 남은 검사값 오류만 보류한다', async () => {
+    const candidate = suspiciousRow({ doseNote: '999mg', indication: 'ANC 999/µL' });
     const original = verify({ adrRows: [], suspectRows: [candidate], concomRows: [] });
     expect(original.filter((item) => item.details?.field === 'doseNote')).toHaveLength(1);
-    expect(original.filter((item) => item.details?.field === 'startDate')).toHaveLength(1);
+    expect(original.filter((item) => item.details?.field === 'indication')).toHaveLength(1);
     const working: StepARows = {
       adrRows: [],
-      suspectRows: [suspiciousRow({ doseNote: '50mg', startDate: '2026-09-01' })],
+      suspectRows: [suspiciousRow({ doseNote: '50mg', indication: '합성 적응증' })],
       concomRows: [],
     };
     let calls = 0;
@@ -46,7 +46,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
       initial: { adrRows: [], suspectRows: [candidate], concomRows: [] },
       repair: async () => {
         calls += 1;
-        return { adrRows: [], suspectRows: [suspiciousRow({ doseNote: '50mg', startDate: '2026-09-09' })], concomRows: [] };
+        return { adrRows: [], suspectRows: [suspiciousRow({ doseNote: '50mg', indication: 'ANC 999/µL' })], concomRows: [] };
       },
       verify,
     });
@@ -54,13 +54,13 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     expect(repaired.rejectedReason).toBeUndefined();
     expect((repaired.result.suspectRows[0] as Record<string, unknown>).doseNote).toBe('50mg');
     expect(repaired.violations.some((item) => item.details?.field === 'doseNote')).toBe(false);
-    expect(repaired.violations.some((item) => item.details?.field === 'startDate')).toBe(true);
+    expect(repaired.violations.some((item) => item.details?.field === 'indication')).toBe(true);
 
     const quarantined = quarantineStructuredRows(repaired.result, repaired.violations, working);
     const row = quarantined.rows.suspectRows?.[0] as Record<string, unknown> | undefined;
     expect(row?.doseNote).toBe('50mg');
-    expect(row?.startDate).not.toBe('2026-09-09');
-    expect(quarantined.quarantined.every((item) => item.field === 'startDate')).toBe(true);
+    expect(row?.indication).not.toBe('ANC 999/µL');
+    expect(quarantined.quarantined.every((item) => item.field === 'indication')).toBe(true);
   });
 
   test('정상 필드 문구 정리와 행 순서 변경은 새 오류로 보지 않는다', async () => {
@@ -100,15 +100,15 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     expect(reordered.violations[0].details).toMatchObject({ kind: 'suspect', rowKey: '합성약 B', field: 'doseNote', value: '777mg' });
   });
 
-  test('오류를 다른 잘못된 날짜 값으로 바꾸면 총수가 줄어도 거절한다', async () => {
-    const candidate = suspiciousRow({ doseNote: '999mg', startDate: '2026-09-09' });
+  test('오류를 다른 잘못된 검사값으로 바꾸면 총수가 줄어도 거절한다', async () => {
+    const candidate = suspiciousRow({ doseNote: '999mg', indication: 'ANC 999/µL' });
     const original = verify({ adrRows: [], suspectRows: [candidate], concomRows: [] });
     const rejected = await runTargetedRepair<StepARows>({
       input: { stage: 'A', violations: original, rows: { suspectRows: [candidate] }, spans: doc.spans },
       initial: { adrRows: [], suspectRows: [candidate], concomRows: [] },
       repair: async () => ({
         adrRows: [],
-        suspectRows: [suspiciousRow({ doseNote: '50mg', startDate: '2026-09-99' })],
+        suspectRows: [suspiciousRow({ doseNote: '50mg', indication: 'ANC 888/µL' })],
         concomRows: [],
       }),
       verify,

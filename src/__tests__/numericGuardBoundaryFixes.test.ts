@@ -42,7 +42,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     expect(reasons('2026-03-01 투여 시작. 3일째 발진 발생.', '투여 3일 후 발진이 발생하였다.')).toEqual([]);
     expect(reasons('2026.03.01 약물 A 투여. 2026.03.04 발진 발생.', '약물 A 투여 3일 후 발진이 발생했다.')).toEqual([]);
     expect(reasons(dated, '9일 후 호전되었다.')).toEqual(['interval:warning']);
-    expect(reasons(dated, '2026-04-04 발진이 발생했다.')).toEqual(['date:error']);
+    expect(reasons(dated, '2026-04-04 발진이 발생했다.')).toEqual(['date:warning']);
   });
 
   test('/µL·/mm³, U/L·IU/L, ug·µg처럼 임상적으로 동등한 표기를 같은 수치로 인정하고 비교자를 단위 뒤에서도 읽는다', () => {

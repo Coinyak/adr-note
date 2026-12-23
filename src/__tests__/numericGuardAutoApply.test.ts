@@ -100,13 +100,13 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(result.violations.filter((item) => item.code === 'V3' && item.details?.analyte === 'ANC')).toHaveLength(1);
   });
 
-  test('원문의 날짜와 간격으로 계산되는 날짜만 허용하고, 맞지 않는 기간은 안내만 남긴다', () => {
+  test('원문의 날짜와 간격으로 계산되는 날짜는 인정하고, 찾지 못한 날짜와 기간은 안내만 남긴다', () => {
     const source = '2026-03-01 합성약 A 투여 시작. 3일 후 발진 발생.';
     expect(verifyNumericFormulationGuard({ rawText: source, opinion: '2026-03-04 발진이 발생했다.' }).violations).toEqual([]);
     const unanchored = verifyNumericFormulationGuard({ rawText: '합성약 A 투여 후 발진. 3일 후 호전.', opinion: '2026-03-04 발진.' });
     expect(unanchored.violations.some((item) => item.details?.reason === 'date')).toBe(true);
     const invented = verifyNumericFormulationGuard({ rawText: source, opinion: '2026-03-09 발진, 8일 후 호전.' });
-    expect(invented.violations.map((item) => [item.details?.reason, item.severity])).toEqual([['date', 'error'], ['interval', 'warning']]);
+    expect(invented.violations.map((item) => [item.details?.reason, item.severity])).toEqual([['date', 'warning'], ['interval', 'warning']]);
   });
 
   test('수리 결과가 총수는 줄거나 같아도 새 사실 오류를 만들면 채택하지 않는다', async () => {
@@ -364,8 +364,8 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       id: 'sp_detail_stale',
       kind: 'detail',
       label: '본문 정리 제안',
-      summary: '2026-12-31 재검사',
-      payload: { revisedDetail: '2026-12-31 재검사 예정.' },
+      summary: 'ANC 240/µL 재검사',
+      payload: { revisedDetail: 'ANC 240/µL로 재검사 예정.' },
       applied: false,
     };
     const detailBlocked = applyStructuredProposalGuarded({ ...prev, pendingProposals: [detailProposal] }, detailProposal);

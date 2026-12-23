@@ -4,7 +4,7 @@ import { DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { createBlankCase } from '../data/seedCases';
 import { FAST_PATH_MAX_CHARS } from '../utils/promptStages';
 
-/** 종료일은 AI가 문맥으로 판단한다. 앱은 기록의 형식을 보고 다시 판정하지 않고, 원문에 없는 날짜만 막는다. 원문은 모두 합성이다. */
+/** 종료일은 AI가 문맥으로 판단한다. 앱은 기록의 형식을 보고 다시 판정하지 않고, 원문에서 찾지 못한 날짜만 알린다. 원문은 모두 합성이다. */
 const visit = (date: string, note: string, orders: string[]) => [
   `외래경과     작성과: 심장내과  (${date})`, '', note, '', '정규 오더 >', ...orders.map((order, index) => `  (${index + 1}) ${order}`), '',
 ].join('\n');
@@ -30,7 +30,7 @@ async function review(note: string, drug: string, endDate: string, long: boolean
     prompts.push(`${systemPrompt}\n${userPrompt}`);
     return `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``;
   });
-  return { prompts, endDate: result?.final.suspectRows[0]?.endDate, warnings: result?.violations.filter((item) => item.code === 'V2').map((item) => item.message) };
+  return { prompts, endDate: result?.final.suspectRows[0]?.endDate, notices: result?.violations.filter((item) => ['V2', 'V3'].includes(item.code)).map((item) => item.message) };
 }
 
 describe.each([['짧은 원문', false], ['긴 원문', true]])('%s', (_label, long) => {
@@ -41,11 +41,13 @@ describe.each([['짧은 원문', false], ['긴 원문', true]])('%s', (_label, l
     ['외래 방문 기록에 약 이름 없이 중단', [FIRST, visit('2026-12-01', `${LATER}\n기존 약 중단하고 다른 약으로 변경함.`, NEXT)].join('\n'), 'Synstatin 20mg', '2026-12-01'],
     ['방문 사이에 환자가 스스로 중단', [FIRST, visit('2026-12-01', `${LATER}\n환자가 11월 25일에 약을 끊었다고 함.`, NEXT)].join('\n'), 'Synstatin 20mg', '2026-11-25'],
   ])('%s: 종료일을 지우거나 의심하지 않는다', async (_case, note, drug, endDate) => {
-    expect(await review(note, drug, endDate, long)).toMatchObject({ endDate, warnings: [] });
+    expect(await review(note, drug, endDate, long)).toMatchObject({ endDate, notices: [] });
   });
 
-  test('원문에 없는 날짜는 비운다', async () => {
-    expect((await review(WARD, '합성약 A', '2026-12-27', long)).endDate).toBe('');
+  test('원문에 없는 날짜도 지우지 않고 확인을 부탁한다', async () => {
+    const result = await review(WARD, '합성약 A', '2026-12-27', long);
+    expect(result.endDate).toBe('2026-12-27');
+    expect(result.notices).toEqual(expect.arrayContaining([expect.stringContaining('날짜(2026-12-27)를 원문에서 찾지 못했습니다')]));
   });
 
   test('약물 표 규칙을 AI에게 먼저 알려 준다', async () => {

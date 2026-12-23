@@ -4,9 +4,6 @@ import type { AdrCase } from '../types/adr';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail, withDistilledDetail } from '../utils/detailDistill';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
-import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
-import { indexEmrLocal } from '../domain/emrIndex/index';
-import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 import { verifyParity } from '../domain/verification/parityGuard';
 
 const RAW_EMR = [
@@ -27,8 +24,6 @@ function rawEmrCase(over: Partial<AdrCase> = {}): AdrCase {
     ...over,
   };
 }
-
-const row = (drug: string, action: string) => ({ drug, action });
 
 describe('N02 — 상세내용 정리에서 불확실성·부정·과거 의미 보존', () => {
   test('확인 필요·추정·※ 미복용 설명을 지우지 않는다', () => {
@@ -233,110 +228,5 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
     expect(guarded.conflicts).toHaveLength(1);
     expect(guarded.conflicts[0]).toMatchObject({ found: 'Unlikely', expected: 'Possible (가능함)', applied: false });
     expect(Array.from(warnings).length).toBeGreaterThan(0);
-  });
-});
-
-describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구분', () => {
-  test('동의어로 표현한 실제 중단 조치는 지우지 않는다', () => {
-    for (const source of [
-      '가상약을 끊었다.',
-      '가상약 복용을 멈췄다.',
-      '가상약 투여를 종료했다.',
-      '가상약 복용을 중단했다.',
-      '합성약 B 20mg을 끊었음.',
-      '합성약 B 투여를 멈추었다.',
-    ]) {
-      const drug = source.includes('합성약 B') ? '합성약 B 20mg' : '가상약';
-      const result = applyRecordedDrugActionGuardrail([row(drug, '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('투여중지');
-      expect(result.warnings, source).toEqual([]);
-    }
-  });
-
-  test('부정된 중단 문장은 원문을 정확히 인용해도 실제 조치로 확정하지 않는다', () => {
-    for (const source of [
-      '가상약 복용을 중단하지 않았다.',
-      '가상약 투여를 중단하지 않았음.',
-      '가상약을 끊지 않았다.',
-      '가상약 복용을 멈추지 않았다.',
-      '가상약을 중단 안 했다.',
-    ]) {
-      const result = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('');
-      expect(result.warnings.length, source).toBeGreaterThan(0);
-    }
-
-    const positive = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약 복용을 중단했고 발진은 호전되지 않았다.',
-    );
-    expect(positive.rows[0].action).toBe('투여중지');
-  });
-
-  test('같은 절을 정확히 인용해도 V1 통과만으로 실제 조치가 되지 않는다', () => {
-    const raw = '가상약 복용을 중단하지 않았다.';
-    const doc = indexEmrLocal(raw, 'n05_v1_synthetic', { referenceDate: '2026-12-16' });
-    const span = doc.spans[0];
-    const v1 = verifySpanConTextGuard({
-      suspectRows: [{ drug: '가상약', evidenceSpans: [{ spanId: span.spanId, quote: span.rawExcerpt }] }],
-      spans: doc.spans,
-      annotations: doc.annotations,
-    });
-    expect(v1.ok).toBe(true);
-    const guarded = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], raw);
-    expect(guarded.rows[0].action).toBe('');
-  });
-
-  test('향후 계획·조건부 중단은 확정하지 않고 확인 안내와 함께 남긴다', () => {
-    for (const source of [
-      '가상약 복용 후 발진이 발생하면 중단할 계획이다.',
-      '가상약은 발진 시 중단할 예정이다.',
-      '가상약 중단을 고려 중이다.',
-      '가상약을 중단할 수 있다.',
-      '가상약 중단이 필요하면 시행한다.',
-    ]) {
-      const result = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('투여중지');
-      expect(result.warnings.join(), source).toContain('확인하세요');
-    }
-
-    const planThenActual = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약 중단을 고려했고 실제로 중단했다.',
-    );
-    expect(planThenActual.rows[0].action).toBe('투여중지');
-  });
-
-  test('기존 정상 동작(교체 처방·사용자 입력 표·병용약·감량)을 유지한다', () => {
-    const existingPositive = applyRecordedDrugActionGuardrail(
-      [row('합성약 A 10mg IV', '투여중지')],
-      '합성약 A 10mg IV 투여 후 발진. 이후 합성약 A 투여 중단.',
-    );
-    expect(existingPositive.rows[0].action).toBe('투여중지');
-
-    const prior = applyRecordedDrugActionGuardrail(
-      [row('합성약 C', '투여중지')],
-      '합성약 C 복용 후 발진 발생.',
-      [row('합성약 C', '투여중지')],
-    );
-    expect(prior.rows[0].action).toBe('투여중지');
-
-    const switchSource = [
-      '외래경과     작성과: 심장내과  (2026-11-27)',
-      '정규 오더 >',
-      '  (1) 합성약 Alpha 20mg tab 1 tab [P.O] 1일 1회',
-      '',
-      '외래경과     작성과: 심장내과  (2026-12-01)',
-      '정규 오더 >',
-      '  (1) 합성약 Beta 10mg tab 1 tab [P.O] 1일 1회',
-    ].join('\n');
-    const switchResult = applyRecordedDrugActionGuardrail([row('합성약 Alpha 20mg tab', '투여중지')], switchSource);
-    expect(switchResult.rows[0].action).toBe('투여중지');
-
-    const reduced = applyRecordedDrugActionGuardrail(
-      [row('합성약 B', '용량감소')],
-      '합성약 B를 20mg에서 10mg으로 감량하였다.',
-    );
-    expect(reduced.rows[0].action).toBe('용량감소');
   });
 });

@@ -46,7 +46,7 @@ export const areas = Object.fromEntries(Object.entries({
     'AI가 비운 칸과 평가자의 값',
     '보류한 제안과 규칙 승인 뒤 처리',
     '검토의견 문장 다듬기와 규칙 저장',
-  ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
+  ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalInvariants']],
   review: [[
     '평가 방식과 근거',
     '중립 거버넌스 · 비파괴 초장문 EMR',
@@ -68,7 +68,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'realAnswerReplay', 'evidencePreservation']],
+  ], ['workspace.review', 'noHarm', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'realAnswerReplay', 'evidencePreservation']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',
@@ -136,7 +136,7 @@ export const areas = Object.fromEntries(Object.entries({
     '보고서 분리 · 증상 묶기 제안',
     'KAERS / ICH E2B(R3) 보고 완성도 감사',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
+  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
   timeline: [[
     '타임라인과 문헌',
     '동시 투여 묶음과 문헌 매칭',

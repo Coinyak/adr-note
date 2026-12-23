@@ -5,12 +5,13 @@
 const DAY_MS = 86_400_000;
 const ISO_DATE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
 const INTERVAL_RE = /(\d+)\s*(일|주|개월|달|days?\b|weeks?\b|months?\b)(?!\s*\d+\s*회)/gi;
-// 'M/D'는 '1/2정', '10/20mg', '3/4회' 같은 분수·복합 함량·혈압과 겹치므로 단위가 붙거나 더 긴 수의 일부이면 날짜로 보지 않는다.
+// 날짜를 넓게 읽는다. '1/2정'도 1월 2일로 읽히지만, 뒤에 오는 낱말로 가르면 '4/21 알로푸리놀'을 알약 수로 보고 날짜를 놓친다.
 const DATE_RE = new RegExp([
   '(?<y1>\\d{4})[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?!\\d)',
   '(?:(?<y2>\\d{4})\\s*년\\s*)?(?<!\\d)(?<m2>\\d{1,2})\\s*월\\s*(?<d2>\\d{1,2})\\s*일',
-  '(?<![\\d/.])(?<!(?:BP|혈압)\\s*[:=]?\\s*)(?<m3>\\d{1,2})/(?<d3>\\d{1,2})(?![\\d/.]|\\s*(?:정|알|캡슐|포|병|회|배|T\\b|C\\b|tabs?\\b|caps?\\b|mg|mcg|ug|µg|μg|g\\b|ml|mmhg|iu|%))',
-].join('|'), 'gi');
+  '(?<![\\d/.])(?<m3>\\d{1,2})/(?<d3>\\d{1,2})(?:/(?<y3>\\d{4}))?(?![\\d/.])',
+].join('|'), 'g');
+const NATIVE_DAYS: Record<string, number> = { 이틀: 2, 사흘: 3, 나흘: 4, 닷새: 5, 엿새: 6, 일주일: 7, 열흘: 10, 보름: 15 };
 const OUTPUT_INTERVAL_RE = /(\d+)\s*(일|주)\s*(?:간|후|뒤|만에|째)/g;
 
 export function normalizeDate(y: string, m: string, d: string): string {
@@ -28,7 +29,7 @@ export function dateMarkersIn(text: string): Array<{ start: number; end: number;
     const month = Number(groups.m1 ?? groups.m2 ?? groups.m3);
     const day = Number(groups.d1 ?? groups.d2 ?? groups.d3);
     if (month < 1 || month > 12 || day < 1 || day > 31) return [];
-    const year = groups.y1 ?? groups.y2;
+    const year = groups.y1 ?? groups.y2 ?? groups.y3;
     const monthDay = `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     return [{ start: match.index, end: match.index + match[0].length, date: year ? `${year}-${monthDay}` : monthDay }];
   });
@@ -61,7 +62,10 @@ function offsetsIn(text: string): Set<number> {
       : /^(?:일|day)/.test(unit) ? [amount - 1, amount] : [amount * 28, amount * 31];
     for (let days = low; days <= Math.min(high, low + 366); days += 1) offsets.add(days);
   }
-  if (/다음\s*날|익일|이튿날|전날|next\s+day/i.test(text)) offsets.add(1);
+  // '하루 3번'의 하루는 간격이 아니다.
+  if (/다음\s*날|익일|이튿날|전날|하루\s*(?:뒤|후|만에|전)|next\s+day/i.test(text)) offsets.add(1);
+  // '사흘째'는 이틀 뒤이기도 하다.
+  for (const [word, days] of Object.entries(NATIVE_DAYS)) if (text.includes(word)) offsets.add(days).add(days - 1);
   return offsets;
 }
 
@@ -98,4 +102,27 @@ export function unmatchedIntervals(text: string, source: SourceDates): string[] 
     const near = (value: number) => Math.abs(Math.abs(value) - wanted) <= tolerance;
     return !offsets.some(near) && !days.some((first) => days.some((second) => near(first - second)));
   }).map((match) => match[0]))];
+}
+
+const MONTH_NAMES = Array.from({ length: 12 }, (_, index) => new Date(Date.UTC(2000, index, 1)).toLocaleString('en', { month: 'short', timeZone: 'UTC' }));
+
+/**
+ * 원문에 이 날짜의 월과 일이 나란히 적혀 있는지 본다. 표기는 가리지 않는다.
+ * 네 자리 연도가 붙어 있으면 그 연도와 비교하고, 없으면 원문에 나온 연도이거나 원문의 다른 날짜와 반년 이내인지 본다(12월에 시작해 `1/5`로 이어지는 기록).
+ */
+export function isWrittenDate(iso: string, source: string): boolean {
+  const [year, month, day] = iso.split('-');
+  if (source.includes(`${year}${month}${day}`)) return true;
+  const dated = dateMarkersIn(source).filter(({ date }) => date.length === 10).map(({ date }) => dayNumber(date));
+  const plausibleYear = dated.length === 0 || new RegExp(`(?<!\\d)${year}(?!\\d)`).test(source) || dated.some((other) => Math.abs(other - dayNumber(iso)) <= 183);
+  const m = `0?${Number(month)}`;
+  const d = `0?${Number(day)}`;
+  const name = `${MONTH_NAMES[Number(month) - 1]}[a-z]*\\.?`;
+  const written = new RegExp(`(?<!\\d)(?:${m}[ \\t]*(?:[-/.]|월)[ \\t]*${d}|${name}[ \\t]*${d}|${d}[ \\t]*${name})(?!\\d)`, 'gi');
+  return Array.from(source.matchAll(written)).some((match) => {
+    const before = source.slice(0, match.index).match(/(?<!\d)(\d{4}|\d{2})[ \t]*(?:[-/.]|년)[ \t]*$/)?.[1];
+    const after = source.slice(match.index + match[0].length).match(/^(?:[-/.]|,?[ \t]+)(\d{4})(?!\d)/)?.[1];
+    const full = [before, after].filter((found) => found?.length === 4);
+    return full.length > 0 ? full.every((found) => found === year) : before === year.slice(2) || plausibleYear;
+  });
 }

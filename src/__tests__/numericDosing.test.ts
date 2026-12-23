@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { dateMarkersIn } from '../domain/verification/numericDates';
+import { isWrittenDate } from '../domain/verification/numericDates';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 
 const check = (rawText: string, opinion: string, knownDrugs: string[] = []) =>
@@ -52,9 +52,34 @@ describe('원문에서 나올 수 없는 용량은 보류한다', () => {
   });
 });
 
-test('분수 정제·복합 함량·혈압을 날짜로 보지 않는다', () => {
-  for (const text of ['합성약 A 1/2정', '합성약 A 1/2 T', '합성약 10/20mg', 'BP 12/8', '혈압 120/80', '13/40', '1/2 tab']) {
-    expect(dateMarkersIn(text), text).toEqual([]);
+test('기준값과 제형을 언급한 것을 지어낸 값으로 보지 않는다', () => {
+  const severities = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion, suspectRows: [{ drug: '합성약 A' }] }).violations.map((item) => item.severity);
+  const plan = 'CK 180 U/L. Will stop 합성약 A if CK > 1000.';
+  expect(severities(plan, 'CK 1000 U/L을 초과하면 중단하기로 하였다.')).toEqual([]);
+  expect(severities(plan, 'CK 1800 U/L이 확인되었다.')).toEqual(['error']);
+  expect(severities('합성약 A 20mg 복용.', '제형(서방정·캡슐 등)이 적혀 있지 않아 확인이 필요하다.')).toEqual([]);
+  for (const opinion of ['합성약 A 서방정을 복용하였다.', '서방정 20mg을 복용하였다.']) expect(severities('합성약 A 20mg 복용.', opinion), opinion).toEqual(['error']);
+});
+
+test('이름 없이 적힌 체온도 근거로 인정하고, 다른 수를 체온으로 인정하지 않는다', () => {
+  const held = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion }).violations.some((item) => item.severity === 'error');
+  const source = '4/20 얼굴과 몸통에 홍반성 발진, 38.6도.';
+  for (const opinion of ['BT 38.6℃로 상승하였다.', 'BT 38.6', '체온 38.6도', '발열 38.6도']) expect(held(source, opinion), opinion).toBe(false);
+  expect(held(source, 'BT 39.6℃로 상승하였다.')).toBe(true);
+  expect(held('합성약 A 38.6mg 투여 후 발진.', 'BT 38.6℃로 상승하였다.')).toBe(true);
+});
+
+test('날짜 뒤에 오는 낱말이나 표기 때문에 원문의 날짜를 놓치지 않는다', () => {
+  for (const [source, date] of [
+    ['4/21 알로푸리놀 종료', '2026-04-21'], ['4/21 정형외과 협진', '2026-04-21'], ['4/21 회진 시 중단', '2026-04-21'], ['ALT 98.\n4/21 종료', '2026-04-21'],
+    ['11/02/2026 started', '2026-11-02'], ['Jun 15, 2026 started', '2026-06-15'], ['26.06.15 시작', '2026-06-15'], ['20260615 시작', '2026-06-15'], ['2026년 6월 15일 시작', '2026-06-15'],
+  ]) expect(isWrittenDate(date, source), source).toBe(true);
+  for (const source of ['2025-06-15 시작', '2026-06-25 시작', '혈압 120/80']) expect(isWrittenDate('2026-06-15', source), source).toBe(false);
+  expect(isWrittenDate('2026-01-05', '2025-12-20 시작. 1/5 발진')).toBe(true);
+  expect(isWrittenDate('2025-08-10', '2026-08-20 상담. 8/10부터 복용')).toBe(false);
+  expect(isWrittenDate('2026-06-15', '1980년생. 26.06.15 시작')).toBe(true);
+  for (const [word, date] of [['이틀 뒤', '2026-06-17'], ['사흘째', '2026-06-17'], ['일주일 뒤', '2026-06-22'], ['보름 후', '2026-06-30']]) {
+    const source = `2026-06-15 증량. ${word} 어지러움 발생.`;
+    expect(verifyNumericFormulationGuard({ rawText: source, opinion: `${date} 어지러움이 발생하였다.` }).violations, source).toEqual([]);
   }
-  expect(dateMarkersIn('12/21 투여, 2026년 1월 3일 중단').map((marker) => marker.date)).toEqual(['12-21', '2026-01-03']);
 });

@@ -102,12 +102,11 @@ export function formulationMentionsIn(text: string): Set<string> {
   return new Set(Array.from(text.matchAll(FORMULATION_RE), (match) => match[0].toLowerCase()));
 }
 
-/** 'Cr 1.8'(크레아티닌)·'ER 내원'(응급실)과 구분하려고, 영문 약어는 함량이나 약 이름 옆에 있을 때만 제형으로 본다. */
+/** 'Cr 1.8'(크레아티닌)·'ER 내원'(응급실)·'제형(서방정 등) 확인 필요'와 구분하려고, 함량이나 약 이름 옆에 있을 때만 그 약의 제형으로 본다. */
 export function formulationClaimsIn(text: string, drugs: readonly string[]): string[] {
   return [...text.matchAll(FORMULATION_RE)].filter((match) => {
-    if (/[가-힣]/.test(match[0])) return true;
     const before = text.slice(0, match.index).trimEnd().toLowerCase();
-    return /^\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g)(?![a-z]|\s*\/)/i.test(text.slice(match.index + match[0].length))
+    return /^[가-힣]*\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g)(?![a-z]|\s*\/)/i.test(text.slice(match.index + match[0].length))
       || /\d\s*(?:mg|mcg|g)$/.test(before)
       || drugs.some((drug) => before.endsWith(drug.toLowerCase()));
   }).map((match) => match[0].toLowerCase());
@@ -227,10 +226,11 @@ export function validatePatientNumericFields(
 }
 
 const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|less\s+than|lower\s+than|below|under|greater\s+than|higher\s+than|above|over|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\s*)?`;
-const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
+// '1000 U/L을 초과할 때'처럼 조사가 끼어도 기준값이다.
+const CMP_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과)?`;
 const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
 const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
-const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
+const CMP_UNIT_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
 
 function analyteRegex(prefix: string): RegExp {
   return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
@@ -259,6 +259,9 @@ const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean 
   { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
 ];
 
+// 원문은 '발진, 38.6도'처럼 이름 없이 체온을 적기도 한다.
+const UNNAMED_TEMPERATURE = { analyte: 'BT', re: analyteRegex(String.raw`(?<![\d.])(?=(?:3[4-9]|4[0-3])(?:\.\d+)?\s*(?:도|℃|°C))`), compound: false };
+
 export interface AnalyteEntry {
   raw: string;
   value: string;
@@ -268,9 +271,9 @@ export interface AnalyteEntry {
   end: number;
 }
 
-export function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
+export function extractAnalyteEntries(text: string, isSource = false): Map<string, AnalyteEntry[]> {
   const out = new Map<string, AnalyteEntry[]>();
-  for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
+  for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
     for (const match of text.matchAll(regex)) {
       const start = match.index ?? 0;

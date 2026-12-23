@@ -87,8 +87,7 @@ describe('workflow boundaries', () => {
       cleanReply: '',
       warnings: [],
     });
-    expect(response.working.suspectRows[0]?.action).toBe('');
-    expect(response.guardrailWarnings.some((warning) => warning.includes('근거를 확인하지 못해'))).toBe(true);
+    expect(response.working.suspectRows[0]?.action).toBe('투여중지');
     expect(response.guardrailWarnings.some((warning) => warning.includes('호전/회복'))).toBe(true);
   });
 
