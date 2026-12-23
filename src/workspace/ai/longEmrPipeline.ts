@@ -193,7 +193,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     : undefined;
   const buildExtractionPrompt = () => buildStepAPrompt({
     spans,
-    annotations,
     extractionScope: input.writingSettings?.extractionScope,
     extractionScopeText,
     chunkSummaries,
@@ -230,7 +229,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       violations: fatal,
       rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
       spans,
-      annotations,
       reasoning: rows.clinicalReasoning,
     };
     const repaired = await runTargetedRepair<StepAExtraction>({
@@ -443,7 +441,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         violations: fatalC,
         rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
         spans,
-        annotations,
         opinion,
         reasoning: rows.clinicalReasoning,
       },

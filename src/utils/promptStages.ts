@@ -1,5 +1,5 @@
 import type { LiteratureItem, PolicyMode, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
-import type { EmrSpan, EmrSpanAnnotation } from '../types/emrIndex';
+import type { EmrSpan } from '../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
 import {
@@ -63,23 +63,14 @@ export function needsChunkMap(rawText: string): boolean {
 
 export function formatSpanBlock(
   spans: readonly EmrSpan[],
-  annotations: readonly EmrSpanAnnotation[],
   maxCharsPerSpan = 900,
 ): string {
-  const annotationBySpan = new Map(annotations.map((item) => [item.spanId, item]));
   return spans
     .map((span) => {
-      const annotation = annotationBySpan.get(span.spanId);
-      const tags = [
-        annotation?.polarity !== 'affirmed' ? annotation?.polarity : '',
-        annotation?.temporality && annotation.temporality !== 'current' ? annotation.temporality : '',
-        annotation?.adminStatus && annotation.adminStatus !== 'unknown' ? annotation.adminStatus : '',
-        ...(annotation?.riskSignals ?? []).map((signal) => `risk:${signal}`),
-      ].filter(Boolean).join(' | ');
       const excerpt = span.rawExcerpt.length > maxCharsPerSpan
         ? `${span.rawExcerpt.slice(0, maxCharsPerSpan)}…`
         : span.rawExcerpt;
-      return `[${span.spanId}]${tags ? ` (${tags})` : ''} ${excerpt}`;
+      return `[${span.spanId}] ${excerpt}`;
     })
     .join('\n\n');
 }
@@ -100,7 +91,6 @@ export function buildChunkMapPrompt(chunk: EmrChunk, totalChunks: number): strin
 /** Step A: 순수 임상 추출·추론. 스타일·표현 지시 없이 원문 스팬 근거만 요구한다. */
 export function buildStepAPrompt(params: {
   spans: readonly EmrSpan[];
-  annotations: readonly EmrSpanAnnotation[];
   extractionScope?: 'core_adr_focused' | 'balanced' | 'comprehensive_raw';
   extractionScopeText?: string;
   chunkSummaries?: string[];
@@ -110,10 +100,10 @@ export function buildStepAPrompt(params: {
 }): string {
   const scope = params.extractionScopeText?.trim() || params.extractionScope || 'balanced';
   return [
-    '당신은 임상약물감시 추출기다. 원문과 태그만 근거로 자유롭게 임상 추론을 수행한다.',
+    '당신은 임상약물감시 추출기다. 원문만 근거로 자유롭게 임상 추론을 수행한다.',
     `추출 범위: ${scope}. 원문에 없는 사실·날짜·수치·용량·약물 역할을 창작하지 않는다.`,
     '[원문 스팬 — 대괄호는 스팬 ID]',
-    formatSpanBlock(params.spans, params.annotations, Infinity),
+    formatSpanBlock(params.spans, Infinity),
     ...(params.chunkSummaries?.length
       ? ['[청크 Map 요약 — 참고용, 원문 스팬 대조 필수]', ...params.chunkSummaries.map((line) => `- ${line}`)]
       : []),
@@ -124,7 +114,7 @@ export function buildStepAPrompt(params: {
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
     '[추론 원칙]',
     '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
-    '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
+    '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 이상반응·실제 투약으로 올리지 않는다. 같은 문단에 여러 약과 증상이 섞여 있으므로 각각의 문맥으로 판단한다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
     '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',

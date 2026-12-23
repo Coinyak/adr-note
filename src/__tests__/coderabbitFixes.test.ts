@@ -220,7 +220,7 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
     const longSpan = {
       spanId: 'S0001', rawExcerpt: `${'가'.repeat(1_200)}UNIQUE_TAIL_MARKER`,
     } as unknown as Parameters<typeof buildStepAPrompt>[0]['spans'][number];
-    const stepA = buildStepAPrompt({ spans: [longSpan], annotations: [], extractionScopeText: '원문 포괄 보존' });
+    const stepA = buildStepAPrompt({ spans: [longSpan], extractionScopeText: '원문 포괄 보존' });
     expect(stepA).toContain('UNIQUE_TAIL_MARKER');
     expect(stepA).toContain('추출 범위: 원문 포괄 보존');
   });

@@ -85,7 +85,7 @@ describe('짧은 원문·긴 원문·재작성 요청이 같은 선택지를 AI�
       history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [],
       curCase: createBlankCase(),
     })],
-    ['긴 원문', buildStepAPrompt({ spans: [], annotations: [] })],
+    ['긴 원문', buildStepAPrompt({ spans: [] })],
     ['재작성', buildTargetedRepairPrompt({
       stage: 'A', violations: [], rows: { adrRows: [], suspectRows: [], concomRows: [] },
     } as unknown as Parameters<typeof buildTargetedRepairPrompt>[0])],

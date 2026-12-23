@@ -16,8 +16,8 @@ const ORDERS = [
 const NURSING = [
   '2026-12-04 13:10 간호기록 작성과: 간호부',
   '합성약 A 투약 중 가려움증 호소함. 의사 확인 후 합성약 A 중단함.',
+  '합성약 E 5mg 환자가 복용 거부함.',
 ].join('\n');
-const PLAN = ['2026-12-05 10:00 외래경과 작성과: 소화기내과', '합성약 D 5mg 다음 방문일 시행 예정'].join('\n');
 const routine = (year: number, visits: number) => Array.from({ length: visits }, (_, index) => [
   `${year}-0${(index % 9) + 1}-10 외래경과 작성과: 가정의학과`,
   'S) 특별한 불편 없음. 식사와 수면 양호함. 규칙적으로 걷기 운동 중.',
@@ -28,7 +28,7 @@ const routine = (year: number, visits: number) => Array.from({ length: visits },
 describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits) => {
   test('원문 길이가 해당 경로를 탄다', () => expect(SOURCE.length > FAST_PATH_MAX_CHARS).toBe(visits === 40));
 
-  const SOURCE = [...routine(2024, visits), ORDERS, NURSING, PLAN, ...routine(2023, visits)].join('\n\n');
+  const SOURCE = [...routine(2024, visits), ORDERS, NURSING, ...routine(2023, visits)].join('\n\n');
   const spans = indexEmrLocal(SOURCE, 'charted').spans;
   const cite = (quote: string, spanId = spans.find((span) => span.rawExcerpt.includes(quote))?.spanId) => {
     if (!spanId) throw new Error(`합성 원문에 없는 문구: ${quote}`);
@@ -67,11 +67,10 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(suspects).toEqual(['합성약 A 40mg']);
       expect(concoms).toEqual(['합성약 B 25mg', '합성약 K 100mg']);
       expect(repairs).toBe(0);
-      // 약마다 따로 알리지 않고 한 건으로 모은다. 다른 약의 hold를 A와 B의 기록으로 적지 않는다.
+      // 약마다 따로 알리지 않고 한 건으로 모은다.
       expect(v1).toHaveLength(1);
       expect(v1[0]).toMatchObject({ severity: 'warning' });
-      expect(v1[0].message).toContain('보류로 적힌 약: 합성약 K 100mg.');
-      expect(v1[0].message).toContain('처방만 인용된 약: 합성약 A 40mg, 합성약 B 25mg.');
+      expect(v1[0].message).toBe('원문을 확인해 주세요. 투약 여부: 합성약 A 40mg, 합성약 B 25mg, 합성약 K 100mg.');
     });
 
     test('투약 기록도 함께 인용했으면 안내하지 않는다', async () => {
@@ -82,10 +81,11 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(v1).toEqual([]);
     });
 
-    test('앞으로 쓸 예정이라고만 적힌 약은 지금처럼 투여한 약으로 올리지 않는다', async () => {
-      const { suspects, concoms } = await review({ concomRows: [drug('합성약 D 5mg', cite('합성약 D 5mg 다음 방문일 시행 예정'))] });
+    test('복용을 거부했다고 적힌 약을 AI가 넣으면 지우지 않고 투약 여부를 묻는다', async () => {
+      const { suspects, concoms, v1 } = await review({ concomRows: [drug('합성약 E 5mg', cite('합성약 E 5mg 환자가 복용 거부함'))] });
       expect(suspects).toEqual(['합성약 A']);
-      expect(concoms).toEqual([]);
+      expect(concoms).toEqual(['합성약 E 5mg']);
+      expect(v1.map((item) => item.message)).toEqual(['원문을 확인해 주세요. 투약 여부: 합성약 E 5mg.']);
     });
   });
 

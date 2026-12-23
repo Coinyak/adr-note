@@ -360,7 +360,7 @@ describe('Phase 1/2 — lossless 100K EMR, ConText/MAR, repull, extract fixes, d
     expect(splitEmrIntoChunks(raw).map((chunk) => chunk.text).join('')).toBe(raw);
   });
 
-  test('Folded → Re-pull → Promote → Fold is reversible and V1 blocks context-violating promotions', async () => {
+  test('Folded → Re-pull → Promote → Fold is reversible and V1 asks about context without blocking cited rows', async () => {
     const raw = buildLongSyntheticEmr();
     const doc = indexEmrLocal(raw, 'case_repull', { primaryDept: '심장내과', referenceDate: '2026-12-16' });
     saveEmrIndexLocal(doc);
@@ -389,9 +389,11 @@ describe('Phase 1/2 — lossless 100K EMR, ConText/MAR, repull, extract fixes, d
       spans: doc.spans,
       annotations: doc.annotations,
     });
-    expect(v1.violations.some((item) => item.message.includes('부정') || item.message.includes('과거력'))).toBe(true);
-    expect(v1.violations.some((item) => item.message.includes('S9999'))).toBe(true);
-    expect(v1.violations.some((item) => item.message.includes('실제 투약으로 승격'))).toBe(true);
+    expect(v1.ok).toBe(true);
+    expect(v1.violations).toHaveLength(1);
+    expect(v1.violations[0].message).toContain('투약 여부: 합성약 A, 합성약 B.');
+    const missing = verifySpanConTextGuard({ suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S9999' }] }], spans: doc.spans, annotations: doc.annotations });
+    expect(missing.violations[0]).toMatchObject({ severity: 'error', spanId: 'S9999' });
   });
 
   test('emrExtract preserves Assessment(A]), non-date Plan lines, abnormal BP, prefix-distinct findings, and filters scheduled orders', () => {

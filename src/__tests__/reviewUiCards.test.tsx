@@ -46,7 +46,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
       ...baseSummary(),
       source: 'decomposed',
       violations: [{
-        code: 'V1', severity: 'error', message: '발진이 부정 스팬만 인용해 승격할 수 없습니다.',
+        code: 'V1', severity: 'error', message: '발진의 인용 근거가 스팬 S0007 원문과 일치하지 않습니다.',
         rowKey: '발진', spanId: 'S0007',
       }],
       comparisonCards: [{
@@ -78,7 +78,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     const details = card.querySelector('details') as HTMLDetailsElement;
     expect(details).not.toBeNull();
     expect(details.querySelectorAll('details')).toHaveLength(0);
-    expect(card).toHaveTextContent('‘발진’이(가) 부정·과거력 문맥의 원문만 근거로 포함되어 있습니다.');
+    expect(card).toHaveTextContent('‘발진’의 인용 근거가 원문 내용과 일치하지 않습니다.');
     expect(card).toHaveTextContent('원문 문맥을 확인해야 하는 표 항목: 발진');
     expect(card).toHaveTextContent('부족한 기준: 시간적 선후관계');
     expect(card).toHaveTextContent('발진 발현일을 확인했나요?');
@@ -116,7 +116,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
       annotations: [{ spanId: '합성약 B', adminStatus: 'ordered_only' }, { spanId: '합성약 K', adminStatus: 'held' }],
     });
     const { container } = render(<VerificationSummaryCard summary={{ ...baseSummary(), violations }} />);
-    expect(screen.getByRole('region', { name: '검증 요약' })).toHaveTextContent('투약 기록을 확인해 주세요. 보류로 적힌 약: 합성약 K. 처방만 인용된 약: 합성약 B.');
+    expect(screen.getByRole('region', { name: '검증 요약' })).toHaveTextContent('원문을 확인해 주세요. 투약 여부: 합성약 B, 합성약 K.');
     expect(container.querySelector('.dot-ind')).toHaveClass('green');
   });
 
