@@ -6,6 +6,12 @@ import {
 } from './clinicalInvariants';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { compileRules } from '../domain/governance/ruleCompiler';
+import { maskProtectedText, styleFactViolationMessages } from './protectedText';
+import {
+  canRewriteFinalEndingWithSuffix, endsWithEnding, replaceFinalPredicate,
+  countProtectedSemanticMarkers,
+  PROTECTED_SEMANTIC_MARKERS,
+} from './opinionStyleSemantics';
 
 export interface OpinionMetrics {
   chars: number;
@@ -145,11 +151,11 @@ function ensureSentencePeriod(value: string): string {
 export function countOpinionMetrics(text: string): OpinionMetrics {
   const trimmed = text.trim();
   if (!trimmed) return { chars: 0, sentences: 0 };
-  const maskedNumbers = trimmed.replace(/\d+(?:\.\d+)+/g, '0');
-  const matches = maskedNumbers.match(/[.!?]+(?=\s|$)/g);
+  // 마침표 없는 마지막 문장도 세고, 출처만 적은 괄호는 문장으로 세지 않는다.
+  const sentences = trimmed.replace(/\([^()]*\)|\[[^\[\]]*\]/g, '').split(/[.!?]+(?=\s|$)|\n+/).filter((part) => /[가-힣A-Za-z]/.test(part));
   return {
     chars: trimmed.length,
-    sentences: matches ? matches.length : 1,
+    sentences: Math.max(1, sentences.length),
   };
 }
 
@@ -211,24 +217,26 @@ function splitPreservingTerminal(sentence: string, map: Array<[RegExp, string]>)
 
 function transformSentenceEndings(text: string, map: Array<[RegExp, string]>): string {
   const masked = text.replace(/\d+(?:\.\d+)+/g, (m) => m.replace(/\./g, '\uE002'));
-  const parts = masked.split(/(?<=[.!?])\s+/);
+  // 문장 사이 공백·줄바꿈(문단 구분 포함)은 구분자로 보존하고 문장 끝만 바꾼다.
+  const parts = masked.split(/(?<=[.!?])(\s+)/);
   const converted = parts
-    .map((part) => splitPreservingTerminal(part, map))
-    .join(' ');
+    .map((part, index) => (index % 2 === 1 ? part : splitPreservingTerminal(part, map)))
+    .join('');
   return converted.replace(/\uE002/g, '.');
 }
 
-function replaceFinalEnding(text: string, endingSuffix: string): string {
+type FinalEndingResult = { text: string; status: 'satisfied' | 'applied' | 'blocked' };
+
+function replaceFinalEnding(text: string, endingSuffix: string): FinalEndingResult {
   const trimmed = text.trim();
-  if (!trimmed) return '';
-  if (trimmed.endsWith(endingSuffix)) return trimmed;
-  const suffixCore = endingSuffix.replace(/[.!?]+$/, '');
-  const replaced = trimmed.replace(
-    /(?:판단|평가|보인|보이|사료|권고|추정|해석|확인|고려)(?:됩니다|된다|합니다|한다|입니다|다|함|됨)[.!?]?$/,
-    ensureSentencePeriod(suffixCore),
-  );
-  if (replaced !== trimmed) return replaced;
-  return trimmed.replace(/[가-힣]{2,12}[.!?]?$/, ensureSentencePeriod(suffixCore));
+  if (!trimmed) return { text: '', status: 'satisfied' };
+  if (endsWithEnding(trimmed, endingSuffix)) return { text: trimmed, status: 'satisfied' };
+  if (!canRewriteFinalEndingWithSuffix(trimmed, endingSuffix)) {
+    return { text: trimmed, status: 'blocked' };
+  }
+  const replaced = replaceFinalPredicate(trimmed, ensureSentencePeriod(endingSuffix));
+  if (replaced === trimmed) return { text: trimmed, status: 'blocked' };
+  return { text: replaced, status: 'applied' };
 }
 
 /**
@@ -245,7 +253,8 @@ export function applyDeterministicOpinionStyle(
   if (!rule) return { text: trimmed, changed: false, needsAi: false };
 
   const constraints = parseStyleRuleConstraints(rule);
-  let next = trimmed;
+  const { masked, restore } = maskProtectedText(trimmed);
+  let next = masked;
 
   if (constraints.noBullets) {
     next = next.replace(/^\s*(?:[-•*]|\d+\.)\s+/gm, '');
@@ -259,8 +268,14 @@ export function applyDeterministicOpinionStyle(
     next = transformSentenceEndings(next, CONCISE_ENDINGS);
   }
   if (constraints.endingSuffix) {
-    next = replaceFinalEnding(next, constraints.endingSuffix);
+    const ending = replaceFinalEnding(next, constraints.endingSuffix);
+    if (ending.status === 'blocked') {
+      // 의미가 바뀌는 어미 변경은 적용하지 않고 원문을 그대로 두어 AI 검토·확인으로 넘긴다.
+      return { text: trimmed, changed: false, needsAi: true };
+    }
+    next = ending.text;
   }
+  next = restore(next);
 
   const metrics = countOpinionMetrics(next);
   const needsCompression =
@@ -275,7 +290,7 @@ export function applyDeterministicOpinionStyle(
       constraints.noBullets,
   );
   const endingUnsatisfied = Boolean(
-    constraints.endingSuffix && !next.endsWith(constraints.endingSuffix),
+    constraints.endingSuffix && !endsWithEnding(next, constraints.endingSuffix),
   );
 
   return {
@@ -369,7 +384,7 @@ export function validateStyleOnlyRewrite(params: {
   const afterGrades = extractGradesInText(after);
 
   for (const g of afterGrades) {
-    if (beforeGrades.size > 0 && !beforeGrades.has(g)) {
+    if (!beforeGrades.has(g)) {
       violations.push(`기존 판정에 없던 인과성 등급(${g})이 새로 생겼습니다.`);
     }
   }
@@ -412,9 +427,28 @@ export function validateStyleOnlyRewrite(params: {
   }
 
   if (before && after) {
+    for (const marker of PROTECTED_SEMANTIC_MARKERS) {
+      if (countProtectedSemanticMarkers(before, marker.kind) > countProtectedSemanticMarkers(after, marker.kind)) {
+        violations.push(`기존의 ${marker.label} 표현이 유지되지 않았습니다.`);
+      }
+    }
     for (const cat of UNCERTAINTY_CATEGORIES) {
       if (cat.re.test(before) && !cat.re.test(after)) {
         violations.push(`기존의 불확실성 표현(${cat.label})이 삭제되었습니다.`);
+      }
+    }
+    // 문체만 바꿀 때 수치·단위·날짜·인용문은 그대로 남아야 하고, 없던 사실 값이 새로 생기면 안 된다.
+    violations.push(...styleFactViolationMessages(before, after));
+    // 원문에 있던 약물명은 문체 변환 뒤에도 유지되어야 한다.
+    const drugs = [
+      ...(params.beforeCase.suspectRows || []).map((row) => row.drug),
+      ...(params.beforeCase.concomRows || []).map((row) => row.drug),
+    ]
+      .map((drug) => drug.split(/[(\s+/,]/)[0].trim())
+      .filter((drug) => drug.length >= 2);
+    for (const drug of Array.from(new Set(drugs))) {
+      if (before.toLowerCase().includes(drug.toLowerCase()) && !after.toLowerCase().includes(drug.toLowerCase())) {
+        violations.push(`의약품명(${drug})이 누락되었습니다.`);
       }
     }
   }
@@ -455,7 +489,7 @@ export function validateStyleOnlyRewrite(params: {
         `문장 수 상한(${constraints.maxSentences}문장)을 초과했습니다(현재 ${afterMetrics.sentences}문장).`,
       );
     }
-    if (constraints.endingSuffix && !after.endsWith(constraints.endingSuffix)) {
+    if (constraints.endingSuffix && !endsWithEnding(after, constraints.endingSuffix)) {
       warnings.push(`마지막 문장이 '${constraints.endingSuffix}'로 끝나지 않았습니다.`);
     }
   }
@@ -489,6 +523,7 @@ function compileOpinionStyleRules(params: OpinionStyleRuleContext) {
     policy: params.policy ?? 'clinical',
     writingSettings: params.writingSettings,
     patientNames: params.patientNames ?? [],
+    requestScope: 'review',
   });
 }
 

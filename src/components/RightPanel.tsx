@@ -15,7 +15,6 @@ import type {
   PolicyMode,
   WorkflowStep,
 } from '../types/adr';
-import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import {
   getActiveEvaluationProfile,
   getEvaluationSelectionValue,
@@ -25,7 +24,7 @@ import {
 import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { Mascot } from './Mascot';
-import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
+import { PairEvalListItem } from './PairEvalListItem';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
@@ -38,13 +37,6 @@ import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerificati
 import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
 import { ProofreadTabPanel } from './rightpanel/ProofreadTabPanel';
 import { MeddraStandardTermsPanel } from './meddra/MeddraStandardTermsPanel';
-
-function formatShortSae(sae: string): string {
-  const trimmed = (sae || '').trim();
-  if (!trimmed) return '-';
-  if (/비중대|non[- ]?serious/i.test(trimmed)) return '비중대';
-  return trimmed;
-}
 
 /** 사용자 정의 평가 기준을 줄바꿈 기준으로 분리해 접힘/펼침 목록으로 만든다. */
 function splitCriteriaLines(text: string): string[] {
@@ -193,6 +185,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
   const pairEvals = curCase.evalSummary.pairEvals || [];
+  const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
   const [activeJump, setActiveJump] = React.useState<{ jump: ChatFieldJump; sourceEl: HTMLElement } | null>(null);
@@ -468,42 +461,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           <span className="pair-drug-group-count">{grp.items.length}건</span>
                         </div>
                         <div className="pair-drug-group-rows">
-                          {grp.items.map(({ pe, origIdx }) => {
-                            const isOpen = expandedPair === origIdx;
-                            const isSerious = /중대|serious|입원|사망|생명/i.test(pe.sae) && !/비중대/i.test(pe.sae);
-                            return (
-                              <div key={pe.id || origIdx} className={`pair-eval-item ${isOpen ? 'open' : ''}`}>
-                                <button
-                                  type="button"
-                                  className="pair-eval-toggle"
-                                  onClick={() => setExpandedPair(isOpen ? null : origIdx)}
-                                  aria-expanded={isOpen}
-                                >
-                                  <span className="pair-eval-main">
-                                    <span className="pair-eval-title">
-                                      {pe.term?.trim() || '이상반응'}
-                                    </span>
-                                    <span className="pair-eval-grades">
-                                      <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>
-                                      <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>
-                                      <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
-                                      {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
-                                      {pe.gradeConflict && (
-                                        <span className="pair-grade-chip warn" title={pe.gradeConflict}>AI 상향 불일치</span>
-                                      )}
-                                    </span>
-                                  </span>
-                                  <span className="pair-eval-chevron" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>
-                                </button>
-                                {isOpen && (
-                                  <div className="pair-eval-body">
-                                    <PairEvalGrid pe={pe} />
-                                    <PairChecklistLists pe={pe} />
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
+                          {grp.items.map(({ pe, origIdx }) => (
+                            <PairEvalListItem
+                              key={pe.id || origIdx}
+                              pe={pe}
+                              origIdx={origIdx}
+                              isOpen={expandedPair === origIdx}
+                              tools={evalToolSelection}
+                              onToggle={(index) => setExpandedPair(expandedPair === index ? null : index)}
+                            />
+                          ))}
                         </div>
                       </div>
                     ))}

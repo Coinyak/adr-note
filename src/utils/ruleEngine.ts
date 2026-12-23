@@ -1,7 +1,9 @@
-import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
+import type { AdrCase, KopsWarning, MetaField, PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
+import { maskProtectedText } from './protectedText';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
@@ -64,14 +66,6 @@ export function toPoliteSentence(s: string): string {
 
 const EN_TO_KO_MAP: Array<[RegExp, string]> = [
   [/약학정보원\s*\(KPIC\)/gi, '약학정보원'],
-  [/Daratumumab/gi, '다라투무맙'],
-  [/Bortezomib/gi, '보르테조밉'],
-  [/Pyrazinamide/gi, '피라진아미드'],
-  [/Isoniazid/gi, '이소니아지드'],
-  [/Rifampin/gi, '리팜핀'],
-  [/Ropivacaine/gi, '로피바카인'],
-  [/Pethidine/gi, '페치딘'],
-  [/Meperidine/gi, '메페리딘'],
   [/FDA\s*DailyMed/gi, '미국 식약처 허가사항'],
   [/NIH\s*LiverTox/gi, '미국 간독성 데이터베이스'],
   [/\bIRR\b/g, '주입관련반응'],
@@ -87,29 +81,53 @@ const EN_TO_KO_MAP: Array<[RegExp, string]> = [
   [/\bULN\b/g, '정상상한'],
 ];
 
+export interface LocalOpinionRuleOptions {
+  caseRules?: readonly string[];
+  writingSettings?: WritingSettings;
+  policy?: PolicyMode;
+  compiled?: CompiledRuleSet;
+}
+
 interface RuleFlags {
   hideWhoWord: boolean;
-  shortSummary: boolean;
   hideEnglish: boolean;
   usePolite: boolean;
 }
 
-function getRuleFlags(reportConfig: ReportConfig): RuleFlags {
-  const activeRules = (reportConfig.customRules || []).filter((r) => r.enabled).map((r) => r.text);
-  const rulesText = activeRules.join(' ');
-  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
-  const forcePolite = /(존댓말|정중|높임|습니다|됩니다)/.test(rulesText);
-  const forceConcise = !forcePolite && /(간결체|보고체|반말|개조식)/.test(rulesText);
-  const shortSummary = /(2문장|짧게|간결하게\s*요약|핵심만)/.test(rulesText);
-  const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
-  const usePolite = forcePolite || (!forceConcise && reportConfig.ending === 'polite');
-  return { hideWhoWord, shortSummary, hideEnglish, usePolite };
+function collectProtectedDrugTerms(c: AdrCase): string[] {
+  const terms = [
+    c.suspectedDrug,
+    ...c.suspectRows.map((row) => row.drug),
+    ...c.concomRows.map((row) => row.drug),
+    ...c.adrRows.map((row) => row.term),
+  ].filter(Boolean);
+  return terms;
 }
 
-function formatOpinionParagraph(segs: string[], flags: RuleFlags): string {
-  const usedSegs =
-    flags.shortSummary && segs.length > 2 ? [segs[0], segs[segs.length - 1]] : segs;
-  let result = usedSegs
+function getRuleFlags(reportConfig: ReportConfig, opts?: LocalOpinionRuleOptions): RuleFlags {
+  const compiled = opts?.compiled ?? compileRules({
+    reportConfig,
+    caseRules: opts?.caseRules ?? [],
+    policy: opts?.policy ?? 'clinical',
+    writingSettings: opts?.writingSettings,
+    requestScope: 'review',
+  });
+  const activeRules = compiled.applied
+    .filter((rule) => rule.scope !== 'tier1_safety' && rule.scope !== 'tier1_guideline')
+    .map((rule) => rule.text);
+  const rulesText = activeRules.join(' ');
+  const toneSlot = compiled.slots.find((slot) => slot.slot === 'toneEnding');
+  const usesUserTone = Boolean(toneSlot && toneSlot.source !== 'fallback');
+  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
+  const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
+  const usePolite = usesUserTone
+    ? toneSlot!.value.includes('존댓말')
+    : reportConfig.ending === 'polite';
+  return { hideWhoWord, hideEnglish, usePolite };
+}
+
+function formatOpinionParagraph(segs: string[], flags: RuleFlags, protectedTerms: readonly string[] = []): string {
+  let result = segs
     .map((s) => {
       const clean = s.trim();
       const formatted = flags.usePolite ? toPoliteSentence(clean) : clean.endsWith('.') ? clean : `${clean}.`;
@@ -119,24 +137,22 @@ function formatOpinionParagraph(segs: string[], flags: RuleFlags): string {
 
   if (flags.hideWhoWord) result = result.replace(/WHO-UMC\s*/gi, '');
   if (flags.hideEnglish) {
+    const { masked, store, restore } = maskProtectedText(result, protectedTerms);
+    let converted = masked;
     EN_TO_KO_MAP.forEach(([re, ko]) => {
-      result = result.replace(re, ko);
+      converted = converted.replace(re, ko);
     });
-    const preservedUnits: string[] = [];
-    result = result.replace(
-      /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|kg|mL|ml|dL|dl|IU|mmHg|bpm|g|L)(?:\/(?:kg|m2|dL|L|hr|day|min))?(?![A-Za-z])/g,
-      (m) => {
-        const token = `\uE000${preservedUnits.length}\uE001`;
-        preservedUnits.push(m);
-        return token;
-      }
+    // 일반 영문 약어는 한글로 바꾸되 대문자로 시작하는 고유명사(의약품명·제품명·출처명)는 보존한다.
+    converted = converted.replace(
+      /\b[A-Z][a-z][a-zA-Z-]{2,}(?:\s+[A-Z][a-z][a-zA-Z-]{2,})?/g,
+      (match) => store(match),
     );
-    result = result
+    converted = converted
       .replace(/\((?=[^)]*[A-Za-z])[A-Za-z\s\-.,/']+\)/g, '')
       .replace(/[A-Za-z]+/g, '')
-      .replace(/\uE000(\d+)\uE001/g, (_, idx) => preservedUnits[Number(idx)] ?? '')
       .replace(/\(\s*\)/g, '')
       .replace(/\s*-\s*'/g, " '");
+    result = restore(converted);
   }
   return result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
 }
@@ -178,8 +194,8 @@ function buildCausalitySentence(
 }
 
 /** Builds a cohesive natural Korean clinical narrative paragraph (줄글) for rule-only reviews. */
-export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): string {
-  const flags = getRuleFlags(reportConfig);
+export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, ruleOptions?: LocalOpinionRuleOptions): string {
+  const flags = getRuleFlags(reportConfig, ruleOptions);
   const suspectNames = c.suspectRows.map((r) => r.drug.trim()).filter(Boolean);
   if (suspectNames.length === 0 && c.suspectedDrug.trim()) {
     suspectNames.push(c.suspectedDrug.trim());
@@ -238,7 +254,7 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): 
     if (causalitySentence) segs.push(causalitySentence);
   }
 
-  if (reportConfig.opinionParts.severity && ev.ctcae && ev.ctcae !== '미평가') {
+  if (reportConfig.opinionParts.severity && reportConfig.evalTools?.ctcae !== false && ev.ctcae && ev.ctcae !== '미평가') {
     segs.push(`중증도 및 중대성은 ${ev.ctcae} 기준으로 판단함`);
   }
 
@@ -246,7 +262,7 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): 
     segs.push(`추후 안전 관리를 위해 ${ev.emrBox.trim()} 권고됨`);
   }
 
-  return formatOpinionParagraph(segs, flags);
+  return formatOpinionParagraph(segs, flags, collectProtectedDrugTerms(c));
 }
 
 export function rebuildCaseTexts(
@@ -279,10 +295,10 @@ export function rebuildCaseTexts(
       const causalitySentence = buildCausalitySentence(ev, reportConfig, flags.hideWhoWord, segs.length > 0);
       if (causalitySentence) segs.push(causalitySentence);
     }
-    if (reportConfig.opinionParts.severity && p.severity) segs.push(p.severity);
+    if (reportConfig.opinionParts.severity && reportConfig.evalTools?.ctcae !== false && p.severity) segs.push(p.severity);
     if (reportConfig.opinionParts.rechallenge && p.rechallenge) segs.push(p.rechallenge);
 
-    next.opinion = formatOpinionParagraph(segs, flags);
+    next.opinion = formatOpinionParagraph(segs, flags, collectProtectedDrugTerms(c));
   }
   return next;
 }

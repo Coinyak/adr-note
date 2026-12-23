@@ -23,9 +23,22 @@ export function resolveRuleRemainingScope(remainingRequest: string | undefined, 
   return currentScope;
 }
 
+interface CaseRuleStore {
+  reportScopedRulesRef: { current: Record<string, string[]> };
+  setReportScopedRules: (caseId: string, rules: string[]) => void;
+}
+
+/** 보고서 한정 규칙을 화면 상태와 바로 다음 요청이 읽는 ref에 함께 쓴다. */
+export function writeCaseRules({ reportScopedRulesRef, setReportScopedRules }: CaseRuleStore, caseId: string, rules: string[]): string[] {
+  reportScopedRulesRef.current = { ...reportScopedRulesRef.current, [caseId]: rules };
+  setReportScopedRules(caseId, rules);
+  return rules;
+}
+
 /** Applies report-scoped or global rule commands and returns the live same-turn rule state. */
 export function applyChatRuleCommand(args: {
   ruleCommand: ChatRuleCommand;
+  sourceText: string;
   targetCaseSnap: AdrCase;
   activeReportConfig: ReportConfig;
   activeCaseReportRules: string[];
@@ -38,26 +51,26 @@ export function applyChatRuleCommand(args: {
   showToast: (message: string) => void;
 }): ChatRuleCommandResult {
   const {
-    ruleCommand, targetCaseSnap, reportScopedRulesRef, setReportScopedRules,
+    ruleCommand, targetCaseSnap,
     updateReportConfig, threadId, afterUser, appendReplyToThread, showToast,
   } = args;
   let activeReportConfig = args.activeReportConfig;
   let activeCaseReportRules = args.activeCaseReportRules;
     if (ruleCommand?.scope === 'report') {
-      const nextCaseRules = activeCaseReportRules.includes(ruleCommand.text)
-        ? activeCaseReportRules
-        : [...activeCaseReportRules, ruleCommand.text];
-      activeCaseReportRules = nextCaseRules;
-      reportScopedRulesRef.current = {
-        ...reportScopedRulesRef.current,
-        [targetCaseSnap.id]: nextCaseRules,
-      };
-      setReportScopedRules(targetCaseSnap.id, nextCaseRules);
+      const addedRule = !activeCaseReportRules.includes(ruleCommand.text);
+      if (addedRule) activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, [...activeCaseReportRules, ruleCommand.text]);
       appendReplyToThread(threadId, afterUser, {
         id: `a_${crypto.randomUUID()}`,
         sender: 'ai',
         text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
         meta: '이번 보고서 규칙',
+        choicePrompt: {
+          question: '규칙으로 쓰려던 말이 아니라면 취소할 수 있어요.',
+          originalRequest: '',
+          attachmentLabels: [],
+          options: [{ id: 'rule_answer', label: '규칙 취소하고 답변받기' }],
+        },
+        ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, addedRule, status: 'applied' },
       });
       showToast('이 보고서에만 임시 규칙을 적용했습니다.');
       return { activeReportConfig, activeCaseReportRules, ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}) };
@@ -73,16 +86,8 @@ export function applyChatRuleCommand(args: {
       };
       activeReportConfig = nextCfg;
       updateReportConfig(nextCfg);
-      if (ruleCommand.reportText) {
-        const nextReportRules = activeCaseReportRules.includes(ruleCommand.reportText)
-          ? activeCaseReportRules
-          : [...activeCaseReportRules, ruleCommand.reportText];
-        activeCaseReportRules = nextReportRules;
-        reportScopedRulesRef.current = {
-          ...reportScopedRulesRef.current,
-          [targetCaseSnap.id]: nextReportRules,
-        };
-        setReportScopedRules(targetCaseSnap.id, nextReportRules);
+      if (ruleCommand.reportText && !activeCaseReportRules.includes(ruleCommand.reportText)) {
+        activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, [...activeCaseReportRules, ruleCommand.reportText]);
       }
       const compoundNote = ruleCommand.reportText
         ? `\n> 이번 보고서에만: ${ruleCommand.reportText}`

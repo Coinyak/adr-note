@@ -113,14 +113,15 @@ export function finalizeEvaluationMetadata(
     caseRules: params.caseRules,
     policy: params.policy,
     writingSettings: params.writingSettings,
+    requestScope: 'review',
   });
   return {
     ...curCase,
     lastReviewModel: { provider: params.provider, model: params.model },
     reviewRuleSetLabel: [
       params.reportConfig.activeEvaluationProfileName || '평가 방식 없음',
-      `적용 ${ruleSummary.applied.length}건`,
-      ...(ruleSummary.notApplied.length ? [`미적용 ${ruleSummary.notApplied.length}건`] : []),
+      `요청 전달 ${ruleSummary.applied.length}건`,
+      ...(ruleSummary.notApplied.length ? [`제외 ${ruleSummary.notApplied.length}건`] : []),
     ].join(' · '),
     evaluationHistory: [...(curCase.evaluationHistory || []), entry],
   };

@@ -26,6 +26,7 @@ export function ReviewAuxDetails({
         caseRules: reportScopedRules,
         policy,
         writingSettings,
+        requestScope: 'review',
       })
     : null;
   return (
@@ -46,6 +47,7 @@ export function ReviewAuxDetails({
                 reportScopedRules={reportScopedRules}
                 policy={policy}
                 writingSettings={writingSettings}
+                curCase={curCase}
               />
             </div>
             </details>

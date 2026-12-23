@@ -34,6 +34,7 @@ import {
   collectCaseLiteratureTargets,
 } from '../../utils/drugQuery';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
+import { resolveEvalToolSelection, selectedPairGradeParts } from '../../utils/evalToolSelection';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
 import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
@@ -405,7 +406,11 @@ export function useReviewWorkflow({
         working, aiPairsBeforeRules, guardrailWarnings,
       ));
       if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
-        const localOpinion = buildLocalProseOpinion(working, reportConfig);
+        const localOpinion = buildLocalProseOpinion(working, reportConfig, {
+          caseRules: reviewCaseRulesSnapshot,
+          writingSettings,
+          policy: reviewPolicy,
+        });
         if (localOpinion) {
           working = { ...working, opinion: localOpinion, showOpinion: true };
           changedCount += 1;
@@ -440,7 +445,7 @@ export function useReviewWorkflow({
           caseRules: reviewCaseRulesSnapshot,
           policy: reviewPolicy,
           writingSettings,
-          provider: actualModel.provider,
+          provider: aiFormatError ? 'rules' : actualModel.provider, // 형식 오류면 의견은 규칙 엔진이 만든다.
           model: actualModel.model,
         },
       );
@@ -484,15 +489,29 @@ export function useReviewWorkflow({
       if (finalVerification) setReviewVerification(finalVerification);
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
-      const pairLines = pairEvals.map(
-        (p, i) =>
-          `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${p.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}`,
-      );
+      const toolSelection = resolveEvalToolSelection(reportConfig);
+      const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
+      const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
+        selectedPairGradeParts(pair, toolSelection, toolFormat);
+      const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
+        gradePartsOf(pair)[0] ?? '평가 결과';
+      const pairLines = pairEvals.map((p, i) => {
+        const gradeParts = gradePartsOf(p);
+        return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${p.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}`;
+      });
+      const summaryParts = [
+        toolSelection.who && finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${finalCase.evalSummary.who}` : '',
+        toolSelection.kor && finalCase.evalSummary.kor !== '미평가' ? `한국형 ${finalCase.evalSummary.kor}` : '',
+        toolSelection.naranjo && finalCase.evalSummary.naranjo !== '미평가' ? `Naranjo ${finalCase.evalSummary.naranjo}` : '',
+        toolSelection.ctcae && finalCase.evalSummary.ctcae !== '미평가' ? `CTCAE ${finalCase.evalSummary.ctcae}` : '',
+      ].filter(Boolean);
       const summary =
         changedCount > 0 || finalCase.evalSummary.who !== '미평가'
           ? pairEvals.length > 1
-            ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map((p) => shortWhoLabel(p.who)).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
-            : `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
+            ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map(primaryGradeOf).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
+            : summaryParts.length > 0
+              ? `리뷰 완료: ${summaryParts.join(', ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
+              : `리뷰 완료 (총 ${Math.max(1, changedCount)}개 항목 반영)`
           : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
       const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());
       const partialFailureNote =
@@ -526,7 +545,7 @@ export function useReviewWorkflow({
           summary: reviewSummary,
           meta: reviewMeta,
           context: [
-            analyzeRuleApplicationPlan({ reportConfig: reviewConfigSnapshot, caseRules: reviewCaseRulesSnapshot, policy: reviewPolicy }).modelContextLines.join('\n'),
+            analyzeRuleApplicationPlan({ reportConfig: reviewConfigSnapshot, caseRules: reviewCaseRulesSnapshot, policy: reviewPolicy, requestScope: 'review' }).modelContextLines.join('\n'),
             `모델: ${actualModel.provider} · ${actualModel.model}`,
           ].filter(Boolean).join('\n\n'),
           literatureRetry,

@@ -5,6 +5,8 @@ import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { PairChecklistLists, PairEvalGrid } from '../PairEvalDetail';
+import type { EvalToolSelection } from '../../utils/evalToolSelection';
+import { ALL_EVAL_TOOLS } from '../../utils/evalToolSelection';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4AdrTableProps {
@@ -14,9 +16,10 @@ interface A4AdrTableProps {
   expandedAdrEval: number | null;
   setExpandedAdrEval: (id: number | null) => void;
   onOpenSpan?: (spanId: string) => void;
+  evalTools?: EvalToolSelection;
 }
 
-export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, pairEvals, expandedAdrEval, setExpandedAdrEval, onOpenSpan }) => (
+export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, pairEvals, expandedAdrEval, setExpandedAdrEval, onOpenSpan, evalTools = ALL_EVAL_TOOLS }) => (
           <div className="a4-sec a4-sec-kaers" data-asec="adr">
             <div className="a4-sec-head">
               <div className="a4-sec-title">2. 이상반응</div>
@@ -108,10 +111,15 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                             type="button"
                             className="adr-pair-eval-btn"
                             aria-expanded={Boolean(rowEvalOpen)}
-                            title="이 반응의 쌍별 인과성 평가(WHO-UMC · 한국형 · Naranjo · CTCAE)를 펼칩니다"
+                            title={`이 반응의 쌍별 인과성 평가(${[evalTools.who ? 'WHO-UMC' : '', evalTools.kor ? '한국형' : '', evalTools.naranjo ? 'Naranjo' : '', evalTools.ctcae ? 'CTCAE' : ''].filter(Boolean).join(' · ')})를 펼칩니다`}
                             onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
                           >
-                            <span>인과성 {shortWhoLabel(rowPairEval.who)} · Naranjo {shortNaranjoScore(rowPairEval.naranjo)} · {rowPairEval.sae}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}</span>
+                            <span>{[
+                              evalTools.who ? `인과성 ${shortWhoLabel(rowPairEval.who)}` : '',
+                              evalTools.kor ? `한국형 ${rowPairEval.kor}` : '',
+                              evalTools.naranjo ? `Naranjo ${shortNaranjoScore(rowPairEval.naranjo)}` : '',
+                              rowPairEval.sae,
+                            ].filter(Boolean).join(' · ')}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}</span>
                             <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
                           </button>
                         )}
@@ -211,8 +219,8 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                       <tr className="adr-pair-eval-row">
                         <td colSpan={7}>
                           <div className="adr-pair-eval-body">
-                            <PairEvalGrid pe={rowPairEval} />
-                            <PairChecklistLists pe={rowPairEval} />
+                            <PairEvalGrid pe={rowPairEval} tools={evalTools} />
+                            <PairChecklistLists pe={rowPairEval} tools={evalTools} />
                           </div>
                         </td>
                       </tr>

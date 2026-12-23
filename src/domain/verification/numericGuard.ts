@@ -7,6 +7,7 @@ import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { isReachableDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
   analyteEntriesMatch,
+  buildPatientMeasureGrounding,
   confirmedCaseText,
   deriveKnownDrugs,
   drugKeyForRow,
@@ -286,6 +287,19 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           );
         }
       }
+    }
+  }
+
+  // 의견·상세내용의 체중·신장도 근거가 있어야 한다.
+  const measures = buildPatientMeasureGrounding([source, ...spanTexts.values()].join('\n'));
+  for (const item of source.trim() ? sources.filter(({ kind }) => kind === 'opinion' || kind === 'detail') : []) {
+    for (const key of buildPatientMeasureGrounding(item.text)) {
+      if (measures.has(key)) continue;
+      const value = key.split(':').slice(1).join('');
+      pushViolation(`${key}|${item.kind}|${item.field}`, {
+        code: 'V3', severity: 'error', message: `${item.label}의 체중·신장 수치(${value})에 대한 원문 근거가 없습니다.`, rowKey: item.label,
+        details: { kind: item.kind, field: item.field, value, reason: 'measure' },
+      }, value);
     }
   }
 

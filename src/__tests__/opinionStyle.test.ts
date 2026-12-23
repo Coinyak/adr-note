@@ -145,6 +145,94 @@ describe('opinionStyle — 표현만 다듬기 vs 근거 보존 검증', () => {
     expect(check.violations).toEqual([]);
   });
 
+  test('존댓말만 요청하면 두 문단·인용·단위·등급·약명을 유지한다', () => {
+    const before = [
+      '합성약 A 10mg을 1일 2회 투여한 뒤 "호전 없음"으로 기록되었고, 혈압은 120mmHg이었다.',
+      '흉부 영상에서 합성약 B 25mg은 WHO-UMC Certain (확실함)으로 판단되었다.',
+    ].join('\n\n');
+    const caseForCheck = {
+      ...buildSyntheticAugmentinCase(),
+      detail: before,
+      opinion: before,
+    };
+    const res = applyDeterministicOpinionStyle(before, '검토의견은 존댓말로 쓴다.');
+    expect(res.needsAi).toBe(false);
+    expect(res.changed).toBe(true);
+    expect(res.text).toContain('\n\n');
+    expect(res.text.split('\n\n')).toHaveLength(2);
+    expect(res.text).toContain('합성약 A 10mg');
+    expect(res.text).toContain('합성약 B 25mg');
+    expect(res.text).toContain('"호전 없음"');
+    expect(res.text).toContain('120mmHg');
+    expect(res.text).toContain('WHO-UMC Certain (확실함)');
+    expect(res.text).toContain('이었습니다.');
+    expect(res.text).toContain('판단되었습니다.');
+    const check = validateStyleOnlyRewrite({
+      beforeCase: caseForCheck,
+      beforeOpinion: before,
+      afterOpinion: res.text,
+      ruleText: '검토의견은 존댓말로 쓴다.',
+    });
+    expect(check.ok).toBe(true);
+  });
+
+  test.each([
+    ['부정', '합성약 B 재투여는 없었다.'],
+    ['부인', '합성 증상인 호흡곤란은 부인함.'],
+    ['추정', '중단 후 호전은 투약 중단으로 추정됩니다.'],
+    ['권고', '임상 경과상 가상약 중단을 고려함.'],
+    ['추정 변형', '가상약 재투여 여부는 불명확합니다.'],
+    ['권고 변형', '합성약 C 감량을 권고한다.'],
+  ])('마지막 어미를 확인되었습니다로 바꾸면 %s 의미가 바뀌므로 원문을 유지하고 AI 확인이 필요하다', (_label, lastSentence) => {
+    const before = `합성약 A 투여 후 발진이 관찰되었다. ${lastSentence}`;
+    const rule = "검토의견의 마지막 문장을 '확인되었습니다'로 끝냅니다.";
+    const res = applyDeterministicOpinionStyle(before, rule);
+    expect(res.text).toBe(before);
+    expect(res.changed).toBe(false);
+    expect(res.needsAi).toBe(true);
+    const beforeCase = { ...createBlankCase(), detail: before, opinion: before };
+    const check = validateStyleOnlyRewrite({
+      beforeCase,
+      beforeOpinion: before,
+      afterOpinion: res.text,
+      ruleText: rule,
+    });
+    expect(check.ok).toBe(true);
+    expect(check.warnings.some((w) => w.includes('확인되었습니다'))).toBe(true);
+  });
+
+  test.each([
+    ['부정', '재투여는 없었다.', '재투여는 확인되었습니다.'],
+    ['부인', '호흡곤란은 부인함.', '호흡곤란은 확인되었습니다.'],
+    ['추정', '투약 중단으로 추정됩니다.', '투약 중단으로 확인되었습니다.'],
+    ['권고', '가상약 중단을 고려함.', '가상약 중단을 확인되었습니다.'],
+  ])('의미 변경(%s)이 포함된 표현 다듬기 결과는 검증에서 차단한다', (_label, original, drifted) => {
+    const before = `합성약 A 투여 후 발진이 관찰되었다. ${original}`;
+    const beforeCase = { ...createBlankCase(), detail: before, opinion: before };
+    const check = validateStyleOnlyRewrite({
+      beforeCase,
+      beforeOpinion: before,
+      afterOpinion: before.replace(original, drifted),
+    });
+    expect(check.ok).toBe(false);
+    expect(check.violations.some((v) => v.includes('표현이 유지되지 않았습니다'))).toBe(true);
+  });
+
+  test('같은 의미 범주의 어미 변경은 결정적으로 허용한다', () => {
+    const before = '합성약 A 투여 후 발진이 관찰되었다. 임상 경과는 중단으로 판단된다.';
+    const rule = "검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.";
+    const res = applyDeterministicOpinionStyle(before, rule);
+    expect(res.needsAi).toBe(false);
+    expect(res.changed).toBe(true);
+    expect(res.text.endsWith('평가합니다.')).toBe(true);
+    const satisfiedRule = "검토의견의 마지막 문장을 '확인되었습니다.'로 끝냅니다.";
+    expect(applyDeterministicOpinionStyle('효과는 확인되었습니다.', satisfiedRule)).toMatchObject({
+      text: '효과는 확인되었습니다.',
+      changed: false,
+      needsAi: false,
+    });
+  });
+
   test('표현 다듬기 결과에서 Possible→Certain 변경, 약물별 등급 뒤바뀜, 미상/배제 한계 삭제를 차단한다', () => {
     const synthCase = buildSyntheticAugmentinCase();
 

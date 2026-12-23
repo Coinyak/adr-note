@@ -88,7 +88,7 @@ describe('Phase 0B — Tier 3 neutral governance RuleCompiler', () => {
     expect(toneSlot?.value).toContain('존댓말');
     expect(compiled.promptBlock).not.toContain('간결체로 쓴다');
     expect(compiled.promptBlock).not.toContain('개조식/보고체 단편을 피하고');
-    expect(compiled.slots.find((slot) => slot.slot === 'structure')?.source).toBe('writing_settings');
+    expect(compiled.slots.find((slot) => slot.slot === 'detailStructure')?.source).toBe('writing_settings');
     expect(compiled.slots.find((slot) => slot.slot === 'length')?.source).toBe('writing_settings');
     expect(compiled.promptBlock).not.toContain('시각·날짜가 드러나는 시간순 임상 경과 정리');
     expect(compiled.promptBlock).toContain('추적 경과를 명확히 적는다.');

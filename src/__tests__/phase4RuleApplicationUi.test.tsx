@@ -19,7 +19,7 @@ test('rule UI lists every applied rule without filtering by saved profile text',
       policy="clinical"
     />,
   );
-  const section = screen.getByRole('region', { name: '사용자 규칙 적용 결과' });
+  const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
   expect(within(section).getByText(profileRule)).toBeInTheDocument();
   expect(within(section).getByText('이번 문서 규칙')).toBeInTheDocument();
 });
@@ -36,6 +36,6 @@ test('settings rule priority box exposes Korean scope labels and not-applied rea
   render(<RulePriorityBox reportConfig={config} policy="clinical" />);
   const box = screen.getByRole('region', { name: '규칙 적용 우선순위' });
   expect(box).toHaveTextContent('해제한 합성 규칙');
-  expect(box).toHaveTextContent('공통 규칙 · 사용자 지정 해제');
+  expect(box).toHaveTextContent('공통 규칙 · 비활성 · 사용자 지정 해제');
   expect(box).toHaveTextContent('안전성 규칙이 우선함');
 });

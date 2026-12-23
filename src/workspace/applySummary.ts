@@ -1,4 +1,5 @@
 import type { AdrCase } from '../types/adr';
+import { isConfirmOnlyProposal } from '../domain/proposalConfirmation';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { appliedClarificationQuestionIds, normalizeClarificationQuestions, previewForQuestion } from './clarification';
 
@@ -40,8 +41,8 @@ export { appliedClarificationQuestionIds } from './clarification';
 export function summarizeCaseApplyStatus(curCase: AdrCase): CaseApplyStatusSummary {
   const fixes = curCase.fixes || [];
   const proposals = curCase.pendingProposals || [];
-  // 확인 전용 수치 보류 제안도 반영 현황의 표·문장 대기 건수에는 포함한다.
-  const tableProps = proposals.filter((p) => !['detail', 'split', 'symptomGroup'].includes(p.kind));
+  // 개별 확인이 필요한 표 후보도 일괄 적용만 막을 뿐, 처리할 항목으로는 센다.
+  const tableProps = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
   const detailProps = proposals.filter((p) => p.kind === 'detail');
   const questions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
   const appliedIds = appliedClarificationQuestionIds(curCase);

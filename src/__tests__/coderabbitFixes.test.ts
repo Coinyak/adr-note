@@ -85,7 +85,7 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
       reportConfig: { ...DEFAULT_REPORT_CONFIG, detailStyle: 'prose' },
       writingSettings: { ...DEFAULT_WRITING_SETTINGS, format: 'custom' },
     });
-    expect(custom.slots.find((slot) => slot.slot === 'structure')?.value).toContain('사용자 지정 서식');
+    expect(custom.slots.find((slot) => slot.slot === 'detailStructure')?.value).toContain('사용자 지정 서식');
     const tools = compileRules({
       reportConfig: {
         ...DEFAULT_REPORT_CONFIG,
@@ -187,7 +187,7 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
     expect(output.rows.adrRows).toEqual([]);
     expect(output.violations.some((item) => item.code === 'V1' && item.severity === 'error')).toBe(true);
     expect(prompts.filter((prompt) => prompt.includes('중대성만 다시 확인해 주세요.')).length).toBeGreaterThanOrEqual(2);
-    expect(prompts.some((prompt) => prompt.includes('추출 범위: 원문 전체를 빠짐없이 보존한다.'))).toBe(true);
+    expect(prompts.some((prompt) => prompt.includes('추출 범위: 원문 포괄 보존'))).toBe(true);
 
     const failed = await runLongEmrPipeline({
       rawEmr: raw,

@@ -345,10 +345,8 @@ async function callLegacySessionRetry(
   return { live: first, parsed: p1 };
 }
 
-async function legacyReviewCall(
-  opts: ReviewAiCallOptions,
-  session?: PreparedChatSession | null,
-): Promise<ReviewAiCallResult> {
+/** 단일 프롬프트 경로가 보내는 전체 내용. 사용자가 넣은 자료가 모두 들어 있어 전송 확인 화면에도 그대로 쓴다. */
+function buildSingleReviewPrompt(opts: ReviewAiCallOptions): string {
   const sys = buildReportSystemPrompt({
     history: opts.history?.trim() || '',
     scope: 'review',
@@ -363,7 +361,14 @@ async function legacyReviewCall(
     writingSettings: opts.writingSettings,
   });
   const effortNote = reasoningEffortHint(opts.llmConfig, opts.providerStatuses);
-  const systemPrompt = effortNote ? `${sys}\n\n${effortNote}` : sys;
+  return effortNote ? `${sys}\n\n${effortNote}` : sys;
+}
+
+async function legacyReviewCall(
+  opts: ReviewAiCallOptions,
+  session?: PreparedChatSession | null,
+): Promise<ReviewAiCallResult> {
+  const systemPrompt = buildSingleReviewPrompt(opts);
   const result: AdrJsonRetryResult = session
     ? await callLegacySessionRetry(opts, session, systemPrompt, opts.userPrompt)
     : await opts.callAiWithAdrJsonRetry({
@@ -487,6 +492,7 @@ async function decomposedReviewCall(
       reviewInstruction: opts.userPrompt,
       skipLiterature: opts.skipLiterature,
       evidence: opts.evidence,
+      userRefs: opts.userRefs,
       previousRows: {
         adrRows: opts.working.adrRows,
         suspectRows: opts.working.suspectRows,
@@ -545,16 +551,22 @@ async function decomposedReviewCall(
  * 초장문 EMR은 청크 Map → Step A/B/C → V1~V6 분해 파이프라인을 실제 리뷰에 연결한다.
  * 분해 경로는 한 번의 PHI 승인 세션을 모든 단계와 폴백에서 재사용한다.
  */
-export async function callReviewAi(opts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
+export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
+  // 요청 시점 사본을 고정해 단문·분해·분해 실패 대체 경로가 같은 참고자료·문헌·규칙을 쓰게 한다.
+  const opts: ReviewAiCallOptions = {
+    ...requestOpts,
+    caseRules: [...requestOpts.caseRules],
+    userRefs: requestOpts.userRefs.map((item) => ({ ...item })),
+    evidence: [...requestOpts.evidence],
+  };
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
-      // 의견 단계는 평가자의 표도 보내므로 승인 화면에 원문과 함께 보여 준다.
-      const previewSystem = `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}\n\n${tableTextOf(opts.working)}`;
       session = await opts.prepareChatSession({
         actionLabel: 'AI 리뷰',
         caseId: opts.working.id,
-        systemPrompt: previewSystem,
+        // 이 승인 하나로 모든 단계와 단일 프롬프트 대체 경로를 보낸다.
+        systemPrompt: buildSingleReviewPrompt(opts),
         userPrompt: opts.userPrompt,
         patientNames: reviewPatientNames(opts),
         imagesBase64: [],

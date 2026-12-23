@@ -139,10 +139,13 @@ export function confirmedCaseText(c: ConfirmedCase): string {
 
 export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{ k: string; v: string }> = []): Set<string> {
   const keys = new Set<string>();
+  // '체중 50kg은 참고 기준이다'의 값은 환자의 측정값이 아니다.
+  const isReference = (start: number, end: number) =>
+    isReferenceNumericContext(text, start, end + (text.slice(end).match(/^\s*(?:kg|cm)/i)?.[0].length ?? 0));
   for (const match of text.matchAll(MEASURE_KG_CM_RE)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    if (comparatorAround(text, start, end)) continue;
+    if (comparatorAround(text, start, end) || isReference(start, end)) continue;
     const unit = match[2].toLowerCase();
     keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
   }
@@ -154,6 +157,7 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
       const before = text.slice(Math.max(0, numberStart - 4), numberStart);
       const after = text.slice(numberEnd, numberEnd + 12);
       if (/[<>≤≥]$/.test(before) || /^(?:\s*(?:kg|cm))?\s*(?:미만|이하|이상|초과|[<>≤≥]|or\s+(?:less|more|above|below))/i.test(after)) continue;
+      if (isReference(numberStart, numberEnd)) continue;
       keys.add(`measure:${normalizeNumberToken(numberText)}:${unit}`);
     }
   };
@@ -179,9 +183,31 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
   return keys;
 }
 
+const EXPECTED_MEASURE_UNIT_RE = {
+  kg: /^(?:kg|킬로(?:그램)?)(?![^가-힣()[\],.;])/,
+  cm: /^(?:cm|센티(?:미터)?)(?![^가-힣()[\],.;])/,
+};
+
+/**
+ * 첫 숫자만 맞아도 통과시키지 않는다. 숫자 뒤가 기대한 단위(또는 단위 없음)가 아니거나 비교·범위 표현이 붙으면
+ * 원문 표현과 대조한다. 다른 단위를 나열하지 않으므로 처음 보는 단위도 대조된다.
+ */
+function measureExpressionDiffers(value: string, unit: 'kg' | 'cm', source: string): boolean {
+  const compact = (text: string) => text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  // '70kg (입원 1일째)'처럼 측정값이 아닌 괄호 주석은 비교에서 뺀다. 괄호 안에 다른 측정값이 있으면 함께 대조한다.
+  const text = compact(value).replace(/\([^()]*\)/g, (note) => (/\d(?:kg|cm|킬로|센티)/.test(note) ? note : ''));
+  const numbers = [...text.matchAll(/\d+(?:[.,]\d+)*/g)];
+  const afterNumber = numbers.length === 1 ? text.slice((numbers[0].index ?? 0) + numbers[0][0].length) : '';
+  const unitExpected = !afterNumber || /^(?:[()[\],.;]|정도|가량|쯤)/.test(afterNumber)
+    || EXPECTED_MEASURE_UNIT_RE[unit].test(afterNumber);
+  if (numbers.length === 1 && unitExpected && !/[<>≤≥]|미만|이하|이상|초과/.test(text)) return false;
+  return !compact(source).includes(text);
+}
+
 export function validatePatientNumericFields(
   patient: Record<string, unknown> | undefined,
   grounding: ReadonlySet<string>,
+  source: string,
 ): { cleared: boolean; warnings: string[] } {
   if (!patient || typeof patient !== 'object') return { cleared: false, warnings: [] };
   const warnings: string[] = [];
@@ -192,7 +218,7 @@ export function validatePatientNumericFields(
     const rawNumber = value.replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0];
     if (!rawNumber) continue;
     const unit = field === 'weight' ? 'kg' : 'cm';
-    if (grounding.has(`measure:${normalizeNumberToken(rawNumber)}:${unit}`)) continue;
+    if (grounding.has(`measure:${normalizeNumberToken(rawNumber)}:${unit}`) && !measureExpressionDiffers(value, unit, source)) continue;
     delete patient[field];
     cleared = true;
     warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);

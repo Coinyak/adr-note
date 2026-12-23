@@ -174,7 +174,7 @@ test('chat request receives selected text, prior AI change, current tables, and 
       expect(request.systemPrompt).toContain('의심약 0 · 이상반응 0 · 병용약 0');
       const reply = await screen.findByText('선택 범위와 직전 수정 맥락을 확인했습니다.');
       expect(reply).toBeInTheDocument();
-      expect(screen.getByText('적용한 규칙·맥락 보기')).toBeInTheDocument();
+      expect(screen.getByText('요청에 전달한 규칙·맥락 보기')).toBeInTheDocument();
     } finally {
       send.mockRestore();
     }

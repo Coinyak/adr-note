@@ -294,6 +294,38 @@ describe('local chat actions', () => {
     });
   });
 
+  test('물음표로 묻거나 저장을 직접 거부한 말은 저장 명령으로 판정하지 않는다', () => {
+    for (const text of [
+      '앞으로 모든 보고서에 존댓말을 적용하면 어떤 장단점이 있어?',
+      '모든 보고서에 간결체를 적용하면 어떤 문제가 있어?',
+      '앞으로 모든 보고서는 존댓말로 쓰는 게 좋을까?',
+      '모든 보고서에 존댓말을 적용하면 좋을 것 같아?',
+      '모든 보고서에 존댓말 규칙을 추가하면 어떻게 돼?',
+      '아직 저장하지 마',
+      '지금은 저장하지 말고',
+      '앞으로 모든 보고서에 존댓말을 저장하지 마',
+      '공통 규칙에 추가하지 마',
+      '“앞으로 모든 보고서에 존댓말을 적용해줘” 같은 명령은 저장하지 마',
+      '그만',
+      '취소',
+    ]) {
+      expect(parseChatRuleCommand(text), text).toBeNull();
+    }
+    // 명시적 전역 요청과 이번 문서 한정 요청은 그대로 규칙 명령으로 남는다.
+    expect(parseChatRuleCommand('앞으로 모든 보고서에 존댓말을 적용해줘.')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서에 존댓말을 적용해줘.',
+    });
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 존댓말로 써줄래?')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 써줄래?',
+    });
+    expect(parseChatRuleCommand('이번 문서만 존댓말로 써줘.')).toEqual({
+      scope: 'report',
+      text: '존댓말로 써줘.',
+    });
+  });
+
   test('lists report-scoped temporary rules separately in active rule queries', () => {
     const action = resolveLocalChatAction(
       '현재 작성 규칙이 뭐야?',

@@ -79,8 +79,13 @@ export function assembleChatPrompt(args: {
     caseRules: args.caseReportRules,
     policy: args.policy,
     writingSettings: args.writingSettings,
+    // 실제로 조립한 프롬프트와 같은 범위로 기록해야 '전달한 규칙 보기'가 전달 내역과 일치한다.
+    requestScope: args.intent !== 'report' || args.readOnlyRequest || args.caseContextQuestion
+      ? 'question'
+      : args.effectiveScope === 'ask' ? 'write' : args.effectiveScope,
   });
-  const ruleBlock = buildRuleApplicationPrompt(rulePlan);
+  // 일반 대화 프롬프트에는 규칙을 넣지 않으므로 전달 기록에도 남기지 않는다.
+  const ruleBlock = args.intent === 'casual' ? '' : buildRuleApplicationPrompt(rulePlan);
   const ruleContext = [args.contextPrompt, ruleBlock].filter(Boolean).join('\n\n');
   const finish = (
     sourceResult: ChatPromptResult['sourceResult'],

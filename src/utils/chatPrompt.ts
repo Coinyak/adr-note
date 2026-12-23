@@ -1,11 +1,10 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from '../domain/chatActions';
-import { getActiveEvaluationProfile } from './reportConfig';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
-import { CHAT_STYLE_RULES } from './chatPromptHelpers';
+import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
 import { buildMeddraReviewSourceInputs, buildMeddraSourceSegments } from '../domain/meddraSources';
@@ -271,28 +270,10 @@ export function buildReportSystemPrompt(params: {
     caseRules: reportRules,
     policy,
     writingSettings,
+    requestScope: readOnly ? 'question' : scope === 'write' || scope === 'edit' || scope === 'review' ? scope : 'review',
   });
+  // 각 규칙·평가 기준·슬롯 값은 RuleCompiler 출력에 한 번만 담긴다.
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
-  const activeRuleLines = ruleApplicationPlan.applied
-    .filter((item) => item.source === 'global')
-    .map((item) => `- ${item.text}`)
-    .join('\n');
-  const activeTempRuleLines = ruleApplicationPlan.applied
-    .filter((item) => item.source === 'case')
-    .map((item) => `- ${item.text}`)
-    .join('\n');
-  const activeProfile = getActiveEvaluationProfile(
-    reportConfig.evaluationProfiles,
-    reportConfig.activeEvaluationProfileId,
-  );
-  const appliedProfileName = activeProfile
-    ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
-    : '';
-  // 평가 기준은 반드시 RuleCompiler의 Tier 1 안전 필터를 통과한 profile-criteria만 주입한다.
-  const appliedCriteriaRule = ruleApplicationPlan.applied.find((item) => item.id === 'profile-criteria');
-  const customEvaluationBlock = appliedCriteriaRule && appliedProfileName
-    ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteriaRule.text}`
-    : '';
   const refs = userRefs
     .filter((r) => r.summary.trim())
     .map((r) => `- [${r.role}] ${r.name}: ${r.summary}`)
@@ -373,6 +354,7 @@ export function buildReportSystemPrompt(params: {
             : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
     return [
       '너는 약물이상반응(ADR) 보고서의 한국어 임상 교정기다.',
+      REPORT_REPLY_STYLE_RULES,
       clarificationInstructions,
       answerBlock,
       opinionBlock,
@@ -395,9 +377,6 @@ export function buildReportSystemPrompt(params: {
       '```',
       sharedDateFactRules,
       ruleApplicationBlock,
-      customEvaluationBlock,
-      activeRuleLines ? `[사용자 작성 규칙]\n${activeRuleLines}` : '',
-      activeTempRuleLines ? `[이번 보고서 임시 규칙]\n${activeTempRuleLines}` : '',
       refs ? `[참고자료]\n${refs}` : '',
       examples ? `[과거 작성 예시 — 문체만 참고]\n${examples}` : '',
       lightEvalSummary,
@@ -450,7 +429,7 @@ export function buildReportSystemPrompt(params: {
         ];
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
-    CHAT_STYLE_RULES,
+    REPORT_REPLY_STYLE_RULES,
     ...(scope === 'review' && !readOnly ? [clarificationInstructions, answerBlock, opinionBlock] : []),
     meddraReviewRules,
     '[이번 메시지]',
@@ -471,9 +450,6 @@ export function buildReportSystemPrompt(params: {
     readOnly
       ? '- 응답은 사용자가 바로 읽을 수 있는 요약 또는 초안만 쓴다. 수정용 JSON 코드 블록이나 적용 안내를 붙이지 않는다.'
       : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n' + buildDetailDistillFieldExample(scope === 'write' || Boolean(detailDistillBlock)) + '  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|회복되었으나 후유증 남음|치명적(사망)|알 수 없음", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "...", "freq": "...", "interval": "...", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "...", "freq": "...", "interval": "...", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "ctcaeReason": "CTCAE v6.0 발열(Fever) 기준 체온 39.4°C(>39.0–40.0°C) 확인(Grade 2)", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "근거" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
-    customEvaluationBlock,
-    activeRuleLines ? `[사용자 작성 규칙]\n${activeRuleLines}` : '',
-    activeTempRuleLines ? `[이번 보고서 임시 규칙]\n${activeTempRuleLines}` : '',
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',

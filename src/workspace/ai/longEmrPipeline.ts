@@ -2,6 +2,7 @@ import type {
   CausalityChecklistItem, LiteratureItem,
   PolicyMode,
   ReportConfig,
+  UserRefItem,
   WritingSettings,
 } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
@@ -80,6 +81,8 @@ export interface LongEmrPipelineInput {
   reviewInstruction?: string;
   skipLiterature?: boolean;
   evidence?: readonly LiteratureItem[];
+  /** 요청 시점에 선택된 사용자 참고자료. 검토의견 합성 단계(Step C)에만 전달한다. */
+  userRefs?: readonly UserRefItem[];
   /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
   previousRows?: {
     adrRows?: readonly unknown[];
@@ -139,6 +142,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     caseRules: input.caseRules,
     policy: input.policy,
     writingSettings: input.writingSettings,
+    requestScope: 'review',
   });
   let mapCalls = 0;
   let extractCalls = 0;
@@ -369,6 +373,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     repullContext,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
+    userRefs: input.userRefs,
   });
   let opinion: string;
   let aiDetail = '';

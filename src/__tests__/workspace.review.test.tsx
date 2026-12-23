@@ -1850,9 +1850,9 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
         },
         causality: {
           pairs: [
-            { term: '저혈당', drug: '합성의심약A 500mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
-            { term: '횡문근융해', drug: '합성의심약B 20mg PO', who: 'Probable (상당히 확실함)', kor: '9점 (Probable)', naranjo: '6점 (Probable)', ctcae: 'CTCAE G3', sae: '중대 (입원/연장)', outcome: '회복중' },
-            { term: '세로토닌 증후군', drug: '합성의심약B 20mg PO', who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'CTCAE G4', sae: '중대 (생명위협)', outcome: '회복됨' },
+            { term: '저혈당', drug: '합성의심약A 500mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', korItems:[3,3,1,2,1,3,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), naranjoItems:[1,2,1,2,2,1,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
+            { term: '횡문근융해', drug: '합성의심약B 20mg PO', who: 'Probable (상당히 확실함)', kor: '9점 (Probable)', naranjo: '6점 (Probable)', korItems:[3,3,1,0,0,2,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), naranjoItems:[1,2,1,0,2,0,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), ctcae: 'CTCAE G3', sae: '중대 (입원/연장)', outcome: '회복중' },
+            { term: '세로토닌 증후군', drug: '합성의심약B 20mg PO', who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '4점 (Possible)', korItems:[3,0,0,0,0,2,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), naranjoItems:[1,2,1,0,0,0,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), ctcae: 'CTCAE G4', sae: '중대 (생명위협)', outcome: '회복됨' },
           ],
         },
       }) +
@@ -1998,8 +1998,8 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
         },
         causality: {
           pairs: [
-            { term: '저혈당', drug: '합성의심약C 10mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
-            { term: '횡문근융해', drug: '합성의심약D 40mg PO', who: 'Possible (가능함)', kor: '3점 (Possible)', naranjo: '2점 (Possible)', ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복중' },
+            { term: '저혈당', drug: '합성의심약C 10mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', korItems:[3,3,1,2,1,3,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), naranjoItems:[1,2,1,2,2,1,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
+            { term: '횡문근융해', drug: '합성의심약D 40mg PO', who: 'Possible (가능함)', kor: '3점 (Possible)', naranjo: '2점 (Possible)', korItems:[3,0,0,0,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), naranjoItems:[0,2,0,0,0,0,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:score>0?'ok':'na',score,note:'합성'})), ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복중' },
           ],
         },
       }) +

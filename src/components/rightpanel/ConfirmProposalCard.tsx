@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 
 import type { StructuredProposal } from '../../types/adr';
 import { isNumericTableHoldAck } from '../../domain/proposalConfirmation';
+import type { NumericHoldRow } from '../../domain/verification/numericQuarantine';
+
+const HOLD_FIELD_LABELS: Record<string, string> = {
+  dose: '1회량', doseNote: '용량', freq: '1일 횟수', interval: '투여 간격', timeNote: '발현 시점',
+  startDate: '시작일', endDate: '종료일', indication: '적응증', note: '비고', drug: '의약품명', term: '이상반응명',
+};
 
 /**
  * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 제안 영역 (보고서 분리 · 증상 묶기).
@@ -26,13 +32,23 @@ export const ConfirmProposalCard: React.FC<{
   const blockedReason = proposal.blocked ? proposal.warning : undefined;
 
   if (isNumericTableHoldAck(proposal)) {
+    const holdRows = Array.isArray(proposal.payload.holdRows) ? proposal.payload.holdRows as NumericHoldRow[] : [];
     return (
       <div className={`fix-card ${applied ? 'done' : ''}`}>
         <div className="fix-head">
           <div className="fix-title"><span className="dot-ind amber" /><span>{proposal.label}</span></div>
           <span className="fix-state">{applied ? '확인됨 ✓' : '확인 필요'}</span>
         </div>
-        <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>
+        {holdRows.length > 0 ? (
+          <ul aria-label="보류한 값" style={{ margin: 0, paddingLeft: 16, fontSize: 11.5, color: 'var(--ink)' }}>
+            {holdRows.map((row, index) => (
+              <li key={`${row.rowKey}-${row.field}-${index}`}>
+                {row.rowKey} · {HOLD_FIELD_LABELS[row.field] ?? row.field}
+                <div style={{ fontSize: 11, color: 'var(--red)' }}>{row.message}</div>
+              </li>
+            ))}
+          </ul>
+        ) : <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>}
         {proposal.warning && (
           <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
         )}
@@ -51,7 +67,7 @@ export const ConfirmProposalCard: React.FC<{
     const fieldLabel = isDetail ? '상세내용 후보' : '검토의견 후보';
     const stateText = applied
       ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓')
-      : '선택 적용';
+      : candidateBlocked ? '적용 보류' : '선택 적용';
     return (
       <div className={`fix-card proposal-candidate-card ${isDetail ? 'detail-proposal-card ' : 'opinion-proposal-card '}${applied ? 'done' : ''}`}>
         <div className="fix-head">

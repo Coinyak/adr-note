@@ -6,7 +6,7 @@ import type {
   QuestionsStatus,
   StructuredProposal,
 } from './evaluation';
-import type { WritingFormat } from './settings';
+import type { ReportConfig, WritingFormat } from './settings';
 
 export * from './llm';
 export * from './evaluation';
@@ -27,7 +27,15 @@ export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 
-export type ChatChoiceId = 'summary' | 'draft' | 'adopt_emr_edit' | 'adopt_emr_write' | 'custom';
+export type ChatChoiceId =
+  | 'summary'
+  | 'draft'
+  | 'adopt_emr_edit'
+  | 'adopt_emr_write'
+  | 'rule_save'
+  | 'rule_cancel'
+  | 'rule_answer'
+  | 'custom';
 
 export interface ChatChoiceOption {
   id: ChatChoiceId;
@@ -42,6 +50,19 @@ export interface ChatChoicePrompt {
   options: ChatChoiceOption[];
   resolvedOptionId?: ChatChoiceId;
   resolvedRequest?: string;
+}
+
+export interface ChatRuleConfirmPrompt {
+  caseId: string;
+  text: string;
+  /** 규칙으로 읽은 원래 말. 오인이면 이 말을 AI에 보내 답을 받는다. */
+  sourceText: string;
+  /** 이 카드가 보고서 한정 규칙을 새로 넣었는지. 취소할 때 이 카드가 넣은 규칙만 뺀다. */
+  addedRule?: boolean;
+  reportText?: string;
+  promotedFromReport?: boolean;
+  remainingRequest?: string;
+  status: 'pending' | 'applied' | 'cancelled';
 }
 
 export interface ChatFieldJump {
@@ -128,6 +149,7 @@ export interface ChatMessage {
   meta: string;
   attachmentLabels?: string[];
   choicePrompt?: ChatChoicePrompt;
+  ruleConfirm?: ChatRuleConfirmPrompt;
   fieldJumps?: ChatFieldJump[];
   literatureRetry?: ChatLiteratureRetry;
   medicalSources?: Array<{ label: string; url?: string }>;
@@ -158,6 +180,8 @@ export interface ChatSendOptions {
   choiceId?: ChatChoiceId;
   emrCandidateText?: string;
   structuredContext?: ChatStructuredContext;
+  /** 공통 규칙 승인 뒤 남은 요청을 이어서 실행할 때 승인 시점의 설정. 다른 요청으로 넘어가지 않게 인자로 전달한다. */
+  approvedRuleConfig?: ReportConfig;
 }
 
 export type ChatContextAction =

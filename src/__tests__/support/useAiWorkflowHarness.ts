@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { vi } from 'vitest';
 import * as tauriAi from '../../services/tauri/ai';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../../data/seedCases';
-import type { AdrCase, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../../types/adr';
+import type { AdrCase, ChatMessage, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../../utils/a4Writing';
 import { isCloudPhiConfirmNeeded } from '../../utils/phiMask';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../../workspace/useAiWorkflow';
@@ -200,4 +200,65 @@ export function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     callAiWithAdrJsonRetry,
     requestPhiConfirmationIfNeeded,
   };
+}
+
+/** Stateful chat-thread harness for confirmation cards and multi-turn rule flows. */
+export function setupWithStatefulChat(overrides: Partial<UseAiWorkflowOptions> = {}) {
+  const curCase = overrides.curCase ?? makeCase();
+  const curCaseIdRef = overrides.curCaseIdRef ?? { current: curCase.id };
+  const initialThread: ChatThread = {
+    id: 'thread_stateful',
+    caseId: curCase.id,
+    title: '합성 대화',
+    updatedAt: '2026-12-21',
+    messages: [],
+  };
+  const chatThreadsRef = overrides.chatThreadsRef ?? { current: [initialThread] };
+  const activeThreadIdRef = overrides.activeThreadIdRef ?? { current: chatThreadsRef.current[0]?.id ?? initialThread.id };
+  const commitMessagesToThread = vi.fn((
+    threadId: string,
+    nextMessages: ChatMessage[],
+    meta: { appendedMessages?: ChatMessage[]; title?: string } = {},
+  ) => {
+    const previous = chatThreadsRef.current.find((thread) => thread.id === threadId);
+    let resolved = nextMessages;
+    if (meta.appendedMessages?.length && previous) {
+      const seen = new Set(previous.messages.map((message) => message.id));
+      const additions = meta.appendedMessages.filter((message) => !seen.has(message.id));
+      resolved = [...previous.messages, ...additions];
+    }
+    if (resolved.length === 0) return;
+    const nextThread: ChatThread = {
+      ...(previous ?? { id: threadId, caseId: curCase.id, title: '합성 대화', updatedAt: '2026-12-21' }),
+      ...(meta.title ? { title: meta.title } : {}),
+      messages: resolved,
+    };
+    chatThreadsRef.current = previous
+      ? chatThreadsRef.current.map((thread) => (thread.id === threadId ? nextThread : thread))
+      : [...chatThreadsRef.current, nextThread];
+  });
+  const activateThread = vi.fn((id: string, nextMessages: ChatMessage[]) => {
+    activeThreadIdRef.current = id;
+    const existing = chatThreadsRef.current.some((thread) => thread.id === id);
+    if (existing) {
+      chatThreadsRef.current = chatThreadsRef.current.map((thread) =>
+        thread.id === id ? { ...thread, messages: nextMessages } : thread,
+      );
+    } else {
+      chatThreadsRef.current = [
+        ...chatThreadsRef.current,
+        { id, caseId: curCase.id, title: '합성 대화', updatedAt: '2026-12-21', messages: nextMessages },
+      ];
+    }
+  });
+  const harness = setup({
+    ...overrides,
+    curCase,
+    curCaseIdRef,
+    chatThreadsRef,
+    activeThreadIdRef,
+    commitMessagesToThread,
+    activateThread,
+  });
+  return { ...harness, curCase, curCaseIdRef, chatThreadsRef, activeThreadIdRef, commitMessagesToThread };
 }

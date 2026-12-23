@@ -159,7 +159,7 @@ describe('C2/M8 — RuleCompiler safety single path and WritingSettings/caseRule
       provider: 'test',
       model: 'synthetic',
     });
-    expect(finalized.reviewRuleSetLabel).toContain('적용');
-    expect(finalized.reviewRuleSetLabel).not.toContain('미적용');
+    expect(finalized.reviewRuleSetLabel).toContain('요청 전달');
+    expect(finalized.reviewRuleSetLabel).not.toContain('제외');
   });
 });

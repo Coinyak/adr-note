@@ -1,5 +1,6 @@
 import React from 'react';
-import type { AdrCase } from '../../types/adr';
+import type { AdrCase, ReportConfig } from '../../types/adr';
+import { resolveEvalToolSelection } from '../../utils/evalToolSelection';
 import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
 import { normalizeClarificationQuestions } from '../../workspace/clarification';
 import { isPlaceholderText } from '../../domain/adrUpdate';
@@ -9,12 +10,14 @@ const normPairKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim
 
 interface KaersModalProps {
   curCase: AdrCase;
+  reportConfig?: Pick<ReportConfig, 'evalTools'>;
   reviewVerification?: ReviewVerificationSummary | null;
   onCopyText: (txt: string, msg: string) => void;
   onClose: () => void;
 }
 
-export const KaersModal: React.FC<KaersModalProps> = ({ curCase, reviewVerification, onCopyText, onClose }) => {
+export const KaersModal: React.FC<KaersModalProps> = ({ curCase, reportConfig, reviewVerification, onCopyText, onClose }) => {
+        const evalTools = resolveEvalToolSelection(reportConfig);
         const questions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
         const hasOpenAttribution = questions.some((q) =>
           q.slot === 'attribution'
@@ -53,17 +56,27 @@ export const KaersModal: React.FC<KaersModalProps> = ({ curCase, reviewVerificat
           if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
           return !drugKey;
         });
-        const ctcaePart = curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
+        const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
         const pairLines = validPairEvals
           .map((pe) => {
             const drugLabel = pe.drug?.trim() || '의심약 미지정';
-            const ctcaeCell = pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
+            const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
             const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
             const conflictNotice = pe.gradeConflict ? ` / ${pe.gradeConflict}` : '';
-            return `- ${drugLabel} — ${pe.term}: WHO-UMC ${pe.who} / 한국형 ${pe.kor} / Naranjo ${pe.naranjo}${ctcaeCell}${aiNotice}${conflictNotice}`;
+            const grades = [
+              evalTools.who ? `WHO-UMC ${pe.who}` : '',
+              evalTools.kor ? `한국형 ${pe.kor}` : '',
+              evalTools.naranjo ? `Naranjo ${pe.naranjo}` : '',
+            ].filter(Boolean).join(' / ');
+            return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}${aiNotice}${conflictNotice}`;
           })
           .join('\n');
-        const evalOpinionTxt = `WHO-UMC: ${curCase.evalSummary.who} / 한국형: ${curCase.evalSummary.kor} / Naranjo: ${curCase.evalSummary.naranjo}${ctcaePart}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
+        const evalLines = [
+          evalTools.who ? `WHO-UMC: ${curCase.evalSummary.who}` : '',
+          evalTools.kor ? `한국형: ${curCase.evalSummary.kor}` : '',
+          evalTools.naranjo ? `Naranjo: ${curCase.evalSummary.naranjo}` : '',
+        ].filter(Boolean).join(' / ');
+        const evalOpinionTxt = `${evalLines}${ctcaePart}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
         const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
         const allText = [
           `[탭 1 · 기본정보] 제목: ${curCase.title || '-'} / 보고일: ${curCase.dateSort}`,

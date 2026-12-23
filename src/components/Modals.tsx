@@ -121,7 +121,7 @@ export const Modals: React.FC<ModalsProps> = ({
         <TimelineModal curCase={curCase} selectedTimelineIdx={selectedTimelineIdx} setSelectedTimelineIdx={setSelectedTimelineIdx} onClose={closeModal} />
       )}
       {activeModal === 'evidence' && <EvidenceModal curCase={curCase} onClose={closeModal} />}
-      {activeModal === 'kaers' && <KaersModal curCase={curCase} reviewVerification={reviewVerification} onCopyText={onCopyText} onClose={closeModal} />}
+      {activeModal === 'kaers' && <KaersModal curCase={curCase} reportConfig={settingsProps.reportConfig} reviewVerification={reviewVerification} onCopyText={onCopyText} onClose={closeModal} />}
     </div>
       )}
     </>

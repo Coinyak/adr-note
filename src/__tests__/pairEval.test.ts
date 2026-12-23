@@ -486,7 +486,7 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
   const base = createBlankCase();
   const locked = { label: '1. 시간적 선후관계', state: 'no' as const, score: -3, note: '수동 근거', locked: true };
   const aiPair = {
-    drug: '합성약 A', term: '발진', who: 'Probable (상당히 확실함)', kor: '15점 (Certain)', naranjo: '7점 (Probable)', ctcae: 'Grade 2', sae: '비중대', outcome: '회복됨',
+    drug: '합성약 A', term: '발진', who: 'Probable (상당히 확실함)', kor: '15점 (Certain)', naranjo: '7점 (Probable)', korItems: [3,3,1,2,1,2,0,3].map((score,i)=>({label:`${i+1}`,state:(score>0?'ok':'na') as 'ok'|'na',score,note:'합성'})), naranjoItems: [1,2,1,2,0,1,0,0,0,0].map((score,i)=>({label:`${i+1}`,state:(score>0?'ok':'na') as 'ok'|'na',score,note:'합성'})), ctcae: 'Grade 2', sae: '비중대', outcome: '회복됨',
   };
   const source: AdrCase = {
     ...base,
@@ -578,8 +578,9 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
   expect(mergedAiPair).toMatchObject({
     ctcae: 'Grade 2',
     naranjo: '7점 (Probable)',
-    korItems: [locked],
   });
+  expect(mergedAiPair?.korItems?.[0]).toMatchObject(locked);
+  expect(mergedAiPair?.korItems?.length).toBe(8);
   const [pair] = await buildPairEvalsForCase(working, 'clinical', working.evalSummary.pairEvals);
   expect(pair.korItems?.[0]).toMatchObject(locked);
   expect(pair.kor).toContain(`${pair.korItems?.reduce((sum, item) => sum + item.score, 0)}점`);

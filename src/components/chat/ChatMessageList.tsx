@@ -44,6 +44,39 @@ const ChatChoiceCard: React.FC<ChatChoiceCardProps> = ({ messageId, prompt, onRe
     onResolve(messageId, selectedId, request);
   };
 
+  if (prompt.options.some((option) => option.id === 'rule_answer')) {
+    return (
+      <fieldset
+        className={`chat-choice-card chat-rule-confirm ${resolved ? 'resolved' : ''}`}
+        aria-label={prompt.question}
+        data-testid={prompt.options.length > 1 ? 'chat-rule-confirm-card' : 'chat-rule-applied-card'}
+        disabled={resolved}
+      >
+        <div className="chat-rule-confirm-title">{prompt.question}</div>
+        {prompt.originalRequest && <div className="chat-rule-confirm-details">{prompt.originalRequest}</div>}
+        {resolved ? (
+          <div className="chat-choice-resolved">
+            선택됨 · {prompt.options.find((item) => item.id === prompt.resolvedOptionId)?.label}
+          </div>
+        ) : (
+          <div className="chat-rule-confirm-actions">
+            {prompt.options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={`btn-xs ${option.id === 'rule_save' ? 'primary' : ''}`}
+                aria-label={option.label}
+                onClick={() => onResolve(messageId, option.id, option.label)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </fieldset>
+    );
+  }
+
   return (
     <fieldset
       className={`chat-choice-card ${resolved ? 'resolved' : ''}`}
@@ -182,7 +215,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 )}
                 {m.sender === 'ai' && m.contextSnapshot && (
                   <details className="msg-context-snapshot">
-                    <summary>적용한 규칙·맥락 보기</summary>
+                    <summary>요청에 전달한 규칙·맥락 보기</summary>
                     {onCopyText && (
                       <button
                         type="button"

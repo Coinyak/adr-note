@@ -8,6 +8,7 @@ import {
   collectCaseDateAndFieldWarnings,
   isConfirmOnlyProposal,
   type ParseAdrUpdateResult,
+  type ParsedAdrUpdate,
 } from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
@@ -142,6 +143,24 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   };
 }
 
+/** 문항 없이 점수 요약만 온 쌍은 규칙 설정과 무관하게 자동 확정하지 않는다. */
+export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
+  const unsupported = (score?: string, items?: readonly unknown[]) => Boolean(score) && !items?.length;
+  const pairs = data.causality?.pairs;
+  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems) || unsupported(pair.naranjo, pair.naranjoItems))) return data;
+  return {
+    ...data,
+    causality: {
+      ...data.causality,
+      pairs: pairs.map((pair) => ({
+        ...pair,
+        ...(unsupported(pair.kor, pair.korItems) ? { kor: '' } : {}),
+        ...(unsupported(pair.naranjo, pair.naranjoItems) ? { naranjo: '' } : {}),
+      })),
+    },
+  };
+}
+
 /** Applies the AI review payload and returns the review-only bookkeeping it changed. */
 export function applyParsedReview(args: {
   working: AdrCase;
@@ -165,24 +184,23 @@ export function applyParsedReview(args: {
       (fact) => !!fact.evidence && boundedSource.includes(fact.evidence),
     ),
   };
-  const patientWarnings: string[] = [];
+  const heldWarnings: string[] = [];
   let parsedForApply = args.parsed;
   if (args.parsed.data.patient && typeof args.parsed.data.patient === 'object') {
     const patient = { ...(args.parsed.data.patient as Record<string, unknown>) };
-    const measureGrounding = buildPatientMeasureGrounding(
-      [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n'),
-      working.meta,
-    );
-    const checked = validatePatientNumericFields(patient, measureGrounding);
+    const measureSource = [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n');
+    const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(measureSource, working.meta), measureSource);
     if (checked.cleared) {
-      patientWarnings.push(...checked.warnings);
+      heldWarnings.push(...checked.warnings);
       const kept = Object.keys(patient).length > 0 ? patient as typeof parsedForApply.data.patient : undefined;
       parsedForApply = { ...parsedForApply, data: { ...parsedForApply.data, patient: kept } };
     }
   }
+  const scored = dropUnsupportedScores(parsedForApply.data);
+  if (scored !== parsedForApply.data) heldWarnings.push('문항 근거 없이 제시된 한국형·Naranjo 점수 요약은 규칙 계산으로 대체했습니다.');
   const preservedParsed = {
     ...parsedForApply,
-    data: preserveHeldRowEdits(working, parsedForApply.data),
+    data: preserveHeldRowEdits(working, scored),
   };
   const review = applyReviewResponse(working, preservedParsed);
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
@@ -257,7 +275,7 @@ export function applyParsedReview(args: {
   return {
     working: review.working,
     questionsStatus: args.parsed.data.questionsStatus || 'omitted',
-    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...patientWarnings])),
+    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...heldWarnings])),
     changedCount: review.changedCount,
     confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,
