@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
+import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaudeMd, checkSkillLinks, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 import './file-size-guard-checks.mjs';
 import './tauri-commands-checks.mjs';
@@ -170,6 +170,13 @@ test('CLAUDE.md must be only the AGENTS import pointer', () => {
   assert.match(checkClaudeMd('').join('\n'), /only.*@AGENTS\.md/i);
   assert.match(checkClaudeMd('# Duplicated rules\n@AGENTS.md').join('\n'), /only.*@AGENTS\.md/i);
   assert.match(checkClaudeMd('@AGENTS.md\nuse npm run verify').join('\n'), /only.*@AGENTS\.md/i);
+});
+
+test('AGENTS.md links every project skill so all agents share one list', () => {
+  assert.deepEqual(checkAgentDocs(), []);
+  const linked = '[adr-sample](.agents/skills/adr-sample/SKILL.md)';
+  assert.deepEqual(checkSkillLinks(linked, ['adr-sample/SKILL.md']), []);
+  assert.match(checkSkillLinks(linked, ['adr-sample/SKILL.md', 'adr-new/SKILL.md']).join('\n'), /must link \.agents\/skills\/adr-new\/SKILL\.md/);
 });
 
 test('skill sync rejects missing, extra, drifted, and malformed skill copies', () => {
