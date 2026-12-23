@@ -8,7 +8,7 @@ import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers'
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
 import { buildMeddraReviewSourceInputs, buildMeddraSourceSegments } from '../domain/meddraSources';
-export { CHAT_STYLE_RULES, buildCasualSystemPrompt, buildQuestionSystemPrompt } from './chatPromptHelpers';
+export { buildCasualSystemPrompt, buildQuestionSystemPrompt } from './chatPromptHelpers';
 
 export function formatBoundedReportText(
   label: string,

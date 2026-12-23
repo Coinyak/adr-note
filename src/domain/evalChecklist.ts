@@ -25,10 +25,9 @@ import {
   resolveTemporalState,
 } from './causalityRules';
 export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
-export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
-export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
-export { extractClauseAncReading, hasObjectiveSevereEvidence, hasSevereLabForTerm, hasNarrativeSeriousOutcome, inferObjectiveCtcaeFromCase, buildDefaultCtcaeGrades, buildDefaultSaeItems, reconcileAdrSeverity, reconcileOpinionSeverity } from './severityInference';
-export type { AncBoundKind, AncReading } from './severityInference';
+export { extractWhoKey, formatCausalityScaleSummary, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
+export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
+export { extractClauseAncReading, hasObjectiveSevereEvidence, inferObjectiveCtcaeFromCase, buildDefaultCtcaeGrades, buildDefaultSaeItems, reconcileAdrSeverity, reconcileOpinionSeverity } from './severityInference';
 
 export const WHO_SELECT_OPTIONS = [
   '미평가',

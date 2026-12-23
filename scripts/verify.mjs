@@ -5,6 +5,7 @@ import path from 'node:path';
 import { areas, validateArea, scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 import { checkFileSizes } from './file-size-guard.mjs';
+import { checkTauriCommands } from './tauri-commands.mjs';
 
 function run(command, args) {
   console.log(`\n> ${command} ${args.join(' ')}`);
@@ -15,7 +16,7 @@ function run(command, args) {
 }
 function nodeScript(file, args = []) { run(process.execPath, [file, ...args]); }
 function staticChecks() {
-  const failures = [...scanSource(), ...checkAgentDocs(), ...checkRustWindowsConsole()];
+  const failures = [...scanSource(), ...checkAgentDocs(), ...checkRustWindowsConsole(), ...checkTauriCommands()];
   try {
     const sizes = checkFileSizes();
     for (const warning of sizes.formattedWarnings) console.warn(warning);
@@ -45,6 +46,7 @@ function frontend() {
   const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
   nodeScript('.github/check-release-version.mjs', [`v${version}`]);
   staticChecks();
+  nodeScript('node_modules/knip/bin/knip.js', ['--no-progress']);
   nodeScript('scripts/quality-check.mjs');
   nodeScript('scripts/pr-metrics-check.mjs');
   vitest([...new Set(Object.values(areas).flatMap(area => area.tests))]);

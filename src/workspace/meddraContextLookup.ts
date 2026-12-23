@@ -9,7 +9,7 @@ import {
   meddraConfirmationBlockReason,
   normalizeMeddraEvidenceText,
 } from '../domain/meddraEvidence';
-import { dedupeMeddraRows, MEDDRA_REVIEW_ROLE_ORDER, stripMeddraCodeTokens } from '../domain/meddraTable';
+import { dedupeMeddraRows, stripMeddraCodeTokens } from '../domain/meddraTable';
 import type { LocalMeddraChatDeps } from './meddraLookup';
 import {
   buildMeddraInterpretationPrompt,
@@ -433,5 +433,3 @@ export async function resolveContextualMeddraChat(
 }
 
 export { parseMeddraInterpretation };
-export type { MeddraTermRole } from '../types/meddra';
-export { MEDDRA_REVIEW_ROLE_ORDER };

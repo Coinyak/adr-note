@@ -1,9 +1,8 @@
 import { searchMeddraSafe, type MeddraSearchHit } from '../services/tauri/meddra';
 import { extractMeddraCodes } from '../domain/chatActions';
 import { hasHangul, stripExplicitCodeFromTerm } from './meddraFormat';
-import type { BilingualMeddraHit, ChatMeddraLookupItem } from './meddraTypes';
+import type { ChatMeddraLookupItem } from './meddraTypes';
 import {
-  aliasAppearsInTerm,
   compactMeddraKey,
   foldMeddraSpelling,
   normalizeMeddraLexical as normalize,
@@ -367,6 +366,3 @@ export async function lookupMeddraItemForChat(
   );
   return { input: rawTerm, candidates };
 }
-
-export { aliasAppearsInTerm };
-export type { BilingualMeddraHit };

@@ -3,18 +3,16 @@ import type { MeddraChatTable, MeddraLltRow } from '../types/meddra';
 import {
   getMeddraStatusSafe,
   searchMeddraSafe,
-  type MeddraSearchHit,
   type MeddraStatus,
 } from '../services/tauri/meddra';
 import { extractMeddraCodes, extractMeddraLookupTerms, type LocalChatAction } from '../domain/chatActions';
 import { dedupeMeddraRows } from '../domain/meddraTable';
 import { lookupMeddraItemForChat, type MeddraSearcher } from './meddraQueryLookup';
-import type { BilingualMeddraHit, ChatMeddraLookupItem } from './meddraTypes';
+import type { ChatMeddraLookupItem } from './meddraTypes';
 import { findStemMeddraCandidates } from './meddraStem';
 import {
   buildMeddraAiExpansionPrompt,
   parseMeddraAiExpansion,
-  type MeddraAiExpansionConcept,
   type MeddraAiExpansionSuggestion,
   type MeddraAiExpander,
 } from './meddraAiExpansion';
@@ -33,17 +31,16 @@ import {
   meddraUnavailableAction,
   MEDDRA_UNMODIFIED_FOOTER,
 } from './meddraStatusGuard';
-import { lookupMeddraForTerms, enrichCaseMeddra, enrichAdrRowsWithMeddra, pickAutoMeddraHit, type AutoMeddraMatch } from './meddraAutoMatch';
+import { lookupMeddraForTerms, enrichCaseMeddra, enrichAdrRowsWithMeddra, pickAutoMeddraHit } from './meddraAutoMatch';
 export {
   formatMeddraVerificationNote,
   verifyMeddraCodesInReply,
-  type MeddraReplyCodeCheck,
 } from './meddraVerification';
 
 export { lookupMeddraForTerms, enrichCaseMeddra, enrichAdrRowsWithMeddra, pickAutoMeddraHit };
 export { lookupMeddraItemForChat };
 export { buildMeddraAiExpansionPrompt, parseMeddraAiExpansion };
-export type { AutoMeddraMatch, BilingualMeddraHit, ChatMeddraLookupItem, MeddraAiExpansionConcept, MeddraAiExpansionSuggestion, MeddraAiExpander };
+export type { MeddraAiExpander };
 export type { MeddraSearcher };
 
 export interface LocalMeddraChatDeps {
@@ -63,10 +60,6 @@ export interface LocalMeddraChatAction extends LocalChatAction {
 
 function normalizeSuggestionKey(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-function rowsHaveDictionaryHit(rows: readonly MeddraLltRow[]): boolean {
-  return rows.some((row) => Boolean(row.code) && row.note !== '유사 후보' && row.note !== '철자 보정 후보');
 }
 
 /**
@@ -239,6 +232,3 @@ export async function resolveLocalMeddraChat(
     meddraTable,
   };
 }
-
-export { rowsHaveDictionaryHit };
-export type { MeddraSearchHit };

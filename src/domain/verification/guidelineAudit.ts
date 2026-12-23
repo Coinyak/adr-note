@@ -124,7 +124,3 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
   }
   return { code: 'V5', ok: violations.length === 0, violations, warnings, cards };
 }
-
-export function verifyV5Tier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
-  return verifyTier1GuidelineAudit(input);
-}

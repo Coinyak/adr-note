@@ -4,8 +4,8 @@ import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../util
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { acknowledgeNumericHoldProposal, isConfirmOnlyProposal, isNumericTableHoldAck } from './proposalConfirmation';
-export { isConfirmOnlyProposal, isNumericHoldProposal } from './proposalConfirmation';
-export type { ParsedAdrEdit, ParsedPatientPatch, ParsedPairCausality, ParsedReportSplit, ParsedSymptomGroup, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
+export { isConfirmOnlyProposal } from './proposalConfirmation';
+export type { ParsedAdrEdit, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
 import type {
   AdrCase,
   AdrRow,
