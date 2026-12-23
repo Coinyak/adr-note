@@ -1,6 +1,4 @@
-import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, PairEval } from '../types/adr';
-import { computeDataSufficiency } from './causalityRules';
 import { comparedMention, extractWhoMentions, koreanWhoKey, otherValuesNotice, sentenceAround } from './opinionGradeContext';
 
 /** Extracts canonical WHO-UMC key from English/Korean label strings. */
@@ -14,10 +12,6 @@ export function extractWhoKey(whoText: string): string | null {
   if (/possible/i.test(s) || /가능함/.test(s)) return 'Possible';
   if (/certain/i.test(s) || /확실함/.test(s)) return 'Certain';
   return null;
-}
-
-export function isInsufficientCausalityFacts(facts: ClinicalFactsPayload): boolean {
-  return computeDataSufficiency(facts) === 'insufficient';
 }
 
 export function formatCausalityScaleSummary(score: number, grade: string): string {

@@ -167,15 +167,20 @@ function itemsBySlot(
   return mapped;
 }
 
-/** 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다. */
-function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'): Set<number> {
+/**
+ * 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다.
+ * 표의 '투여중지'와 '회복'만으로는 회복이 중단 덕분인지 스테로이드 같은 다른 치료 덕분인지 알 수 없다.
+ * 그래서 중단 후 호전은 평가자가 직접 답했을 때만 확정하고, 호전되지 않았다는 기록은 그대로 확정한다.
+ */
+function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo', recoveryAnswered: boolean): Set<number> {
   const known = (value: boolean | null | undefined) => value === true || value === false;
   const temporalKnown = effectiveTemporalOk(facts) !== null;
   const labelKnown = facts.labelStatus === 'labeled' || facts.labelStatus === 'case_report';
+  const dechallengeKnown = facts.dechallengeImproved === false || recoveryAnswered;
   const slots = new Set<number>();
   if (kind === 'kor') {
     if (temporalKnown) slots.add(1);
-    if (known(facts.dechallengeImproved)) slots.add(2);
+    if (dechallengeKnown) slots.add(2);
     if (known(facts.priorExposureAdr)) slots.add(3);
     if (known(facts.concomCanExplain)) slots.add(4);
     if (known(facts.nonDrugExplain)) slots.add(5);
@@ -185,7 +190,7 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
   } else {
     if (labelKnown) slots.add(1);
     if (temporalKnown) slots.add(2);
-    if (known(facts.dechallengeImproved)) slots.add(3);
+    if (dechallengeKnown) slots.add(3);
     if (known(facts.rechallengeRecurred)) slots.add(4);
     if (facts.concomCanExplain === true || facts.nonDrugExplain === true
       || (facts.concomCanExplain === false && facts.nonDrugExplain === false)) slots.add(5);
@@ -193,8 +198,7 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
     if (known(facts.toxicLevelDetected)) slots.add(7);
     if (known(facts.doseDependent)) slots.add(8);
     if (known(facts.priorExposureAdr)) slots.add(9);
-    // 객관적 증거는 양성이 확인된 경우만 확정 사실로 본다(근거 미검출은 AI 판단 여지).
-    if (facts.objectiveEvidence === true) slots.add(10);
+    // 10번(객관적 증거)은 본문의 검사 기록이 이 반응을 확인한 것인지 앱이 확정할 수 없어 AI 판단에 맡긴다.
   }
   return slots;
 }
@@ -208,6 +212,7 @@ export function filterAiChecklistAgainstFacts(
   kind: 'kor' | 'naranjo',
   facts: ClinicalFactsPayload,
   existingLocked?: CausalityChecklistItem[],
+  recoveryAnswered = false,
 ): CausalityChecklistItem[] {
   if (!rawItems.length) return [];
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
@@ -216,7 +221,7 @@ export function filterAiChecklistAgainstFacts(
     kind === 'kor' ? buildDefaultKorItems(facts) : buildDefaultNaranjoItems(facts),
     specs,
   );
-  const confirmed = confirmedFactSlots(facts, kind);
+  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered);
   const lockedSlots = new Set<number>();
   for (const item of existingLocked ?? []) {
     if (!item.locked) continue;

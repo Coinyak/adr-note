@@ -1,10 +1,5 @@
 import { isDirectEntryOption } from './clarificationOptions';
-import {
-  KAERS_DRUG_ACTIONS,
-  KAERS_OUTCOMES,
-  KAERS_RECHALLENGE_OPTS,
-} from '../constants/kaers';
-import { normalizeSae } from './saeValue';
+import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge, normalizeSae } from './kaersValues';
 import type {
   AdrRow,
   ClarificationFact,
@@ -19,6 +14,7 @@ import type {
 } from '../types/adr';
 import { isPlaceholderText, isUnknownText } from './casePlaceholder';
 import { parseClearedCells, type ClearedCell } from './clearedCells';
+import { drugKeyForRow } from '../domain/verification/numericEvidence';
 
 export interface ParsedAdrEdit {
   orig: string;
@@ -148,47 +144,6 @@ function escapeRawNewlinesInJsonStrings(input: string): string {
     out += ch;
   }
   return out;
-}
-
-function normalizeOutcome(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '';
-  if ((KAERS_OUTCOMES as readonly string[]).includes(s)) return s;
-  if (/회복되지|미회복|호전\s*없|호전되지|미호전/.test(s)) return '회복되지 않음';
-  if (/회복\s*중|호전/.test(s)) return '회복중';
-  if (/후유/.test(s)) return '회복되었으나 후유증 남음';
-  if (/사망/.test(s) || (/치명적/.test(s) && !/비\s*치명|치명적이지\s*않/.test(s))) return '치명적(사망)';
-  if (/회복|소실|완치/.test(s)) return '회복됨';
-  if (/모름|미상|알\s*수\s*없/.test(s)) return '알 수 없음';
-  warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);
-  return '';
-}
-
-function normalizeDrugAction(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '알 수 없음';
-  if ((KAERS_DRUG_ACTIONS as readonly string[]).includes(s)) return s;
-  if (/유지|동일|변경\s*없/.test(s)) return '용량변경없음';
-  if (/중단|중지/.test(s)) return '투여중지';
-  if (/감량|감소/.test(s)) return '용량감소';
-  if (/증량|증가/.test(s)) return '용량증가';
-  if (/해당/.test(s)) return '해당사항 없음';
-  if (/모름|미상|알 수 없음/.test(s)) return '알 수 없음';
-  warnings.push(`약물 "${label}" 투여 조치("${s}") 확인 필요`);
-  return '알 수 없음';
-}
-
-function normalizeRechallenge(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '모름';
-  if ((KAERS_RECHALLENGE_OPTS as readonly string[]).includes(s)) return s;
-  if (/재발\s*안|재발\s*없|음성/.test(s)) return '재투여함 - 재발 안됨';
-  if (/재발|양성/.test(s)) return '재투여함 - 이상사례 재발';
-  if (/결과\s*모름/.test(s)) return '재투여함 - 결과 모름';
-  if (/하지\s*않|미시행|안\s*함|없음/.test(s)) return '재투여하지 않음';
-  if (/모름|미상/.test(s)) return '모름';
-  warnings.push(`약물 "${label}" 재투여 여부("${s}") 확인 필요`);
-  return '모름';
 }
 
 function asTrimmedString(val: unknown): string {
@@ -458,6 +413,16 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     if (Object.values(patient).some(Boolean)) data.patient = patient;
   }
 
+  /** 선택지 밖의 문장이라 읽지 못한 칸. AI가 비웠다고 표시했어도 비운 칸으로 보지 않는다. */
+  const unread: string[] = [];
+  const cellKey = ({ table, row, field }: ClearedCell) => [table, table === 'adrRows' ? row.trim() : drugKeyForRow(row), field].join('|');
+  const readOption = (normalize: typeof normalizeOutcome, raw: unknown, label: string, cell: ClearedCell): string => {
+    const before = warnings.length;
+    const value = normalize(raw, warnings, `${label} "${cell.row}"`);
+    if (warnings.length > before) unread.push(cellKey(cell));
+    return value;
+  };
+
   if (Array.isArray(obj.adrRows)) {
     const rows: AdrRow[] = [];
     for (const item of obj.adrRows) {
@@ -471,8 +436,8 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         timeNote: asTrimmedString(r.timeNote),
-        outcome: normalizeOutcome(r.outcome, warnings, term),
-        sae: normalizeSae(r.sae, warnings, term),
+        outcome: readOption(normalizeOutcome, r.outcome, '이상반응', { table: 'adrRows', row: term, field: 'outcome' }),
+        sae: readOption(normalizeSae, r.sae, '이상반응', { table: 'adrRows', row: term, field: 'sae' }),
         action: asTrimmedString(r.action),
       });
     }
@@ -484,7 +449,6 @@ function cleanOptionalField(v: unknown): string {
   return s === '없음' || isUnknownText(s) ? '' : s;
 }
 
-  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells);
   if (Array.isArray(obj.suspectRows)) {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {
@@ -503,8 +467,8 @@ function cleanOptionalField(v: unknown): string {
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: normalizeDrugAction(r.action, warnings, drug),
-        rechallenge: normalizeRechallenge(r.rechallenge, warnings, drug),
+        action: readOption(normalizeDrugAction, r.action, '의심약', { table: 'suspectRows', row: drug, field: 'action' }),
+        rechallenge: readOption(normalizeRechallenge, r.rechallenge, '의심약', { table: 'suspectRows', row: drug, field: 'rechallenge' }),
         lot: asTrimmedString(r.lot),
       });
     }
@@ -529,12 +493,13 @@ function cleanOptionalField(v: unknown): string {
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: normalizeDrugAction(r.action, warnings, drug),
+        action: readOption(normalizeDrugAction, r.action, '병용약', { table: 'concomRows', row: drug, field: 'action' }),
         note: asTrimmedString(r.note),
       });
     }
     if (rows.length > 0) data.concomRows = rows;
   }
+  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells).filter((cell) => !unread.includes(cellKey(cell)));
 
   if (obj.causality && typeof obj.causality === 'object' && !Array.isArray(obj.causality)) {
     const c = obj.causality as Record<string, unknown>;
@@ -561,8 +526,8 @@ function cleanOptionalField(v: unknown): string {
           kor: asTrimmedString(pr.kor) || '미평가',
           naranjo: asTrimmedString(pr.naranjo) || '미평가',
           ctcae: asTrimmedString(pr.ctcae) || '미평가',
-          sae: normalizeSae(pr.sae, warnings, term),
-          outcome: normalizeOutcome(pr.outcome, warnings, term),
+          sae: normalizeSae(pr.sae, warnings, `이상반응 "${term}"`),
+          outcome: normalizeOutcome(pr.outcome, warnings, `이상반응 "${term}"`),
           naranjoItems: parseChecklistItems(pr.naranjoItems),
           korItems: parseChecklistItems(pr.korItems),
         });

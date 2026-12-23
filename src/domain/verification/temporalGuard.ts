@@ -140,7 +140,3 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     questions,
   };
 }
-
-export function verifyV2FullTemporal(input: FullTemporalInput): FullTemporalResult {
-  return verifyFullTemporalGuard(input);
-}

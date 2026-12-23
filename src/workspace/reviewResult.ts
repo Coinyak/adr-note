@@ -95,7 +95,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     : [];
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
-  const guardrailWarnings = Array.from(new Set([...actionGuard.warnings, ...opinionWarnings, ...clearedNotice]));
+  const guardrailWarnings = Array.from(new Set([...actionGuard.warnings, ...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
   return {
     working,
     changedCount,

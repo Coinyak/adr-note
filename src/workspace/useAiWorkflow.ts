@@ -27,11 +27,11 @@ import type {
 } from './usePhiGate';
 import { useChatProposalActions } from './ai/useChatProposalActions';
 import { useChatSendWorkflow, type PendingStepConfirm } from './ai/useChatSendWorkflow';
-import { useMascotWorkState, type PendingMascotWork } from './ai/useMascotWorkState';
+import { useMascotWorkState } from './ai/useMascotWorkState';
 import { useProofreadingWorkflow } from './ai/useProofreadingWorkflow';
 import { useReviewWorkflow } from './ai/useReviewWorkflow';
 
-export type { PendingMascotWork, PendingStepConfirm };
+export type { PendingStepConfirm };
 
 export interface UseAiWorkflowOptions {
   curCase: AdrCase;

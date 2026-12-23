@@ -109,13 +109,6 @@ export interface EmrIndexStats {
   parserVer: string;
 }
 
-export interface EmrIndexedSpan {
-  span: EmrSpan;
-  annotation: EmrSpanAnnotation;
-  pool: EmrSpanPool;
-  curation?: EmrCurationState;
-}
-
 export interface EmrIndexDocument {
   source: EmrSourceRecord;
   spans: EmrSpan[];
@@ -130,10 +123,4 @@ export interface EmrSpanSearchHit {
   annotation: EmrSpanAnnotation;
   pool: EmrSpanPool;
   snippet: string;
-}
-
-export interface EmrPoolSummary {
-  active: number;
-  flagged: number;
-  folded: number;
 }

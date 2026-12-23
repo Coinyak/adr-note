@@ -4,8 +4,8 @@ import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../util
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { acknowledgeNumericHoldProposal, isConfirmOnlyProposal, isNumericTableHoldAck } from './proposalConfirmation';
-export { isConfirmOnlyProposal, isNumericHoldProposal } from './proposalConfirmation';
-export type { ParsedAdrEdit, ParsedPatientPatch, ParsedPairCausality, ParsedReportSplit, ParsedSymptomGroup, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
+export { isConfirmOnlyProposal } from './proposalConfirmation';
+export type { ParsedAdrEdit, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
 import type {
   AdrCase,
   AdrRow,
@@ -687,8 +687,7 @@ export function buildStructuredProposals(
     });
   }
   if (data.suspectRows && data.suspectRows.length > 0) {
-    const warnText = warnings.filter((w) => w.startsWith('의심약') || w.includes('재투여')).join(' / ');
-    const guardText = actionGuardWarnings.join(' / ');
+    const valueWarnings = warnings.filter((w) => w.startsWith('의심약'));
     proposals.push({
       id: `sp_suspect_${Date.now()}`,
       kind: 'suspect',
@@ -696,7 +695,7 @@ export function buildStructuredProposals(
       summary: data.suspectRows.map((r) => `${r.drug} [${r.action}]`).join(', '),
       payload: { suspectRows: data.suspectRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
-      warning: [guardText, warnText].filter(Boolean).join(' / ') || undefined,
+      warning: [...actionGuardWarnings, ...valueWarnings].join(' / ') || undefined,
     });
   }
   if (data.concomRows && (data.concomRows.length > 0 || (concomRemovedBySwitchGuard && curCase.concomRows.length > 0))) {
@@ -709,6 +708,7 @@ export function buildStructuredProposals(
         : '교체 처방약 제외로 병용약 없음',
       payload: { concomRows: data.concomRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
+      warning: warnings.filter((w) => w.startsWith('병용약')).join(' / ') || undefined,
     });
   }
   if (data.opinion) {

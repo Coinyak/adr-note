@@ -9,12 +9,12 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | 명령 | 확인 범위 |
 | --- | --- |
 | `npm run verify -- quick writing` | 쓰기 관련 테스트, 타입, 린트 및 코드 경계. 다른 기능은 `npm run verify -- help`에서 찾는다. |
-| `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·파일 크기 가드레일·전체 테스트·빌드 |
+| `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·파일 크기 가드레일·미사용 코드·Tauri 커맨드 대조·전체 테스트·빌드 |
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
 | `npm run verify -- rust` | Rust 테스트와 Clippy |
 | `npm run verify -- all` | 프런트엔드, 브라우저, Rust 전체 검사 |
 | `npm run test:coverage` | 도메인(`src/domain/`) 순수 계산의 실측 커버리지와 하한(문장 78·분기 70·함수 78·줄 82)을 확인한다. |
-| `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석, 파일 크기, Windows 무콘솔 정적 가드레일의 위반/허용 단위 테스트 |
+| `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석, 파일 크기, Windows 무콘솔, Tauri 커맨드 대조 정적 가드레일의 위반/허용 단위 테스트 |
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다. PowerShell과 Git Bash 모두 저장소 루트에서 `npm run verify`를 사용한다. Node/Cargo가 PATH에 없으면 `%LOCALAPPDATA%\Programs\nodejs`와 `%USERPROFILE%\.cargo\bin`을 PATH에 추가한다.
 
@@ -22,6 +22,15 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 작업 공간 모듈에는 화면 컴포넌트나 앱 진입점을 가져오지 않는다. 계산과 데이터 모듈에서 작업 공간과 서비스로의 실행 의존성도 검사한다.
 
 정적 가드레일은 같은 실수를 자연어 지침보다 먼저 막는다. `CLAUDE.md`는 `@AGENTS.md` 한 줄만 두고, `AGENTS.md`는 `.agents/skills`의 스킬을 빠짐없이 연결하며, `.agents/skills`와 `.claude/skills`의 파일 목록·내용·frontmatter가 다르면 실패한다. `setTimeout`·`setInterval`·`requestAnimationFrame`은 `src/utils/timing.ts`의 `delay()`, 네트워크 타임아웃(`medicalSources.ts`), 자동저장(`useCaseWorkspace.ts`), 디바운스·제공자 점검(`useAppSettings.ts`), 전용 훅(`useTransientValue.ts`, `useElapsedSeconds.ts`) 경로 밖에서 직접 호출할 수 없다. `A4WritingNotes.tsx`의 레이아웃 rAF 2건은 파일별 래칫 상한으로 고정하며, 타이머가 줄면 상한도 낮춘다. 라이선스·JSDoc·지시어가 아닌 변명성 주석이나 주석 처리한 코드도 실패한다. Windows 하위 프로세스 가드레일(`checkRustWindowsConsole`)은 `main.rs`의 `windows_subsystem = "windows"`, `background_process.rs`의 `CREATE_NO_WINDOW`·`Stdio::null()/piped()`·`CreationFlags`, 그리고 그 밖의 `.rs` 파일에서 직접 `Command::new`·`CommandWrap::from|with_new`·`.creation_flags(`·`Stdio::inherit`·`CREATE_NEW_CONSOLE`·`DETACHED_PROCESS`를 호출하지 않음을 검사한다. 규칙을 바꾸면 `scripts/quality-check.mjs`에 위반·허용 사례를 함께 둔다.
+
+### 미사용 코드와 Tauri 커맨드
+
+`npm run verify -- frontend`는 [Knip](https://knip.dev)으로 가져다 쓰는 곳이 없는 파일·export·타입·npm 의존성과 해석되지 않는 import를 찾으면 실패한다. `npx knip`으로 이 검사만 실행할 수 있다. 같은 파일 안에서만 쓰는 export는 보고하지 않는다.
+
+- 보고된 항목은 동적 호출, 기존 저장 파일 호환, 실패 시 대체 경로에 필요한지 확인한 뒤 지운다. 명령줄이나 외부 도구가 직접 실행하는 파일이면 `knip.json`의 `entry`에 추가한다. 검사를 통과하려고 예외를 넓히지 않는다.
+- 테스트에서만 쓰는 제품 코드는 실패시키지 않는다. `npx knip --production --include files,exports`로 목록을 보고 제품에서 빠진 연결인지, 지울 코드인지 따로 판단한다.
+- Knip은 Rust와 TypeScript 사이의 커맨드 이름을 보지 못한다. `scripts/tauri-commands.mjs`가 `src-tauri/src/lib.rs`의 `generate_handler![...]`와 `src/services/tauri/`의 `tauriInvoke('...')`를 양방향으로 비교한다. 이름이 틀렸거나 쓰지 않는 커맨드가 남으면 `quick`과 `frontend`가 실패한다. 커맨드 이름은 문자열 리터럴로 넘긴다.
+- `@tauri-apps/plugin-dialog`·`plugin-opener` npm 패키지는 가져오는 코드가 없어 두지 않는다. Rust 플러그인은 유지한다. `tauri-plugin-opener`가 주입하는 스크립트가 `target="_blank"` 링크를 외부 브라우저로 연다.
 
 ## 변경 영역별 테스트
 

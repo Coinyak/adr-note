@@ -14,12 +14,10 @@ import {
 } from '../domain/meddraEvidence';
 import {
   buildMeddraSourceSegments,
-  type MeddraSourceInput,
 } from '../domain/meddraSources';
 import { extractBalancedJsonObjects } from './meddraAiExpansion';
 
 export { buildMeddraSourceSegments };
-export type { MeddraSourceInput };
 
 export function buildMeddraLoadedLanguagesText(status: MeddraStatus): string {
   if (status.koCount > 0 && status.enCount === 0) {

@@ -46,6 +46,7 @@ npx promptfoo@latest eval -c evals/promptfoo.yaml
 - 원문과 대조해 맞다고 확인한 답변을 보류하거나 이상반응 행을 잃지 않는다.
 - 평가자가 표에만 적은 용량을 인용한 답변은 그대로 두고, 다른 약의 용량·배수로 바꾼 답변은 되돌린다.
 - 일부러 넣은 틀린 날짜·검사값·용량을 잡는 수가 줄지 않는다.
+- `scores.json`의 답변 4개에서 원문과 맞는 중단 후 호전 점수(한국형 2번·Naranjo 3번)를 앱이 바꾸지 않는다. 다른 문항의 점수가 맞는지는 확인하지 않았다.
 
 ```powershell
 npx vitest run src/__tests__/realAnswerReplay.test.ts

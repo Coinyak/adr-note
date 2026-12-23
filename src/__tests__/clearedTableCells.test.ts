@@ -98,6 +98,27 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('리뷰(%s)', (_lab
     expect(final.suspectRows).toMatchObject([{ ...SUSPECT, dose: '', doseNote: '', indication: '', meddraCode: '' }]);
   });
 
+  test('선택지 밖의 문장을 적은 칸은 비운 칸이 아니므로 평가자의 값을 남긴다', async () => {
+    const final = await review({
+      ...TABLES,
+      suspectRows: [{ ...SUSPECT, drug: '합성약 A 25mg', action: '중단하지 않음', rechallenge: '재발 여부 불명' }],
+      concomRows: [{ ...CONCOM, action: '중단 여부 불명' }],
+      adrRows: [{ ...ADR, outcome: '환자가 사망함', sae: '비중대 아님' }],
+      clearedCells: [
+        cell('suspectRows', '합성약 A', 'action'), cell('suspectRows', '합성약 A 25mg', 'rechallenge'), cell('concomRows', '합성약 B', 'action'),
+        cell('adrRows', '발진', 'outcome'), cell('adrRows', '발진', 'sae'),
+      ],
+    });
+    expect(final.suspectRows).toMatchObject([{ action: SUSPECT.action, rechallenge: SUSPECT.rechallenge }]);
+    expect(final.concomRows).toMatchObject([{ action: CONCOM.action }]);
+    expect(final.adrRows).toMatchObject([{ outcome: ADR.outcome, sae: ADR.sae }]);
+  });
+
+  test('모른다는 다른 표현으로 적어도 지우라고 한 칸은 비운다', async () => {
+    const final = await review({ ...TABLES, adrRows: [{ ...ADR, outcome: '기록 없음' }], clearedCells: [cell('adrRows', '발진', 'outcome')] });
+    expect(final.adrRows).toMatchObject([CLEARED_ADR]);
+  });
+
   test('목록이 잘못됐거나 다른 행을 가리키면 값을 남긴다', async () => {
     for (const clearedCells of ['endDate', [null, 'endDate', {}, cell('meta', '합성약 A', 'endDate')], [cell('suspectRows', '합성약 C', 'endDate')], [cell('concomRows', '합성약 A', 'endDate')]]) {
       const final = await review({ ...TABLES, suspectRows: [{ ...SUSPECT, endDate: '' }], clearedCells });

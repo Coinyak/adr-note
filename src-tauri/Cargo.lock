@@ -33,7 +33,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "url",
  "urlencoding",
