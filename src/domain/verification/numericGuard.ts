@@ -65,6 +65,8 @@ interface OutputSource {
   citedSpanIds: string[];
   /** 평가자가 적어 둔 같은 행. 그 행의 값은 원문에 없어도 이 행의 근거다. */
   previous?: RowRecord;
+  /** 평가자의 행 중 이 행일 수 있는 것 모두. 하나로 정해지면 previous와 같다. */
+  candidates?: RowRecord[];
 }
 
 const ROW_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel']);
@@ -90,6 +92,7 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind, ta
       const [previous, ...others] = previousRowsFor(rows as unknown as RowRecord[], rowIndex, field, previousTable(table, kind, record));
       out.push({
         ...(previous && others.length === 0 ? { previous } : {}),
+        candidates: previous ? [previous, ...others] : [],
         label,
         text: value,
         kind,
@@ -231,7 +234,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         if (filtered.length > 0) outputEntries.set(analyte, filtered);
       }
       if (outputEntries.size === 0) continue;
-      const own = extractAnalyteEntries(rowText(item.previous));
+      // 어느 행의 값인지 갈려도 평가자가 적은 값이면 지우지 않고 알리기만 한다.
+      const own = extractAnalyteEntries((item.candidates ?? []).map(rowText).join('\n'));
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
       const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       for (const [analyte, entries] of outputEntries) {

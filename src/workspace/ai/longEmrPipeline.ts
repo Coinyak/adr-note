@@ -256,6 +256,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     concomRows: rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'],
     spans: allSpans,
     annotations: allAnnotations,
+    citationsRequired: true,
   });
   attachFallbackEvidenceSpans(doc, rows);
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {

@@ -139,7 +139,7 @@ test.each([['짧은 원문', 0], ['긴 원문', 40]])('%s: AI가 근거를 비�
   const working: AdrCase = { ...createBlankCase(), id: 'charted_uncited', isBlank: false, detail: source, rawEmr: source };
   const result = await runReview(working, async () => `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``);
   expect(result?.final.suspectRows).toMatchObject([{ drug: '합성약 A 2g', dose: '2g' }]);
-  expect(result?.violations.filter((item) => item.code === 'V1' || item.code === 'V3')).toEqual([]);
+  expect(result?.violations.filter((item) => item.code === 'V3' || (item.code === 'V1' && item.severity === 'error'))).toEqual([]);
   // 화면에서 원문을 열어 볼 근거는 검증이 끝난 뒤에 붙인다.
   expect(result?.final.suspectRows[0].evidenceSpans?.length).toBeGreaterThan(0);
 });
@@ -155,5 +155,5 @@ test('AI에게 보내지 않은 문단에만 적힌 약과 이상반응도, 앱�
   const result = await runReview(working, async () => `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``);
   expect(result?.final.suspectRows.map((row) => [row.drug, row.evidenceSpans?.[0].spanId])).toEqual([['합성정 10mg', span.spanId]]);
   expect(result?.final.adrRows.map((row) => row.term)).toEqual(['전신 발진']);
-  expect(result?.violations.filter((item) => item.code === 'V1')).toEqual([]);
+  expect(result?.violations.filter((item) => item.code === 'V1').map((item) => item.message)).toEqual(['원문을 확인해 주세요. AI가 근거를 적지 않음: 전신 발진, 합성정 10mg.']);
 });

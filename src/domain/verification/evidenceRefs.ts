@@ -1,27 +1,31 @@
 import { refId, spanIdOf, spanText } from './spanGuard';
 import type { SpanLike, SpanRefLike } from './types';
 
+const quoteOf = (ref: SpanRefLike) => (typeof ref.quote === 'string' ? ref.quote.trim() : '');
+const numberOf = (id: string) => Number(id.replace(/\D/g, ''));
+
 /**
- * AI가 구간 번호를 틀리게 적은 인용을, 원문에서 같은 문구가 있는 가장 가까운 구간으로 바로잡는다.
+ * AI가 구간 번호를 틀리게 적은 인용을, 원문에서 같은 문구가 있고 번호가 가장 가까운 구간으로 바로잡는다.
  * 원문에 없는 인용은 맞는 인용이 하나라도 있으면 그 인용만 뺀다. 맞는 인용이 없는 행은 그대로 두어 V1이 판단하게 한다.
  */
 export function alignEvidenceRefs<T extends object>(rows: readonly T[], spans: readonly SpanLike[]): T[] {
-  const texts = spans.map(spanText);
-  const ids = spans.map(spanIdOf);
+  const byId = new Map(spans.map((span) => [spanIdOf(span), spanText(span)]));
   const align = (ref: SpanRefLike): SpanRefLike | null => {
-    const quote = (ref.quote ?? '').trim();
-    const cited = ids.indexOf(refId(ref));
-    if (cited >= 0 && texts[cited].includes(quote)) return ref;
-    const found = quote ? texts.flatMap((text, at) => (text.includes(quote) ? [at] : [])) : [];
-    if (found.length === 0) return null;
-    const nearest = found.reduce((best, at) => (Math.abs(at - cited) < Math.abs(best - cited) ? at : best));
-    return { quote: ref.quote, spanId: ids[nearest] };
+    const quote = quoteOf(ref);
+    if (byId.get(refId(ref))?.includes(quote)) return ref;
+    const cited = numberOf(refId(ref));
+    const [nearest] = (quote ? [...byId] : []).filter(([, text]) => text.includes(quote))
+      .sort(([a], [b]) => Math.abs(numberOf(a) - cited) - Math.abs(numberOf(b) - cited));
+    return nearest ? { quote, spanId: nearest[0] } : null;
   };
   return rows.map((row) => {
-    const refs = (row as { evidenceSpans?: SpanRefLike[] }).evidenceSpans;
-    if (!Array.isArray(refs)) return row;
+    const raw = (row as { evidenceSpans?: unknown }).evidenceSpans;
+    if (!Array.isArray(raw)) return row;
+    // AI가 null이나 숫자를 섞어 보내도 나머지 행까지 버리지 않는다.
+    const refs = raw.filter((ref): ref is SpanRefLike => Boolean(ref) && typeof ref === 'object')
+      .map((ref) => (typeof ref.quote === 'string' || ref.quote === undefined ? ref : { ...ref, quote: quoteOf(ref) }));
     const aligned = refs.map(align).filter((ref) => ref !== null);
-    const lostAllQuotes = refs.some((ref) => (ref.quote ?? '').trim()) && !aligned.some((ref) => (ref.quote ?? '').trim());
-    return aligned.length > 0 && !lostAllQuotes ? { ...row, evidenceSpans: aligned } : row;
+    const lostAllQuotes = refs.some(quoteOf) && !aligned.some(quoteOf);
+    return { ...row, evidenceSpans: aligned.length > 0 && !lostAllQuotes ? aligned : refs };
   });
 }

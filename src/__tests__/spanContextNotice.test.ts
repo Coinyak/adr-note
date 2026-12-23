@@ -74,6 +74,26 @@ test('원문에 있는 인용이 하나도 없는 행만 오류로 막는다', (
   expect(verifySpanConTextGuard({ suspectRows: [row], spans, annotations }).ok).toBe(false);
 });
 
+describe('인용 바로잡기', () => {
+  const spans = ['발진 발생함. ANC 420', '발진 발생함. ANC 240', '경과 안정적임'].map((rawExcerpt, index) => ({ spanId: `S000${index + 1}`, rawExcerpt }));
+  const align = (evidenceSpans: unknown[]) => (alignEvidenceRefs([{ term: '발진', evidenceSpans }], spans)[0] as { evidenceSpans: unknown[] }).evidenceSpans;
+
+  test('없는 번호를 적었으면 그 번호에 가장 가까운 구간을 고른다', () => {
+    expect(align([{ spanId: 'S0009', quote: '발진 발생함' }])).toEqual([{ spanId: 'S0002', quote: '발진 발생함' }]);
+    expect(align([{ spanId: 'S0001', quote: '발진 발생함' }])).toEqual([{ spanId: 'S0001', quote: '발진 발생함' }]);
+  });
+
+  test('AI가 null이나 숫자를 섞어 보내도 오류 없이 맞는 인용만 남긴다', () => {
+    expect(align([null, 3, { spanId: 'S0001', quote: 420 }, { spanId: 'S0002', quote: '발진 발생함' }])).toContainEqual({ spanId: 'S0002', quote: '발진 발생함' });
+  });
+});
+
+test('인용을 요구한 긴 원문에서만, AI가 근거를 적지 않은 행을 알린다', () => {
+  const rows = { suspectRows: [{ drug: '합성약 A' }], spans: [], annotations: [] };
+  expect(verifySpanConTextGuard(rows).violations).toEqual([]);
+  expect(verifySpanConTextGuard({ ...rows, citationsRequired: true })).toMatchObject({ ok: true, violations: [{ severity: 'warning', message: '원문을 확인해 주세요. AI가 근거를 적지 않음: 합성약 A.' }] });
+});
+
 test('AI에게 보내는 원문에 앱의 추측을 붙이지 않는다', async () => {
   const raw = `${NOTE}합성약 A 투약함. 합성약 E 복용 거부함.\n과거력: 고혈압. 발진 없음.`;
   const doc = indexEmrLocal(raw, 'prompt');

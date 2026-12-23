@@ -51,6 +51,8 @@ export interface SpanContextInput {
   concomRows?: readonly RowWithSpans[];
   spans?: readonly SpanLike[];
   annotations?: readonly AnnotationLike[];
+  /** AI에게 행마다 인용을 요구한 경로(긴 원문). 인용이 없는 행도 확인을 부탁한다. */
+  citationsRequired?: boolean;
   spanRefs?: ReadonlyArray<SpanRefLike & { rowKind?: 'adr' | 'suspect' | 'concom'; rowKey?: string }>;
 }
 
@@ -133,12 +135,13 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (id) spans.set(id, span);
   }
   const annotations = annotationMap(input.annotations);
-  const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>() };
+  const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>(), uncited: new Set<string>() };
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[]) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
     if (!rowKey.trim()) return;
     if (refs.length === 0) {
+      if (input.citationsRequired) unsure.uncited.add(rowKey);
       warnings.push(`${rowKey}: 원문 스팬 근거가 연결되지 않았습니다.`);
       return;
     }
@@ -198,7 +201,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       });
     }
   }
-  const asks = [['투약 여부', unsure.administration], ['발생 여부', unsure.occurrence], ['등급 근거', unsure.grade]] as const;
+  const asks = [['투약 여부', unsure.administration], ['발생 여부', unsure.occurrence], ['등급 근거', unsure.grade], ['AI가 근거를 적지 않음', unsure.uncited]] as const;
   if (asks.some(([, names]) => names.size > 0)) {
     violations.push({
       code: 'V1',

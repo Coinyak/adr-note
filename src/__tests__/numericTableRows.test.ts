@@ -91,6 +91,14 @@ describe('같은 이름의 행이 여럿일 때 되돌릴 행', () => {
     expect(result.working.adrRows.map((row) => row.timeNote)).toEqual(['ANC 420/µL', 'ANC 240/µL']);
   });
 
+  test('AI가 두 행을 하나로 줄여 어느 행인지 갈려도 평가자가 적은 검사값을 보류하지 않는다', async () => {
+    const adrRows = [adrRow('발진', 'ANC 420/µL', { outcome: '회복됨' }), adrRow('발진', 'ANC 240/µL', { outcome: '회복됨' })];
+    const suspectRows = [drugRow('합성약 A', '')];
+    const result = await review(caseOf(source, { adrRows, suspectRows }), { adrRows: [{ ...adrRows[1] }], suspectRows });
+    expect(result.working.adrRows.map((row) => row.timeNote)).toEqual(['ANC 240/µL']);
+    expect(result.held).toEqual([]);
+  });
+
   test('AI가 두 행에 같은 문장을 인용해도 평가자의 두 값을 모두 지킨다', async () => {
     const adrRows = [adrRow('발진', 'ANC 420/µL', { outcome: '회복됨', sae: '비중대', ...cites('S0001') }), adrRow('발진', 'ANC 240/µL', { outcome: '회복중', ...cites('S0002') })];
     const suspectRows = [drugRow('합성약 A', '')];
