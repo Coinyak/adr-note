@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="ADR Note v0.1.37의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. MedDRA LLT 대조표·문맥 해석과 정식 업데이트 게시 방식을 포함하고, main(661021d)에 병합된 다음 릴리스 예정 변경(규칙 전달 정리·수치/날짜 산술 검증·평가자 표 값 보호·근거 보존)을 별도로 표시합니다." />
+  <meta name="description" content="ADR Note v0.1.37의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. MedDRA LLT 대조표·문맥 해석과 정식 업데이트 게시 방식을 포함하고, main(5aa802c)에 병합된 다음 릴리스 예정 변경(규칙 전달 정리·수치/날짜 산술 검증·평가자 표 값 보호·근거 보존)을 별도로 표시합니다." />
   <title>ADR Note 알고리즘 구조 · v0.1.37</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
@@ -981,7 +981,7 @@
         앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>공개 릴리스</strong> v0.1.37 · <strong>main</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/661021db13817a95b9cbb8b4079faeaa956d19b3"><code>661021d</code></a></span>
+        <span><strong>공개 릴리스</strong> v0.1.37 · <strong>main</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/5aa802c70118c7865ec33e8dd3dde8e312b4aacd"><code>5aa802c</code></a></span>
         <a class="source-link" href="#development">다음 릴리스 변경 보기 ↓</a>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
@@ -1145,9 +1145,9 @@
           <rect x="770" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
           <text x="886" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">Checkpoint · Undo · 평가 이력</text>
 
-          <!-- Merged on main (661021d, next release) : not in public installer v0.1.37 -->
+          <!-- Merged on main (5aa802c, next release) : not in public installer v0.1.37 -->
           <rect x="24" y="480" width="992" height="82" rx="10" fill="var(--surface)" stroke="var(--teal-border)" stroke-dasharray="5 4" stroke-width="1.1" />
-          <text x="38" y="499" fill="var(--teal)" font-size="12" font-weight="700">다음 릴리스 예정 (main 661021d 병합 완료 · v0.1.37 미포함)</text>
+          <text x="38" y="499" fill="var(--teal)" font-size="12" font-weight="700">다음 릴리스 예정 (main 5aa802c 병합 완료 · v0.1.37 미포함)</text>
           <text x="38" y="519" fill="var(--ink)" font-size="11">채팅 공통 규칙: 확인 카드 승인 후 1회 저장 · 문체 변환 의미 보존 · 준수 판정 없이 전달/미적용 사유와 문장·글자 수만 표시</text>
           <text x="38" y="537" fill="var(--ink)" font-size="11">V1/V5: 문맥·ICH E2A 기준 AI 안내·단어 추측 제거 · V3: 날짜·용량 산술 확인, 표 (약물·용량) 쌍·평가자 입력값 보호</text>
           <text x="38" y="555" fill="var(--ink)" font-size="11">보류 후보는 사유와 함께 확인 카드에 보존(일괄 적용 제외) · AI가 비운 칸은 평가자 표 값 유지(clearedCells 명시 삭제만 비움)</text>
@@ -1261,9 +1261,9 @@
             <text x="102" y="960" fill="var(--ink-2)" font-size="12">확인 카드 · rawEmrLocked · 복원</text>
           </g>
 
-          <!-- Merged on main (661021d, next release) : not in public installer v0.1.37 -->
+          <!-- Merged on main (5aa802c, next release) : not in public installer v0.1.37 -->
           <rect x="16" y="986" width="448" height="122" rx="10" fill="var(--surface)" stroke="var(--teal-border)" stroke-dasharray="5 4" stroke-width="1.1" />
-          <text x="26" y="1005" fill="var(--teal)" font-size="11.5" font-weight="700">다음 릴리스 예정 (main 661021d · v0.1.37 미포함)</text>
+          <text x="26" y="1005" fill="var(--teal)" font-size="11.5" font-weight="700">다음 릴리스 예정 (main 5aa802c · v0.1.37 미포함)</text>
           <text x="26" y="1024" fill="var(--ink)" font-size="11">채팅 공통 규칙: 확인 카드 승인 후 1회 저장 · 문체 의미 보존</text>
           <text x="26" y="1042" fill="var(--ink)" font-size="11">준수 판정 없이 전달/미적용 사유와 문장·글자 수만 표시</text>
           <text x="26" y="1060" fill="var(--ink)" font-size="11">V1/V5: 문맥·ICH E2A 기준 AI 안내·단어 추측 규칙 제거</text>
@@ -1272,7 +1272,7 @@
         </svg>
 
         <div class="figure-caption">
-          그림 1. ADR Note의 처리 순서입니다. 점선 상자는 <code>main</code>(<code>661021d</code>)에 병합 완료된 다음 릴리스 예정 변경이며 현재 공개 설치본(v0.1.37)에는 아직 포함되지 않습니다. 단계별 역할은 아래에서 확인하고, <a class="source-link" href="#development">다음 릴리스 변경 내역</a>과 비교할 수 있습니다.
+          그림 1. ADR Note의 처리 순서입니다. 점선 상자는 <code>main</code>(<code>5aa802c</code>)에 병합 완료된 다음 릴리스 예정 변경이며 현재 공개 설치본(v0.1.37)에는 아직 포함되지 않습니다. 단계별 역할은 아래에서 확인하고, <a class="source-link" href="#development">다음 릴리스 변경 내역</a>과 비교할 수 있습니다.
         </div>
       </div>
 
@@ -1558,7 +1558,7 @@
             <span class="v-tag">역전 격리 · 확인 질문</span>
           </div>
           <div class="module-ref">src/domain/verification/temporalGuard.ts</div>
-          <p>모든 <code>(의심·병용약 × 이상반응)</code> 쌍의 부분 날짜와 동일일 <code>HH:MM</code> 시각을 전수 대조합니다. 역전 시 <code>isolatedRowKeys</code> 격리 + 3선택지 확인 질문을 생성하고, 외래 <code>endDate</code> 추정을 차단합니다.</p>
+          <p>모든 <code>(의심·병용약 × 이상반응)</code> 쌍의 부분 날짜와 동일일 <code>HH:MM</code> 시각을 전수 대조합니다. 역전 시 <code>isolatedRowKeys</code> 격리 + 3선택지 확인 질문을 생성하고, 외래 <code>endDate</code> 추정을 차단합니다. <strong>main 반영(다음 릴리스 예정):</strong> 종료일은 앱이 다시 판정하지 않습니다. 끊은 날이 기록에 있으면 쓰고 처방만 바뀌었으면 비우라고 AI에게 미리 알려 줍니다.</p>
           <div class="example-line">합성 예: 투약 14:00 vs 발현 09:00 → 동일일 역전</div>
         </article>
 
@@ -1621,7 +1621,7 @@
             <li><strong>7축:</strong> <code>tier1_safety</code> · <code>length_bound</code> · <code>tone_ending</code> · <code>format_layout</code> · <code>extraction_scope</code> · <code>terminology_lang</code> · <code>section_inclusion</code> (동계층 충돌 시 양쪽 제외).</li>
             <li><strong>main 반영(다음 릴리스 예정) · 사실 결정 권한과 전달 표시:</strong> 점수·등급·수치·용량·체중 고정과 빈칸 채우기 규칙은 표현·언어 변형까지 Tier 1에서 차단하고, 조건부 평가 기준·문체 요청은 보존합니다. 설정·리뷰 화면은 ‘다음 요청에 전달할 규칙’과 ‘전달하지 않는 규칙과 사유’(비활성·범위 밖·우선순위·충돌·상위 슬롯·동시 이행 불가·안전 제한)를 구조화해 표시합니다. AI가 규칙을 지켰는지는 자동 판정하지 않고 현재 검토의견의 문장 수와 글자 수만 보여 주며, 준수 여부는 평가자가 직접 확인합니다.</li>
             <li><strong>건전성 탐지:</strong> <code>shadowedRules</code>와 이행 불가 조합(필수 섹션 ≥5개 + 1~3문장 극단 제한).</li>
-            <li><strong>약물 행 가드레일 3종:</strong> ① 80자 창 근거 없는 투여조치 제거, ② 외래 <code>endDate</code> 임의 추정 제거, ③ 발현 후 교체·대체약 <code>concom</code> 제외.</li>
+            <li><strong>약물 행 가드레일 3종:</strong> ① 80자 창 근거 없는 투여조치 제거, ② 외래 <code>endDate</code> 임의 추정 제거(main 반영: 이 규칙을 없애고 AI에게 미리 알려 줌), ③ 발현 후 교체·대체약 <code>concom</code> 제외.</li>
             <li><strong>main 반영(다음 릴리스 예정) · 약물 조치 문맥:</strong> 동의어(<code>끊었다</code>·<code>멈췄다</code>·<code>종료</code>)를 정상 조치로 인식하고, 같은 절을 정확히 인용해도 부정(<code>중단하지 않았다</code>)·다른 약(<code>비교약만 중단</code>)·향후 계획(<code>발진 시 중단할 계획</code>)은 ConText 문맥으로 거부합니다. 교체 처방·병용약·기존 표 정정은 보존합니다.</li>
           </ul>
         </div>
@@ -1928,8 +1928,8 @@
 
     <section id="development" class="section" aria-labelledby="dev-heading">
       <div class="section-head">
-        <h2 class="section-title" id="dev-heading">다음 릴리스 반영 변경 (main 661021d)</h2>
-        <p class="section-desc">다음은 현재 공개 설치본(v0.1.37)에는 아직 포함되지 않았지만 <code>main</code>(<code>661021d</code>)에 병합 완료된 변경입니다. v0.1.37에 포함된 MedDRA 원문 대조표·문맥 해석·리뷰 표준 용어와 KOPS·PHI TS↔Rust 패리티는 본문 04에 반영했습니다.</p>
+        <h2 class="section-title" id="dev-heading">다음 릴리스 반영 변경 (main 5aa802c)</h2>
+        <p class="section-desc">다음은 현재 공개 설치본(v0.1.37)에는 아직 포함되지 않았지만 <code>main</code>(<code>5aa802c</code>)에 병합 완료된 변경입니다. v0.1.37에 포함된 MedDRA 원문 대조표·문맥 해석·리뷰 표준 용어와 KOPS·PHI TS↔Rust 패리티는 본문 04에 반영했습니다.</p>
       </div>
       <ol class="dev-path" aria-label="다음 릴리스 임상 리뷰 흐름">
         <li class="sub-card ai-step">
@@ -1990,6 +1990,14 @@
           </ul>
         </article>
         <article class="sub-card">
+          <h3>종료일을 앱이 다시 판정하지 않기 (#174)</h3>
+          <ul class="bullets">
+            <li><strong>없앤 규칙:</strong> 한 줄에 날짜·약·중단 표현이 함께 없으면 AI가 맞게 적은 종료일을 지웠습니다. 간호기록처럼 날짜가 머리글에만 있는 기록에서 문제가 됐습니다.</li>
+            <li><strong>먼저 알려 주기:</strong> 제형 구분, 교체한 약과 병용약, 과거력, 종료일에 관한 같은 약물 표 규칙을 첨삭·짧은 원문 리뷰·긴 원문 추출에서 AI에게 미리 줍니다.</li>
+            <li><strong>예시(합성):</strong> "처방 변경"만 적혀 있으면 종료일을 비우고, "4/21 투약 종료"가 있으면 4월 21일을 씁니다.</li>
+          </ul>
+        </article>
+        <article class="sub-card">
           <h3>추측으로 원문을 AI에게 숨기지 않기 (#172)</h3>
           <ul class="bullets">
             <li><strong>모두 전달:</strong> 8,000자가 넘는 원문에서 정상 활력징후·음성 증상·예정 오더·서명으로 추측한 문단을 AI에게 보내지 않던 규칙을 없앴습니다. 같은 문단에 투약이나 발진 기록이 있어도 함께 빠졌기 때문입니다. 이전 버전이 자동으로 접은 문단도 되살립니다.</li>
@@ -2020,7 +2028,7 @@
     </section>
 
     <footer class="footer">
-      <div>공개 릴리스 ADR Note v0.1.37 · <code>main</code> <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/661021db13817a95b9cbb8b4079faeaa956d19b3"><code>661021d</code></a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
+      <div>공개 릴리스 ADR Note v0.1.37 · <code>main</code> <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/5aa802c70118c7865ec33e8dd3dde8e312b4aacd"><code>5aa802c</code></a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
       <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
     </footer>
   </main>
