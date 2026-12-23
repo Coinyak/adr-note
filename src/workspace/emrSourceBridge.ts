@@ -22,10 +22,4 @@ export function restoreCheckpointWithRaw(current: AdrCase, snapshot: AdrCase): A
   return { ...snapshot, rawEmr };
 }
 
-export function emrIndexStamp(doc: {
-  source: { sourceId: string; rawText: string };
-  stats: AdrCase['emrStats'];
-}): { emrSourceId: string; emrStats: NonNullable<AdrCase['emrStats']> } | null {
-  if (!doc.stats) return null;
-  return { emrSourceId: doc.source.sourceId, emrStats: doc.stats };
-}
+

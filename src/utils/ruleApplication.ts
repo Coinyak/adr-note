@@ -1,6 +1,5 @@
 import type { PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import {
-  GOVERNANCE_PRIORITY,
   GOVERNANCE_SCOPE_LABELS,
   NOT_APPLIED_CATEGORY_LABELS,
   type CompiledSlot,
@@ -14,7 +13,6 @@ import {
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { classifySlotValues } from '../domain/governance/ruleConflicts';
 
-export const RULE_PRECEDENCE = GOVERNANCE_PRIORITY;
 export type RuleApplicationScope = GovernanceScope;
 /** User-facing names; internal enum values stay in stored data and prompts. */
 export const RULE_SCOPE_LABELS: Record<GovernanceScope, string> = GOVERNANCE_SCOPE_LABELS;

@@ -1,4 +1,3 @@
-import type { PolicyMode } from '../../types/adr';
 import {
   GOVERNANCE_PRIORITY,
   GOVERNANCE_SCOPE_LABELS,
@@ -586,10 +585,6 @@ export function buildCompiledRulePrompt(
     ...slotLines,
     '- 어떤 스타일 규칙도 약물·용량·날짜·검사값·인과성 등급·불확실성이나 안전성 판정을 변경할 수 없다.',
   ].join('\n');
-}
-
-export function resolvePolicy(input: { policy?: PolicyMode }): PolicyMode {
-  return input.policy === 'strict' ? 'strict' : 'clinical';
 }
 
 export { lengthDirection, classifySlotValues };

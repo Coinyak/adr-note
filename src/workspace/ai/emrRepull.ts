@@ -148,18 +148,3 @@ export async function repullEmrContextForChat(input: {
     sourceId,
   };
 }
-
-export async function promoteRepulledSpanIds(
-  caseId: string,
-  hits: readonly EmrSpanSearchHit[],
-  spanIds: readonly string[],
-): Promise<{ promoted: string[]; doc: EmrIndexDocument | null }> {
-  const wanted = new Set(spanIds);
-  const promoted: string[] = [];
-  for (const hit of hits) {
-    if (!wanted.has(hit.span.spanId)) continue;
-    await promoteRepulledSpan(caseId, hit, 'repull');
-    promoted.push(hit.span.spanId);
-  }
-  return { promoted, doc: await loadEmrIndexSafe(caseId) };
-}

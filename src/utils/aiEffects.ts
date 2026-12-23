@@ -60,10 +60,6 @@ export const AI_AURA_INTENSITY_OPTIONS: ReadonlyArray<{ id: AiAuraIntensity; lab
   { id: 'vivid', label: '선명함' },
 ];
 
-export const DESK_THEME_OPTIONS: ReadonlyArray<{ id: DeskTheme; label: string; swatch: string }> = [
-  { id: 'clean', label: '글래스', swatch: '#eef0f6' },
-];
-
 /** 저장된 화면·효과 설정을 정규화하고 알 수 없는 값은 기본값으로 되돌린다. */
 export function normalizeUiSettings(saved?: Partial<UiSettings> | null): UiSettings {
   const aiAuraStyle: AiAuraStyle =

@@ -1,5 +1,5 @@
 import type { EditQuestionItem } from '../../types/adr';
-import type { EmrCurationState, EmrSpanSearchHit } from '../../types/emrIndex';
+import type { EmrSpanSearchHit } from '../../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../../domain/verification/types';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 
@@ -102,11 +102,4 @@ export function buildReviewVerificationSummary(params: {
   };
 }
 
-/** 리뷰 완료 후 스팬 큐레이션 상태를 문서 사본에 반영한다. */
-export function syncCurationIntoDoc(
-  curation: readonly EmrCurationState[],
-  hit: EmrSpanSearchHit,
-): EmrSpanSearchHit {
-  const updated = curation.find((item) => item.spanId === hit.span.spanId);
-  return updated ? { ...hit, pool: updated.pool } : hit;
-}
+

@@ -304,7 +304,3 @@ export function withChatContext(
 ): string {
   return [base, formatChatContextBlock(context, plan)].filter(Boolean).join('\n\n');
 }
-
-export function formatChatHistoryWithContext(history: string, context: ChatStructuredContext, plan: ChatContextPlan): string {
-  return [history, formatChatContextBlock(context, plan)].filter(Boolean).join('\n\n');
-}
