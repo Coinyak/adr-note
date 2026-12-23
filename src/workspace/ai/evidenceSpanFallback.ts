@@ -4,6 +4,7 @@ import type {
   EmrSpanAnnotation,
   EmrSpanEvidenceRef,
 } from '../../types/emrIndex';
+import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 
 interface EvidenceRow {
   evidenceSpans?: EmrSpanEvidenceRef[];
@@ -100,7 +101,7 @@ function pickSpans(
   return chosen;
 }
 
-/** evidenceSpans가 비어 있는 표 행에 원문 스팬을 결정론적으로 연결한다(패스트패스 리뷰 보완). */
+/** evidenceSpans가 비어 있는 표 행에 원문 스팬을 결정론적으로 연결하고, 구간 번호가 틀린 인용은 바로잡는다(패스트패스 리뷰 보완). */
 export function attachFallbackEvidenceSpans(
   doc: Pick<EmrIndexDocument, 'spans' | 'annotations' | 'curation'> | null | undefined,
   rows: {
@@ -114,7 +115,10 @@ export function attachFallbackEvidenceSpans(
   const curation = new Map(doc.curation.map((item) => [item.spanId, item.pool]));
   const fill = (list: readonly EvidenceRow[] | undefined, kind: RowKind, key: 'term' | 'drug') => {
     for (const row of list ?? []) {
-      if (row.evidenceSpans && row.evidenceSpans.length > 0) continue;
+      if (row.evidenceSpans && row.evidenceSpans.length > 0) {
+        row.evidenceSpans = alignEvidenceRefs([row], doc.spans)[0].evidenceSpans;
+        continue;
+      }
       const text = String(row[key] ?? '').trim();
       if (!text) continue;
       const chosen = pickSpans(doc.spans, annotations, curation, text, kind);

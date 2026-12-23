@@ -4,6 +4,7 @@ import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { EmrSpanSearchHit } from '../types/emrIndex';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import { VerificationSummaryCard } from '../components/rightpanel/VerificationSummaryCard';
+import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 import { RuleApplicationSection } from '../components/rightpanel/RuleApplicationSection';
 import { RulePriorityBox } from '../components/modals/settings/RulePriorityBox';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
@@ -105,6 +106,17 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
       '평가 관점 참고 · 보수적 규칙 계산 Conditional (평가곤란) · AI 임상 판단 Probable (상당히 확실함)',
     );
     expect(card).not.toHaveTextContent('AI 판단과 공식 규칙 차이');
+    expect(container.querySelector('.dot-ind')).toHaveClass('green');
+  });
+
+  test('투약 기록 확인 안내를 약 이름과 함께 오류가 아닌 참고로 보여 준다', () => {
+    const { violations } = verifySpanConTextGuard({
+      concomRows: ['합성약 B', '합성약 K'].map((drug) => ({ drug, evidenceSpans: [{ spanId: drug }] })),
+      spans: ['합성약 B', '합성약 K'].map((drug) => ({ spanId: drug, rawExcerpt: drug })),
+      annotations: [{ spanId: '합성약 B', adminStatus: 'ordered_only' }, { spanId: '합성약 K', adminStatus: 'held' }],
+    });
+    const { container } = render(<VerificationSummaryCard summary={{ ...baseSummary(), violations }} />);
+    expect(screen.getByRole('region', { name: '검증 요약' })).toHaveTextContent('투약 기록을 확인해 주세요. 보류로 적힌 약: 합성약 K. 처방만 인용된 약: 합성약 B.');
     expect(container.querySelector('.dot-ind')).toHaveClass('green');
   });
 

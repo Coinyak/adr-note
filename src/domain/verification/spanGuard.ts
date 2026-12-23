@@ -1,4 +1,6 @@
+import type { EmrSpan } from '../../types/emrIndex';
 import { drugNameMatches } from '../../utils/drugNameMatch';
+import { tagEmrSpan } from '../emrIndex/contextTagger';
 import type {
   AnnotationLike,
   RowWithSpans,
@@ -195,6 +197,19 @@ interface RefClassification {
   spanTextValue: string;
 }
 
+/** 투약 상태를 문단이 아니라 인용한 줄로 분류한다. 같은 문단의 다른 약에 적힌 hold를 이 약의 기록으로 보지 않는다. */
+function drugStatusOf(span: SpanLike | undefined, quote: string, annotation: AnnotationLike | undefined): AnnotationLike | undefined {
+  if (!span || !quote) return annotation;
+  const text = spanText(span);
+  const start = text.indexOf(quote);
+  const end = text.indexOf('\n', start + quote.length);
+  const lines = text.slice(text.lastIndexOf('\n', start) + 1, end < 0 ? undefined : end);
+  // 문단이 인용한 줄뿐이면 이미 그 줄을 분류한 결과다.
+  return lines.trim() === text.trim() ? annotation : tagEmrSpan({ ...(span as EmrSpan), rawExcerpt: lines });
+}
+
+const namesOf = (names: readonly string[]) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` 외 ${names.length - 3}개` : ''}`;
+
 /** V1. Span & ConText Guard: 인용 스팬 실존·부정/과거력/미투약/예정 오추출을 차단한다. */
 export function verifySpanConTextGuard(input: SpanContextInput): VerificationResult {
   const violations: VerificationViolation[] = [];
@@ -206,6 +221,8 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (id) spans.set(id, span);
   }
   const annotations = annotationMap(input.annotations);
+  const heldDrugs = new Set<string>();
+  const orderedDrugs = new Set<string>();
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[]) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
@@ -242,14 +259,13 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
         });
         continue;
       }
-      const annotation = annotations.get(spanId);
+      const annotation = kind === 'adr' ? annotations.get(spanId) : drugStatusOf(span, refQuote, annotations.get(spanId));
       const polarity = annotation?.polarity ?? '';
       const temporality = annotation?.temporality ?? '';
       const admin = String(annotation?.adminStatus ?? annotation?.admin_status ?? '');
       const adrInactive = kind === 'adr' && (polarity === 'negated' || temporality === 'historical');
       const drugInactive = (kind === 'suspect' || kind === 'concom')
-        && (admin === 'not_administered' || admin === 'held' || admin === 'scheduled_future'
-          || admin === 'ordered_only' || temporality === 'scheduled_future');
+        && (admin === 'not_administered' || admin === 'scheduled_future' || temporality === 'scheduled_future');
       const entry: RefClassification = {
         ref,
         spanId,
@@ -267,6 +283,10 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       else active.push(entry);
     }
     if (active.length === 0 && inactive.length === 0) return;
+    // 처방만 있거나 보류로 적힌 약은 실제로 썼는지 앱이 정할 수 없다. 보류는 쓰다가 멈췄다는 뜻일 때가 많다. 지우지 않고 알린다.
+    if (kind !== 'adr' && active.length > 0 && active.every((item) => item.adminStatus === 'held' || item.adminStatus === 'ordered_only')) {
+      (active.some((item) => item.adminStatus === 'held') ? heldDrugs : orderedDrugs).add(rowKey);
+    }
 
     const gradeSpec = kind === 'adr' ? extractAdrGradeSpec(rowKey) : null;
     const supportDetails = active.map((item) => (kind === 'adr'
@@ -364,7 +384,18 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       });
     }
   }
-  return { code: 'V1', ok: violations.length === 0, violations, warnings };
+  if (heldDrugs.size + orderedDrugs.size > 0) {
+    violations.push({
+      code: 'V1',
+      severity: 'warning',
+      message: ['투약 기록을 확인해 주세요.',
+        heldDrugs.size > 0 ? `보류로 적힌 약: ${namesOf([...heldDrugs])}.` : '',
+        orderedDrugs.size > 0 ? `처방만 인용된 약: ${namesOf([...orderedDrugs])}.` : '',
+      ].filter(Boolean).join(' '),
+      details: { reason: 'administration_unconfirmed', held: [...heldDrugs], ordered: [...orderedDrugs] },
+    });
+  }
+  return { code: 'V1', ok: violations.every((item) => item.severity !== 'error'), violations, warnings };
 }
 
 export function verifyV1SpanConText(input: SpanContextInput): VerificationResult {

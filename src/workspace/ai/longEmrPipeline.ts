@@ -205,7 +205,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const askStepA = async (prompt: string): Promise<StepAExtraction | null> => {
     extractCalls += 1;
     const reply = await input.callAi(prompt, { stage: 'extract' });
-    return extractJsonFromReply<Record<string, unknown>>(reply) ? normalizeStepAExtraction(extractJsonFromReply(reply)) : null;
+    return extractJsonFromReply<Record<string, unknown>>(reply) ? normalizeStepAExtraction(extractJsonFromReply(reply), spans) : null;
   };
 
   let rows: StepAExtraction | null = null;
@@ -241,7 +241,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
         if (!parsed) return null;
-        const next = normalizeStepAExtraction(parsed);
+        const next = normalizeStepAExtraction(parsed, spans);
         return { ...rows, ...next };
       },
       verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
