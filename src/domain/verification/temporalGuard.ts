@@ -1,7 +1,5 @@
 import type { EditQuestionItem } from '../../types/adr';
 import { comparePartialDates, isDatePlaceholderValue } from '../../utils/dateValidation';
-import { isPrescriptionChangeDate } from '../../utils/clinicalRowGuardrails';
-import { previousRowsFor, previousTable, type DrugTables, type RowRecord } from './previousRows';
 import { rowLabel } from './spanGuard';
 import type {
   AnnotationLike,
@@ -29,11 +27,7 @@ export interface FullTemporalInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
-  rawText?: string;
-  sourceText?: string;
   spanAnnotations?: readonly AnnotationLike[];
-  /** 평가자가 적어 둔 표. 여기 적힌 종료일은 AI가 추정한 값이 아니다. */
-  confirmed?: DrugTables;
 }
 
 export interface FullTemporalResult extends VerificationResult {
@@ -43,7 +37,7 @@ export interface FullTemporalResult extends VerificationResult {
 
 /**
  * V2. Full Temporal Guard: 의심약·병용약 전체와 이상반응의 날짜·시각 선후를 대조하고
- * 다중 쌍 시간 역전, 발현 후 시작된 병용약, 외래 처방 변경일을 종료일로 적은 행을 검출한다.
+ * 다중 쌍 시간 역전, 발현 후 시작된 병용약을 검출한다.
  */
 export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalResult {
   const violations: VerificationViolation[] = [];
@@ -53,7 +47,6 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
   const adrs = (input.adrRows ?? []).filter((row) => String(row.term ?? '').trim());
   const suspects = (input.suspectRows ?? []).filter((row) => String(row.drug ?? '').trim());
   const concoms = (input.concomRows ?? []).filter((row) => String(row.drug ?? '').trim());
-  const source = String(input.rawText ?? input.sourceText ?? '');
 
   const checkPair = (kind: 'suspect' | 'concom', drugRow: RowWithSpans, adrRow: RowWithSpans) => {
     const start = String(drugRow.startDate ?? '').trim();
@@ -108,24 +101,6 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
   }
   for (const concom of concoms) {
     for (const adr of adrs) checkPair('concom', concom, adr);
-  }
-
-  for (const [kind, list] of [['suspect', suspects], ['concom', concoms]] as const) {
-    const rows = list as unknown as RowRecord[];
-    rows.forEach((row, index) => {
-      const endDate = String(row.endDate ?? '').trim();
-      const drug = String(row.drug ?? '');
-      if (!endDate || !isPrescriptionChangeDate(source, drug, endDate)) return;
-      const written = previousRowsFor(rows, index, 'endDate', previousTable(input.confirmed, kind, row));
-      if (written.some((mate) => String(mate.endDate ?? '').trim() === endDate)) return;
-      violations.push({
-        code: 'V2',
-        severity: 'error',
-        message: `외래에서 처방이 바뀐 날(${endDate})을 '${drug}'의 종료일로 적었습니다. 마지막 복용일이 기록에 없으면 비워 둡니다.`,
-        rowKey: drug,
-        details: { endDate },
-      });
-    });
   }
 
   return {

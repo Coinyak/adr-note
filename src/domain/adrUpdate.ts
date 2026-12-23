@@ -1,5 +1,5 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
-import { applyOutpatientEndDateGuardrail, applyRecordedDrugActionGuardrail, applySwitchDrugConcomGuardrail } from '../utils/clinicalRowGuardrails';
+import { applyRecordedDrugActionGuardrail, applySwitchDrugConcomGuardrail } from '../utils/clinicalRowGuardrails';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
@@ -608,7 +608,7 @@ export function buildStructuredProposals(
   const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
     rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
   data = { ...data, adrRows: normalizeRows(data.adrRows), suspectRows: normalizeRows(data.suspectRows), concomRows: normalizeRows(data.concomRows) };
-  // 외래 처방 변경일을 마지막 복용일로 채우지 않고, 교체 처방약을 병용약에서 제외한다.
+  // 교체 처방약을 병용약에서 제외한다.
   const suspectRows = [
     ...(data.suspectRows ?? []),
     ...curCase.suspectRows,
@@ -619,9 +619,8 @@ export function buildStructuredProposals(
   ];
   let actionGuardWarnings: string[] = [];
   if (data.suspectRows) {
-    const endDateGuarded = applyOutpatientEndDateGuardrail(data.suspectRows, source);
     // 원문·기존 표에 근거 없는 투여중지/용량증감 조치는 비우고 사용자 확인 대상으로 남긴다.
-    const actionGuarded = applyRecordedDrugActionGuardrail(endDateGuarded, source, curCase.suspectRows);
+    const actionGuarded = applyRecordedDrugActionGuardrail(data.suspectRows, source, curCase.suspectRows);
     actionGuardWarnings = actionGuarded.warnings;
     data = { ...data, suspectRows: actionGuarded.rows };
   }
