@@ -18,7 +18,7 @@ const KOREAN_LANGUAGE_RE = /(?:한국어로|국문으로|한글로|in\s+korean)/
 const LANGUAGE_ANY_RE = /(?:영어로|영문으로|in\s+english|한국어로|국문으로|한글로|in\s+korean)/i;
 
 const NEGATION_AFTER_RE =
-  /^(?:[^.\n]{0,16}?)(?:쓰지\s*(?:마|말|않)|쓰지마|사용하지\s*(?:마|말|않)|하지\s*(?:마|말|않)|하지마|말고|금지|말라|않는다|않도록|않아야|빼고|제외|없이|생략)/;
+  /^(?:[^.\n]{0,16}?)(?:쓰지\s*(?:마|말|않)|쓰지마|사용하지\s*(?:마|말|않)|하지\s*(?:마|말|않)|하지마|말고|대신|금지|말라|않는다|않도록|않아야|빼고|제외|없이|생략)/;
 
 function matchesOf(text: string, re: RegExp): Array<{ index: number; length: number }> {
   const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;

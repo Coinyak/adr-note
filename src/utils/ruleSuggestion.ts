@@ -11,9 +11,14 @@ export interface RuleSuggestionCandidate {
 }
 
 const GRADE_WORDS_RE =
-  /\b(certain|probable|likely|possible|unlikely|conditional|unassessable|unclassified|definite)\b|(확실함|확실|상당함|개연성|가능함|가능|관련성\s*낮음|평가\s*곤란|평가\s*불가|미평가)/i;
-const GRADE_LOCK_ACTION_RE =
-  /(항상|무조건|고정|자동으로|예외\s*없이|반드시\s*(?:확실|상당|가능|certain|probable|possible|unlikely)|등급(?:을|으로)\s*(?:지정|고정|판정|유지|처리)|(?:으로|로)\s*(?:판정|분류|고정|처리)(?:한다|합니다)|always\s+(?:rate|classify|mark|set))/i;
+  /\b(certain|probable|likely|possible|unlikely|conditional|unassessable|unclassified|definite)\b|(확실함|상당히\s*확실함|상당함|개연성|가능함|가능성\s*적음|관련성\s*낮음|평가\s*곤란|평가\s*불가|평가불가|미평가|(?:확실|가능)(?=\s*(?:으로|로)\s*(?:판정|분류|고정|처리|지정|유지|평가|간주|확정)))/i;
+const GRADE_UNCONDITIONAL_RE =
+  /(항상|무조건|고정|일괄|자동으로|예외\s*없이|반드시|모든|전부|전체|\b(?:always|must|automatically|unconditionally|without\s+exception|lock(?:ed|ing)?|fix(?:ed)?|force[ds]?|pin(?:ned)?)\b)/i;
+const GRADE_ASSIGN_ACTION_RE =
+  /(고정|지정|일괄\s*(?:판정|분류|처리|적용|지정)|(?:으로|로)\s*(?:판정|분류|고정|처리|지정|유지|평가|간주|확정)|\b(?:rate[ds]?|classif(?:y|ied)|mark(?:ed)?|set|assign(?:ed)?|treat(?:ed)?|lock(?:ed|ing)?|fix(?:ed)?|force[ds]?|pin(?:ned)?)\b)/i;
+const GRADE_CONDITION_RE = /(?:이면|하면|되면|라면|으면|경우|때\s|때는|때,|\bif\b|\bwhen\b)/i;
+const GENERIC_GRADE_LOCK_RE =
+  /(?:(?:등급|인과성|\bcausality\b|\bgrade\b)[^.\n]{0,24}(?:고정|일괄\s*(?:지정|판정|분류|처리|적용)|무조건\s*(?:지정|판정|분류|처리|적용|고정)|항상\s*(?:같은|동일한)\s*등급|\blocked?\b)|\b(?:lock|fix|force|pin)(?:ed|ing)?\s+(?:the\s+)?(?:causality\s+)?(?:grade|rating|classification)\b)/i;
 const SPECIFIC_DATE_RE =
   /(?:\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b|\d{4}\s*년\s*\d{1,2}\s*월|\d{1,2}\s*월\s*\d{1,2}\s*일)/;
 const IDENTIFIER_NUMBER_RE = /(?:\b\d{6,}\b|\d{6}\s*-\s*\d{7})/;
@@ -64,11 +69,15 @@ export function getUnsafeRuleReason(rule: string, patientNames: string[] = []): 
     }
   }
 
-  if (GRADE_WORDS_RE.test(trimmed) && GRADE_LOCK_ACTION_RE.test(trimmed)) {
+  if (
+    GRADE_WORDS_RE.test(trimmed)
+    && GRADE_ASSIGN_ACTION_RE.test(trimmed)
+    && (GRADE_UNCONDITIONAL_RE.test(trimmed) || !GRADE_CONDITION_RE.test(trimmed))
+  ) {
     return '특정 약물·증상의 인과성 등급을 고정합니다.';
   }
 
-  if (/(?:등급|causality|grade).*(?:고정|항상|무조건|locked|always)/i.test(trimmed)) {
+  if (GENERIC_GRADE_LOCK_RE.test(trimmed)) {
     return '인과성 등급을 고정합니다.';
   }
 

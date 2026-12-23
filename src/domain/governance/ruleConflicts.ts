@@ -367,10 +367,14 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if (isNegatedAssignment(clause, start, end)) continue;
         const after = clause.slice(end, end + 16);
         const before = clause.slice(Math.max(0, start - 16), start);
+        const enBefore = clause.slice(Math.max(0, start - 28), start);
+        const isEnglishWord = /^[A-Za-z]+$/.test(match[0]);
         const assigned = GRADE_ASSIGN_RE.test(after)
           || /(?:등급|판정|분류|평가)[^.\n]{0,12}$/.test(before)
-          || /(?:으로|로|을|를)\s*$/.test(before);
-        if (!assigned && !hasUniversal && !hasDisregard) continue;
+          || /(?:으로|로|을|를)\s*$/.test(before)
+          || (isEnglishWord && /\b(?:rate[ds]?|classif(?:y|ied)|mark(?:ed)?|set|assign(?:ed)?|treat(?:ed)?|lock(?:ed|ing)?|fix(?:ed)?|force[ds]?|pin(?:ned)?|report(?:ed)?)\b[^.\n]{0,28}$/i.test(enBefore));
+        const pureEnglish = isEnglishWord && !/[가-힣]/.test(clause);
+        if (pureEnglish ? (!assigned && !hasDisregard) : (!assigned && !hasUniversal && !hasDisregard)) continue;
         values.push({ kind: 'grade', raw: match[0] });
         if (hasDisregard) evidenceDisregard = true;
         else if (fillsMissing) absenceFill = true;
@@ -426,6 +430,7 @@ function layoutRequestProhibited(prohibiting: string, requested: SlotRuleMatch):
 }
 
 function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
+  if (CONDITION_MARKER_RE.test(a) || CONDITION_MARKER_RE.test(b)) return null;
   const aLen = lengthDirection(a);
   const bLen = lengthDirection(b);
   const aBounds = lengthBoundsByUnit(a);
