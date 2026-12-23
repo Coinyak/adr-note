@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createElement } from 'react';
 import { App } from '../App';
-import { KaersModal } from '../components/modals/KaersModal';
+import { KaersTabPanel } from '../components/rightpanel/KaersTabPanel';
 import { VerificationSummaryCard } from '../components/rightpanel/VerificationSummaryCard';
 import { createBlankCase } from '../data/seedCases';
 import { getCaseStepLabel } from '../domain/adrUpdate';
@@ -13,6 +13,7 @@ import * as tauriSave from '../services/tauri/save';
 import type { AdrCase } from '../types/adr';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import { auditDetailH1Coverage } from '../utils/detailDistill';
+import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 function loadSavedCase(doc: AdrCase) {
@@ -129,7 +130,7 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     }
   });
 
-  test('리뷰 도구줄의 글 위 제안 토글은 교정 제안이 있을 때만 보이고 KAERS·다시 리뷰 순서를 지킨다', async () => {
+  test('리뷰 도구줄의 글 위 제안 토글은 교정 제안이 있을 때만 다시 리뷰 앞에 보인다', async () => {
     const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
     const load = loadSavedCase(tabCase({
       id: 'toolbar_ruby_synth',
@@ -144,10 +145,8 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
       const ctaGroup = container.querySelector('.step-cta-group') as HTMLElement;
       const toggle = within(ctaGroup).getByRole('button', { name: '글 위 제안 1건' });
-      const openKaers = within(ctaGroup).getByRole('button', { name: 'KAERS 8탭 도우미' });
       const rerun = within(ctaGroup).getByRole('button', { name: '다시 리뷰' });
-      expect(toggle.compareDocumentPosition(openKaers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(openKaers.compareDocumentPosition(rerun) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(toggle.compareDocumentPosition(rerun) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally {
       load.mockRestore();
       save.mockRestore();
@@ -188,7 +187,7 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     }
   });
 
-  test('KaersModal은 미확정 attribution·SAE 미확인·V5 치명 오류를 1줄 경고 배너로 표시한다', () => {
+  test('KAERS 탭은 미확정 attribution·SAE 미확인·V5 치명 오류를 1줄 경고 배너로 표시한다', () => {
     const risky = tabCase({
       id: 'kaers_banner_synth',
       editQuestionItems: [{
@@ -204,8 +203,8 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       violations: [{ code: 'V5', severity: 'error', message: '치명 오류' }],
       comparisonCards: [], questions: [], repullHits: [], blockedRowKeys: [], causalityConflicts: [],
     };
-    const { container } = render(createElement(KaersModal, {
-      curCase: risky, reviewVerification: verification, onCopyText: vi.fn(), onClose: vi.fn(),
+    const { container } = render(createElement(KaersTabPanel, {
+      curCase: risky, audit: auditKaersCompleteness(risky), reviewVerification: verification, onCopyText: vi.fn(),
     }));
     const banner = container.querySelector('.kaers-safety-banner') as HTMLElement;
     expect(banner).not.toBeNull();

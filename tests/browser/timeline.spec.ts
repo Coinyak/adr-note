@@ -56,6 +56,12 @@ test('synthetic timeline remains readable in wide and narrow views', async ({ pa
     for (const entry of await timeline.locator('.tl-entry').all()) {
       expect(await entry.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe('0px');
     }
+    // 위쪽 카드의 높이가 바뀌어도 같은 그림이 나오도록, 소수점 위치에서 생기는 반올림 차이를 없앤다.
+    await timeline.scrollIntoViewIfNeeded();
+    await timeline.evaluate((element) => {
+      const { top } = element.getBoundingClientRect();
+      (element as HTMLElement).style.cssText += `position: relative; top: ${Math.round(top) - top}px;`;
+    });
     await timeline.screenshot({ path: info.outputPath(`timeline-vertical-${width}.png`) });
     if (process.env.ADR_VISUAL_SNAPSHOTS === '1') {
       await expect.soft(timeline).toHaveScreenshot(`timeline-vertical-${width}.png`, { maxDiffPixelRatio: 0.002 });

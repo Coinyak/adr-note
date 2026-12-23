@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
-import { KaersModal } from '../components/modals/KaersModal';
+import { KaersTabPanel } from '../components/rightpanel/KaersTabPanel';
+import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { A4AdrTable } from '../components/a4/A4AdrTable';
 import type { AdrCase } from '../types/adr';
 
@@ -9,8 +10,8 @@ afterEach(() => {
   cleanup();
 });
 
-describe('KaersModal and A4AdrTable MedDRA consistency', () => {
-  test('KaersModal은 중복 괄호 없는 MedDRA 표기, 비어 있지 않은 meta, CTCAE와 쌍별 평가를 함께 복사한다', () => {
+describe('KaersTabPanel and A4AdrTable MedDRA consistency', () => {
+  test('KAERS 탭은 중복 괄호 없는 MedDRA 표기, 비어 있지 않은 meta, CTCAE와 쌍별 평가를 함께 복사한다', () => {
     const sample: AdrCase = {
       ...createBlankCase(),
       id: 'kaers_1',
@@ -44,18 +45,18 @@ describe('KaersModal and A4AdrTable MedDRA consistency', () => {
       },
     };
     const onCopyText = vi.fn();
-    render(<KaersModal curCase={sample} onCopyText={onCopyText} onClose={vi.fn()} />);
+    render(<KaersTabPanel curCase={sample} audit={auditKaersCompleteness(sample)} onCopyText={onCopyText} />);
 
-    const modalText = screen.getByTestId('kaers-8tab-modal').textContent || '';
-    expect(modalText).toContain('발진(10037844)');
-    expect(modalText).not.toContain('발진(발진 (10037844))');
-    expect(modalText).toContain('성명: 가상환자 / 성별/연령: 남/65세');
-    expect(modalText).not.toContain('등록번호:');
-    expect(modalText).toContain('CTCAE Grade 2');
-    expect(modalText).toContain('가상약A — 발진');
-    expect(modalText).toContain('AI 추정·근거 확인 필요');
-    expect(modalText).toContain('AI 상향 근거 불일치, 규칙 등급 유지');
-    expect(modalText).not.toContain('삭제된이상반응');
+    const copyText = screen.getByRole('region', { name: 'KAERS 8탭 복사' }).textContent || '';
+    expect(copyText).toContain('발진(10037844)');
+    expect(copyText).not.toContain('발진(발진 (10037844))');
+    expect(copyText).toContain('성명: 가상환자 / 성별/연령: 남/65세');
+    expect(copyText).not.toContain('등록번호:');
+    expect(copyText).toContain('CTCAE Grade 2');
+    expect(copyText).toContain('가상약A — 발진');
+    expect(copyText).toContain('AI 추정·근거 확인 필요');
+    expect(copyText).toContain('AI 상향 근거 불일치, 규칙 등급 유지');
+    expect(copyText).not.toContain('삭제된이상반응');
 
     fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
     expect(onCopyText).toHaveBeenCalledTimes(1);

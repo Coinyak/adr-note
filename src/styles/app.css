@@ -90,7 +90,7 @@
     word-break: break-word;
     overflow-wrap: anywhere;
   }
-  .btn-xs, .btn-primary-sm, .btn-ghost-sm, .ruby-switch, .btn-kaers-crimson, .sort-pill, .scope-pill {
+  .btn-xs, .btn-primary-sm, .btn-ghost-sm, .ruby-switch, .sort-pill, .scope-pill {
     white-space: nowrap;
   }
 
@@ -581,65 +581,6 @@
   .citation-badge.fabricated { background: var(--red-bg, #fee2e2); color: var(--red); }
   .citation-audit-meta { font-size: 11px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
   .citation-audit-reason { font-size: 10.5px; color: var(--ink-muted); line-height: 1.4; }
-
-  /* UNIFIED PRE-SUBMISSION CHECK CARD (KAERS / E2B(R3) + DOUBTS) */
-  .review-check-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .review-check-hero { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .review-check-hero .speech-mascot { width: 28px; height: 28px; }
-  .review-check-hero-title { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.3; word-break: keep-all; }
-  .review-check-sub { font-size: 10.5px; font-weight: 500; color: var(--ink-muted); margin: 3px 0 8px; }
-  .kaers-progress-track {
-    height: 4px; border-radius: 99px; background: var(--surface-sub);
-    overflow: hidden; margin-bottom: 8px;
-  }
-  .kaers-progress-fill { height: 100%; border-radius: 99px; transition: width .2s ease; }
-  .kaers-progress-fill.ok { background: var(--green); }
-  .kaers-progress-fill.warn { background: var(--amber); }
-  .kaers-progress-fill.danger { background: var(--red); }
-  .kaers-audit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .kaers-stat {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 11px; font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums;
-  }
-  .kaers-audit-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-  .kaers-audit-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
-  .kaers-audit-item {
-    background: transparent; border: none; border-bottom: 1px solid var(--border);
-    border-radius: 0; padding: 8px 2px; display: flex; flex-direction: column; gap: 3px;
-  }
-  .kaers-audit-item:last-child { border-bottom: none; padding-bottom: 2px; }
-  .kaers-audit-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-  .kaers-audit-title-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
-  .kaers-status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-  .kaers-status-dot.present { background: var(--green); }
-  .kaers-status-dot.partial { background: var(--amber); }
-  .kaers-status-dot.missing { background: var(--red); }
-  .kaers-audit-code { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-  .kaers-audit-name { font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-  .kaers-req-tag {
-    font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 99px;
-    background: var(--surface-sub); border: 1px solid var(--border); color: var(--ink-soft);
-  }
-  .kaers-audit-summary-txt { font-size: 11.5px; color: var(--ink-soft); line-height: 1.42; overflow-wrap: anywhere; }
-  .kaers-audit-foot-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: 2px; }
-  .kaers-audit-evidence { font-size: 10.5px; font-weight: 500; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
-  .kaers-jump-btn {
-    width: 26px; height: 24px; padding: 0; border-radius: 7px;
-    background: transparent; color: var(--accent); border-color: var(--border);
-  }
-  .kaers-jump-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
-  .kaers-jump-connector {
-    position: fixed; inset: 0; width: 100vw; height: 100vh;
-    z-index: 40; pointer-events: none; overflow: visible;
-  }
-  .kaers-jump-connector polyline {
-    fill: none; stroke: #b45309; stroke-width: 1.75;
-    stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round;
-  }
-  .kaers-jump-connector circle { fill: #b45309; }
-  .review-doubt-sub { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
-  .review-doubt-sub-title { font-size: 11.5px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
-  .review-check-empty-ok { font-size: 11.5px; color: var(--green); font-weight: 600; line-height: 1.45; }
 
   /* MEDDRA LIST */
   .meddra-item {

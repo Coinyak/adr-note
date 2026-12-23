@@ -23,7 +23,7 @@ import { Modals, type SettingsMode, type SettingsTab } from './components/Modals
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
-import { RightPanel } from './components/RightPanel';
+import { RightPanel, type RightPanelTab } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from './data/seedCases';
 
@@ -34,6 +34,7 @@ import { useTransientValue } from './workspace/useTransientValue';
 import { useSelectionQuote } from './workspace/useSelectionQuote';
 import { useAppEffects } from './workspace/useAppEffects';
 import './styles/app.css';
+import './styles/kaers.css';
 import './styles/chat.css';
 import './styles/a4.css';
 import './styles/emrFlip.css';
@@ -131,7 +132,7 @@ export const App: React.FC = () => {
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
-  const [rightTab, setRightTab] = useState<'review' | 'proofread'>('review');
+  const [rightTab, setRightTab] = useState<RightPanelTab>('review');
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const evaluationWorkSeq = useRef(0);
@@ -289,7 +290,7 @@ export const App: React.FC = () => {
       });
     }
   };
-  const handleSelectRightTab = (tab: 'review' | 'proofread') => {
+  const handleSelectRightTab = (tab: RightPanelTab) => {
     setRightTab(tab);
     if (curStep >= 2) setChatScope(tab === 'proofread' ? 'edit' : 'review');
   };
@@ -323,7 +324,7 @@ export const App: React.FC = () => {
     if (restoredStep >= 2 && target.originalDetail === undefined) {
       updateCaseById(target.id, (p) => ({ ...p, originalDetail: p.detail }));
     }
-    const openTab: 'review' | 'proofread' = restoredStep >= 2 && wasLegacyProofreadStep && hasUnappliedCorrections(target) ? 'proofread' : 'review';
+    const openTab: RightPanelTab = restoredStep >= 2 && wasLegacyProofreadStep && hasUnappliedCorrections(target) ? 'proofread' : 'review';
     setCurCaseId(target.id);
     setCurStep(restoredStep);
     setRightTab(openTab);
@@ -962,7 +963,6 @@ export const App: React.FC = () => {
           onSuggestRulesFromDiff={handleSuggestRulesFromDiff}
           onApplyOpinionStyle={handleApplyOpinionStyle}
           onUndoOpinionStyle={handleUndoOpinionStyle}
-          onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvidence={() => setActiveModal('evidence')}
           onParsePatientInfo={() => {
             const snap = getCaseById(curCase.id) || curCase;
@@ -1046,7 +1046,6 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
-          onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onOpenTimelineModal={() => setActiveModal('timeline')}
@@ -1313,7 +1312,6 @@ export const App: React.FC = () => {
         onUpdateUiSettings={updateUiSettings}
         theme={theme}
         onUpdateTheme={setTheme}
-        reviewVerification={reviewVerification}
       />
 
       {pendingPhiConfirm && (

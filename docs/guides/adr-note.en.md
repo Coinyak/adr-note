@@ -129,10 +129,10 @@ Clinical-fact preservation and safety rules always take precedence over style ru
 
 ### Review · correction flow
 
-switch between the chrome-style `[ 리뷰 ]`/`[ 교정 ]` tabs in the right analysis panel header.
+switch between the chrome-style `[ 리뷰 ]`/`[ 교정 ]`/`[ KAERS ]` tabs in the right analysis panel header.
 Opening the `교정` tab never calls AI: it immediately shows banned abbreviations, standard medical terms, MedDRA terms, and exception words, and only `교정 실행` (`다시 교정`) runs AI correction.
 Confirmation questions no longer block review with a popup; unanswered questions, evaluation-perspective differences, and missing detail elements appear as quiet `가정 · 예외` chips at the top of the verification summary with a one-click `답변 반영 · 다시 리뷰` action.
-The KAERS 8-tab modal shows a one-line pre-copy warning when suspect-drug attribution is unresolved, SAE is unconfirmed, or V5 fatal errors remain.
+The `KAERS` tab shows report completeness and the items to fix, and copies the content in the order of the eight KAERS entry tabs. The number of missing required items appears beside the tab name, and a one-line pre-copy warning appears when suspect-drug attribution is unresolved, SAE is unconfirmed, or V5 fatal errors remain.
 
 ### Detail H.1 distillation
 

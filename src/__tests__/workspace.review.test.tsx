@@ -110,35 +110,6 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(closeModal).toHaveBeenCalledTimes(1);
   });
-  test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
-    let container!: HTMLElement;
-    await act(async () => { ({ container } = render(<App />)); });
-    openNewBlankInEditor();
-
-    const topShell = container.querySelector('.top-shell') as HTMLElement;
-    expect(within(topShell).queryByRole('button', { name: 'KAERS 8탭' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
-  });
-
-test('리뷰 단계 상단 도구줄은 교정 제안이 없으면 글 위 제안을 숨기고 KAERS 8탭 도우미를 유지한다', async () => {
-    const { container } = render(<App />);
-    openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
-
-    const rightPane = document.getElementById('rightPane') as HTMLElement;
-    expect(within(rightPane).queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
-
-    const ctaGroup = container.querySelector('.step-cta-group') as HTMLElement;
-    const openKaers = await within(ctaGroup).findByRole('button', { name: 'KAERS 8탭 도우미' });
-    expect(openKaers).toHaveClass('btn-kaers-crimson');
-    expect(within(ctaGroup).queryByRole('button', { name: /글 위 제안/ })).not.toBeInTheDocument();
-    const rerunReview = within(ctaGroup).getByRole('button', { name: /다시 리뷰|리뷰 중/ });
-    expect(openKaers.compareDocumentPosition(rerunReview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
-    fireEvent.click(openKaers);
-    expect(screen.getByTestId('kaers-8tab-modal')).toBeInTheDocument();
-  });
-
 test('현재 설정, 새 방식 만들기, 저장된 기존 방식을 고정된 세 영역으로 구분한다', async () => {
     await act(async () => { render(<App />); });
     openNewBlankInEditor();
@@ -1692,12 +1663,11 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
       expect(within(rightPane).queryAllByText('미평가').length).toBe(0);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'KAERS 8탭 도우미' }));
-    const kaersModal = screen.getByTestId('kaers-8tab-modal');
-    expect(within(kaersModal).getByText(/탭 1 · 기본/)).toBeInTheDocument();
-    expect(within(kaersModal).getByText(/탭 4 · 이상사례/)).toBeInTheDocument();
-    expect(within(kaersModal).getByText(/\[의심약\] Vancomycin 1g IV/)).toBeInTheDocument();
-    fireEvent.click(within(kaersModal).getByRole('button', { name: '✕' }));
+    fireEvent.click(screen.getByRole('tab', { name: /KAERS/ }));
+    const kaersCopy = screen.getByRole('region', { name: 'KAERS 8탭 복사' });
+    expect(within(kaersCopy).getByText(/탭 1 · 기본/)).toBeInTheDocument();
+    expect(within(kaersCopy).getByText(/탭 4 · 이상사례/)).toBeInTheDocument();
+    expect(within(kaersCopy).getByText(/\[의심약\] Vancomycin 1g IV/)).toBeInTheDocument();
 
     // 4. Return Home -> verifies no placeholder tag, search empty state + count, confirm + undo delete
     fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
@@ -1804,9 +1774,11 @@ it('renders interactive 4-tab causality checklist badges and syncs WHO-UMC selec
 
     // Close and verify RightPanel restored mockup cards (speech-bubble doubt-card, horizontal timeline, evidence cards)
     fireEvent.click(within(ctcaeModal).getByRole('button', { name: '✕' }));
+    fireEvent.click(within(rightPane).getByRole('tab', { name: /KAERS/ }));
     const doubtHeader = within(rightPane).getByText('선생님, 아래 항목을 한 번 확인해 보세요').parentElement!;
     expect(doubtHeader.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
     expect(within(doubtHeader).queryByText('AI', { exact: true })).not.toBeInTheDocument();
+    fireEvent.click(within(rightPane).getByRole('tab', { name: '리뷰' }));
     expect(within(rightPane).getByText('의심약 · 병용약 문헌 근거')).toBeInTheDocument();
 
     // Open 가로 차트 horizontal timeline modal & inspect pin details
@@ -2390,12 +2362,12 @@ test('검토의견과 본문에 PMID·DOI가 없으면 인용 감사를 호출�
     }
   });
 
-test('리뷰 패널의 KAERS / ICH E2B(R3) 보고 완성도 감사 카드가 충족·부분·누락과 원문 근거를 표시하고 도우미 버튼 수를 유지한다', async () => {
+test('KAERS 탭의 보고 완성도 감사 카드가 충족·부분·누락과 원문 근거를 표시한다', async () => {
     render(<App />);
     await act(async () => { await Promise.resolve(); });
     loadSamplesAndOpenFirstFromHome();
 
-    expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: /KAERS/ }));
     const auditSection = screen.getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
     expect(within(auditSection).getByText(/완성도 \d+%/)).toBeInTheDocument();
     expect(within(auditSection).getByText(/충족 \d+/)).toBeInTheDocument();
@@ -2414,6 +2386,7 @@ test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동�
       await act(async () => { await Promise.resolve(); });
       openNewBlankInEditor();
       fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+      fireEvent.click(await screen.findByRole('tab', { name: /KAERS/ }));
 
       const auditSection = await screen.findByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(within(auditSection).getByText('필수 누락 4건')).toBeInTheDocument();
@@ -2602,17 +2575,17 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
       });
 
       const causalityCard = container.querySelector('.review-causality-card') as HTMLElement;
-      const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(causalityCard).not.toBeNull();
-      expect(causalityCard.compareDocumentPosition(checkCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       const endingCard = within(rightPane).getByText('확인 상태 검토 필요').closest('.card') as HTMLElement;
-      expect(checkCard.compareDocumentPosition(endingCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(causalityCard.compareDocumentPosition(endingCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       expect(within(causalityCard).getAllByText('합성약 알파 50mg')).toHaveLength(1);
       expect(within(causalityCard).getByText('2건')).toBeInTheDocument();
       expect(within(causalityCard).getByText('보고서 분리 제안')).toBeInTheDocument();
       expect(within(causalityCard).getByText(/판단 기준별 변동 조건/)).toBeInTheDocument();
 
+      fireEvent.click(within(rightPane).getByRole('tab', { name: /KAERS/ }));
+      const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(within(checkCard).getByText('선생님, 아래 항목을 한 번 확인해 보세요')).toBeInTheDocument();
       expect(within(checkCard).queryByText('추가 확인이 필요한 누락 사항이 없습니다.')).not.toBeInTheDocument();
     } finally {
@@ -3557,6 +3530,7 @@ test('KAERS 감사 누락 항목과 임상 확인 항목이 모두 없으면 두
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
       fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('tab', { name: /KAERS/ }));
       await waitFor(() =>
         expect(within(rightPane).getByText('KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.')).toBeInTheDocument()
       );
@@ -3760,7 +3734,7 @@ describe('SAE input provenance in the review summary', () => {
       );
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
-      await waitFor(() => expect(within(rightPane).getByText(/SAE 미확인/)).toBeInTheDocument(), { timeout: 5000 });
+      await waitFor(() => expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('SAE 미확인'), { timeout: 5000 });
       expect(within(rightPane).queryByText('CTCAE 미평가 · 비중대')).not.toBeInTheDocument();
     } finally {
       load.mockRestore();

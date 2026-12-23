@@ -1,0 +1,108 @@
+import type { AdrCase, ReportConfig } from '../types/adr';
+import type { ReviewVerificationSummary } from './ai/reviewVerification';
+import { normalizeClarificationQuestions } from './clarification';
+import { isPlaceholderText } from '../utils/casePlaceholder';
+import { resolveEvalToolSelection } from '../utils/evalToolSelection';
+import { formatMeddraKoCode } from '../utils/ruleEngine';
+
+const normPairKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+
+export interface KaersReportSection {
+  /** KAERS 보고 화면의 탭 번호와 이름. */
+  title: string;
+  text: string;
+  copiedMessage: string;
+}
+
+export interface KaersReportText {
+  sections: KaersReportSection[];
+  allText: string;
+}
+
+/** 현재 보고서를 KAERS 입력 화면의 8개 탭 순서로 옮긴 글. 표와 본문은 바꾸지 않는다. */
+export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<ReportConfig, 'evalTools'>): KaersReportText {
+  const evalTools = resolveEvalToolSelection(reportConfig);
+  const metaTxt = curCase.meta.filter((m) => m.v.trim()).map((m) => `${m.k}: ${m.v}`).join(' / ');
+  const patientTxt = metaTxt || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
+  const drugTxt =
+    [
+      ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${s.dose} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 조치:${s.action} | 재투여:${s.rechallenge}`),
+      ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 조치:${c.action}`),
+    ].join('\n') || '입력된 의약품 없음';
+  const adrTxt =
+    curCase.adrRows
+      .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
+      .join('\n') || '입력된 이상반응 없음';
+  const activeAdrTerms = new Set(curCase.adrRows.map((r) => normPairKey(r.term)).filter((t) => t && !isPlaceholderText(t)));
+  const activeSuspectDrugs = new Set(curCase.suspectRows.map((r) => normPairKey(r.drug)).filter((d) => d && !isPlaceholderText(d)));
+  const validPairEvals = (curCase.evalSummary.pairEvals || []).filter((pe) => {
+    const termKey = normPairKey(pe.term || '');
+    const drugKey = normPairKey(pe.drug || '');
+    if (!termKey || !activeAdrTerms.has(termKey)) return false;
+    if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
+    return !drugKey;
+  });
+  const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
+  const pairLines = validPairEvals
+    .map((pe) => {
+      const drugLabel = pe.drug?.trim() || '의심약 미지정';
+      const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
+      const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
+      const conflictNotice = pe.gradeConflict ? ` / ${pe.gradeConflict}` : '';
+      const grades = [
+        evalTools.who ? `WHO-UMC ${pe.who}` : '',
+        evalTools.kor ? `한국형 ${pe.kor}` : '',
+        evalTools.naranjo ? `Naranjo ${pe.naranjo}` : '',
+      ].filter(Boolean).join(' / ');
+      return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}${aiNotice}${conflictNotice}`;
+    })
+    .join('\n');
+  const evalLines = [
+    evalTools.who ? `WHO-UMC: ${curCase.evalSummary.who}` : '',
+    evalTools.kor ? `한국형: ${curCase.evalSummary.kor}` : '',
+    evalTools.naranjo ? `Naranjo: ${curCase.evalSummary.naranjo}` : '',
+  ].filter(Boolean).join(' / ');
+  const evalOpinionTxt = `${evalLines}${ctcaePart}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
+  const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
+  return {
+    sections: [
+      { title: '탭 1 · 기본 · 보고 정보', text: `제목: ${curCase.title}\n보고일: ${curCase.dateSort}`, copiedMessage: '탭 1 복사됨' },
+      { title: '탭 2 · 환자 정보', text: patientTxt, copiedMessage: '탭 2 복사됨' },
+      { title: '탭 3 · 의약품 정보', text: drugTxt, copiedMessage: '탭 3 복사됨' },
+      { title: '탭 4 · 이상사례 정보', text: adrTxt, copiedMessage: '탭 4 복사됨' },
+      { title: '탭 5 · 상세내용', text: curCase.detail, copiedMessage: '상세내용 복사됨' },
+      { title: '탭 6~8 · 인과성 · 검토의견', text: evalOpinionTxt, copiedMessage: '검토의견 복사됨' },
+      { title: '참고문헌', text: refsTxt, copiedMessage: '참고문헌 복사됨' },
+    ],
+    allText: [
+      `[탭 1 · 기본정보] 제목: ${curCase.title || '-'} / 보고일: ${curCase.dateSort}`,
+      `[탭 2 · 환자정보] ${patientTxt}`,
+      `[탭 3 · 의약품]\n${drugTxt}`,
+      `[탭 4 · 이상사례]\n${adrTxt}`,
+      `[탭 5 · 상세내용]\n${curCase.detail}`,
+      `[탭 6~8 · 인과성 및 검토의견]\n${evalOpinionTxt}`,
+      `[참고문헌]\n${refsTxt}`,
+    ].join('\n\n'),
+  };
+}
+
+/** 복사하기 전에 확인할 미확정 항목. */
+export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewVerificationSummary | null): string[] {
+  const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
+    q.slot === 'attribution'
+    && q.status !== 'answered'
+    && q.status !== 'unknown'
+    && q.status !== 'not_applicable'
+    && !q.resolved);
+  const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
+  const hasV5Fatal = Boolean(
+    reviewVerification
+    && reviewVerification.caseId === curCase.id
+    && reviewVerification.violations.some((item) => item.code === 'V5' && item.severity === 'error'),
+  );
+  return [
+    hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
+    hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
+    hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
+  ].filter(Boolean);
+}

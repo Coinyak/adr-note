@@ -4,14 +4,12 @@ import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem, WritingSettings } from '../types/adr';
 
 import type { LongTextRuleExtractionResult } from '../utils/ruleSuggestion';
-import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';
 export type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';
 import { SettingsModal } from './modals/SettingsModal';
 import { EvaluationModal } from './modals/EvaluationModal';
 import { TimelineModal } from './modals/TimelineModal';
 import { EvidenceModal } from './modals/EvidenceModal';
-import { KaersModal } from './modals/KaersModal';
 
 export interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
@@ -63,11 +61,10 @@ export interface ModalsProps {
   onUpdateUiSettings?: (next: UiSettings) => void;
   theme?: DeskTheme;
   onUpdateTheme?: (next: DeskTheme) => void;
-  reviewVerification?: ReviewVerificationSummary | null;
 }
 
 export const Modals: React.FC<ModalsProps> = ({
-  activeModal, closeModal, curCase, evalTab, setEvalTab, onUpdateEvalSummary, onToast, onCopyText, reviewVerification,
+  activeModal, closeModal, curCase, evalTab, setEvalTab, onUpdateEvalSummary, onToast, onCopyText,
   ...settingsProps
 }) => {
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
@@ -121,7 +118,6 @@ export const Modals: React.FC<ModalsProps> = ({
         <TimelineModal curCase={curCase} selectedTimelineIdx={selectedTimelineIdx} setSelectedTimelineIdx={setSelectedTimelineIdx} onClose={closeModal} />
       )}
       {activeModal === 'evidence' && <EvidenceModal curCase={curCase} onClose={closeModal} />}
-      {activeModal === 'kaers' && <KaersModal curCase={curCase} reportConfig={settingsProps.reportConfig} reviewVerification={reviewVerification} onCopyText={onCopyText} onClose={closeModal} />}
     </div>
       )}
     </>
