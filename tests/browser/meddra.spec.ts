@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createBlankCase } from '../../src/data/seedCases';
 import { prepare, seedSyntheticCase } from './support/workspaceHarness';
 
@@ -51,6 +51,11 @@ async function readClipboard(page: Page): Promise<string> {
   const raw = await page.evaluate(() => navigator.clipboard.readText());
   // Windows clipboard converts LF to CRLF; compare content with normalized line endings.
   return raw.replace(/\r\n/g, '\n');
+}
+
+async function expandAllTerms(pane: Locator) {
+  await pane.getByRole('button', { name: '모두 펼치기' }).click();
+  await expect(pane.getByRole('button', { name: '모두 접기' })).toBeVisible();
 }
 
 async function expectSingleLineCells(page: Page, tableWrapSelector: string) {
@@ -231,6 +236,7 @@ for (const viewport of [{ width: 920, height: 680 }, { width: 1440, height: 900 
 
     const rightPane = page.locator('#rightPane');
     await expect(rightPane.getByText('MedDRA 표준 용어 (6)')).toBeVisible();
+    await expandAllTerms(rightPane);
     const diagnosis = rightPane.getByRole('region', { name: '진단명 MedDRA 표준 용어' });
     const history = rightPane.getByRole('region', { name: '과거력 MedDRA 표준 용어' });
     const suspect = rightPane.getByRole('region', { name: '의심약 투여목적 MedDRA 표준 용어' });
@@ -346,6 +352,14 @@ test('actual review auto-mapping keeps same-name candidates unconfirmed through 
   await expect.poll(() => page.evaluate(() => ((window as unknown as Record<string, unknown>).__browserMeddraSearches as string[] | undefined) ?? [])).toContain('가상식도염');
   await expect(rightPane.getByText('MedDRA 표준 용어 (2)')).toBeVisible();
   const adr = rightPane.getByRole('region', { name: '이상반응 MedDRA 표준 용어' });
+  // The unresolved choice stands out before anything is unfolded.
+  const choice = adr.locator('.meddra-term');
+  await expect(choice).toHaveCount(1);
+  await expect(choice).toHaveClass(/needs-attention/);
+  await expect(choice.locator('.meddra-term-count')).toHaveText('후보 2건');
+  await expect(choice.locator('.meddra-term-summary').getByText('선택 필요')).toBeVisible();
+  await expect(adr.locator('table')).toBeHidden();
+  await choice.locator('.meddra-term-summary').click();
   await expect(adr.locator('tbody tr')).toHaveCount(2);
   expect(await adr.locator('.meddra-original-text').allTextContents()).toEqual(['가상식도염', '가상식도염']);
   const text = (await adr.textContent()) || '';
@@ -359,6 +373,8 @@ test('actual review auto-mapping keeps same-name candidates unconfirmed through 
   await expect(adr.getByRole('button', { name: '확정한 MedDRA 표 복사' })).toBeDisabled();
 
   await adr.getByRole('radio', { name: '후보 선택: 가상식도염 (10999992)' }).check();
+  await expect(choice).not.toHaveClass(/needs-attention/);
+  await expect(choice.locator('.meddra-term-summary')).toContainText('가상식도염 (10999992)');
   await adr.getByRole('button', { name: '가상식도염 (10999992) 복사' }).click();
   await expect.poll(() => readClipboard(page)).toBe('가상식도염 (10999992)');
   await adr.getByRole('button', { name: '확정한 한글 LLT명 (코드) 목록 복사' }).click();
@@ -445,6 +461,7 @@ test('English-only dictionary and unregistered AI code do not produce hospital b
   const adr = rightPane.getByRole('region', { name: '이상반응 MedDRA 표준 용어' });
   await expect(adr).toContainText('한글명 미등록 (10999993)');
   await expect(adr).toContainText('Headache');
+  await expandAllTerms(rightPane);
   await expect(adr.getByRole('button', { name: '10999993 복사 불가 — 공식 한글명 미등록' })).toBeDisabled();
   await expect(adr.getByRole('button', { name: '확정한 한글 LLT명 (코드) 목록 복사' })).toBeDisabled();
   expect((await adr.textContent()) || '').not.toContain('Headache (10999993)');
@@ -463,7 +480,8 @@ test('English-only dictionary and unregistered AI code do not produce hospital b
   await expect(invalidPane.getByText('MedDRA 표준 용어 (1)')).toBeVisible();
   const invalidAdr = invalidPane.getByRole('region', { name: '이상반응 MedDRA 표준 용어' });
   await expect(invalidAdr).toContainText('한글명 미등록 (10999990)');
-  await expect(invalidAdr).toContainText('확인 필요');
+  await expect(invalidAdr.locator('.meddra-term-summary').getByText('확인 필요')).toBeVisible();
+  await expandAllTerms(invalidPane);
   await expect(invalidAdr.getByRole('button', { name: '10999990 복사 불가 — 공식 한글명 미등록' })).toBeDisabled();
   await expect(invalidAdr.getByRole('button', { name: '확정한 한글 LLT명 (코드) 목록 복사' })).toBeDisabled();
   expect((await invalidAdr.textContent()) || '').not.toContain('두통 (10999990)');

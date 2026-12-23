@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { AdrCase } from '../../types/adr';
-import type { MeddraLltRow } from '../../types/meddra';
 import { groupMeddraRows } from '../../domain/meddraTable';
-import { MeddraLltTable } from './MeddraLltTable';
+import { MeddraReviewGroup } from './MeddraReviewGroup';
+import { summarizeMeddraTerms } from './meddraTermSummary';
 import { useReviewMeddraTerms } from './useReviewMeddraTerms';
+import '../../styles/meddraReview.css';
 
 export interface MeddraStandardTermsPanelProps {
   curCase: AdrCase;
@@ -13,7 +14,8 @@ export interface MeddraStandardTermsPanelProps {
 
 /**
  * Unified right-panel MedDRA standard terms card: diagnosis, history, drug indications and
- * adverse reactions, each rendered as the same original / Korean LLT / English LLT table.
+ * adverse reactions, each term on one line that unfolds into the original / Korean LLT /
+ * English LLT comparison.
  */
 export const MeddraStandardTermsPanel: React.FC<MeddraStandardTermsPanelProps> = ({
   curCase,
@@ -21,7 +23,24 @@ export const MeddraStandardTermsPanel: React.FC<MeddraStandardTermsPanelProps> =
   onOpenRefModal,
 }) => {
   const { rows, applyTargets, loading } = useReviewMeddraTerms(curCase);
+  // Kept here because editing the report clears and rebuilds the rows below.
+  const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const groups = groupMeddraRows(rows);
+  const openKeyOf = (termKey: string) => `${curCase.id}\u241f${termKey}`;
+  const termKeys = groups.flatMap((group) => summarizeMeddraTerms(group.rows).map((term) => openKeyOf(term.key)));
+  const allOpen = termKeys.length > 0 && termKeys.every((key) => openKeys.has(key));
+
+  const setOpen = (keys: string[], open: boolean) => {
+    setOpenKeys((prev) => {
+      if (keys.every((key) => prev.has(key) === open)) return prev;
+      const next = new Set(prev);
+      for (const key of keys) {
+        if (open) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  };
 
   return (
     <div className="card meddra-review-card">
@@ -31,10 +50,17 @@ export const MeddraStandardTermsPanel: React.FC<MeddraStandardTermsPanelProps> =
             <span className="dot-ind green" />MedDRA 표준 용어 ({rows.length})
           </div>
           <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-            원문 · 한글 LLT명 (코드) · 영문 LLT명 대조
+            원문 · 한글 LLT명 (코드) · 확정 여부
           </div>
         </div>
-        <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전</button>
+        <div className="meddra-review-head-actions">
+          {termKeys.length > 0 && (
+            <button type="button" className="btn-xs" onClick={() => setOpen(termKeys, !allOpen)}>
+              {allOpen ? '모두 접기' : '모두 펼치기'}
+            </button>
+          )}
+          <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전</button>
+        </div>
       </div>
       {loading && rows.length === 0 && (
         <div className="meddra-review-loading">로컬 MedDRA 사전과 대조 중…</div>
@@ -44,40 +70,16 @@ export const MeddraStandardTermsPanel: React.FC<MeddraStandardTermsPanelProps> =
       )}
       {groups.length > 0 && (
         <div className="meddra-review-groups">
-          {groups.map((group) => {
-            const applyable = group.rows
-              .map((row) => ({ row, target: applyTargets.get(row.id) }))
-              .filter((item): item is { row: MeddraLltRow; target: { term: string; code: string; rowIdx?: number } } => Boolean(item.target));
-            return (
-              <section key={group.role} aria-label={`${group.label} MedDRA 표준 용어`}>
-                <div className="meddra-review-group-head">
-                  <span className="meddra-review-group-title">{group.label}</span>
-                  <span className="meddra-review-group-count">{group.rows.length}건</span>
-                </div>
-                <MeddraLltTable
-                  rows={group.rows}
-                  variant="review"
-                  ariaLabel={`${group.label} MedDRA LLT 표`}
-                />
-                {group.role === 'adverse_reaction' && applyable.length > 0 && (
-                  <div className="meddra-review-adr-actions">
-                    {applyable.map(({ row, target }) => (
-                      <button
-                        key={`apply:${row.id}`}
-                        type="button"
-                        className="btn-xs"
-                        title="2. 이상반응 표에 적용"
-                        aria-label={`${row.koName ?? row.original} (${target.code}) 이상반응 표에 적용`}
-                        onClick={() => onApplyMeddraTerm(target.term, target.code, target.rowIdx)}
-                      >
-                        표에 적용
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            );
-          })}
+          {groups.map((group) => (
+            <MeddraReviewGroup
+              key={group.role}
+              group={group}
+              applyTargets={applyTargets}
+              onApplyMeddraTerm={onApplyMeddraTerm}
+              isOpen={(termKey) => openKeys.has(openKeyOf(termKey))}
+              onToggle={(termKey, open) => setOpen([openKeyOf(termKey)], open)}
+            />
+          ))}
         </div>
       )}
     </div>
