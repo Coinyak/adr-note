@@ -9,7 +9,7 @@ import {
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
-import { parseChecklistItems } from '../../utils/adrResponseParser';
+import { numbersAsText, parseChecklistItems } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
@@ -151,19 +151,21 @@ export function dropV1BlockedRows(
   };
 }
 
-/** AI가 빠뜨리거나 null로 보낸 칸은 빈칸으로 둔다. 칸 하나 때문에 리뷰 전체가 멈추지 않게 한다. */
 const ADR_BLANK = { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' };
-const DRUG_BLANK = { drug: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', action: '' };
-const fillRow = <T extends object>(row: T, blank: object): T => (
-  { ...blank, ...Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null && value !== undefined)) } as T);
+const DRUG_BLANK = { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', meddraCode: '', action: '' };
+/** AI가 빠뜨리거나 글자가 아닌 형식으로 보낸 칸은 빈칸으로 둔다. 칸 하나 때문에 리뷰 전체가 멈추지 않게 한다. */
+const fillRow = <T extends object>(row: T, blank: Omit<T, 'evidenceSpans'>): T => {
+  const cells = numbersAsText(row) as Record<string, unknown>;
+  return { ...cells, ...Object.fromEntries(Object.keys(blank).map((key) => [key, typeof cells[key] === 'string' ? cells[key] : ''])) } as T;
+};
 
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null, spans: readonly EmrSpan[] = []): StepAExtraction {
   const source = parsed ?? {};
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
     adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => fillRow(row, ADR_BLANK)), spans),
-    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => fillRow(row, { ...DRUG_BLANK, rechallenge: '' })), spans),
-    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => fillRow(row, DRUG_BLANK)), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' })), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => fillRow(row, { ...DRUG_BLANK, note: '' })), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning
@@ -175,15 +177,21 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   return extraction;
 }
 
-export function pageIndexPaths(nodes: readonly EmrPageIndexNode[]): string[] {
+/** AI에게 보내는 목차. 제목은 문단의 첫 줄이므로, 보내지 않는 문단의 제목은 적지 않는다. */
+export function pageIndexPaths(nodes: readonly EmrPageIndexNode[], spans: readonly EmrSpan[]): string[] {
+  const sentIds = new Set(spans.map((span) => span.spanId));
+  const isSent = (node: EmrPageIndexNode) => sentIds.has(node.spanId);
   const paths: string[] = [];
   for (const doc of nodes) {
-    const docTitle = `${doc.spanId} ${doc.title}`.trim();
-    if (doc.children.length === 0) paths.push(docTitle);
+    const docTitle = `${doc.spanId} ${isSent(doc) ? doc.title : ''}`.trim();
+    if (doc.children.length === 0 && isSent(doc)) paths.push(docTitle);
     for (const section of doc.children) {
-      paths.push(`${docTitle} > ${section.title}`);
-      for (const leaf of section.children.slice(0, 12)) {
-        paths.push(`${docTitle} > ${section.title} > ${leaf.spanId} ${leaf.title}`);
+      const leaves = section.children.filter(isSent);
+      const titled = isSent(section) ? section : leaves[0];
+      if (!titled) continue;
+      paths.push(`${docTitle} > ${titled.title}`);
+      for (const leaf of leaves.slice(0, 12)) {
+        paths.push(`${docTitle} > ${titled.title} > ${leaf.spanId} ${leaf.title}`);
       }
     }
   }
@@ -196,11 +204,7 @@ export function spansForExtraction(
   annotations: readonly EmrSpanAnnotation[],
 ): { spans: EmrSpan[]; annotations: EmrSpanAnnotation[] } {
   const poolBySpan = new Map<string, EmrSpanPool>(doc.curation.map((item) => [item.spanId, item.pool]));
-  const selected = spans.filter((span) => {
-    const pool = poolBySpan.get(span.spanId) ?? 'active';
-    return pool === 'active' || pool === 'flagged';
-  });
-  const chosen = selected.length > 0 ? selected : [...spans];
+  const chosen = spans.filter((span) => poolBySpan.get(span.spanId) !== 'folded');
   const chosenIds = new Set(chosen.map((span) => span.spanId));
   return {
     spans: chosen,

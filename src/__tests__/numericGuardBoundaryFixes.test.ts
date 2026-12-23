@@ -275,7 +275,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     expect(moved.result).toEqual({ rows: ['A'] });
   });
 
-  test('장문 의견 단계 V3는 재조회한 접힌 스팬의 검사값을 근거로 인정한다', async () => {
+  test('장문 의견 단계 V3는 평가자가 제외한 문단의 검사값도 원문에 있으면 막지 않는다', async () => {
     const longRaw = `${'합성약 A 10mg 투여 후 발진이 발생하였다. 추적 관찰 중.\n'.repeat(120)}ROS: FOLDED_LAB_MARKER WBC 5000/µL 없음\n`;
     const indexed = indexEmrLocal(longRaw, 'case_repull_span', { referenceDate: '2026-12-16' });
     const folded = indexed.spans.find((span) => span.rawExcerpt.includes('FOLDED_LAB_MARKER'))!;
@@ -299,7 +299,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
         return JSON.stringify({ opinion: '발진 당시 WBC 5000/µL로 확인되어 Possible로 판단합니다.' });
       },
     });
-    expect(output.repullHits.some((hit) => hit.span.rawExcerpt.includes('FOLDED_LAB_MARKER'))).toBe(true);
+    expect(output.repullHits.some((hit) => hit.span.rawExcerpt.includes('FOLDED_LAB_MARKER'))).toBe(false);
     expect(output.opinion).toContain('WBC 5000/µL');
     expect(output.violations.some((item) => item.code === 'V3' && item.details?.kind === 'opinion')).toBe(false);
   });

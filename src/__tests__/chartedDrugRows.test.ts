@@ -171,6 +171,46 @@ describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
     expect(output.rows.suspectRows).toMatchObject([{ drug: '합성정 10mg', startDate: '' }]);
   });
 
+  test.each([['추출부터', 40], ['12,000자를 넘어 요약부터', 90]])('평가자가 제외한 문단은 %s 시작하는 리뷰의 어느 단계에서도 보내지 않는다', async (_label, visits) => {
+    const long = [note, ...routine(2024, visits), note.replace('발진 발생함', '발진 지속됨'), ...routine(2023, visits)].join('\n\n');
+    const id = `charted_excluded_${visits}`;
+    const doc = indexEmrLocal(long, id);
+    saveEmrIndexLocal(doc.spans.filter((item) => item.rawExcerpt.includes('합성정 10mg')).reduce((next, item) => excludeSpan(next, item.spanId), doc));
+    const sent: string[] = [];
+    await runReview({ ...createBlankCase(), id, isBlank: false, detail: long, rawEmr: long }, async ({ systemPrompt, userPrompt }) => {
+      sent.push(`${systemPrompt}${userPrompt}`);
+      return `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``;
+    });
+    expect(sent.some((prompt) => prompt.includes('청크 분류기'))).toBe(visits === 90);
+    expect(sent.some((prompt) => prompt.includes('검토의견 합성기'))).toBe(true);
+    for (const prompt of sent) expect(prompt).not.toMatch(/BP 120\/80 HR 80|호흡곤란 부인|2026-12-04 09:00/);
+  });
+
+  test('모든 문단을 제외하면 제외한 원문을 대신 보내지 않는다', async () => {
+    const doc = indexEmrLocal(source, 'charted_all_excluded');
+    const prompts: string[] = [];
+    await runLongEmrPipeline({
+      rawEmr: source, caseId: 'charted_all_excluded', reportConfig: DEFAULT_REPORT_CONFIG,
+      doc: doc.spans.reduce((next, item) => excludeSpan(next, item.spanId), doc),
+      callAi: async (prompt) => { prompts.push(prompt); return JSON.stringify(reply); },
+    });
+    for (const prompt of prompts) expect(prompt).not.toMatch(/호흡곤란 부인|규칙적으로 걷기 운동/);
+  });
+
+  test('AI가 숫자로 보낸 용량과 날짜를 버리지 않고, 읽을 수 없는 형식은 빈칸으로 둔다', async () => {
+    const typed = {
+      opinion: '합성정 복용 후 발진이 발생하였다.', adrRows: [{ term: '전신 발진', startDate: 2026, sae: ['비중대'] }],
+      suspectRows: [{ drug: '합성정', dose: 10, doseNote: 'mg', freq: 1, interval: 1 }], concomRows: [{ drug: '합성약 B', dose: 2, note: false }],
+    };
+    const output = await runLongEmrPipeline({ rawEmr: source, caseId: 'charted_typed', reportConfig: DEFAULT_REPORT_CONFIG, callAi: async () => JSON.stringify(typed) });
+    expect(output.ok).toBe(true);
+    expect(output.rows.adrRows).toMatchObject([{ startDate: '2026', sae: '' }]);
+    expect(output.rows.concomRows).toMatchObject([{ dose: '2', note: '' }]);
+    const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify(typed)}\n\`\`\``);
+    expect(parsed.ok && parsed.data.suspectRows).toMatchObject([{ dose: '10', freq: '1', interval: '1' }]);
+    expect(parsed.ok && parsed.data.adrRows).toMatchObject([{ startDate: '2026' }]);
+  });
+
   test('평가자가 제외한 문단은 보내지 않지만, 거기에만 적힌 약과 이상반응을 지우지는 않는다', async () => {
     const doc = indexEmrLocal(source, 'charted_excluded');
     const span = doc.spans.find((item) => item.rawExcerpt.includes('합성정 10mg'))!;

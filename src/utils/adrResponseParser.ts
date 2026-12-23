@@ -150,6 +150,11 @@ function asTrimmedString(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+/** AI가 `dose: 10`처럼 숫자로 보낸 표의 칸을 글자로 바꾼다. 값이 빈칸으로 사라지지 않게 한다. */
+export function numbersAsText(row: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === 'number' ? String(value) : value]));
+}
+
 /** AI가 반환한 한국형/Naranjo 문항 배열({label,state,score,note})을 느슨하게 파싱한다. */
 export function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -427,7 +432,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     const rows: AdrRow[] = [];
     for (const item of obj.adrRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = numbersAsText(item);
       const term = asTrimmedString(r.term);
       if (!term || isPlaceholderText(term)) continue;
       rows.push({
@@ -453,7 +458,7 @@ function cleanOptionalField(v: unknown): string {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = numbersAsText(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
       rows.push({
@@ -479,7 +484,7 @@ function cleanOptionalField(v: unknown): string {
     const rows: ConcomRow[] = [];
     for (const item of obj.concomRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = numbersAsText(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
       rows.push({

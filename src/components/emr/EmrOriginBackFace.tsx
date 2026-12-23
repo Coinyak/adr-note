@@ -15,6 +15,7 @@ import {
   searchEmrSpansSafe,
   updateEmrSpanPoolSafe,
 } from '../../services/tauri/emr';
+import { FAST_PATH_MAX_CHARS, choosePipelineMode } from '../../utils/promptStages';
 
 export interface EmrOriginBackFaceProps {
   caseId: string;
@@ -268,7 +269,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       setDoc(nextDoc);
       setMessage(nextPool === 'active'
         ? '원문을 보고서에 포함했습니다.'
-        : '원문을 제외 목록으로 옮겼습니다.');
+        : `원문을 제외 목록으로 옮겼습니다.${choosePipelineMode(latest.source.rawText) === 'fast' ? ` ${FAST_PATH_MAX_CHARS.toLocaleString('ko-KR')}자 이하 원문은 리뷰할 때 전체를 보냅니다.` : ''}`);
     } finally {
       if (poolSeqRef.current === requestSeq) setBusy(false);
     }
@@ -345,7 +346,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
                   <span className="emr-origin-text">{text}</span>
                   {meta && <span className="emr-origin-meta">{meta}</span>}
                 </button>
-                {selected && hit.pool !== 'active' && (
+                {selected && (
                   <button
                     type="button"
                     className="emr-origin-toggle"

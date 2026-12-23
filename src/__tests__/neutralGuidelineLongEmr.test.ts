@@ -473,7 +473,7 @@ P]
       caseId: 'case_pipeline',
       reportConfig: DEFAULT_REPORT_CONFIG,
       doc,
-      repullQueries: ['FOLDED_ROS_MARKER'],
+      repullQueries: ['FOLDED_ROS_MARKER', '합성 진단'],
       callAi: async (prompt, meta) => {
         prompts.push({ stage: meta.stage, prompt });
         if (meta.stage === 'map') return JSON.stringify({ summary: '합성 청크 요약', suspectedSignals: ['예정 오더'] });
@@ -499,7 +499,8 @@ P]
     expect(output.compiledRules.priority).toEqual([
       'tier1_safety', 'tier1_guideline', 'case', 'profile', 'writing_settings', 'global', 'fallback',
     ]);
-    expect(output.repullContext).toContain('FOLDED_ROS_MARKER');
+    // 평가자가 제외한 문단은 리뷰가 직접 찾아도 돌아오지 않는다.
+    expect(output.repullContext).not.toMatch(/FOLDED_|접힘/);
     const stepA = prompts.find((item) => item.stage === 'extract')!;
     expect(stepA.prompt).not.toContain('FOLDED_OTHER_MARKER');
     expect(stepA.prompt).not.toContain('FOLDED_ROS_MARKER');

@@ -151,6 +151,23 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
     expect(container.querySelectorAll('.emr-origin-toggle').length).toBe(1);
   });
 
+  test('반영된 문단도 제외했다가 다시 포함하고, 또 제외할 수 있다', async () => {
+    const caseId = 'case_origin_active';
+    const raw = '외래경과 작성과: 내과 (2026-12-01)\nBP 120/80 HR 80\n';
+    saveEmrIndexLocal(indexEmrLocal(raw, caseId, { primaryDept: '내과', referenceDate: '2026-12-16' }));
+    render(<EmrOriginBackFace caseId={caseId} rawText={raw} />);
+    const back = screen.getByRole('region', { name: '원문 · AI 반영 현황' });
+    await waitFor(() => expect(back.querySelector('[data-pool="active"]')).not.toBeNull());
+    expect(within(back).queryByRole('button', { name: '보고서에서 제외' })).toBeNull();
+    fireEvent.click(within(back).getByRole('button', { name: /원문 항목/ }));
+    for (const [name, pool] of [['보고서에서 제외', 'folded'], ['보고서에 포함', 'active'], ['보고서에서 제외', 'folded']]) {
+      fireEvent.click(await within(back).findByRole('button', { name }));
+      await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation[0]).toMatchObject({ pool, promotedBy: 'user' }));
+    }
+    // 짧은 원문은 리뷰할 때 나누지 않고 보내므로, 제외가 통하는 것처럼 말하지 않는다.
+    expect(within(back).getByRole('status')).toHaveTextContent('8,000자 이하 원문은 리뷰할 때 전체를 보냅니다');
+  });
+
   test('useEmrRepullUi는 스팬 점프 요청과 재조회 편입 상태를 갱신한다', async () => {
     const caseId = 'case_repull_hook';
     const hit = hitFor(caseId, 'ROS: HOOK_PROMOTE_MARKER 없음\n', 'HOOK_PROMOTE_MARKER');

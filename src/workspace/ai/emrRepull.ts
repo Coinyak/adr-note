@@ -1,4 +1,4 @@
-import type { EmrIndexDocument, EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
+import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
 import { POOL_LABELS, formatSpanId, saveEmrIndexLocal } from '../../domain/emrIndex/index';
 import {
   indexEmrSafe,
@@ -12,7 +12,8 @@ export interface EmrRepullRequest {
   query: string;
   rawText?: string;
   doc?: EmrIndexDocument | null;
-  pool?: EmrSpanPool | 'all';
+  /** 평가자가 '보고서에서 제외'한 문단을 뺀다. 채팅에서 직접 물을 때는 찾아 준다. */
+  skipExcluded?: boolean;
   limit?: number;
   primaryDept?: string;
   referenceDate?: string;
@@ -36,13 +37,13 @@ function excerptForContext(hit: EmrSpanSearchHit, maxChars = 700): string {
 export function buildEmrRepullContextBlock(hits: readonly EmrSpanSearchHit[], query: string): string {
   if (hits.length === 0) return '';
   return [
-    `[온디맨드 원문 재조회 — "${query.trim()}" · 접힌 스팬 포함 ${hits.length}건]`,
+    `[온디맨드 원문 재조회 — "${query.trim()}" · ${hits.length}건]`,
     '- 아래 스팬은 불변 원문 저장소에서 재조회한 근거다. 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 사실로 올리지 않는다.',
     ...hits.map((hit, idx) => `${idx + 1}. ${excerptForContext(hit)}`),
   ].join('\n\n');
 }
 
-/** 채팅·리뷰에서 접힌 원문 스팬까지 FTS5/PageIndex로 동적 재조회한다. */
+/** 채팅·리뷰에서 원문 스팬을 FTS5/PageIndex로 동적 재조회한다. */
 export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepullResult> {
   const query = request.query.trim();
   if (!query) return { caseId: request.caseId, query, hits: [], contextBlock: '', includedFoldedCount: 0, sourceId: null };
@@ -60,7 +61,9 @@ export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepu
   }
   saveEmrIndexLocal(doc);
   const limit = Math.max(1, Math.min(30, request.limit ?? 8));
-  const hits = await searchEmrSpansSafe(request.caseId, query, request.pool ?? 'all', limit);
+  const isExcluded = (item: { pool: string }) => request.skipExcluded === true && item.pool === 'folded';
+  const found = await searchEmrSpansSafe(request.caseId, query, 'all', limit + doc.curation.filter(isExcluded).length);
+  const hits = found.filter((hit) => !isExcluded(hit)).slice(0, limit);
   const includedFoldedCount = hits.filter((hit) => hit.pool === 'folded').length;
   return {
     caseId: request.caseId,

@@ -13,6 +13,7 @@ import type {
   EmrSpanAnnotation,
   EmrSpanSearchHit,
 } from '../../types/emrIndex';
+import { concatEmrSpans } from '../../domain/emrIndex/index';
 import { indexEmrSafe } from '../../services/tauri/emr';
 import {
   verifyLiteratureCitationAudit,
@@ -171,8 +172,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const { spans, annotations } = spansForExtraction(doc, allSpans, allAnnotations);
 
   const runMapIfNeeded = async () => {
-    if (!needsChunkMap(rawEmr) || input.enableChunkMap === false) return;
-    const chunks = splitEmrIntoChunks(rawEmr);
+    const sentText = concatEmrSpans(spans);
+    if (!needsChunkMap(sentText) || input.enableChunkMap === false) return;
+    const chunks = splitEmrIntoChunks(sentText);
     for (const chunk of chunks) {
       mapCalls += 1;
       const reply = await input.callAi(buildChunkMapPrompt(chunk, chunks.length), { stage: 'map' });
@@ -194,7 +196,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     extractionScope: input.writingSettings?.extractionScope,
     extractionScopeText,
     chunkSummaries,
-    pageIndexPaths: pageIndexPaths(doc.pageIndex),
+    pageIndexPaths: pageIndexPaths(doc.pageIndex, spans),
     confirmedAnswers,
     reviewInstruction: input.reviewInstruction,
   });
@@ -258,7 +260,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     annotations: allAnnotations,
     citationsRequired: true,
   });
-  attachFallbackEvidenceSpans(doc, rows);
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
       `${item.code}|${item.severity}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${item.message}`;
@@ -302,7 +303,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     })(),
   ]);
 
-  // Step B-2: 접힌 원문 스팬 온디맨드 재조회(리뷰 요청 또는 추출 표의 핵심 용어 기준).
+  // Step B-2: 원문 스팬 온디맨드 재조회. 평가자가 제외한 문단은 뺀다(리뷰 요청 또는 추출 표의 핵심 용어 기준).
   const repullQueries = input.repullQueries?.length
     ? [...input.repullQueries]
     : [
@@ -320,6 +321,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       query,
       rawText: rawEmr,
       doc,
+      skipExcluded: true,
       limit: 6,
       primaryDept: input.primaryDept,
       referenceDate: input.referenceDate,
@@ -333,10 +335,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     }
   }
   const repullContext = repullBlocks.join('\n\n');
-  // 의견 단계 V3는 추출 스팬과 재조회한 접힌 스팬을 모두 근거로 인정한다.
-  const opinionSpans = Array.from(new Map(
-    [...spans, ...repullHits.map((hit) => hit.span)].map((span) => [span.spanId, span]),
-  ).values());
 
   const officialContext = buildStepBContext({
     evidence,
@@ -392,7 +390,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
       confirmed: input.previousRows,
-      spans: opinionSpans,
+      // 평가자가 제외한 문단의 값이라도 원문에 있으면 틀린 수치가 아니다.
+      spans: allSpans,
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,
       knownDrugs: deriveKnownDrugs([
@@ -488,6 +487,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   if (!results.some((result) => result.code === 'V3')) results.push(opinionStage.v3);
   results.push(...opinionStage.results);
   const violations = results.flatMap((result) => result.violations);
+  // 화면에서 원문을 열어 볼 근거다. 앱이 고른 구간을 AI에게 확인된 근거로 보내지 않도록 모든 호출이 끝난 뒤에 붙인다.
+  attachFallbackEvidenceSpans(doc, rows);
   return {
     ok: violations.every((item) => item.severity !== 'error'),
     mode,
