@@ -9,6 +9,7 @@ import { runTargetedRepair } from '../workspace/ai/targetedRepair';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { applyAllStructuredProposalsGuarded, applyStructuredProposalGuarded } from '../workspace/proposalNumericGuard';
+import { excludeSpan } from './support/excludeSpan';
 
 const rawAnc = '2026-12-01 합성약 A 10mg 투여 후 발진. ANC 420/µL 확인. 중단 후 호전.';
 
@@ -276,10 +277,9 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
 
   test('장문 의견 단계 V3는 재조회한 접힌 스팬의 검사값을 근거로 인정한다', async () => {
     const longRaw = `${'합성약 A 10mg 투여 후 발진이 발생하였다. 추적 관찰 중.\n'.repeat(120)}ROS: FOLDED_LAB_MARKER WBC 5000/µL 없음\n`;
-    const doc = indexEmrLocal(longRaw, 'case_repull_span', { referenceDate: '2026-12-16' });
-    const folded = doc.spans.find((span) => span.rawExcerpt.includes('FOLDED_LAB_MARKER'));
-    expect(folded).toBeTruthy();
-    expect(doc.curation.find((item) => item.spanId === folded?.spanId)?.pool).toBe('folded');
+    const indexed = indexEmrLocal(longRaw, 'case_repull_span', { referenceDate: '2026-12-16' });
+    const folded = indexed.spans.find((span) => span.rawExcerpt.includes('FOLDED_LAB_MARKER'))!;
+    const doc = excludeSpan(indexed, folded.spanId);
     const activeSpan = doc.spans.find((span) => span.rawExcerpt.includes('발진'))!;
     const quote = activeSpan.rawExcerpt.trim().slice(0, 9);
     const rows = {

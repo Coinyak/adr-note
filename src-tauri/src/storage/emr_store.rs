@@ -101,6 +101,13 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    // 예전 버전이 단어로 추측해 숨긴 문단을 되살린다. 평가자가 직접 제외한 문단은 그대로 둔다.
+    conn.execute(
+        "UPDATE emr_curation_state SET pool = 'active', reason_code = 'ACTIVE', reason_label = '핵심 임상 기록'
+         WHERE pool = 'folded' AND promoted_by = 'auto'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -566,6 +573,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(old_rows, 0);
+    }
+
+    #[test]
+    fn restores_paragraphs_hidden_by_older_versions_but_keeps_user_exclusions() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        let raw = "2026-12-04 간호기록 작성과: 간호부\nBP 120/80. 전신 발진 발생함.\n\n2026-12-05 간호기록 작성과: 간호부\n상태 안정적임.\n";
+        let doc = index_emr(raw, "case_hidden", Some("src_hidden"), None, None);
+        persist_emr_index(&conn, &doc).expect("persist");
+        let ids: Vec<String> = doc.spans.iter().map(|span| span.span_id.clone()).collect();
+        assert!(ids.len() >= 2);
+        update_span_pool(&conn, "case_hidden", "src_hidden", &ids[0], "folded", "NORMAL_VITAL", "정상 반복 활력징후", "auto").expect("old auto fold");
+        update_span_pool(&conn, "case_hidden", "src_hidden", &ids[1], "folded", "USER_FOLD", "사용자 접기", "user").expect("user fold");
+        ensure_schema(&conn).expect("reopen");
+        let loaded = load_emr_index(&conn, "case_hidden").expect("load").expect("document");
+        let pool_of = |id: &str| loaded.curation.iter().find(|item| item.span_id == id).map(|item| item.pool.clone());
+        assert_eq!(pool_of(&ids[0]).as_deref(), Some("active"));
+        assert_eq!(pool_of(&ids[1]).as_deref(), Some("folded"));
     }
 
     fn concat_for(spans: &[EmrSpan]) -> String {

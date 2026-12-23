@@ -11,7 +11,7 @@ describe('EMR ConText/MAR tagger false-positive fixes (TS mirror)', () => {
     const span = doc.spans[0];
     const annotation = tagEmrSpan(span, undefined, '2026-12-16');
     expect(annotation.polarity).toBe('affirmed');
-    expect(initialSpanPool(span, annotation).pool).toBe('active');
+    expect(initialSpanPool(annotation).pool).toBe('active');
 
     const negativeDoc = docOf('- 발진 없음\n');
     const negativeAnnotation = tagEmrSpan(negativeDoc.spans[0], undefined, '2026-12-16');
@@ -36,18 +36,11 @@ describe('EMR ConText/MAR tagger false-positive fixes (TS mirror)', () => {
     expect(doc.annotations[orderIdx].riskSignals).not.toContain('mar_conflict');
   });
 
-  test('signature-only short lines fold but a progress note with 작성자 stays active', () => {
-    const signatureDoc = docOf('작성자: 합성의사\n서명: 합성\n');
-    const sigSpan = signatureDoc.spans[0];
-    const sigAnn = tagEmrSpan(sigSpan, undefined, '2026-12-16');
-    expect(initialSpanPool(sigSpan, sigAnn).pool).toBe('folded');
-
-    const noteDoc = docOf(
-      '외래경과 작성과: 심장내과 (2026-12-01)\n소견\n흉통으로 내원하여 검사 후 경과 관찰 중이며 다음 외래 재평가 예정\n작성자: 합성의사\n',
-    );
-    const noteSpan = noteDoc.spans[0];
-    const noteAnn = tagEmrSpan(noteSpan, undefined, '2026-12-16');
-    expect(initialSpanPool(noteSpan, noteAnn).pool).toBe('active');
+  test.each([
+    'BP 120/80 HR 80. 합성약 A 투약 중 전신 발진 발생하여 중단함.', '전신 발진 발생함. 호흡곤란 부인.',
+    '합성약 A 투여함\n다음 방문일 시행 예정', '전신 발진 발생함.\n서명: 합성', '작성자: 합성의사\n서명: 합성',
+  ])('단어로 추측해 문단을 숨기지 않는다: %s', (raw) => {
+    for (const item of docOf(raw).curation) expect(item.pool).not.toBe('folded');
   });
 
   test('same-type consecutive outpatient documents keep separate page index roots after rebuild', () => {

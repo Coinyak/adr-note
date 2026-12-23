@@ -8,6 +8,7 @@ import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { assembleChatPrompt } from '../workspace/ai/chatPromptAssembly';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
+import { excludeSpan } from './support/excludeSpan';
 
 describe('Phase 0A/1 integration guards', () => {
   test('applyA4WritingDraft preserves directly pasted EMR in rawEmr before replacing detail', () => {
@@ -92,7 +93,8 @@ describe('Phase 0A/1 integration guards', () => {
     while (raw.length < 9_500) raw += '외래경과 작성과: 내과 (2026-12-01)\nBP 120/80\n\n';
     raw += 'ROS: CHAT_REPULL_FOLDED_MARKER 발진 없음\n';
     const c = { ...createBlankCase(), id: 'case_chat_repull', isBlank: false, rawEmr: raw, detail: '합성 본문' };
-    const doc = indexEmrLocal(raw, c.id, { primaryDept: '내과', referenceDate: '2026-12-16' });
+    const indexed = indexEmrLocal(raw, c.id, { primaryDept: '내과', referenceDate: '2026-12-16' });
+    const doc = excludeSpan(indexed, indexed.spans.find((span) => span.rawExcerpt.includes('CHAT_REPULL_FOLDED_MARKER'))!.spanId);
     saveEmrIndexLocal(doc);
     const pending = assembleChatPrompt({
       text: 'CHAT_REPULL_FOLDED_MARKER 내용 설명해줘',

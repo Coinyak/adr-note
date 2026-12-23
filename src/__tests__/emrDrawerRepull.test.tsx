@@ -142,8 +142,10 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
     await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation.find((item) => item.spanId === flagged.dataset.spanId)?.pool).toBe('folded'));
     expect(within(back).getByRole('status')).toHaveTextContent('제외 목록으로 옮겼습니다');
 
+    fireEvent.click(within(back).getByRole('tab', { name: /제외됨 1/ }));
+    await waitFor(() => expect(back.querySelector('[data-pool="folded"]')).not.toBeNull());
     const folded = back.querySelector('[data-pool="folded"]') as HTMLElement;
-    fireEvent.click(within(folded).getByRole('button', { name: /원문 항목/ }));
+    if (!within(folded).queryByRole('button', { name: '보고서에 포함' })) fireEvent.click(within(folded).getByRole('button', { name: /원문 항목/ }));
     fireEvent.click(within(folded).getByRole('button', { name: '보고서에 포함' }));
     await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation.find((item) => item.spanId === folded.dataset.spanId)?.pool).toBe('active'));
     expect(container.querySelectorAll('.emr-origin-toggle').length).toBe(1);

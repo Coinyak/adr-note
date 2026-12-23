@@ -263,7 +263,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     expect(result.verification).toMatchObject({ caseId: 'case_single_verify', source: 'single' });
     expect(result.verification?.blockedRowKeys).toEqual([]);
     expect(result.verification?.violations.find((item) => item.code === 'V1')).toMatchObject({ severity: 'warning', message: '원문을 확인해 주세요. 발생 여부: 발진.' });
-    expect(result.verification?.repullHits.some((hit) => hit.span.spanId === 'S0001' && hit.pool === 'folded')).toBe(true);
+    expect(result.verification?.repullHits.some((hit) => hit.span.spanId === 'S0001' && hit.pool === 'active')).toBe(true);
     expect(result.parsed?.ok).toBe(true);
     if (result.parsed?.ok) expect(result.parsed.data.adrRows?.map((row) => row.term)).toEqual(['발진']);
   });

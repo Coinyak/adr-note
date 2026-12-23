@@ -3,9 +3,10 @@ import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
-import { indexEmrLocal } from '../domain/emrIndex';
+import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex';
 import type { AdrCase } from '../types/adr';
 import { FAST_PATH_MAX_CHARS } from '../utils/promptStages';
+import { excludeSpan } from './support/excludeSpan';
 import { setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
 /** 긴 입원 차트에서 AI가 찾은 약을 앱이 근거 없이 지우지 않는다. 원문은 모두 합성이다. */
@@ -144,16 +145,31 @@ test.each([['짧은 원문', 0], ['긴 원문', 40]])('%s: AI가 근거를 비�
   expect(result?.final.suspectRows[0].evidenceSpans?.length).toBeGreaterThan(0);
 });
 
-test('AI에게 보내지 않은 문단에만 적힌 약과 이상반응도, 앱이 붙인 근거를 이유로 지우지 않는다', async () => {
-  const hidden = '2026-12-04 09:00 간호기록 작성과: 간호부\nBP 120/80. 합성정 10mg 복용 후 전신 발진 발생함.';
-  const source = [...routine(2024, 40), hidden, ...routine(2023, 40)].join('\n\n');
-  const { spans, curation } = indexEmrLocal(source, 'charted_hidden');
-  const span = spans.find((item) => item.rawExcerpt.includes('합성정 10mg'))!;
-  expect(curation.find((item) => item.spanId === span.spanId)?.pool).toBe('folded');
+describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
+  const note = '2026-12-04 09:00 간호기록 작성과: 간호부\nBP 120/80 HR 80. 합성정 10mg 복용 후 전신 발진 발생함. 호흡곤란 부인.';
+  const source = [...routine(2024, 40), note, ...routine(2023, 40)].join('\n\n');
   const reply = { opinion: '합성정 복용 후 발진이 발생하였다.', adrRows: [{ term: '전신 발진', outcome: '알 수 없음', sae: '비중대' }], suspectRows: [{ drug: '합성정 10mg' }] };
-  const working: AdrCase = { ...createBlankCase(), id: 'charted_hidden', isBlank: false, detail: source, rawEmr: source };
-  const result = await runReview(working, async () => `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``);
-  expect(result?.final.suspectRows.map((row) => [row.drug, row.evidenceSpans?.[0].spanId])).toEqual([['합성정 10mg', span.spanId]]);
-  expect(result?.final.adrRows.map((row) => row.term)).toEqual(['전신 발진']);
-  expect(result?.violations.filter((item) => item.code === 'V1').map((item) => item.message)).toEqual(['원문을 확인해 주세요. AI가 근거를 적지 않음: 전신 발진, 합성정 10mg.']);
+  const reviewNote = async (id: string) => {
+    let extraction = '';
+    const result = await runReview({ ...createBlankCase(), id, isBlank: false, detail: source, rawEmr: source }, async ({ systemPrompt, userPrompt }) => {
+      extraction ||= `${systemPrompt}${userPrompt}`.includes('임상약물감시 추출기') ? `${systemPrompt}${userPrompt}` : '';
+      return `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``;
+    });
+    return { extraction, result };
+  };
+
+  test('긴 원문에서도 AI에게 보낸다', async () => {
+    expect((await reviewNote('charted_sent')).extraction).toContain('합성정 10mg 복용 후 전신 발진 발생함.');
+  });
+
+  test('평가자가 제외한 문단은 보내지 않지만, 거기에만 적힌 약과 이상반응을 지우지는 않는다', async () => {
+    const doc = indexEmrLocal(source, 'charted_excluded');
+    const span = doc.spans.find((item) => item.rawExcerpt.includes('합성정 10mg'))!;
+    saveEmrIndexLocal(excludeSpan(doc, span.spanId));
+    const { extraction, result } = await reviewNote('charted_excluded');
+    expect(extraction).not.toContain('합성정 10mg');
+    expect(result?.final.suspectRows.map((row) => row.drug)).toEqual(['합성정 10mg']);
+    expect(result?.final.adrRows.map((row) => row.term)).toEqual(['전신 발진']);
+    expect(result?.violations.filter((item) => item.code === 'V1' && item.severity === 'error')).toEqual([]);
+  });
 });

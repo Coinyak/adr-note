@@ -202,18 +202,8 @@ export const POOL_LABELS: Record<EmrSpanPool, string> = {
   folded: '접힘',
 };
 
-/** 서명·작성자 메타 전용의 짧은 줄인지 판정한다. 임상 본문이 섞인 경과기록은 접지 않는다. */
-function isSignatureMetaOnly(text: string): boolean {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (lines.length === 0 || lines.length > 3) return false;
-  const hasSignature = lines.some((line) => hasAny(line, ['작성자', '서명', 'signature']));
-  return hasSignature && lines.every((line) => line.length <= 60);
-}
-
-export function initialSpanPool(
-  span: EmrSpan,
-  annotation: EmrSpanAnnotation,
-): { pool: EmrSpanPool; reasonCode: string; reasonLabel: string } {
+/** 문단을 숨길지는 평가자만 정한다. 단어로 추측해 접으면 'BP 120/80. 전신 발진 발생함.' 같은 문단이 AI에게 가지 않는다. */
+export function initialSpanPool(annotation: EmrSpanAnnotation): { pool: EmrSpanPool; reasonCode: string; reasonLabel: string } {
   const firstSignal = annotation.riskSignals[0];
   if (firstSignal) {
     return {
@@ -221,22 +211,6 @@ export function initialSpanPool(
       reasonCode: firstSignal.toUpperCase(),
       reasonLabel: RISK_SIGNAL_LABELS[firstSignal],
     };
-  }
-  const lower = span.rawExcerpt.toLowerCase();
-  if (annotation.temporality === 'scheduled_future') {
-    return { pool: 'folded', reasonCode: 'SCHEDULED_ORDER', reasonLabel: '미래 예정 오더' };
-  }
-  if (annotation.polarity === 'negated'
-    && (span.sectionKind === 'ros' || hasAny(lower, ['ros', '부인', 'denies', 'negative']))) {
-    return { pool: 'folded', reasonCode: 'NEGATIVE_ROS', reasonLabel: '음성 ROS·부정 소견' };
-  }
-  if (isSignatureMetaOnly(span.rawExcerpt)) {
-    return { pool: 'folded', reasonCode: 'SIGNATURE', reasonLabel: '서명·작성자 줄' };
-  }
-  if (annotation.entities.some((entity) => entity.kind === 'vital')
-    && !annotation.riskSignals.includes('abnormal_vital')
-    && (hasAny(lower, ['bp', '혈압', 'vital', '맥박', '체온', 'spo2']) || span.sectionKind === 'vital')) {
-    return { pool: 'folded', reasonCode: 'NORMAL_VITAL', reasonLabel: '정상 반복 활력징후' };
   }
   return { pool: 'active', reasonCode: 'ACTIVE', reasonLabel: '핵심 임상 기록' };
 }

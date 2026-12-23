@@ -65,7 +65,7 @@ export function indexEmrLocal(
   });
   const indexedAt = new Date().toISOString();
   const curation: EmrCurationState[] = spans.map((span, idx) => {
-    const initial = initialSpanPool(span, annotations[idx]);
+    const initial = initialSpanPool(annotations[idx]);
     return {
       caseId,
       sourceId,
