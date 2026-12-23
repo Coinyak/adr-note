@@ -4,6 +4,7 @@ import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleAp
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
+import { DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_CHOICES } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
@@ -131,33 +132,6 @@ export function formatOfficialEvidenceBlock(evidence: AdrCase['evidence']): stri
     })
     .join('\n');
 }
-
-/**
- * 첨삭(edit)과 리뷰(review)가 공유하는 처방·표 사실 규칙.
- * 특정 제품명 예시 대신 언제 적용되는지가 분명한 일반 원칙으로 유지한다.
- */
-const SHARED_FORMULATION_RULE =
-  '- 제형·함량 접미사(SEMI·ER·SR·XR·JR 등)는 방출 양상·함량이 다른 별도 허가 품목이다. 같은 성분의 일반형과 변형을 동일 약으로 합치거나 "반정"처럼 분할 복용으로 해석하지 말고, 본문 처방의 정확한 품목명을 쓴다.';
-const SHARED_FORMULATION_MISMATCH_RULE =
-  '- 상단 약식 표기와 본문 품목명·제형·함량이 어긋나면 임의로 단정하지 말고 questions 선택지로 확인한다.';
-const SHARED_ENDDATE_RULE =
-  '- 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.';
-const SHARED_SWITCH_DRUG_RULE =
-  '- 발현 후 대체·교체한 약(switch drug)은 발현 시점 병용약이 아니므로 concomRows에서 제외하고 검토의견의 후속 조치로만 서술한다. 발현 전부터 복용하다 발현 후 중단한 기존 병용약은 concomRows에 유지한다.';
-const SHARED_PAST_HISTORY_RULE =
-  '- 과거력(P])의 이전 동일 계열 중단·휴지기 이력은 현재 suspectRows에 섞지 말고 검토의견의 감별 맥락으로만 쓴다.';
-const SHARED_TIMING_RULE =
-  '- 투약·발현 시각(HH:MM)이 있으면 발현 전 동시 투여약과 발현 후 처치·투여약을 구분한다.';
-
-const SHARED_PRESCRIPTION_FACT_RULES = [
-  SHARED_FORMULATION_RULE,
-  SHARED_FORMULATION_MISMATCH_RULE,
-  SHARED_ENDDATE_RULE,
-  SHARED_SWITCH_DRUG_RULE,
-  SHARED_PAST_HISTORY_RULE,
-  SHARED_TIMING_RULE,
-  CLEARED_CELLS_RULE,
-].join('\n');
 
 /** 문서에 저장된 최종 평가를 짧게 요약해 채팅·첨삭·리뷰가 같은 값을 참조하게 한다. */
 function buildLightEvalSummary(curCase: AdrCase): string {
@@ -362,7 +336,8 @@ export function buildReportSystemPrompt(params: {
       '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 교정(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
       '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다.',
-      SHARED_PRESCRIPTION_FACT_RULES,
+      DRUG_TABLE_RULES,
+      CLEARED_CELLS_RULE,
       '- 맞춤법·띄어쓰기·제품명 오타 교정은 type=spell, 원문에 이미 있는 사실을 더 분명하게 다듬는 표현은 type=clinical로 edits에 제안한다.',
       '- 각 orig는 상세내용에서 정확히 한 번 일치하는 짧은 구절이어야 한다. sugg는 약물·용량·시각·부정 여부·인과관계와 의미를 보존한다.',
       `- 상세내용이 날것의 EMR 경과기록 그대로이거나 보고서 문장으로 재구성할 필요가 있으면, 사용자가 선택 적용할 수 있도록 revisedDetail에 '${detailStyleGuide}' 형식으로 정돈된 상세내용 초안을 작성한다. 이미 정돈된 보고서 본문이면 revisedDetail은 생략하거나 빈 문자열로 둔다. revisedDetail에도 원문에 있는 모든 임상 사실·날짜·시각·수치·용량·부정 표현을 왜곡이나 누락·창작 없이 보존한다.`,
@@ -421,7 +396,8 @@ export function buildReportSystemPrompt(params: {
           ...(evalSettings.evalTools.ctcae
             ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다.']
             : []),
-          SHARED_PRESCRIPTION_FACT_RULES,
+          DRUG_TABLE_RULES,
+          CLEARED_CELLS_RULE,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
           officialEvidence

@@ -44,7 +44,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     spans: input.spans,
     annotations: input.annotations,
   });
-  const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText, confirmed: input.caseData });
+  const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows });
   const v3 = verifyNumericFormulationGuard({
     rawText,
     confirmed: input.caseData,

@@ -1,10 +1,10 @@
 import { judgeMention } from '../domain/emrIndex/contextTagger';
 import type { ContextVerdict } from '../types/emrIndex';
-import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
+import { detectSwitchPairs, normalizeDateKey } from './emrExtract';
 import { drugNameMatches } from './drugNameMatch';
 
 /**
- * 외래경과에서 확인되지 않은 의심약 종료일과, 발현 후 교체 처방된 약물의 병용약 오분류를
+ * 원문에 근거 없는 투여 조치와, 발현 후 교체 처방된 약물의 병용약 오분류를
  * LLM 응답과 무관하게 결정론적으로 보정한다.
  */
 
@@ -204,66 +204,6 @@ function sameDrugToken(left: string, right: string): boolean {
   const b = drugIdentityToken(right);
   if (!a || !b) return false;
   return a === b || a.includes(b) || b.includes(a);
-}
-
-export function isOutpatientRecord(source: string): boolean {
-  return parseOutpatientVisits(source).length > 0 || /외래\s*경과/.test(source);
-}
-
-const STOP_PHRASE_RE = /(투여\s*중단|복용\s*중단|약물\s*중단|중단|중지|discontinu|stopped|withdraw)/i;
-const LAST_DOSE_RE = /(마지막|최종|last)\s*(복용|투여|dose)?/i;
-const UNTIL_DOSE_RE = /까지.*?(?:복용|투여|사용)/;
-const CONDITIONAL_STOP_RE = /(발생하면|발생\s*시|나타나면|주의\s*:)/;
-
-function buildExplicitDatePattern(date: string): RegExp | null {
-  const cleaned = date.trim().replace(/[-/.]/g, '-');
-  const ymd = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (ymd) {
-    const [, year, month, rawDay] = ymd;
-    return new RegExp(`(?<!\\d)(?:${year}[-/.]?)?0?${Number(month)}[-/.]0?${Number(rawDay)}(?!\\d)`);
-  }
-  const ym = cleaned.match(/^(\d{4})-(\d{1,2})$/);
-  if (ym) {
-    const [, year, month] = ym;
-    return new RegExp(`(?<!\\d)${year}[-/.]0?${Number(month)}(?!\\d)`);
-  }
-  return null;
-}
-
-/** 원문에 해당 약물의 마지막 복용·중단 날짜(연-월 또는 연-월-일)가 함께 명시되어 있는지 확인한다. */
-export function hasExplicitLastDoseDate(source: string, drug: string, date: string): boolean {
-  const dateRe = buildExplicitDatePattern(date);
-  if (!dateRe) return false;
-  const drugKey = drugIdentityToken(drug);
-  for (const line of source.split('\n')) {
-    const collapsed = line.replace(/\s+/g, ' ');
-    if (!dateRe.test(collapsed)) continue;
-    if (CONDITIONAL_STOP_RE.test(collapsed)) continue;
-    const hasStop = LAST_DOSE_RE.test(collapsed) || STOP_PHRASE_RE.test(collapsed);
-    const hasUntilDose = UNTIL_DOSE_RE.test(collapsed) && new RegExp(`${dateRe.source}\\s*까지`).test(collapsed);
-    if (!hasStop && !hasUntilDose) continue;
-    if (drugKey && !compact(collapsed).includes(drugKey)) continue;
-    return true;
-  }
-  return false;
-}
-
-/**
- * 외래 환자는 처방 변경일이 있어도 실제 마지막 복용일을 알 수 없으므로,
- * 원문에 명시적 최종 복용·중단 날짜가 없으면 의심약 `endDate`를 빈칸으로 유지한다.
- * 입원 투약기록이나 명시적 날짜가 있으면 값을 보존한다.
- */
-export function applyOutpatientEndDateGuardrail<T extends DrugRowLike>(rows: T[], source: string): T[] {
-  if (!isOutpatientRecord(source)) return rows;
-  let changed = false;
-  const next = rows.map((row) => {
-    const endDate = (row.endDate ?? '').trim();
-    if (!endDate || !row.drug.trim()) return row;
-    if (hasExplicitLastDoseDate(source, row.drug, endDate)) return row;
-    changed = true;
-    return { ...row, endDate: '' };
-  });
-  return changed ? next : rows;
 }
 
 function comparableIsoDate(value?: string): string {

@@ -83,9 +83,6 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('%s', (_label, pref
       expect(final.suspectRows[0].endDate).toBe(SUSPECT.endDate);
       expect(violations.filter((item) => item.code === 'V2')).toEqual([]);
     }
-    const guessed = await review(caseOf(source), { ...TABLES, suspectRows: [{ ...SUSPECT, endDate: '2026-12-05' }] });
-    expect(guessed.final.suspectRows[0].endDate).toBe(SUSPECT.endDate);
-    expect(guessed.violations.map((item) => item.message).join()).toContain('endDate(2026-12-05)를 추정했습니다');
   });
 
   test('AI가 비운 칸도 보고서에 남을 값으로 검증한다', async () => {

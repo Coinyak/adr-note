@@ -6,9 +6,7 @@ import {
   removeSwitchDrugsFromConcom,
 } from '../utils/emrExtract';
 import {
-  applyOutpatientEndDateGuardrail,
   applySwitchDrugConcomGuardrail,
-  hasExplicitLastDoseDate,
 } from '../utils/clinicalRowGuardrails';
 import { buildStructuredProposals } from '../domain/adrUpdate';
 import { createBlankCase } from '../data/seedCases';
@@ -302,34 +300,6 @@ P]
 describe('clinical row guardrails for outpatient records', () => {
   const suspect = { drug: 'Zocor 20mg tab* (simvastatin)', startDate: '2026-11-27', endDate: '2026-12-01' };
 
-  test('clears a suspect endDate derived from the outpatient prescription-change date', () => {
-    const rows = applyOutpatientEndDateGuardrail([suspect], SYNTHETIC_EMR);
-    expect(rows[0].endDate).toBe('');
-    expect(hasExplicitLastDoseDate(SYNTHETIC_EMR, suspect.drug, '2026-12-01')).toBe(false);
-  });
-
-  test('keeps an explicitly documented last-dose date', () => {
-    const source = `${SYNTHETIC_EMR}\n2026-11-30 Zocor 20mg 마지막 복용 후 중단.`;
-    const rows = applyOutpatientEndDateGuardrail([{ ...suspect, endDate: '2026-11-30' }], source);
-    expect(rows[0].endDate).toBe('2026-11-30');
-    expect(hasExplicitLastDoseDate(source, suspect.drug, '2026-11-30')).toBe(true);
-
-    const monthSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11 Zocor 마지막 복용';
-    expect(hasExplicitLastDoseDate(monthSource, suspect.drug, '2026-11')).toBe(true);
-    expect(applyOutpatientEndDateGuardrail([{ ...suspect, endDate: '2026-11' }], monthSource)[0].endDate).toBe('2026-11');
-
-    const untilSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11-30까지 Zocor 복용';
-    expect(hasExplicitLastDoseDate(untilSource, suspect.drug, '2026-11-30')).toBe(true);
-
-    const conditionalSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11-27 Zocor 주의: 근육통 발생하면 중단';
-    expect(hasExplicitLastDoseDate(conditionalSource, suspect.drug, '2026-11-27')).toBe(false);
-  });
-
-  test('does not touch inpatient records', () => {
-    const rows = applyOutpatientEndDateGuardrail([suspect], '입원 투약기록: Vancomycin 2026-11-05 ~ 2026-11-10');
-    expect(rows[0].endDate).toBe('2026-12-01');
-  });
-
   test('removes the switch drug from concomitant rows when the prior drug is suspected', () => {
     const rows = [
       { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01' },
@@ -381,9 +351,7 @@ describe('clinical row guardrails for outpatient records', () => {
         { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01', endDate: '' },
       ],
     } as never, curCase);
-    const suspectRows = proposals.find((proposal) => proposal.kind === 'suspect')?.payload.suspectRows as typeof suspect[];
     const concomProposal = proposals.find((proposal) => proposal.kind === 'concom');
-    expect(suspectRows[0].endDate).toBe('');
     expect(concomProposal?.label).toBe('6. 병용의약품 표 (0건)');
     expect(concomProposal?.payload.concomRows).toEqual([]);
   });

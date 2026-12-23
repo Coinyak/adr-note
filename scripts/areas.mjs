@@ -136,7 +136,7 @@ export const areas = Object.fromEntries(Object.entries({
     '보고서 분리 · 증상 묶기 제안',
     'KAERS / ICH E2B(R3) 보고 완성도 감사',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['clinicalGolden', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
+  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
   timeline: [[
     '타임라인과 문헌',
     '동시 투여 묶음과 문헌 매칭',
