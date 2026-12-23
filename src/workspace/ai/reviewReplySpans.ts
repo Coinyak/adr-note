@@ -173,6 +173,7 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
+    ...(output.rows.clearedCells ? { clearedCells: output.rows.clearedCells } : {}),
     ...(output.opinion ? { opinion: output.opinion } : {}),
     ...(output.detail ? { detail: output.detail } : {}),
     ...(Object.keys(causality).length > 0 ? { causality } : {}),

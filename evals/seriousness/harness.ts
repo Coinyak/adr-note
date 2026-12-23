@@ -1,6 +1,7 @@
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../../src/data/seedCases';
 import { parseAdrUpdateResponse } from '../../src/domain/adrUpdate';
 import type { AdrCase } from '../../src/types/adr';
+import { DEFAULT_REVIEW_REQUEST } from '../../src/utils/clearedCells';
 import { callReviewAi, type ReviewAiCallOptions } from '../../src/workspace/ai/reviewAiCall';
 import { applyCaseCausalityFromFacts } from '../../src/workspace/caseCausality';
 import { applyParsedReview } from '../../src/workspace/reviewResult';
@@ -27,7 +28,7 @@ export interface ModelRequest {
 export type AskModel = (request: ModelRequest) => Promise<string>;
 
 /** 앱의 리뷰 버튼이 보내는 기본 요청과 같은 문장. */
-export const REVIEW_REQUEST = '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
+export const REVIEW_REQUEST = DEFAULT_REVIEW_REQUEST;
 
 const VISITS_EACH_SIDE = 24;
 
@@ -60,13 +61,13 @@ function caseOf(item: SeriousnessCase, variant: Variant): AdrCase {
 }
 
 /** 앱의 실제 프롬프트·파서·검증·표 반영·규칙 계산을 그대로 거친다. AI 호출만 바꿔 끼운다. */
-export async function runReview(working: AdrCase, ask: AskModel) {
+export async function runReview(working: AdrCase, ask: AskModel, userPrompt = REVIEW_REQUEST) {
   const live = async (request: ModelRequest) => ({
     ok: true as const,
     data: { reply: await ask(request), providerUsed: 'eval', modelUsed: 'eval', phiMasked: false },
   });
   const options = {
-    working, userPrompt: REVIEW_REQUEST, reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical',
+    working, userPrompt, reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical',
     skipLiterature: true, userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [],
     llmConfig: { provider: 'openAiApi', model: 'eval', reasoningEffort: 'auto' }, providerStatuses: [],
     signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,

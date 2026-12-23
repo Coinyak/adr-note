@@ -5,6 +5,7 @@ import { createBlankCase } from '../data/seedCases';
 import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase } from '../types/adr';
+import { isUnknownText } from '../utils/casePlaceholder';
 
 /**
  * 앱에서 쓰는 모델이 합성 사례에 실제로 답한 66개를 AI 호출 없이 다시 처리한다.
@@ -33,6 +34,30 @@ test('맞는 답변을 보류하거나 이상반응 행을 잃지 않는다', as
   }
   expect(ANSWERS).toHaveLength(66);
   expect(problems).toEqual([]);
+}, 60_000);
+
+test('AI가 비우거나 모른다고 한 칸에 평가자가 적어 둔 값을 지우지 않는다', async () => {
+  const drug = { dose: '1', doseNote: '메모', freq: '1', interval: '1', startDate: '2026-01-02', endDate: '2026-12-30', indication: '합성 적응증', meddraCode: '10000001', action: '용량변경없음' };
+  const written = {
+    suspectRows: { ...drug, rechallenge: '재투여하지 않음', lot: 'L1' }, concomRows: { ...drug, note: '메모' },
+    adrRows: { meddra: '10000002', startDate: '2026-01-03', endDate: '2026-12-31', timeNote: '메모', outcome: '회복중', sae: '중대 (의학적으로 중요)', action: '메모' },
+  };
+  const lost: string[] = [];
+  let kept = 0;
+  for (const { id, source, answer } of ANSWERS) {
+    const tables = Object.fromEntries(Object.entries(written).map(([table, cells]) => [table, (answer[table as keyof typeof written] ?? []).map((row) => ({
+      ...row, ...Object.fromEntries(Object.entries(cells).filter(([field]) => isUnknownText(row[field] ?? ''))),
+    }))])) as Record<keyof typeof written, Row[]>;
+    const { final } = await replay(caseOf(source, tables as unknown as Partial<AdrCase>), answer);
+    for (const [table, cells] of Object.entries(written) as Array<[keyof typeof written, Record<string, string>]>) {
+      (answer[table] ?? []).forEach((row, index) => Object.keys(cells).filter((field) => isUnknownText(row[field] ?? '')).forEach((field) => {
+        if ((final[table][index] as unknown as Row | undefined)?.[field] === cells[field]) kept += 1;
+        else lost.push(`${id} ${table}.${field}`);
+      }));
+    }
+  }
+  expect(lost).toEqual([]);
+  expect(kept).toBeGreaterThan(800);
 }, 60_000);
 
 const times = (raw: string, factor: number, extra = 0) => raw.replace(/\d[\d,.]*/, (value) => String(Number(value.replaceAll(',', '')) * factor + extra));

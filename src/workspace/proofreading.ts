@@ -1,6 +1,7 @@
 import type { AdrCase } from '../types/adr';
 import { deriveDateGapQuestions, mergeClarificationQuestions } from './clarification';
 import { buildFixSuggestionsFromDiff, buildStructuredProposals, detectDrugVariantMismatchQuestions, detectLocalStyleAndTypoFixes, type ParseAdrUpdateResult } from '../domain/adrUpdate';
+import { clearedCellLabels } from '../domain/verification/previousRows';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 
 export function buildLocalProofreading(source: string, snapshot: AdrCase, dictionary: string[], todayIso: string = getTodayIsoLocal()) {
@@ -42,6 +43,9 @@ export function buildAiProofreading(source: string, snapshot: AdrCase, dictionar
       const name = normalize(row.drug || '');
       return matches(name, candidate);
     }));
+  }).map((proposal) => {
+    const cleared = clearedCellLabels(proposal.payload);
+    return cleared.length > 0 ? { ...proposal, summary: `${proposal.summary} · 비움: ${cleared.join(', ')}` } : proposal;
   });
   return { fixes, proposals, questions };
 }

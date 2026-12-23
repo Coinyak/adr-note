@@ -681,7 +681,7 @@ export function buildStructuredProposals(
       kind: 'adr',
       label: `2. 이상반응 표 (${data.adrRows.length}건)`,
       summary: data.adrRows.map((r) => `${r.term}${r.startDate ? ` (${r.startDate})` : ''}`).join(', '),
-      payload: { adrRows: data.adrRows },
+      payload: { adrRows: data.adrRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
       warning: warnText || undefined,
     });
@@ -694,7 +694,7 @@ export function buildStructuredProposals(
       kind: 'suspect',
       label: `5. 의심의약품 표 (${data.suspectRows.length}건)`,
       summary: data.suspectRows.map((r) => `${r.drug} [${r.action}]`).join(', '),
-      payload: { suspectRows: data.suspectRows },
+      payload: { suspectRows: data.suspectRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
       warning: [guardText, warnText].filter(Boolean).join(' / ') || undefined,
     });
@@ -707,7 +707,7 @@ export function buildStructuredProposals(
       summary: data.concomRows.length > 0
         ? data.concomRows.map((r) => r.drug).join(', ')
         : '교체 처방약 제외로 병용약 없음',
-      payload: { concomRows: data.concomRows },
+      payload: { concomRows: data.concomRows, clearedCells: data.clearedCells ?? [] },
       applied: false,
     });
   }
