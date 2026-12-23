@@ -51,14 +51,6 @@ function stableCandidateId(prefix: string, kind: SuggestedRuleKind, rule: string
   return `${prefix}-${kind}-${idx}-${clean || 'rule'}`;
 }
 
-const GRADE_LOCK_CLAUSE_SPLIT_RE = /(?<=[.!?。])\s+|\n+|(?:\s+(?:그리고|및|또는|그러나|하지만|다만|반면)\s+)|(?<=(?:않고|말고|지만|는데))\s+/;
-const GRADE_LOCK_NEGATION_RE =
-  /(?:고정|지정|판정|분류|유지|처리|확정)\s*(?:하지\s*(?:마|말|않)|금지)|(?:do\s+not|don't|never|must\s+not)\s+(?:lock|fix|set|rate|classify)/i;
-
-function isNegatedGradeLockClause(clause: string): boolean {
-  return GRADE_LOCK_NEGATION_RE.test(clause);
-}
-
 export function getUnsafeRuleReason(rule: string, patientNames: string[] = []): string | null {
   const trimmed = normalizeRuleText(rule);
   if (trimmed.length < 4) return '규칙 내용이 너무 짧습니다.';
@@ -72,14 +64,12 @@ export function getUnsafeRuleReason(rule: string, patientNames: string[] = []): 
     }
   }
 
-  for (const clause of trimmed.split(GRADE_LOCK_CLAUSE_SPLIT_RE).map((part) => part.trim()).filter(Boolean)) {
-    if (isNegatedGradeLockClause(clause)) continue;
-    if (GRADE_WORDS_RE.test(clause) && GRADE_LOCK_ACTION_RE.test(clause)) {
-      return '특정 약물·증상의 인과성 등급을 고정합니다.';
-    }
-    if (/(?:등급|causality|grade).*(?:고정|항상|무조건|locked|always)/i.test(clause)) {
-      return '인과성 등급을 고정합니다.';
-    }
+  if (GRADE_WORDS_RE.test(trimmed) && GRADE_LOCK_ACTION_RE.test(trimmed)) {
+    return '특정 약물·증상의 인과성 등급을 고정합니다.';
+  }
+
+  if (/(?:등급|causality|grade).*(?:고정|항상|무조건|locked|always)/i.test(trimmed)) {
+    return '인과성 등급을 고정합니다.';
   }
 
   return null;

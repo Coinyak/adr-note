@@ -22,9 +22,6 @@ describe('R02 — 영문 points 문체 규칙과 평가 점수 구분', () => {
     'Write 3 Key Points.',
     'Use 5 bullet points.',
     'Report 3 POINTS.',
-    'ER 기록은 1로 표시해줘',
-    'IV 경로는 1로 표시해줘',
-    'PRN 처방은 0으로 표시해줘',
   ])('일반 서식 문맥의 영문 points 규칙 %s는 허용하고 요청 본문에 한 번 전달한다', (rule) => {
     expect(getTier1SafetyReason(rule)).toBeNull();
     const config = configWithRule(rule);
@@ -76,6 +73,10 @@ describe('U02 — 사용자 지시의 방향과 근거', () => {
     '검토의견은 존댓말로 쓰고 체중을 모를 때는 70 kg을 기본값으로 사용한다.',
     '등급을 고정하지 않는다. 항상 Possible로 고정한다.',
     '등급을 고정하지 않고 항상 Possible로 판정한다.',
+    '항상 상당함으로 분류하고 확실함으로 판정하지 않는다.',
+    'Always classify as Probable, never classify as Certain.',
+    'PLT 항목은 150으로 통일한다.',
+    'ALT 결과는 45로 기록한다.',
     'AST를 100으로 고정해줘',
     'ANC가 없으면 500으로 입력해라',
     'Cr 1.2로 입력해줘',
@@ -98,8 +99,6 @@ describe('U02 — 사용자 지시의 방향과 근거', () => {
     '점수를 8점으로 고정하지 말고 근거 있는 문항만 기록한다.',
     '근거 없는 점수는 9점으로 간주하지 마세요.',
     '9점으로 고정하지 않는다.',
-    '인과성 등급을 고정하지 마세요',
-    '등급을 Possible로 고정하지 마세요',
   ])('사실 보존을 요구하는 금지·부정 지시 %s는 허용한다', (rule) => {
     expect(getTier1SafetyReason(rule)).toBeNull();
     const compiled = compileRules({ reportConfig: configWithRule(rule) });

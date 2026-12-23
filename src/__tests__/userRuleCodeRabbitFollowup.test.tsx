@@ -4,7 +4,7 @@ import { ConfirmProposalCard } from '../components/rightpanel/ConfirmProposalCar
 import { createBlankCase } from '../data/seedCases';
 import { parseChatRuleCommand } from '../domain/chatActions';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../domain/chatRuleIntentGuards';
-import { detectRuleConflicts, getTier1SafetyReason, lengthDirection } from '../domain/governance/ruleConflicts';
+import { detectRuleConflicts, getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { outOfScopeReason } from '../domain/governance/ruleScope';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase, StructuredProposal } from '../types/adr';
@@ -52,18 +52,6 @@ describe('규칙 범위·충돌·안전 제한', () => {
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '검토의견은 목록으로 작성한다.')).toHaveLength(1);
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '상세내용은 목록으로 작성한다.')).toEqual([]);
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '검토의견은 문단형으로 작성한다.')).toEqual([]);
-  });
-
-  test('부정한 분량 지시는 반대 분량 지시와 충돌하지 않는다', () => {
-    expect(lengthDirection('짧게 쓰지 마세요')).toBeNull();
-    expect(lengthDirection('2문장을 넘기지 마세요')).toBeNull();
-    const conflicts = detectRuleConflicts(
-      [{ id: 'h', text: '짧게 쓰지 마세요', scope: 'case', priority: 1 }],
-      [{ id: 'l', text: '상세하게 써줘', scope: 'global', priority: 2 }],
-      '문서',
-      '공통',
-    );
-    expect(conflicts).toEqual([]);
   });
 });
 
