@@ -238,7 +238,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     expect(output.violations.some((item) => item.code === 'V6' && item.severity === 'error')).toBe(false);
   });
 
-  test('single (legacy) review runs V1~V6, blocks V1 rows, and returns repull hits', async () => {
+  test('single (legacy) review runs V1~V6, keeps denied rows with a notice, and returns repull hits', async () => {
     const raw = 'ROS: 발진 없음\n';
     const reply = '```adr-update\n' + JSON.stringify({
       adrRows: [{
@@ -261,11 +261,11 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
       }),
     });
     expect(result.verification).toMatchObject({ caseId: 'case_single_verify', source: 'single' });
-    expect(result.verification?.blockedRowKeys).toContain('발진');
-    expect(result.verification?.violations.some((item) => item.code === 'V1' && item.severity === 'error')).toBe(true);
+    expect(result.verification?.blockedRowKeys).toEqual([]);
+    expect(result.verification?.violations.find((item) => item.code === 'V1')).toMatchObject({ severity: 'warning', message: '원문을 확인해 주세요. 발생 여부: 발진.' });
     expect(result.verification?.repullHits.some((hit) => hit.span.spanId === 'S0001' && hit.pool === 'folded')).toBe(true);
     expect(result.parsed?.ok).toBe(true);
-    if (result.parsed?.ok) expect(result.parsed.data.adrRows ?? []).toHaveLength(0);
+    if (result.parsed?.ok) expect(result.parsed.data.adrRows?.map((row) => row.term)).toEqual(['발진']);
   });
 
   test('M6 mixed multi-pair causes conflicts, selection apply syncs opinion, Conditional label is unified', () => {

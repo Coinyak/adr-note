@@ -30,20 +30,14 @@ export interface EmrRepullResult {
 function excerptForContext(hit: EmrSpanSearchHit, maxChars = 700): string {
   const excerpt = hit.span.rawExcerpt.trim();
   const clipped = excerpt.length > maxChars ? `${excerpt.slice(0, maxChars)}…` : excerpt;
-  const tags = [
-    `${POOL_LABELS[hit.pool]}(${hit.pool})`,
-    hit.annotation.polarity !== 'affirmed' ? hit.annotation.polarity : '',
-    hit.annotation.temporality !== 'current' ? hit.annotation.temporality : '',
-    hit.annotation.adminStatus !== 'unknown' ? hit.annotation.adminStatus : '',
-  ].filter(Boolean).join(' · ');
-  return `${formatSpanId(hit.span.spanId)} (${tags}) offset ${hit.span.charStart}-${hit.span.charEnd}\n${clipped}`;
+  return `${formatSpanId(hit.span.spanId)} (${POOL_LABELS[hit.pool]}(${hit.pool})) offset ${hit.span.charStart}-${hit.span.charEnd}\n${clipped}`;
 }
 
 export function buildEmrRepullContextBlock(hits: readonly EmrSpanSearchHit[], query: string): string {
   if (hits.length === 0) return '';
   return [
     `[온디맨드 원문 재조회 — "${query.trim()}" · 접힌 스팬 포함 ${hits.length}건]`,
-    '- 아래 스팬은 불변 원문 저장소에서 재조회한 근거다. 부정·과거력·예정·미투약 태그를 활성 사실로 승격하지 않는다.',
+    '- 아래 스팬은 불변 원문 저장소에서 재조회한 근거다. 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 사실로 올리지 않는다.',
     ...hits.map((hit, idx) => `${idx + 1}. ${excerptForContext(hit)}`),
   ].join('\n\n');
 }

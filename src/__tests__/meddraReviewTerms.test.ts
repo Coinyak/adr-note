@@ -388,7 +388,6 @@ describe('review MedDRA extraction from body / raw EMR evidence', () => {
         spanId: 'S0001', sourceId: 'src', rawExcerpt: '과거력: 고혈압', charStart: 0, charEnd: 8,
         kind: 'line', headingPath: [], order: 0,
       } as never],
-      annotations: [],
     });
     expect(stepAPrompt).toContain('meddraTerms');
     expect(stepAPrompt).toContain('"meddraTerms":[]');

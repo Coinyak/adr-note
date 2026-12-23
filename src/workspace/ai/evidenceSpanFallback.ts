@@ -100,7 +100,10 @@ function pickSpans(
   return chosen;
 }
 
-/** evidenceSpans가 비어 있는 표 행에 원문 스팬을 결정론적으로 연결한다(패스트패스 리뷰 보완). */
+/**
+ * evidenceSpans가 비어 있는 표 행에 원문 스팬을 결정론적으로 연결한다. 화면에서 원문을 열어 보는 용도다.
+ * 앱이 고른 구간으로 AI의 답을 판정하지 않도록 검증이 끝난 뒤에 부른다.
+ */
 export function attachFallbackEvidenceSpans(
   doc: Pick<EmrIndexDocument, 'spans' | 'annotations' | 'curation'> | null | undefined,
   rows: {

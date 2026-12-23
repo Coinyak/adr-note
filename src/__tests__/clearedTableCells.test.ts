@@ -177,6 +177,6 @@ test('리뷰가 바로 비운 칸은 안내에 남긴다', () => {
 
 test('첨삭·리뷰·긴 원문 추출 프롬프트가 지우라고 한 칸을 따로 적게 한다', () => {
   const promptOf = (scope: 'edit' | 'review' | 'write') => buildReportSystemPrompt({ history: '', scope, reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: caseOf() });
-  for (const prompt of [promptOf('edit'), promptOf('review'), buildStepAPrompt({ spans: [], annotations: [] })]) expect(prompt).toContain('clearedCells');
+  for (const prompt of [promptOf('edit'), promptOf('review'), buildStepAPrompt({ spans: [] })]) expect(prompt).toContain('clearedCells');
   expect(promptOf('write')).not.toContain('clearedCells');
 });

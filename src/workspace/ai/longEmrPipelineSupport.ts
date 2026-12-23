@@ -19,6 +19,7 @@ import {
   type VerificationResult,
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
+import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import type { ConfirmedCase } from '../../domain/verification/numericEvidence';
 
 export interface StepAClinicalReasoning {
@@ -150,13 +151,13 @@ export function dropV1BlockedRows(
   };
 }
 
-export function normalizeStepAExtraction(parsed: Record<string, unknown> | null): StepAExtraction {
+export function normalizeStepAExtraction(parsed: Record<string, unknown> | null, spans: readonly EmrSpan[] = []): StepAExtraction {
   const source = parsed ?? {};
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
-    adrRows: asRows<AdrRow>(source.adrRows),
-    suspectRows: asRows<SuspectRow>(source.suspectRows),
-    concomRows: asRows<ConcomRow>(source.concomRows),
+    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning

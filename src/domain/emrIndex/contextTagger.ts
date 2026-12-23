@@ -17,8 +17,8 @@ function classifyPolarity(text: string): EmrPolarity {
 }
 
 const MENTION_NEGATED_AFTER_RE =
-  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:(?:하|되)?지(?:는|도)?\s*(?:않|못)|(?:한\s*적\s*(?:이|은|도)?\s*)?없(?:음|다|었|이)|안\s*(?:함|했|됨)|아님|불필요|미시행|배제|제외)/;
-const MENTION_NEGATED_BEFORE_RE = /(?:\b(?:no|not|never|without)\s+(?:been\s+|yet\s+)*|(?:^|\s)(?:안|못)\s*)$/i;
+  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:(?:하|되)?지(?:는|도)?\s*(?:않|못)|(?:한\s*적\s*(?:이|은|도)?\s*)?없(?:음|다|었|이)|안\s*(?:함|했|됨)|아님|불필요|미시행|배제|제외|부인(?:함|했|하|됨|되)|\(-\)|negative\b)/i;
+const MENTION_NEGATED_BEFORE_RE = /(?:\b(?:no|not|never|without|denies|denied)\s+(?:been\s+|yet\s+)*|(?:^|\s)(?:안|못)\s*)$/i;
 /** '발진 발생 시 합성약 A 중단'처럼 같은 절 앞에 조건이 있으면 실제로 시행했는지 알 수 없다. */
 const MENTION_CONDITIONAL_BEFORE_RE = /(?:\s시|[가-힣](?:으면|하면|되면|지면|나면)|경우)(?:에는?)?\s[^.!?。\n,;]*$/;
 /** 이중 부정·조건·의문이 이어져 부정으로 확정할 수 없는 표현('중단하지 않을 수 없어'). */

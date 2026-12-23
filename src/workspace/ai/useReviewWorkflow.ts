@@ -317,6 +317,8 @@ export function useReviewWorkflow({
             working = applied.working;
             reviewQuestionsStatus = applied.questionsStatus;
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
+            // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
+            verification?.violations.forEach((item) => item.code === 'V1' && item.severity === 'warning' && guardrailWarnings.add(item.message));
             changedCount += applied.changedCount;
             reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;

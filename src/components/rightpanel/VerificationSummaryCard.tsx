@@ -47,12 +47,6 @@ function describeViolation(item: VerificationViolation): string {
     if (message.includes('일치하지 않습니다')) {
       return `${row || '인용 항목'}의 인용 근거가 원문 내용과 일치하지 않습니다.`;
     }
-    if (message.includes('승격할 수 없습니다')) {
-      return `${row || '표 항목'}이(가) 부정·과거력 문맥의 원문만 근거로 포함되어 있습니다.`;
-    }
-    if (message.includes('실제 투약이 확인되지 않은')) {
-      return `${row || '표 항목'}이(가) 실제 투약이 확인되지 않은 원문을 근거로 포함되어 있습니다.`;
-    }
     return sanitizeMessage(message);
   }
   return sanitizeMessage(message);

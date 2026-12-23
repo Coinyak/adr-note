@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
-import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import type { AdrCase } from '../types/adr';
 
@@ -59,31 +58,5 @@ describe('인과성 등급 — 등급에 직접 붙은 참고·부정 표현만 
       expect(result.opinion, label).toBe(`${label} 4점 (재투여 기록 없음)`);
       expect(result.conflicts[0].applied, label).toBe(true);
     }
-  });
-});
-
-describe('V1 인용 — 같은 등급·제형의 다른 표기를 인정한다', () => {
-  const check = (kind: 'adrRows' | 'suspectRows', label: string, quotes: Array<[string, string?]>) => verifySpanConTextGuard({
-    [kind]: [{ [kind === 'adrRows' ? 'term' : 'drug']: label, evidenceSpans: quotes.map(([quote], index) => ({ spanId: `S${index}`, quote })) }],
-    spans: quotes.map(([rawExcerpt], index) => ({ spanId: `S${index}`, rawExcerpt })),
-    annotations: quotes.map(([, temporality = 'current'], index) => ({ spanId: `S${index}`, polarity: 'affirmed', temporality })),
-  } as never).ok;
-
-  test('한글 등급과 영문 등급을 같은 값으로 본다', () => {
-    expect(check('adrRows', '호중구감소증 Grade 3', [['3등급 호중구감소증 발생']])).toBe(true);
-    expect(check('adrRows', '호중구감소증 3등급', [['호중구감소증 G3 발생']])).toBe(true);
-    expect(check('adrRows', '호중구감소증 Grade 3', [['2등급 호중구감소증 발생']])).toBe(false);
-    expect(check('adrRows', '호중구감소증 Grade 3', [['호중구감소증 발생하여 항생제 2g 3회 투여']])).toBe(false);
-  });
-
-  test('G6PD는 등급이 아니다', () => {
-    expect(check('adrRows', 'G6PD 결핍증', [['포도당-6-인산 탈수소효소 결핍 확인']])).toBe(true);
-  });
-
-  test('함량이 붙은 정제와 서방정·ER 표기를 같은 약으로 본다', () => {
-    const planned: [string, string] = ['다음 방문 투약 예정', 'scheduled_future'];
-    expect(check('suspectRows', '합성약정 50mg', [['합성약정50mg 투약'], planned])).toBe(true);
-    expect(check('suspectRows', '합성약 서방정 50mg', [['합성약 ER 50mg 투약'], planned])).toBe(true);
-    expect(check('suspectRows', '합성약정 50mg', [['합성약정80mg 투약'], planned])).toBe(false);
   });
 });
