@@ -164,12 +164,10 @@ pub fn index_emr(
     let mut curation = Vec::with_capacity(spans.len());
     let mut active_count = 0usize;
     let mut flagged_count = 0usize;
-    let mut folded_count = 0usize;
     for (span, annotation) in spans.iter().zip(annotations.iter()) {
-        let (pool, reason_code, reason_label) = context_tagger::initial_pool(span, annotation);
+        let (pool, reason_code, reason_label) = context_tagger::initial_pool(annotation);
         match pool {
             "flagged" => flagged_count += 1,
-            "folded" => folded_count += 1,
             _ => active_count += 1,
         }
         curation.push(EmrCurationState {
@@ -201,7 +199,7 @@ pub fn index_emr(
         span_count: spans.len(),
         active_count,
         flagged_count,
-        folded_count,
+        folded_count: 0,
         parser_ver: PARSER_VERSION.to_string(),
     };
     EmrIndexDocument {
@@ -227,7 +225,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn indexes_long_synthetic_emr_losslessly_with_gated_and_folded_pools() {
+    fn indexes_long_synthetic_emr_losslessly_without_hiding_paragraphs() {
         let mut raw = String::new();
         let mut visit = 0usize;
         while raw.chars().count() < 100_000 {
@@ -244,7 +242,7 @@ mod tests {
         assert_eq!(doc.source.raw_text, raw);
         assert_eq!(doc.stats.span_count, doc.spans.len());
         assert!(doc.stats.flagged_count > 0);
-        assert!(doc.stats.folded_count > 0);
+        assert!(doc.curation.iter().all(|item| item.pool != "folded"));
         assert!(doc.annotations.iter().any(|a| a.risk_signals.iter().any(|s| s == "abnormal_vital")));
         assert!(doc.annotations.iter().any(|a| a.risk_signals.iter().any(|s| s == "allergy_hx")));
         assert!(doc.annotations.iter().any(|a| a.risk_signals.iter().any(|s| s == "mar_conflict")));

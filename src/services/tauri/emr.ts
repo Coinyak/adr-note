@@ -1,10 +1,11 @@
 import type { EmrIndexDocument, EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
 import {
-  indexEmrLocal,
   loadEmrIndexLocal,
+  reindexEmrLocal,
   saveEmrIndexLocal,
   searchEmrSpansLocal,
   updateEmrSpanPoolLocal,
+  type EmrPoolFilter,
   type IndexEmrOptions,
 } from '../../domain/emrIndex/index';
 import { isTauriEnv, tauriInvoke } from './core';
@@ -30,7 +31,7 @@ export async function indexEmrSafe(
       // 폴백 인덱스는 동일한 무손실·ConText 규칙을 로컬에서 수행한다.
     }
   }
-  return saveEmrIndexLocal(indexEmrLocal(rawText, caseId, options));
+  return reindexEmrLocal(rawText, caseId, options);
 }
 
 export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument | null> {
@@ -52,7 +53,7 @@ export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument
 export async function searchEmrSpansSafe(
   caseId: string,
   query: string,
-  pool?: EmrSpanPool | 'all',
+  pool?: EmrPoolFilter,
   limit = 30,
 ): Promise<EmrSpanSearchHit[]> {
   if (isTauriEnv()) {
@@ -81,6 +82,7 @@ export async function clearPhiSessionSafe(caseId: string): Promise<void> {
   }
 }
 
+/** 저장에 실패하면 오류를 그대로 던진다. 다음 리뷰는 저장된 상태를 읽으므로, 화면만 바뀌면 제외한 문단이 AI에게 전송된다. */
 export async function updateEmrSpanPoolSafe(
   caseId: string,
   sourceId: string,
@@ -91,19 +93,15 @@ export async function updateEmrSpanPoolSafe(
   promotedBy: 'auto' | 'user' | 'repull' = 'user',
 ): Promise<void> {
   if (isTauriEnv()) {
-    try {
-      await tauriInvoke('update_emr_span_pool_cmd', {
-        caseId,
-        sourceId,
-        spanId,
-        pool,
-        reasonCode,
-        reasonLabel,
-        promotedBy,
-      });
-    } catch {
-      // 로컬 폴백 상태도 함께 갱신한다.
-    }
+    await tauriInvoke('update_emr_span_pool_cmd', {
+      caseId,
+      sourceId,
+      spanId,
+      pool,
+      reasonCode,
+      reasonLabel,
+      promotedBy,
+    });
   }
   updateEmrSpanPoolLocal(caseId, sourceId, spanId, pool, reasonCode, reasonLabel, promotedBy);
 }

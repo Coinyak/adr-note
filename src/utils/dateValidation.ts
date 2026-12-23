@@ -86,6 +86,12 @@ export function isValidIsoDate(val: string): boolean {
   );
 }
 
+/** 붙여 쓴 `20261204`를 `2026-12-04`로 바꾼다. 달력에 없는 날짜면 그대로 둔다. */
+export function hyphenateCompactDate(val: string): string {
+  const iso = val.trim().replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+  return isValidIsoDate(iso) ? iso : val;
+}
+
 export function isValidIsoDateTime(val: string): boolean {
   const m = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (!m) return false;

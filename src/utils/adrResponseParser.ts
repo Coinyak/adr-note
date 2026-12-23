@@ -14,6 +14,7 @@ import type {
 } from '../types/adr';
 import { isPlaceholderText, isUnknownText } from './casePlaceholder';
 import { parseClearedCells, type ClearedCell } from './clearedCells';
+import { hyphenateCompactDate } from './dateValidation';
 import { drugKeyForRow } from '../domain/verification/numericEvidence';
 
 export interface ParsedAdrEdit {
@@ -148,6 +149,14 @@ function escapeRawNewlinesInJsonStrings(input: string): string {
 
 function asTrimmedString(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
+}
+
+/** AI가 `dose: 10`이나 `startDate: 20261204`처럼 보낸 칸을 글자로 읽는다. JSON에서 이미 반올림된 큰 숫자는 읽지 않는다. */
+export function readRowCells(row: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(row).map(([key, value]) => {
+    const text = typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? String(value) : value;
+    return [key, typeof text === 'string' && /^(?:start|end)Date$/.test(key) ? hyphenateCompactDate(text) : text];
+  }));
 }
 
 /** AI가 반환한 한국형/Naranjo 문항 배열({label,state,score,note})을 느슨하게 파싱한다. */
@@ -427,7 +436,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     const rows: AdrRow[] = [];
     for (const item of obj.adrRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = readRowCells(item);
       const term = asTrimmedString(r.term);
       if (!term || isPlaceholderText(term)) continue;
       rows.push({
@@ -453,7 +462,7 @@ function cleanOptionalField(v: unknown): string {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = readRowCells(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
       rows.push({
@@ -479,7 +488,7 @@ function cleanOptionalField(v: unknown): string {
     const rows: ConcomRow[] = [];
     for (const item of obj.concomRows) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = readRowCells(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
       rows.push({

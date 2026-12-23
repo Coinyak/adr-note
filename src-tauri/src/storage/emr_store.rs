@@ -1,10 +1,9 @@
+use super::emr_curation::{keep_user_choices, restore_auto_folded};
 use crate::clinical::emr_index::{
     segmenter::build_page_index, EmrIndexDocument, EmrIndexStats, EmrPageIndexNode,
     EmrSourceRecord, EmrSpan, EmrSpanAnnotation,
 };
-use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
 
 const EMR_SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS emr_sources (
@@ -101,37 +100,14 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    restore_auto_folded(conn)
 }
 
-pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<(), String> {
+/// 인덱스를 저장한다. 평가자가 고른 제외·포함을 `doc`에도 이어받아, 돌려주는 문서와 저장된 상태가 같게 한다.
+pub fn persist_emr_index(conn: &Connection, doc: &mut EmrIndexDocument) -> Result<(), String> {
     ensure_schema(conn)?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let existing_curation: HashMap<String, (String, String, String, String, String)> = {
-        let mut stmt = tx
-            .prepare("SELECT span_id, pool, reason_code, reason_label, promoted_by, updated_at FROM emr_curation_state WHERE source_id = ?1")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![doc.source.source_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    (
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                    ),
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        let mut map = HashMap::new();
-        for row in rows {
-            let (span_id, value) = row.map_err(|e| e.to_string())?;
-            map.insert(span_id, value);
-        }
-        map
-    };
+    keep_user_choices(&tx, doc)?;
     tx.execute(
         "INSERT INTO emr_sources (source_id, case_id, raw_text, char_len, doc_count, span_count, indexed_at, parser_ver)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -256,18 +232,6 @@ pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<()
         .map_err(|e| e.to_string())?;
     }
     for curation in &doc.curation {
-        let (pool, reason_code, reason_label, promoted_by, updated_at) = existing_curation
-            .get(&curation.span_id)
-            .cloned()
-            .unwrap_or_else(|| {
-                (
-                    curation.pool.clone(),
-                    curation.reason_code.clone(),
-                    curation.reason_label.clone(),
-                    curation.promoted_by.clone(),
-                    curation.updated_at.clone(),
-                )
-            });
         tx.execute(
             "INSERT OR REPLACE INTO emr_curation_state
                 (case_id, source_id, span_id, pool, reason_code, reason_label, promoted_by, updated_at)
@@ -276,11 +240,11 @@ pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<()
                 curation.case_id,
                 curation.source_id,
                 curation.span_id,
-                pool,
-                reason_code,
-                reason_label,
-                promoted_by,
-                updated_at,
+                curation.pool,
+                curation.reason_code,
+                curation.reason_label,
+                curation.promoted_by,
+                curation.updated_at,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -446,47 +410,8 @@ pub fn load_emr_index(conn: &Connection, case_id: &str) -> Result<Option<EmrInde
     }))
 }
 
+pub use super::emr_curation::update_span_pool;
 pub use super::emr_search::search_emr_spans;
-
-#[allow(clippy::too_many_arguments)]
-pub fn update_span_pool(
-    conn: &Connection,
-    case_id: &str,
-    source_id: &str,
-    span_id: &str,
-    pool: &str,
-    reason_code: &str,
-    reason_label: &str,
-    promoted_by: &str,
-) -> Result<(), String> {
-    ensure_schema(conn)?;
-    if !matches!(pool, "active" | "flagged" | "folded") {
-        return Err(format!("허용되지 않은 원문 풀입니다: {pool}"));
-    }
-    let exists: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM emr_spans WHERE case_id = ?1 AND source_id = ?2 AND span_id = ?3",
-            params![case_id, source_id, span_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if exists.is_none() {
-        return Err("해당 원문 스팬을 찾을 수 없습니다.".into());
-    }
-    let now = Utc::now().to_rfc3339();
-    conn.execute(
-        "INSERT INTO emr_curation_state
-            (case_id, source_id, span_id, pool, reason_code, reason_label, promoted_by, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(case_id, source_id, span_id) DO UPDATE SET
-            pool=excluded.pool, reason_code=excluded.reason_code, reason_label=excluded.reason_label,
-            promoted_by=excluded.promoted_by, updated_at=excluded.updated_at",
-        params![case_id, source_id, span_id, pool, reason_code, reason_label, promoted_by, now],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
 
 pub fn delete_emr_for_case(conn: &Connection, case_id: &str) -> Result<(), String> {
     ensure_schema(conn)?;
@@ -524,8 +449,8 @@ mod tests {
     fn persists_loads_searches_and_reversibly_updates_emr_pools() {
         let conn = Connection::open_in_memory().expect("in-memory db");
         let raw = "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n흉통 없음\nBP 120/80\nBP 80/35\nAST 412\n과거 페니실린 알레르기\n검사희망일 : 2027-01-25\n정규 오더 >\n  (1) 합성약A 10mg tab\nMAR 08:00 합성약A 10mg X\n";
-        let doc = index_emr(raw, "case_store", Some("src_store"), Some("호흡기내과"), Some("2026-12-16"));
-        persist_emr_index(&conn, &doc).expect("persist index");
+        let mut doc = index_emr(raw, "case_store", Some("src_store"), Some("호흡기내과"), Some("2026-12-16"));
+        persist_emr_index(&conn, &mut doc).expect("persist index");
         let loaded = load_emr_index(&conn, "case_store").expect("load").expect("document");
         assert_eq!(crate::clinical::emr_index::concat_spans(&loaded.spans), raw);
         assert_eq!(loaded.stats.flagged_count, doc.stats.flagged_count);
@@ -543,15 +468,15 @@ mod tests {
     fn reload_preserves_multiple_same_type_docs_and_drops_old_source_versions() {
         let conn = Connection::open_in_memory().expect("in-memory db");
         let raw = "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n발진 발생\n\n외래경과 작성과: 심장내과 (2026-12-08)\n소견\nOLD_VERSION_TOKEN 호전\n";
-        let old_doc = index_emr(raw, "case_reload", Some("src_old"), None, Some("2026-12-16"));
-        persist_emr_index(&conn, &old_doc).expect("persist old");
+        let mut old_doc = index_emr(raw, "case_reload", Some("src_old"), None, Some("2026-12-16"));
+        persist_emr_index(&conn, &mut old_doc).expect("persist old");
         let loaded_old = load_emr_index(&conn, "case_reload").expect("load old").expect("doc");
         assert_eq!(loaded_old.page_index.len(), 2);
         assert_eq!(loaded_old.stats.doc_count, 2);
 
         let new_raw = "외래경과 작성과: 심장내과 (2026-12-15)\n소견\nNEW_VERSION_TOKEN 발진\n";
-        let new_doc = index_emr(new_raw, "case_reload", Some("src_new"), None, Some("2026-12-16"));
-        persist_emr_index(&conn, &new_doc).expect("persist new");
+        let mut new_doc = index_emr(new_raw, "case_reload", Some("src_new"), None, Some("2026-12-16"));
+        persist_emr_index(&conn, &mut new_doc).expect("persist new");
         let loaded = load_emr_index(&conn, "case_reload").expect("load new").expect("doc");
         assert_eq!(loaded.source.source_id, "src_new");
         assert!(concat_for(&loaded.spans).contains("NEW_VERSION_TOKEN"));

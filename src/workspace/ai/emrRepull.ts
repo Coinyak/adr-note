@@ -1,5 +1,5 @@
-import type { EmrIndexDocument, EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
-import { POOL_LABELS, formatSpanId, saveEmrIndexLocal } from '../../domain/emrIndex/index';
+import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
+import { POOL_LABELS, formatSpanId, loadEmrIndexLocal, saveEmrIndexLocal } from '../../domain/emrIndex/index';
 import {
   indexEmrSafe,
   loadEmrIndexSafe,
@@ -12,7 +12,8 @@ export interface EmrRepullRequest {
   query: string;
   rawText?: string;
   doc?: EmrIndexDocument | null;
-  pool?: EmrSpanPool | 'all';
+  /** 평가자가 '보고서에서 제외'한 문단을 뺀다. 채팅에서 직접 물을 때는 찾아 준다. */
+  skipExcluded?: boolean;
   limit?: number;
   primaryDept?: string;
   referenceDate?: string;
@@ -36,18 +37,17 @@ function excerptForContext(hit: EmrSpanSearchHit, maxChars = 700): string {
 export function buildEmrRepullContextBlock(hits: readonly EmrSpanSearchHit[], query: string): string {
   if (hits.length === 0) return '';
   return [
-    `[온디맨드 원문 재조회 — "${query.trim()}" · 접힌 스팬 포함 ${hits.length}건]`,
+    `[온디맨드 원문 재조회 — "${query.trim()}" · ${hits.length}건]`,
     '- 아래 스팬은 불변 원문 저장소에서 재조회한 근거다. 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 사실로 올리지 않는다.',
     ...hits.map((hit, idx) => `${idx + 1}. ${excerptForContext(hit)}`),
   ].join('\n\n');
 }
 
-/** 채팅·리뷰에서 접힌 원문 스팬까지 FTS5/PageIndex로 동적 재조회한다. */
+/** 채팅·리뷰에서 원문 스팬을 FTS5/PageIndex로 동적 재조회한다. */
 export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepullResult> {
   const query = request.query.trim();
   if (!query) return { caseId: request.caseId, query, hits: [], contextBlock: '', includedFoldedCount: 0, sourceId: null };
   let doc = request.doc ?? await loadEmrIndexSafe(request.caseId);
-  if (request.doc) saveEmrIndexLocal(request.doc);
   if ((!doc || doc.source.rawText !== (request.rawText ?? doc.source.rawText)) && (request.rawText ?? '').trim()) {
     doc = await indexEmrSafe(request.caseId, request.rawText!, {
       sourceId: doc?.source.sourceId,
@@ -58,9 +58,10 @@ export async function repullEmrSpans(request: EmrRepullRequest): Promise<EmrRepu
   if (!doc) {
     return { caseId: request.caseId, query, hits: [], contextBlock: '', includedFoldedCount: 0, sourceId: null };
   }
-  saveEmrIndexLocal(doc);
+  // 리뷰가 들고 있던 예전 사본으로 그 뒤에 한 제외를 덮어쓰지 않는다.
+  if (loadEmrIndexLocal(request.caseId)?.source.rawText !== doc.source.rawText) saveEmrIndexLocal(doc);
   const limit = Math.max(1, Math.min(30, request.limit ?? 8));
-  const hits = await searchEmrSpansSafe(request.caseId, query, request.pool ?? 'all', limit);
+  const hits = await searchEmrSpansSafe(request.caseId, query, request.skipExcluded ? 'included' : 'all', limit);
   const includedFoldedCount = hits.filter((hit) => hit.pool === 'folded').length;
   return {
     caseId: request.caseId,

@@ -15,6 +15,7 @@ import {
   searchEmrSpansSafe,
   updateEmrSpanPoolSafe,
 } from '../../services/tauri/emr';
+import { FAST_PATH_MAX_CHARS, choosePipelineMode } from '../../utils/promptStages';
 
 export interface EmrOriginBackFaceProps {
   caseId: string;
@@ -48,14 +49,6 @@ const SHORT_RISK_REASON: Record<string, string> = {
   mar_conflict: '투약 상충',
 };
 
-const SHORT_FOLD_REASON: Record<string, string> = {
-  normal_vital: '정상 활력징후',
-  negative_ros: '음성 증상',
-  scheduled_order: '예정 오더',
-  scheduled_future: '예정 오더',
-  signature: '서명 줄',
-};
-
 function hitsFromSpans(doc: EmrIndexDocument, filter: PoolFilter, limit = Number.MAX_SAFE_INTEGER): EmrSpanSearchHit[] {
   const annotations = new Map(doc.annotations.map((item) => [item.spanId, item]));
   const curation = new Map(doc.curation.map((item) => [item.spanId, item]));
@@ -78,7 +71,7 @@ function reasonFor(hit: EmrSpanSearchHit, curationMap: Map<string, EmrCurationSt
       ?? (signal ? SHORT_RISK_REASON[signal.toLowerCase()] : undefined)
       ?? '확인 필요';
   }
-  if (hit.pool === 'folded') return SHORT_FOLD_REASON[code] ?? '제외됨';
+  if (hit.pool === 'folded') return '제외됨';
   return '';
 }
 
@@ -276,7 +269,9 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       setDoc(nextDoc);
       setMessage(nextPool === 'active'
         ? '원문을 보고서에 포함했습니다.'
-        : '원문을 제외 목록으로 옮겼습니다.');
+        : `원문을 제외 목록으로 옮겼습니다.${choosePipelineMode(latest.source.rawText) === 'fast' ? ` ${FAST_PATH_MAX_CHARS.toLocaleString('ko-KR')}자 이하 원문은 리뷰할 때 전체를 보냅니다.` : ''}`);
+    } catch {
+      if (poolSeqRef.current === requestSeq) setMessage('저장하지 못해 바꾸지 않았습니다. 다시 시도해 주세요.');
     } finally {
       if (poolSeqRef.current === requestSeq) setBusy(false);
     }
@@ -353,7 +348,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
                   <span className="emr-origin-text">{text}</span>
                   {meta && <span className="emr-origin-meta">{meta}</span>}
                 </button>
-                {selected && hit.pool !== 'active' && (
+                {selected && (
                   <button
                     type="button"
                     className="emr-origin-toggle"

@@ -27,7 +27,7 @@ export function useEmrRepullUi(params: {
 
   const promoteRepulledSpan = async (hit: EmrSpanSearchHit) => {
     const requestedCaseId = params.caseId;
-    const updated = await promoteSpan(requestedCaseId, hit, 'user');
+    const updated = await promoteSpan(requestedCaseId, hit, 'user').catch(() => null);
     if (caseIdRef.current !== requestedCaseId) return;
     if (!updated) {
       showToastRef.current(`${hit.span.spanId} 원문 스팬을 편입하지 못했습니다.`);

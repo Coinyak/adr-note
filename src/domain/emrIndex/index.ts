@@ -65,7 +65,7 @@ export function indexEmrLocal(
   });
   const indexedAt = new Date().toISOString();
   const curation: EmrCurationState[] = spans.map((span, idx) => {
-    const initial = initialSpanPool(span, annotations[idx]);
+    const initial = initialSpanPool(annotations[idx]);
     return {
       caseId,
       sourceId,
@@ -112,10 +112,39 @@ export function loadEmrIndexLocal(caseId: string): EmrIndexDocument | null {
   return localStore.get(caseId) ?? null;
 }
 
+/**
+ * 다시 인덱싱한 문서에 평가자가 고른 제외·포함을 이어받는다.
+ * 원문이 바뀌면 문단 번호가 밀리므로 번호가 아니라 문단 내용으로 찾는다. 같은 내용이 반복되면 나온 순서로 맞추고,
+ * 내용이 바뀐 문단에는 이어받지 않는다. Rust `keep_user_choices`와 같은 기준이다.
+ */
+function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | null): EmrIndexDocument {
+  const chosen = new Map((previous?.curation ?? []).filter((item) => item.promotedBy !== 'auto').map((item) => [item.spanId, item]));
+  if (chosen.size === 0) return next;
+  const byText = new Map<string, Array<EmrCurationState | undefined>>();
+  for (const span of previous?.spans ?? []) {
+    const text = span.rawExcerpt.trim();
+    byText.set(text, [...(byText.get(text) ?? []), chosen.get(span.spanId)]);
+  }
+  const curation = next.curation.map((item, index) => {
+    const choice = byText.get(next.spans[index].rawExcerpt.trim())?.shift();
+    return choice ? { ...choice, caseId: item.caseId, sourceId: item.sourceId, spanId: item.spanId } : item;
+  });
+  const counts = spanPoolCounts({ curation });
+  return { ...next, curation, stats: { ...next.stats, activeCount: counts.active, flaggedCount: counts.flagged, foldedCount: counts.folded } };
+}
+
+/** 원문을 다시 인덱싱해 로컬에 저장한다. 평가자가 고른 제외·포함은 이어받는다. */
+export function reindexEmrLocal(rawText: string, caseId: string, options: IndexEmrOptions = {}): EmrIndexDocument {
+  return saveEmrIndexLocal(keepUserChoices(indexEmrLocal(rawText, caseId, options), loadEmrIndexLocal(caseId)));
+}
+
+/** `included`는 평가자가 제외하지 않은 문단 전체다. */
+export type EmrPoolFilter = EmrSpanPool | 'all' | 'included';
+
 export function searchEmrSpansLocal(
   caseId: string,
   query: string,
-  pool?: EmrSpanPool | 'all',
+  pool?: EmrPoolFilter,
   limit = 30,
 ): EmrSpanSearchHit[] {
   const doc = localStore.get(caseId);
@@ -128,7 +157,7 @@ export function searchEmrSpansLocal(
   for (const span of doc.spans) {
     if (!span.rawExcerpt.toLowerCase().includes(needle)) continue;
     const currentPool = curationBySpan.get(span.spanId)?.pool ?? 'active';
-    if (pool && pool !== 'all' && currentPool !== pool) continue;
+    if (pool === 'included' ? currentPool === 'folded' : pool && pool !== 'all' && currentPool !== pool) continue;
     const lower = span.rawExcerpt.toLowerCase();
     const pos = lower.indexOf(needle);
     const start = Math.max(0, pos - 60);

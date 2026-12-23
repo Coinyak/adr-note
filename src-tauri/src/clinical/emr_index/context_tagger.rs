@@ -371,31 +371,9 @@ pub fn tag_span(
     }
 }
 
-fn has_vital_entity(annotation: &EmrSpanAnnotation) -> bool {
-    annotation.entities.iter().any(|entity| entity.kind == "vital")
-}
-
-/// 서명·작성자 메타 전용의 짧은 줄인지 판정한다. 임상 본문이 섞인 경과기록은 접지 않는다.
-fn is_signature_meta_only(text: &str) -> bool {
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    if lines.is_empty() || lines.len() > 3 {
-        return false;
-    }
-    let has_signature = lines
-        .iter()
-        .any(|line| has_any(line, &["작성자", "서명", "signature"]));
-    has_signature && lines.iter().all(|line| line.chars().count() <= 60)
-}
-
-/// 초기 비파괴 풀 분류. 위험 신호는 항상 Flagged로 보존하고, 자동 폐기는 Folded 뷰 전환만 한다.
-pub fn initial_pool(
-    span: &EmrSpan,
-    annotation: &EmrSpanAnnotation,
-) -> (&'static str, &'static str, &'static str) {
+/// 초기 풀 분류. 위험 신호가 있으면 Flagged로 표시한다.
+/// 문단을 숨길지는 평가자만 정한다. 단어로 추측해 접으면 'BP 120/80. 전신 발진 발생함.' 같은 문단이 AI에게 가지 않는다.
+pub fn initial_pool(annotation: &EmrSpanAnnotation) -> (&'static str, &'static str, &'static str) {
     if let Some(signal) = annotation.risk_signals.first() {
         let (code, label) = match signal.as_str() {
             "other_dept_rx" => ("OTHER_DEPT_RX", "타과 신규·변경 처방약"),
@@ -407,25 +385,6 @@ pub fn initial_pool(
             _ => ("RISK_SIGNAL", "자동 검토 후보"),
         };
         return ("flagged", code, label);
-    }
-    let text = span.raw_excerpt.to_lowercase();
-    if annotation.temporality == "scheduled_future" {
-        return ("folded", "SCHEDULED_ORDER", "미래 예정 오더");
-    }
-    if annotation.polarity == "negated"
-        && (span.section_kind == "ros" || has_any(&text, &["ros", "부인", "denies", "negative"]))
-    {
-        return ("folded", "NEGATIVE_ROS", "음성 ROS·부정 소견");
-    }
-    if is_signature_meta_only(&span.raw_excerpt) {
-        return ("folded", "SIGNATURE", "서명·작성자 줄");
-    }
-    if has_vital_entity(annotation)
-        && !annotation.risk_signals.iter().any(|signal| signal == "abnormal_vital")
-        && (has_any(&text, &["bp", "혈압", "vital", "맥박", "체온", "spo2", "blood pressure"])
-            || span.section_kind == "vital")
-    {
-        return ("folded", "NORMAL_VITAL", "정상 반복 활력징후");
     }
     ("active", "ACTIVE", "핵심 임상 기록")
 }
@@ -457,18 +416,18 @@ mod tests {
         let neg = span_of("ROS: 발진 없음, 오심 부인, no rash", 0);
         let ann = tag_span(&neg, None, Some("2026-12-16"));
         assert_eq!(ann.polarity, "negated");
-        assert_eq!(initial_pool(&neg, &ann).0, "folded");
+        assert_eq!(initial_pool(&ann).0, "active");
 
         let scheduled = span_of("검사희망일 : 2027-01-25\n시행 예정", 0);
         let ann = tag_span(&scheduled, None, Some("2026-12-16"));
         assert_eq!(ann.temporality, "scheduled_future");
-        assert_eq!(initial_pool(&scheduled, &ann).0, "folded");
+        assert_eq!(initial_pool(&ann).0, "active");
 
         let mar = span_of("08:00 합성약A 10mg PO X", 0);
         let ann = tag_span(&mar, None, Some("2026-12-16"));
         assert_eq!(ann.admin_status, "not_administered");
         assert!(ann.risk_signals.iter().any(|s| s == "mar_conflict"));
-        assert_eq!(initial_pool(&mar, &ann).0, "flagged");
+        assert_eq!(initial_pool(&ann).0, "flagged");
     }
 
     #[test]
@@ -484,12 +443,12 @@ mod tests {
         let normal = span_of("BP 120/80 mmHg", 0);
         let ann = tag_span(&normal, None, Some("2026-12-16"));
         assert!(!ann.risk_signals.iter().any(|s| s == "abnormal_vital"));
-        assert_eq!(initial_pool(&normal, &ann).0, "folded");
+        assert_eq!(initial_pool(&ann).0, "active");
 
         let allergy = span_of("과거 페니실린 알레르기 아나필락시스력", 0);
         let ann = tag_span(&allergy, None, Some("2026-12-16"));
         assert!(ann.risk_signals.iter().any(|s| s == "allergy_hx"));
-        assert_eq!(initial_pool(&allergy, &ann).0, "flagged");
+        assert_eq!(initial_pool(&ann).0, "flagged");
 
         let other = span_of("외래경과 작성과: 호흡기내과 (2026-12-01)\n합성약B 5mg", 0);
         let ann = tag_span(&other, Some("심장내과"), Some("2026-12-16"));
@@ -501,7 +460,7 @@ mod tests {
         let bullet = span_of("- 전신 발진 발생", 0);
         let ann = tag_span(&bullet, None, Some("2026-12-16"));
         assert_eq!(ann.polarity, "affirmed");
-        assert_eq!(initial_pool(&bullet, &ann).0, "active");
+        assert_eq!(initial_pool(&ann).0, "active");
 
         let negative = span_of("- 발진 없음", 0);
         let ann = tag_span(&negative, None, Some("2026-12-16"));
@@ -531,16 +490,16 @@ mod tests {
     }
 
     #[test]
-    fn signature_meta_short_line_folds_but_progress_note_with_author_stays_active() {
-        let signature = span_of("작성자: 합성의사\n서명: 합성", 0);
-        let ann = tag_span(&signature, None, Some("2026-12-16"));
-        assert_eq!(initial_pool(&signature, &ann).0, "folded");
-
-        let note = span_of(
-            "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n흉통으로 내원하여 검사 후 경과 관찰 중이며 다음 외래 재평가 예정\r\n작성자: 합성의사",
-            0,
-        );
-        let ann = tag_span(&note, None, Some("2026-12-16"));
-        assert_eq!(initial_pool(&note, &ann).0, "active");
+    fn never_hides_a_paragraph_by_guessing_from_words() {
+        for raw in [
+            "BP 120/80 HR 80. 합성약A 투약 중 전신 발진 발생하여 중단함.",
+            "전신 발진 발생함. 호흡곤란 부인.",
+            "합성약A 투여함\n다음 방문일 시행 예정",
+            "전신 발진 발생함.\n서명: 합성",
+            "작성자: 합성의사\n서명: 합성",
+        ] {
+            let ann = tag_span(&span_of(raw, 0), None, Some("2026-12-16"));
+            assert_ne!(initial_pool(&ann).0, "folded", "{raw}");
+        }
     }
 }

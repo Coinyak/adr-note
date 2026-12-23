@@ -28,6 +28,11 @@ import { repullEmrSpans, promoteRepulledSpan } from '../workspace/ai/emrRepull';
 import { loadEmrIndexSafe, updateEmrSpanPoolSafe } from '../services/tauri/emr';
 import { splitEmrIntoChunks, choosePipelineMode } from '../utils/promptStages';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
+import type { EmrIndexDocument } from '../types/emrIndex';
+import { excludeSpan } from './support/excludeSpan';
+
+/** 평가자가 표식이 든 두 문단을 제외한 문서. */
+const excludeMarkers = (doc: EmrIndexDocument) => doc.spans.filter((span) => /FOLDED_(?:ROS|OTHER)_MARKER/.test(span.rawExcerpt)).reduce((next, span) => excludeSpan(next, span.spanId), doc);
 
 const adr = (over: Partial<AdrRow> = {}): AdrRow => ({
   term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '', ...over,
@@ -344,7 +349,7 @@ describe('Phase 1/2 — lossless 100K EMR, ConText/MAR, repull, extract fixes, d
     expect(verifyLosslessSpans(raw, doc.spans)).toBe(true);
     expect(doc.pageIndex.length).toBeGreaterThan(1);
     expect(doc.stats.spanCount).toBe(doc.spans.length);
-    expect(doc.stats.foldedCount).toBeGreaterThan(0);
+    expect(doc.stats.foldedCount).toBe(0);
     expect(doc.stats.flaggedCount).toBeGreaterThan(0);
     expect(doc.annotations.some((a) => a.riskSignals.includes('abnormal_lab'))).toBe(true);
     expect(doc.annotations.some((a) => a.riskSignals.includes('abnormal_vital'))).toBe(true);
@@ -353,16 +358,14 @@ describe('Phase 1/2 — lossless 100K EMR, ConText/MAR, repull, extract fixes, d
     const rosSpan = doc.spans.find((span) => span.rawExcerpt.includes('FOLDED_ROS_MARKER'))!;
     const rosAnnotation = doc.annotations.find((a) => a.spanId === rosSpan.spanId)!;
     expect(rosAnnotation.polarity).toBe('negated');
-    expect(doc.curation.find((c) => c.spanId === rosSpan.spanId)?.pool).toBe('folded');
     const scheduledSpan = doc.spans.find((span) => span.rawExcerpt.includes('검사희망일'))!;
     expect(doc.annotations.find((a) => a.spanId === scheduledSpan.spanId)?.temporality).toBe('scheduled_future');
-    expect(doc.curation.find((c) => c.spanId === scheduledSpan.spanId)?.pool).toBe('folded');
     expect(splitEmrIntoChunks(raw).map((chunk) => chunk.text).join('')).toBe(raw);
   });
 
   test('Folded → Re-pull → Promote → Fold is reversible and V1 asks about context without blocking cited rows', async () => {
     const raw = buildLongSyntheticEmr();
-    const doc = indexEmrLocal(raw, 'case_repull', { primaryDept: '심장내과', referenceDate: '2026-12-16' });
+    const doc = excludeMarkers(indexEmrLocal(raw, 'case_repull', { primaryDept: '심장내과', referenceDate: '2026-12-16' }));
     saveEmrIndexLocal(doc);
     const folds = searchEmrSpansLocal('case_repull', 'FOLDED_ROS_MARKER', 'folded', 5);
     expect(folds.length).toBeGreaterThan(0);
@@ -446,7 +449,7 @@ P]
 
   test('decomposed pipeline maps chunks, runs Step A→V1~V3→1x repair→Step B→Step C→V4~V6 for 100K+ EMR', async () => {
     const raw = buildLongSyntheticEmr();
-    const doc = indexEmrLocal(raw, 'case_pipeline', { primaryDept: '심장내과', referenceDate: '2026-12-16' });
+    const doc = excludeMarkers(indexEmrLocal(raw, 'case_pipeline', { primaryDept: '심장내과', referenceDate: '2026-12-16' }));
     const safeSpan = doc.spans.find((span) => {
       const ann = doc.annotations.find((a) => a.spanId === span.spanId);
       const pool = doc.curation.find((c) => c.spanId === span.spanId)?.pool;
@@ -470,7 +473,7 @@ P]
       caseId: 'case_pipeline',
       reportConfig: DEFAULT_REPORT_CONFIG,
       doc,
-      repullQueries: ['FOLDED_ROS_MARKER'],
+      repullQueries: ['FOLDED_ROS_MARKER', '합성 진단'],
       callAi: async (prompt, meta) => {
         prompts.push({ stage: meta.stage, prompt });
         if (meta.stage === 'map') return JSON.stringify({ summary: '합성 청크 요약', suspectedSignals: ['예정 오더'] });
@@ -496,7 +499,8 @@ P]
     expect(output.compiledRules.priority).toEqual([
       'tier1_safety', 'tier1_guideline', 'case', 'profile', 'writing_settings', 'global', 'fallback',
     ]);
-    expect(output.repullContext).toContain('FOLDED_ROS_MARKER');
+    // 평가자가 제외한 문단은 리뷰가 직접 찾아도 돌아오지 않는다.
+    expect(output.repullContext).not.toMatch(/FOLDED_|접힘/);
     const stepA = prompts.find((item) => item.stage === 'extract')!;
     expect(stepA.prompt).not.toContain('FOLDED_OTHER_MARKER');
     expect(stepA.prompt).not.toContain('FOLDED_ROS_MARKER');

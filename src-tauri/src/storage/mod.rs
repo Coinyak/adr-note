@@ -57,6 +57,7 @@ where
 
 mod workspace_fs;
 pub mod emr_store;
+mod emr_curation;
 mod emr_search;
 
 pub use workspace_fs::WorkspacePaths;
@@ -204,15 +205,14 @@ impl AdrStorage {
         primary_dept: Option<&str>,
         reference_date: Option<&str>,
     ) -> Result<crate::clinical::emr_index::EmrIndexDocument, String> {
-        let doc = crate::clinical::emr_index::index_emr(
+        let mut doc = crate::clinical::emr_index::index_emr(
             raw_text,
             case_id,
             source_id,
             primary_dept,
             reference_date,
         );
-        emr_store::ensure_schema(&self.conn)?;
-        emr_store::persist_emr_index(&self.conn, &doc)?;
+        emr_store::persist_emr_index(&self.conn, &mut doc)?;
         Ok(doc)
     }
 
