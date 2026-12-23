@@ -151,13 +151,19 @@ export function dropV1BlockedRows(
   };
 }
 
+/** AI가 빠뜨리거나 null로 보낸 칸은 빈칸으로 둔다. 칸 하나 때문에 리뷰 전체가 멈추지 않게 한다. */
+const ADR_BLANK = { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' };
+const DRUG_BLANK = { drug: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', action: '' };
+const fillRow = <T extends object>(row: T, blank: object): T => (
+  { ...blank, ...Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null && value !== undefined)) } as T);
+
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null, spans: readonly EmrSpan[] = []): StepAExtraction {
   const source = parsed ?? {};
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
-    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows), spans),
-    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows), spans),
-    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows), spans),
+    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => fillRow(row, ADR_BLANK)), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => fillRow(row, { ...DRUG_BLANK, rechallenge: '' })), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => fillRow(row, DRUG_BLANK)), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning

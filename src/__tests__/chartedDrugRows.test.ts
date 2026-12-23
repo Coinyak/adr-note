@@ -1,11 +1,12 @@
 import { act } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
-import { createBlankCase } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex';
 import type { AdrCase } from '../types/adr';
 import { FAST_PATH_MAX_CHARS } from '../utils/promptStages';
+import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { excludeSpan } from './support/excludeSpan';
 import { setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
@@ -160,6 +161,14 @@ describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
 
   test('긴 원문에서도 AI에게 보낸다', async () => {
     expect((await reviewNote('charted_sent')).extraction).toContain('합성정 10mg 복용 후 전신 발진 발생함.');
+  });
+
+  test('AI가 칸을 빠뜨리거나 null로 보내도 긴 원문용 검증을 건너뛰지 않는다', async () => {
+    const partial = { opinion: '합성정 복용 후 발진이 발생하였다.', adrRows: [{ term: '전신 발진', outcome: null }], suspectRows: [{ drug: '합성정 10mg', startDate: null }], concomRows: [{ drug: '합성약 B', action: null }] };
+    const output = await runLongEmrPipeline({ rawEmr: source, caseId: 'charted_partial', reportConfig: DEFAULT_REPORT_CONFIG, callAi: async () => JSON.stringify(partial) });
+    expect(output.ok).toBe(true);
+    expect(output.rows.adrRows).toMatchObject([{ term: '전신 발진', outcome: '', sae: '' }]);
+    expect(output.rows.suspectRows).toMatchObject([{ drug: '합성정 10mg', startDate: '' }]);
   });
 
   test('평가자가 제외한 문단은 보내지 않지만, 거기에만 적힌 약과 이상반응을 지우지는 않는다', async () => {
