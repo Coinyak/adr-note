@@ -25,9 +25,6 @@ import {
 } from './ruleDefaults';
 export type { CompiledRuleSet } from '../../types/governance';
 export {
-  EVAL_TOOL_DEFS,
-  OPINION_PART_DEFS,
-  SLOT_ORDER,
   buildEvaluationPromptBlock,
   resolveEvaluationPromptSettings,
 } from './ruleDefaults';

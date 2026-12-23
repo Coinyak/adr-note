@@ -72,10 +72,6 @@ const MASCOT_ACTIVITIES = {
   review: { pose: 'thinking', label: '리뷰 중…' },
 } as const satisfies Record<MascotActivity, { pose: 'thinking' | 'writing'; label: string }>;
 
-
-
-export type { ChatAttachment };
-
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,

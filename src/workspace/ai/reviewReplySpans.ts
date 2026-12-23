@@ -14,7 +14,7 @@ import {
 } from '../../domain/verification/numericQuarantine';
 
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
-export type { NumericHoldInfo, NumericHoldRow } from '../../domain/verification/numericQuarantine';
+export type { NumericHoldInfo } from '../../domain/verification/numericQuarantine';
 
 export type ParsedReviewWithNumericHold = ParsedReview & { numericHold?: NumericHoldInfo };
 

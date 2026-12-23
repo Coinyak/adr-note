@@ -9,8 +9,8 @@ import type {
 import { EMR_PARSER_VERSION, segmentEmr } from './segmenter';
 import { drugTokens, initialSpanPool, tagEmrSpan } from './contextTagger';
 
-export { EMR_PARSER_VERSION, concatEmrSpans, segmentEmr, verifyLosslessSpans } from './segmenter';
-export { POOL_LABELS, RISK_SIGNAL_LABELS, initialSpanPool, tagEmrSpan } from './contextTagger';
+export { concatEmrSpans, verifyLosslessSpans } from './segmenter';
+export { POOL_LABELS } from './contextTagger';
 export type { EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
 
 function stableSourceId(caseId: string, rawText: string): string {

@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { createBlankCase } from '../../src/data/seedCases';
+import type { createBlankCase } from '../../../src/data/seedCases';
 import { fetchDevServerModule } from './devServerModule';
 
 export const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';

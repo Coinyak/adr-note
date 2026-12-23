@@ -366,7 +366,3 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
   }
   return { code: 'V1', ok: violations.length === 0, violations, warnings };
 }
-
-export function verifyV1SpanConText(input: SpanContextInput): VerificationResult {
-  return verifySpanConTextGuard(input);
-}
