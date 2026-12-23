@@ -418,7 +418,3 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     tamperedTokens: Array.from(new Set(tamperedTokens)),
   };
 }
-
-export function verifyV3NumericFormulation(input: NumericFormulationInput): NumericFormulationResult {
-  return verifyNumericFormulationGuard(input);
-}

@@ -41,11 +41,10 @@ import {
   buildStepCPrompt,
   buildStepCComparisonContext,
   choosePipelineMode,
-  formatSpanBlock,
   needsChunkMap,
   splitEmrIntoChunks,
 } from '../../utils/promptStages';
-import { buildTargetedRepairPrompt, runTargetedRepair } from './targetedRepair';
+import { runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
@@ -62,8 +61,7 @@ import {
   verifyExtractionStage,
 } from './longEmrPipelineSupport';
 import type { PipelineRuleEval, StepAExtraction, StepCAiPair } from './longEmrPipelineSupport';
-export { extractJsonFromReply } from './longEmrPipelineSupport';
-export type { PipelineRuleEval, StepAClinicalReasoning, StepAExtraction } from './longEmrPipelineSupport';
+export type { PipelineRuleEval, StepAExtraction } from './longEmrPipelineSupport';
 
 export interface LongEmrPipelineInput {
   rawEmr: string;
@@ -521,5 +519,3 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     ...(numericHold ? { numericHold } : {}),
   };
 }
-
-export { buildTargetedRepairPrompt, formatSpanBlock };

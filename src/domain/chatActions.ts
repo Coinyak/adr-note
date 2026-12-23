@@ -23,9 +23,9 @@ import { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 import { looksLikeLongClinicalPaste } from './chatPaste';
 export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chatClarificationCards';
 export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
-export { parseProposalFollowup, type ProposalFollowupAction } from './chatProposalFollowup';
+export { parseProposalFollowup } from './chatProposalFollowup';
 import { isRuleQuestion, isRuleSaveRefusal, parseInProgressScopeNarrow } from './chatRuleIntentGuards';
-export { parseInProgressScopeNarrow, type InProgressScopeNarrow } from './chatRuleIntentGuards';
+export { parseInProgressScopeNarrow } from './chatRuleIntentGuards';
 export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
 export interface LocalChatAction {

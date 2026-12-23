@@ -53,16 +53,6 @@ export const GOVERNANCE_PRIORITY = [
   'fallback',
 ] as const satisfies readonly GovernanceScope[];
 
-export const GOVERNANCE_CONFLICT_AXIS_LABELS: Record<GovernanceConflictAxis, string> = {
-  tone_ending: '문장 어미',
-  length_bound: '분량 상·하한',
-  format_layout: '서식·줄바꿈',
-  extraction_scope: '추출 범위',
-  terminology_lang: '용어·도구 표기',
-  section_inclusion: '섹션 포함·제외',
-  tier1_safety: 'Tier 1 안전',
-};
-
 export interface ExtractionPolicySettings {
   extractionScope?: ExtractionScope;
   folding?: {

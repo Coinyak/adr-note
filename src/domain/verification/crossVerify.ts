@@ -14,40 +14,20 @@ import { verifyLiteratureCitationAudit } from './citationAudit';
 import type { RowWithSpans } from './types';
 
 export type {
-  AnnotationLike,
-  CitationBadge,
   ComparisonCard,
   CrossVerificationInput,
   CrossVerificationOutput,
-  LiteratureAuditInput,
-  LiteratureAuditResult,
-  MeddraDictionaryEntryLike,
-  MeddraDictionarySnapshot,
-  ParityConflict,
-  ParityInput,
-  ParityResult,
-  RowWithSpans,
-  SpanLike,
-  SpanRefLike,
-  Tier1AuditInput,
-  Tier1AuditResult,
   VerificationResult,
   VerificationViolation,
-  VerifierCode,
 } from './types';
-export type { SpanContextInput } from './spanGuard';
-export type { FullTemporalInput, FullTemporalResult } from './temporalGuard';
-export type { NumericFormulationInput, NumericFormulationResult } from './numericGuard';
-export { verifySpanConTextGuard, verifyV1SpanConText } from './spanGuard';
-export { verifyFullTemporalGuard, verifyV2FullTemporal } from './temporalGuard';
+export { verifySpanConTextGuard } from './spanGuard';
+export { verifyFullTemporalGuard } from './temporalGuard';
 export {
-  extractAnalytePairs,
   verifyNumericFormulationGuard,
-  verifyV3NumericFormulation,
 } from './numericGuard';
-export { verifyParity, verifyV4Parity } from './parityGuard';
-export { verifyTier1GuidelineAudit, verifyV5Tier1GuidelineAudit } from './guidelineAudit';
-export { verifyLiteratureCitationAudit, verifyV6LiteratureAudit } from './citationAudit';
+export { verifyParity } from './parityGuard';
+export { verifyTier1GuidelineAudit } from './guidelineAudit';
+export { verifyLiteratureCitationAudit } from './citationAudit';
 
 /** V1~V6를 순서대로 실행하는 단일 결정론적 검증 파이프라인. */
 export function runCrossVerification(input: CrossVerificationInput): CrossVerificationOutput {

@@ -100,7 +100,3 @@ export function verifyParity(input: ParityInput): ParityResult {
   }
   return { code: 'V4', ok: violations.length === 0, violations, warnings, conflicts };
 }
-
-export function verifyV4Parity(input: ParityInput): ParityResult {
-  return verifyParity(input);
-}

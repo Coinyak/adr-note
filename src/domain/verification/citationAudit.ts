@@ -200,7 +200,3 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   }
   return { code: 'V6', ok: violations.length === 0, violations, warnings, badges };
 }
-
-export function verifyV6LiteratureAudit(input: LiteratureAuditInput): LiteratureAuditResult {
-  return verifyLiteratureCitationAudit(input);
-}

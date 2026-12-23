@@ -1,0 +1,21 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx!",
+    "scripts/*.mjs",
+    ".github/*.mjs",
+    "evals/assertions.mjs",
+    "evals/seriousness/ollama.mjs"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,mjs}!",
+    "!src/__tests__/**!",
+    "!src/testSetup.ts!",
+    "tests/**/*.ts",
+    "evals/**/*.{ts,mjs}",
+    "scripts/**/*.mjs",
+    ".github/**/*.mjs"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "vitest": { "config": ["vite.config.ts", "evals/vitest.config.ts"] }
+}
