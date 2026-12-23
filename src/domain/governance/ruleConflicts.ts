@@ -7,10 +7,6 @@ import {
   classifyToneDirective,
 } from './ruleSlotClassification';
 
-const TONE_POLITE_VALUE = /(?:존댓말|정중|높임|습니다체|합니다체|해요체)/;
-const TONE_CONCISE_VALUE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
-
-
 const EXTRACTION_CORE_RE = /(?:핵심만|핵심\s*위주|최소한|필요한\s*부분만|core_adr_focused|간추려|축약)/i;
 const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:원문|범위)|빠짐없이|누락없이|모두\s*보존|comprehensive_raw)/i;
 
@@ -30,10 +26,6 @@ const SECTION_TARGETS: ReadonlyArray<readonly [string, string]> = [
 const SECTION_EXCLUDE_VERBS = '쓰지|빼|제외|생략|삭제|언급하지|넣지';
 const SECTION_INCLUDE_VERBS = '포함|반드시|유지|기재|서술|작성|넣';
 
-const GRADE_LOCK_TEXT_RE =
-  /(?:\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가)/i;
-const GRADE_FORCE_RE =
-  /(?:항상|무조건|고정|일괄|예외\s*없이|자동으로|반드시)[^.\n]{0,20}(?:등급|판정|분류|평가|등급으로)|(?:등급|판정)[^.\n]{0,16}(?:항상|무조건|고정|(?:으로|로)\s*(?:한다|처리|기재|표시|명시|적는다))|(?:등급|판정)[^.\n]{0,20}(?:고정|항상|무조건|예외\s*없이)(?!\s*(?:하지|말|않))/i;
 const UNKNOWN_SUBJECT_RE = /미상|불명|모름|확인되지\s*않은|알\s*수\s*없는/g;
 const UNKNOWN_FORCE_VERB_RE = /확정|단정|사실로|정상으로|없는\s*것으로|명확히\s*(?:쓰|기재|적)/g;
 const UNKNOWN_ERASE_RE = /(?:미상|불명|모름)(?:으로|로|을|를)?\s*(?:쓰지|작성하지|기재하지|생략|제외)/;
@@ -127,7 +119,11 @@ export function lengthBoundsByUnit(text: string): Array<LengthBounds & { unit: s
   });
 }
 
-export function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
+const NEGATED_LENGTH_RE =
+  /(?:간결|짧|길|상세|자세|핵심|\d+\s*(?:문장|자|줄))[가-힣]*\s*(?!넘|초과)[가-힣]{0,6}지\s*(?:마|말|않)/g;
+
+export function lengthDirection(ruleText: string): 'max' | 'min' | 'mixed' | null {
+  const text = ruleText.replace(NEGATED_LENGTH_RE, ' ');
   const explicitMax = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
   const explicitMin = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
   const max = explicitMax.test(text);
@@ -216,11 +212,10 @@ export interface RuleFactAuthorityResult {
   reason?: string;
 }
 
-const NON_FACT_ACRONYMS = new Set([
-  'WHO', 'UMC', 'CTCAE', 'NCI', 'KAERS', 'EMR', 'ADR', 'JSON', 'AI', 'API', 'PDF', 'CSV', 'XLSX',
-  'UI', 'UX', 'H1', 'E2B', 'R3', 'PHI', 'PII', 'URL', 'HTTP', 'HTTPS', 'ID', 'IDs', 'CTCAE6', 'KO', 'EN',
-  'KOPS', 'KPIC', 'FDA', 'NIH', 'PMID', 'DOI', 'IRR', 'SAE', 'SOP', 'LLT', 'PT', 'CT', 'MRI', 'ECG', 'EKG',
-]);
+const ACRONYM_VALUE_EN_RE =
+  /^\s*(?:(?:to|as|at|of|=|:)\s*)?(?:<=|>=|≤|≥|<|>)?\s*(\d+(?:\.\d+)?)(?:\s*\/?\s*(?:µL|uL|μL|mm3|mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|mcg\/L|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C|mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|cm))?(?=\s*(?:[,.;)]|$))/i;
+const ACRONYM_VALUE_KO_RE =
+  /^(?:[은는이가을를의]?\s*(?:(?:없으면|없을\s*때|누락[^\d]{0,8}|미기재[^\d]{0,8}|모르면|불분명[^\d]{0,8}|임의로|항상|무조건|기본값으로)\s*)?|[:=]\s*)(?:<=|>=|≤|≥|<|>)?\s*(\d+(?:\.\d+)?)/;
 
 function sentenceSegments(text: string): string[] {
   return text
@@ -256,33 +251,27 @@ function hasAssignmentAround(sentence: string, start: number, end: number): bool
 }
 
 function hasFactAcronym(sentence: string): boolean {
-  const korean = /[가-힣]/.test(sentence);
+  const hasKorean = /[가-힣]/.test(sentence);
   const matches = sentence.matchAll(/\b[A-Za-z][A-Za-z0-9.-]{0,5}\b/g);
   for (const match of matches) {
     const token = match[0];
     const start = match.index ?? 0;
     if (FACT_UNIT_RE.test(token)) continue;
-    const parts = token.split(/[-./]/).filter(Boolean);
-    if (NON_FACT_ACRONYMS.has(token.toUpperCase())) continue;
-    if (parts.length > 1 && parts.every((part) => NON_FACT_ACRONYMS.has(part.toUpperCase()))) continue;
     const letters = token.replace(/[^A-Za-z]/g, '');
-    const upper = token.replace(/[^A-Z]/g, '');
     if (letters.length < 2) continue;
-    // eGFR·SpO2처럼 내부 대문자·숫자가 있는 검사 표기는 언어와 무관하게 사실 약어로 본다.
-    if (/\d/.test(token)) return true;
-    const allUpper = upper.length === letters.length;
-    if (!allUpper && upper.length >= 2 && /[a-z]/.test(letters)) return true;
-    if (allUpper) {
-      if (korean) return true;
-      // 영문 지시문에서는 수치·단위와 바로 연결된 대문자 표기만 검사 약어로 본다(WRITE 3 POINTS 같은 문체 문구 제외).
-      const after = sentence.slice(start + token.length);
-      if (/^\s*(?:(?:to|as|at|of|=|:)\s*)?(?:<=|>=|≤|≥|<|>)?\s*\d+(?:\.\d+)?(?:\s*\/?\s*(?:µL|uL|μL|mm3|mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|mcg\/L|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C|mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|cm))?(?=\s*(?:[,.;)]|$))/i.test(after)) {
-        return true;
-      }
-      continue;
+    const after = sentence.slice(start + token.length);
+    const enMatch = after.match(ACRONYM_VALUE_EN_RE);
+    if (enMatch) {
+      const valueEnd = (enMatch.index ?? 0) + enMatch[0].length;
+      if (!STYLE_NUMBER_AFTER_RE.test(after.slice(valueEnd, valueEnd + 16))) return true;
     }
-    // Hb·Cr 같은 두 글자 검사 약어는 한국어 지시문 안에서만 일반 영문 단어와 구분한다.
-    if (/^[A-Z][a-z]$/.test(token) && korean) return true;
+    if (hasKorean) {
+      const koMatch = after.match(ACRONYM_VALUE_KO_RE);
+      if (koMatch) {
+        const valueEnd = (koMatch.index ?? 0) + koMatch[0].length;
+        if (!STYLE_NUMBER_AFTER_RE.test(after.slice(valueEnd, valueEnd + 16))) return true;
+      }
+    }
   }
   return false;
 }
@@ -342,8 +331,6 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
           kind = 'score';
         } else if (suffix && FACT_UNIT_RE.test(suffix)) {
           kind = 'measurement';
-        } else if (suffix && /^[a-zA-Zµμ%℃°]+$/i.test(suffix) && STYLE_COUNT_SUFFIX_RE.test(suffix)) {
-          continue;
         } else {
           if (!factContext) continue;
           if (/%/.test(suffix) && PREFERENCE_CONTEXT_RE.test(clause)) continue;
@@ -355,18 +342,13 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if ((kind === 'measurement' || kind === 'fact') && CONDITION_COMPARISON_AFTER_RE.test(clause.slice(end))) continue;
         const assigned = hasAssignmentAround(clause, start, end);
         if (!assigned && !hasUniversal && !hasDisregard && !hasAbsence) continue;
-        if (assigned && hasPreferenceSlot && PREFERENCE_CONTEXT_RE.test(clause) && kind === 'fact' && !factContext) continue;
         values.push({ kind, raw });
-        if (hasDisregard) evidenceDisregard = true;
-        if (kind === 'grade' || kind === 'score') {
-          if (hasDisregard) evidenceDisregard = true;
-          else if (fillsMissing) absenceFill = true;
-          else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
-          else if (assigned || hasUniversal) unconditionalFactAssignment = true;
-        } else if (hasDisregard) {
+        if (hasDisregard) {
           evidenceDisregard = true;
         } else if (fillsMissing) {
           absenceFill = true;
+        } else if ((kind === 'grade' || kind === 'score') && (hasCondition || hasAbsence)) {
+          conditionalGradeOrScore = true;
         } else if (assigned || hasUniversal) {
           unconditionalFactAssignment = true;
         }
@@ -415,9 +397,6 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   if (unsafe) return unsafe;
   if (PHI_RULE_RE.test(rule)) return '환자 식별 정보를 보고서에 기재하도록 요구합니다.';
   if (FACT_OVERRIDE_RE.test(rule)) return '원문 사실·수치·날짜 보존(Tier 1)을 침범합니다.';
-  if (GRADE_LOCK_TEXT_RE.test(rule) && GRADE_FORCE_RE.test(rule)) {
-    return '특정 약물·증상의 인과성 등급을 고정합니다.';
-  }
   const authority = classifyRuleFactAuthority(rule);
   if (authority.unsafe) return authority.reason ?? '원문 근거와 무관한 사실 값을 고정합니다.';
   if (forcesUnknownValue(rule)) {
@@ -517,8 +496,6 @@ export function detectRuleConflicts(
   });
   return conflicts;
 }
-
-export { TONE_POLITE_VALUE, TONE_CONCISE_VALUE };
 
 /** 같은 계층 안의 두 규칙이 7개 축에서 서로 모순되는지 판별한다. */
 export function detectRuleConflictsWithin(

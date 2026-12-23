@@ -2,9 +2,9 @@ export type LayoutValue = 'prose' | 'list';
 export type ToneValue = 'concise' | 'polite';
 export type LanguageValue = 'en' | 'ko';
 
-const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체)/;
+const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체|해요체)/;
 const TONE_CONCISE_RE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
-const TONE_ANY_RE = /(?:존댓말|정중|높임|습니다체|합니다체|간결체|보고체|평서체|한다체|반말|개조식)/;
+const TONE_ANY_RE = /(?:존댓말|정중|높임|습니다체|합니다체|해요체|간결체|보고체|평서체|한다체|반말|개조식)/;
 
 const LAYOUT_PROSE_RE = /(?:줄글|문단형?|문단(?:식|으로|로)?|서술형|산문|prose)/i;
 const LAYOUT_LIST_RE = /(?:개조식|불릿|목록|글머리|줄\s*바꿈|줄바꿈|리스트|timeline|시간순)/i;
