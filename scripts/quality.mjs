@@ -2,48 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 
-const wikiPath = 'docs/development-wiki/workspace.md';
-
-const tsxTests = new Set(['chatRuleConfirm', 'ruleDelivery', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'userRuleGovernance', 'userRuleSettingsIsolation']);
-const workspaceTests = {
-  'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
-  'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
-  'workspace.review': 'src/__tests__/workspace.review.test.tsx',
-  'workspace.chat': 'src/__tests__/workspace.chat.test.tsx',
-  'workspace.selectionContext': 'src/__tests__/workspace.selectionContext.test.tsx',
-  'appUpdate': 'src/__tests__/appUpdate.test.tsx',
-  'appUpdateGate': 'src/__tests__/appUpdateGate.test.tsx',
-  'workspace.mascotLog': 'src/__tests__/workspace.mascotLog.test.tsx',
-};
-
-export const workspaceTestTargets = Object.keys(workspaceTests);
-
-export function testPathFor(name) {
-  return workspaceTests[name] ?? `src/__tests__/${name}.test.${tsxTests.has(name) ? 'tsx' : 'ts'}`;
-}
-
-export const areas = Object.fromEntries(Object.entries({
-  writing: ['쓰기 원문과 첨삭본', ['workspace.persistence', 'workspace.writing', 'workspace.writingDock', 'workflowBoundaries']],
-  proofreading: ['첨삭과 글 위 표시', ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
-  review: ['평가 방식과 근거', ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'realAnswerReplay', 'evidencePreservation']],
-  chat: ['채팅 입력', ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatRuleEntry', 'chatRuleAnswer', 'chatRuleConfirm', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
-  privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace.chat', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'reviewSendPreview', 'llmFallback']],
-  settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery']],
-  persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
-
-  clinical: ['평가 방식과 근거', ['clinicalGolden', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
-  timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
-}).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
-
-export function validateArea(name, registry = areas, exists = fs.existsSync, wiki = fs.readFileSync(wikiPath, 'utf8')) {
-  const area = registry[name];
-  if (!area) throw new Error(`Unknown quick area: ${name}. Choose: ${Object.keys(registry).join(', ')}`);
-  if (!Array.isArray(area.tests) || !area.tests.length) throw new Error(`Area ${name} must contain at least one test target`);
-  for (const file of area.tests) if (!exists(file)) throw new Error(`Missing test target for ${name}: ${file}`);
-  if (!area.evidence || !wiki.includes(`| ${area.evidence} |`)) throw new Error(`Evidence row missing for ${name}: ${area.evidence || '(empty)'} in ${wikiPath}`);
-  return area;
-}
-
 const documentStorageFunctions = new Set(['saveCaseSafe', 'deleteCaseSafe', 'getUnsavedCaseIds']);
 const documentCommands = new Set(['save_case_cmd', 'delete_case_cmd', 'load_cases_cmd']);
 const tauriCoreModule = 'src/services/tauri/core';

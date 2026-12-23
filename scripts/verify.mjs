@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, validateArea, scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
+import { areaContext, areas, evidenceTitles, validateArea, wikiPath } from './areas.mjs';
+import { scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 import { checkFileSizes } from './file-size-guard.mjs';
 import { checkTauriCommands } from './tauri-commands.mjs';
@@ -60,19 +61,22 @@ function rust() {
   run('cargo', ['clippy', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings']);
 }
 function ui() { nodeScript('node_modules/@playwright/test/cli.js', ['test']); }
+const usage = 'Usage: npm run verify -- context <area> | quick <area> | frontend | rust | ui | all';
 try {
   const [scope, area, ...extra] = process.argv.slice(2);
-  if (extra.length || !scope || (scope !== 'quick' && area)) throw new Error('Usage: npm run verify -- quick <area> | frontend | rust | ui | all');
+  if (extra.length || !scope || (!['quick', 'context'].includes(scope) && area)) throw new Error(usage);
   if (scope === 'help') {
-    console.log(`Usage: npm run verify -- quick <area> | frontend | rust | ui | all\nAreas: ${Object.keys(areas).join(', ')}`);
+    console.log(`${usage}\ncontext prints the behavior to keep and the tests for an area; quick runs them.\nAreas: ${Object.keys(areas).join(', ')}`);
+  } else if (scope === 'context') {
+    console.log(areaContext(area));
   } else if (scope === 'quick') {
     const selected = validateArea(area);
-    console.log(`Area: ${area}\nEvidence: docs/development-wiki/workspace.md row "${selected.evidence}"\nTests: ${selected.tests.join(', ')}`);
+    console.log(`Area: ${area}\nEvidence: ${wikiPath} rows "${evidenceTitles(selected).join('", "')}"\nTests: ${selected.tests.join(', ')}`);
     staticChecks();
     vitest(selected.tests, selected.tests);
   } else if (scope === 'frontend') frontend();
   else if (scope === 'rust') rust();
   else if (scope === 'ui') ui();
   else if (scope === 'all') { frontend(); rust(); ui(); }
-  else throw new Error(`Unknown scope: ${scope}. Choose quick, frontend, rust, ui, or all.`);
+  else throw new Error(`Unknown scope: ${scope}. Choose context, quick, frontend, rust, ui, or all.`);
 } catch (error) { console.error(error.message); process.exitCode = 1; }
