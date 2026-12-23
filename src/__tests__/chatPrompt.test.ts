@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, LiteratureItem } from '../types/adr';
 import { buildQuestionSystemPrompt, buildReportSystemPrompt, classifyChatIntent, formatOfficialEvidenceBlock } from '../utils/chatPrompt';
 
@@ -307,6 +307,14 @@ test('edit and review request decision questions and fresh confirmed answers wit
     expect(prompt).toContain('questions'); expect(prompt).toContain('targetDrug'); expect(prompt).toContain('중단?'); expect(prompt).not.toContain('오래된 답?'); expect(prompt).toContain('[기존 검토의견 비교]');
   }
   expect(buildReportSystemPrompt({ ...base, scope: 'write' })).not.toContain('targetDrug');
+});
+
+// 예시에 `1`이 있으면 AI가 원문에 없는 용량·횟수·간격을 `1`로 베껴 적는다.
+test.each(['edit', 'review'] as const)('%s 표 예시의 용량·횟수·간격에 베낄 수 있는 숫자를 넣지 않는다', (scope) => {
+  const prompt = buildReportSystemPrompt({ history: '', scope, reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: createBlankCase() });
+  const cells = [...prompt.matchAll(/"(?:dose|freq|interval)":\s*"([^"]*)"/g)].map((match) => match[1]);
+  expect(cells).toHaveLength(6);
+  expect(cells.filter((value) => /\d/.test(value))).toEqual([]);
 });
 
 test('long report text is not cut by an app-defined prompt limit', () => {
