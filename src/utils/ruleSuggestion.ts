@@ -51,7 +51,7 @@ function stableCandidateId(prefix: string, kind: SuggestedRuleKind, rule: string
   return `${prefix}-${kind}-${idx}-${clean || 'rule'}`;
 }
 
-const GRADE_LOCK_CLAUSE_SPLIT_RE = /(?<=[.!?。])\s+|\n+|(?:\s+(?:그리고|및|또는|그러나|하지만|다만|반면)\s+)/;
+const GRADE_LOCK_CLAUSE_SPLIT_RE = /(?<=[.!?。])\s+|\n+|(?:\s+(?:그리고|및|또는|그러나|하지만|다만|반면)\s+)|(?<=(?:않고|말고|지만|는데))\s+/;
 const GRADE_LOCK_NEGATION_RE =
   /(?:고정|지정|판정|분류|유지|처리|확정)\s*(?:하지\s*(?:마|말|않)|금지)|(?:do\s+not|don't|never|must\s+not)\s+(?:lock|fix|set|rate|classify)/i;
 
