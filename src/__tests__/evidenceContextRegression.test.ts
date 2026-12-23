@@ -78,6 +78,13 @@ describe('중대성 — 코드는 숫자만 판정하고 서술은 원문 그대
     }
   });
 
+  test('한 글자 증상명을 열흘 같은 다른 단어에서 찾아 남의 기록을 붙이지 않는다', () => {
+    const c = caseOf('발진으로 열흘 뒤 재입원하였다.');
+    const notices = severityRecordNotices({ ...c, adrRows: [{ ...c.adrRows[0], term: '열' }, c.adrRows[0]] });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatch(/^발진:/);
+  });
+
   test('측정된 ANC가 500 미만이면 뒤에 다른 치료의 부정이 와도 중대로 올린다', () => {
     const saeOf = (detail: string, term: string) => reconcileAdrSeverity({ ...caseOf(detail), adrRows: [{ ...caseOf(detail).adrRows[0], term }] }).adrRows[0].sae;
     for (const detail of ['ANC 320으로 항암 불가.', 'ANC 318(감소) 확인.']) {
