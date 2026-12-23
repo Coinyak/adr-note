@@ -1,4 +1,5 @@
 import type { VerificationViolation } from '../../domain/verification/types';
+import { KAERS_VALUE_RULE } from '../../constants/kaers';
 import type { EmrSpan, EmrSpanAnnotation } from '../../types/emrIndex';
 import { formatSpanBlock } from '../../utils/promptStages';
 
@@ -39,6 +40,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     '[수리 원칙]',
     '- negated/historical/not_administered/held/scheduled_future 스팬을 활성 사실로 승격하지 않는다.',
     '- 원문 스팬에 존재하는 spanId와 quote만 사용하고, 수치·날짜·함량·제형을 원문과 일치시킨다.',
+    KAERS_VALUE_RULE,
     '- 위반이 없는 행은 그대로 둔다. 동일한 JSON 구조와 필드를 유지해 반환한다.',
   ].join('\n\n');
 }

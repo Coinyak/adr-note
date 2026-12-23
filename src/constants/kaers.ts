@@ -34,6 +34,25 @@ export const KAERS_RECHALLENGE_OPTS = [
   '모름',
 ];
 
+/** AI에게 보여 주는 선택지. 표의 선택 목록·응답 변환과 같은 상수에서 만들어 서로 어긋나지 않게 한다. */
+export const KAERS_CHOICES = {
+  outcome: KAERS_OUTCOMES.join('|'),
+  sae: KAERS_SAE_OPTS.join('|'),
+  action: KAERS_DRUG_ACTIONS.join('|'),
+  rechallenge: KAERS_RECHALLENGE_OPTS.join('|'),
+};
+
+/** 긴 원문의 표 추출과 재작성 요청이 함께 쓰는 선택값 규칙. */
+export const KAERS_VALUE_RULE = [
+  '- 아래 칸에는 선택지 하나만 글자 그대로 쓴다. 이유나 경과 설명은 이 칸에 섞지 않고 note나 clinicalReasoning에 적는다.',
+  `  · adrRows.outcome: ${KAERS_CHOICES.outcome}`,
+  `  · adrRows.sae: ${KAERS_CHOICES.sae}`,
+  `  · suspectRows.action, concomRows.action: ${KAERS_CHOICES.action}`,
+  `  · suspectRows.rechallenge: ${KAERS_CHOICES.rechallenge}`,
+  '- adrRows.action은 이상반응에 한 처치(투여한 치료약 등)를 원문대로 적는 서술 칸이므로 위 선택지를 쓰지 않는다. 의심약 중단은 suspectRows.action에 적는다.',
+  '- 원문에서 확인되지 않으면 outcome과 action은 "알 수 없음", rechallenge는 "모름", sae는 빈 문자열로 둔다. 재투여했지만 재발 여부가 기록되지 않았으면 "재투여함 - 결과 모름"으로 쓴다.',
+].join('\n');
+
 export const QUICK_RULE_CHIPS = [
   "WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라",
   '검토의견은 존댓말로 작성해라',

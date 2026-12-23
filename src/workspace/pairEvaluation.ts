@@ -211,6 +211,10 @@ export async function buildPairEvalsForCase(
       // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
+      // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
+      const recoveryAnswered = applyScopedAnswers(
+        c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
+      ).dechallengeImproved === true;
       const sliceCase: AdrCase = {
         ...c,
         suspectRows: suspect ? [suspect] : [],
@@ -245,10 +249,10 @@ export async function buildPairEvalsForCase(
       const rawAiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
       // 확정된 공통 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다.
       const validKorItems = aiPair?.korItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems)
+        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems, recoveryAnswered)
         : [];
       const validNaranjoItems = aiPair?.naranjoItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems)
+        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems, recoveryAnswered)
         : [];
       const sanitizedKor = validKorItems.length
         ? sanitizeAndScoreAiChecklist(validKorItems, 'kor', existingLocked.korItems, computed.korItems)

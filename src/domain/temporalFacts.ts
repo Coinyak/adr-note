@@ -3,6 +3,7 @@ import type { ClinicalFactsPayload, TemporalEvidenceState } from '../services/ta
 import { isPlaceholderText } from './adrUpdate';
 import { CLAUSE_SPLIT_RE } from './evalContext';
 import {
+  clauseMentionsTerm,
   hasSevereLabForTerm,
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
@@ -363,20 +364,16 @@ function deriveNonDrugExplain(
   return matchTriStateCause(scopedDetail, NON_DRUG_EXCLUDE_RE, NON_DRUG_IMPLY_RE);
 }
 
+/** 이 이상반응을 가리키는 절이나 그 행에 적힌 기록에 검사·측정값이 있는지 본다. 무관한 혈압·심전도는 근거로 쓰지 않는다. */
 function hasObjectiveClinicalEvidence(c: AdrCase, hearsayOnly: boolean): boolean {
   if (hearsayOnly) return false;
   if (inferObjectiveCtcaeFromCase(c) !== null) return true;
-  const evidenceText = [
-    c.detail || '',
-    ...c.adrRows.map((row) => `${row.timeNote || ''} ${row.action || ''}`),
-  ]
-    .join('\n')
-    .trim();
-  if (!evidenceText) return false;
-  const subclauses = evidenceText
-    .split(/[\n\r,;，。；]+|\.(?!\d)/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const clausesIn = (text: string) => text.split(/[\n\r,;，。；]+|\.(?!\d)/).map((part) => part.trim()).filter(Boolean);
+  const rows = c.adrRows.filter((row) => !isPlaceholderText(row.term));
+  const subclauses = [
+    ...clausesIn(c.detail || '').filter((clause) => rows.some((row) => clauseMentionsTerm(clause, row.term))),
+    ...rows.flatMap((row) => clausesIn(`${row.timeNote || ''} ${row.action || ''}`)),
+  ];
   return subclauses.some((subclause) => {
     if (NON_PERFORMED_EXAM_RE.test(subclause)) return false;
     const hasVitalMeasurement =

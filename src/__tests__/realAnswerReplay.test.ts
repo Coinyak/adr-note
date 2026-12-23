@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import answers from '../../evals/replay/answers.json';
+import scores from '../../evals/replay/scores.json';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase } from '../data/seedCases';
 import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import type { AdrCase } from '../types/adr';
+import type { AdrCase, PairEval } from '../types/adr';
 import { isUnknownText } from '../utils/casePlaceholder';
 
 /**
@@ -12,7 +13,7 @@ import { isUnknownText } from '../utils/casePlaceholder';
  * 원문과 대조해 모두 맞다고 확인한 답변이므로, 보류하거나 행을 잃으면 앱의 규칙이 잘못된 것이다.
  */
 type Row = Record<string, string> & { drug: string; term: string; dose: string };
-interface Answer { opinion?: string; adrRows?: Row[]; suspectRows?: Row[]; concomRows?: Row[] }
+interface Answer { opinion?: string; adrRows?: Row[]; suspectRows?: Row[]; concomRows?: Row[]; causality?: { pairs: PairEval[] } }
 const ANSWERS = answers as unknown as Array<{ id: string; source: string; answer: Answer }>;
 const DOSE_RE = /\d[\d,.]*(?:\/\d+)?\s*(?:mg|mcg|g|mL|단위)(?![A-Za-z]|\/dL)/g;
 
@@ -35,6 +36,14 @@ test('맞는 답변을 보류하거나 이상반응 행을 잃지 않는다', as
   expect(ANSWERS).toHaveLength(66);
   expect(problems).toEqual([]);
 }, 60_000);
+
+test('원문과 맞는 중단 후 호전 문항 점수를 앱이 바꾸지 않는다', async () => {
+  const scoresOf = (pairs: PairEval[]) => pairs.map((pair) => [pair.term, pair.korItems?.[1].score, pair.naranjoItems?.[2].score]);
+  for (const { id, source, answer } of scores as unknown as typeof ANSWERS) {
+    const { final } = await replay(caseOf(source), answer);
+    expect(scoresOf(final.evalSummary.pairEvals ?? []), id).toEqual(scoresOf(answer.causality!.pairs));
+  }
+});
 
 test('AI가 비우거나 모른다고 한 칸에 평가자가 적어 둔 값을 지우지 않는다', async () => {
   const drug = { dose: '1', doseNote: '메모', freq: '1', interval: '1', startDate: '2026-01-02', endDate: '2026-12-30', indication: '합성 적응증', meddraCode: '10000001', action: '용량변경없음' };
