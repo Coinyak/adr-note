@@ -270,6 +270,8 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       setMessage(nextPool === 'active'
         ? '원문을 보고서에 포함했습니다.'
         : `원문을 제외 목록으로 옮겼습니다.${choosePipelineMode(latest.source.rawText) === 'fast' ? ` ${FAST_PATH_MAX_CHARS.toLocaleString('ko-KR')}자 이하 원문은 리뷰할 때 전체를 보냅니다.` : ''}`);
+    } catch {
+      if (poolSeqRef.current === requestSeq) setMessage('저장하지 못해 바꾸지 않았습니다. 다시 시도해 주세요.');
     } finally {
       if (poolSeqRef.current === requestSeq) setBusy(false);
     }
