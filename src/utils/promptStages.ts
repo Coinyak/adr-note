@@ -1,5 +1,5 @@
 import type { LiteratureItem, PolicyMode, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
-import type { EmrSpan, EmrSpanAnnotation, EmrSpanEvidenceRef } from '../types/emrIndex';
+import type { EmrSpan, EmrSpanAnnotation } from '../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
 import {
@@ -232,13 +232,4 @@ export function buildStepCComparisonContext(violations: readonly VerificationVio
   const lineV = violations.map((item) => `- [${item.code}] ${item.message}`);
   const lineC = cards.map((card) => `- LLM(${card.llmGrade}) vs 규칙(${card.ruleGrade}): ${card.missingCriteria.join(', ') || '미충족 기준 없음'}`);
   return [...lineV, ...lineC].join('\n');
-}
-
-export function buildStepAContextRows(row: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] }): string {
-  return JSON.stringify(row);
-}
-
-/** 각 행에 evidenceSpans가 없으면 스팬 인용 누락으로 표시한다. */
-export function collectRowEvidenceRefs(row: { evidenceSpans?: EmrSpanEvidenceRef[] }): EmrSpanEvidenceRef[] {
-  return Array.isArray(row.evidenceSpans) ? row.evidenceSpans : [];
 }

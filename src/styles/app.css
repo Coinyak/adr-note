@@ -14,6 +14,8 @@
     --accent-soft: #eeecfb;
     --red: #c84b4b;
     --red-bg: #fdf2f2;
+    --danger: #b91c1c;
+    --danger-soft: var(--red-bg);
     --amber: #8d5511;
     --amber-bg: #fef9ec;
     --green: #17643c;

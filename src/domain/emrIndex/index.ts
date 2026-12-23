@@ -3,8 +3,6 @@ import type {
   EmrIndexDocument,
   EmrIndexStats,
   EmrSourceRecord,
-  EmrSpan,
-  EmrSpanEvidenceRef,
   EmrSpanPool,
   EmrSpanSearchHit,
 } from '../../types/emrIndex';
@@ -114,10 +112,6 @@ export function loadEmrIndexLocal(caseId: string): EmrIndexDocument | null {
   return localStore.get(caseId) ?? null;
 }
 
-export function clearEmrIndexLocal(caseId: string): void {
-  localStore.delete(caseId);
-}
-
 export function searchEmrSpansLocal(
   caseId: string,
   query: string,
@@ -189,14 +183,6 @@ export function spanPoolCounts(doc: Pick<EmrIndexDocument, 'curation'>): { activ
   };
 }
 
-export function spanRefOf(spanId: string, quote?: string): EmrSpanEvidenceRef {
-  return quote ? { spanId, quote } : { spanId };
-}
-
 export function formatSpanId(spanId: string): string {
   return spanId.startsWith('S') ? `[${spanId}]` : `[${spanId}]`;
-}
-
-export function buildSpanLookup(doc: EmrIndexDocument | null | undefined): Map<string, EmrSpan> {
-  return new Map((doc?.spans ?? []).map((span) => [span.spanId, span]));
 }
