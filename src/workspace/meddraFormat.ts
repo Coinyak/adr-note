@@ -22,10 +22,6 @@ export function formatBilingualMeddraLltWithPt(hit: BilingualMeddraHit): string 
   return hit.ptCode && hit.ptCode !== hit.code ? `${base} [상위 PT: ${hit.ptCode}]` : base;
 }
 
-export function formatCandidateList(candidates: readonly BilingualMeddraHit[]): string {
-  return candidates.map((candidate) => formatBilingualMeddraLlt(candidate)).join(' · ');
-}
-
 export function hasHangul(value: string): boolean {
   return /[가-힣]/.test(value);
 }
