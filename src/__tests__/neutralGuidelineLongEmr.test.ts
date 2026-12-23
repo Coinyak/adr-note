@@ -255,11 +255,11 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
         suspect({ drug: '합성약 C', startDate: '2026-11-01' }),
       ],
       concomRows: [concom({ drug: '합성약 B', startDate: '2026-11-03', endDate: '2026-11-20' })],
-      rawText: '외래경과 작성과: 내과 (2026-11-05)\n정규 오더 >\n(1) 합성약 B 5mg tab',
+      rawText: '외래경과 작성과: 내과 (2026-11-05)\n정규 오더 >\n(1) 합성약 B 5mg tab\n\n외래경과 작성과: 내과 (2026-11-20)\n정규 오더 >\n(1) 합성약 D 5mg tab',
     });
     expect(result.violations.some((item) => item.message.includes('합성약 A'))).toBe(true);
     expect(result.violations.some((item) => item.message.includes('병용약') && item.message.includes('합성약 B'))).toBe(true);
-    expect(result.violations.some((item) => item.message.includes('endDate'))).toBe(true);
+    expect(result.violations.some((item) => item.message.includes('처방이 바뀐 날(2026-11-20)'))).toBe(true);
     expect(result.isolatedRowKeys).toEqual(expect.arrayContaining(['suspect:합성약 A', 'concom:합성약 B']));
     expect(result.questions.length).toBeGreaterThanOrEqual(2);
   });

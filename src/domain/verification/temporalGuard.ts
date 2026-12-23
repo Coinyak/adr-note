@@ -1,6 +1,6 @@
 import type { EditQuestionItem } from '../../types/adr';
 import { comparePartialDates, isDatePlaceholderValue } from '../../utils/dateValidation';
-import { hasExplicitLastDoseDate } from '../../utils/clinicalRowGuardrails';
+import { isPrescriptionChangeDate } from '../../utils/clinicalRowGuardrails';
 import { previousRowsFor, previousTable, type DrugTables, type RowRecord } from './previousRows';
 import { rowLabel } from './spanGuard';
 import type {
@@ -43,7 +43,7 @@ export interface FullTemporalResult extends VerificationResult {
 
 /**
  * V2. Full Temporal Guard: 의심약·병용약 전체와 이상반응의 날짜·시각 선후를 대조하고
- * 다중 쌍 시간 역전, 발현 후 시작된 병용약, 외래 ordered_only 종료일 추정을 검출한다.
+ * 다중 쌍 시간 역전, 발현 후 시작된 병용약, 외래 처방 변경일을 종료일로 적은 행을 검출한다.
  */
 export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalResult {
   const violations: VerificationViolation[] = [];
@@ -110,25 +110,22 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     for (const adr of adrs) checkPair('concom', concom, adr);
   }
 
-  if (/외래경과|정규\s*오더|외래\s*처방/.test(source)) {
-    for (const [kind, list] of [['suspect', suspects], ['concom', concoms]] as const) {
-      const rows = list as unknown as RowRecord[];
-      rows.forEach((row, index) => {
-        const endDate = String(row.endDate ?? '').trim();
-        if (!endDate || isDatePlaceholderValue(endDate)) return;
-        const written = previousRowsFor(rows, index, 'endDate', previousTable(input.confirmed, kind, row));
-        if (written.some((mate) => String(mate.endDate ?? '').trim() === endDate)) return;
-        const drug = String(row.drug ?? '');
-        if (hasExplicitLastDoseDate(source, drug, endDate)) return;
-        violations.push({
-          code: 'V2',
-          severity: 'error',
-          message: `외래 기록에서 '${drug}'의 명시적 마지막 복용일 없이 endDate(${endDate})를 추정했습니다.`,
-          rowKey: drug,
-          details: { endDate },
-        });
+  for (const [kind, list] of [['suspect', suspects], ['concom', concoms]] as const) {
+    const rows = list as unknown as RowRecord[];
+    rows.forEach((row, index) => {
+      const endDate = String(row.endDate ?? '').trim();
+      const drug = String(row.drug ?? '');
+      if (!endDate || !isPrescriptionChangeDate(source, drug, endDate)) return;
+      const written = previousRowsFor(rows, index, 'endDate', previousTable(input.confirmed, kind, row));
+      if (written.some((mate) => String(mate.endDate ?? '').trim() === endDate)) return;
+      violations.push({
+        code: 'V2',
+        severity: 'error',
+        message: `외래에서 처방이 바뀐 날(${endDate})을 '${drug}'의 종료일로 적었습니다. 마지막 복용일이 기록에 없으면 비워 둡니다.`,
+        rowKey: drug,
+        details: { endDate },
       });
-    }
+    });
   }
 
   return {

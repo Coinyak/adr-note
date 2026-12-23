@@ -280,6 +280,25 @@ function sameDrug(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
+/** 연속한 외래 방문의 오더를 비교해, 방문마다 빠진 약과 새로 생긴 약을 돌려준다. */
+export function visitOrderChanges(raw: string): Array<{ date: string; note: string; stopped: string[]; added: string[] }> {
+  const visits = parseOutpatientVisits(raw).map((visit) => {
+    const drugs: string[] = [];
+    for (const { product } of orderLines(visit.raw, visit.date)) {
+      if (product && !drugs.some((existing) => sameDrug(existing, product))) drugs.push(product);
+    }
+    return { date: visit.date, note: visit.raw, drugs };
+  });
+  return visits.slice(1).map(({ date, note, drugs }, index) => {
+    const before = visits[index].drugs;
+    return {
+      date, note,
+      stopped: before.filter((drug) => !drugs.some((next) => sameDrug(next, drug))),
+      added: drugs.filter((drug) => !before.some((prev) => sameDrug(prev, drug))),
+    };
+  });
+}
+
 /** 원문에서 `기존약 -> 변경약` 또는 연속 방문 간 1:1 약제 대체(중단 1종 · 신규 1종)로 교체약을 찾는다. */
 export function detectSwitchPairs(raw: string): SwitchPair[] {
   const text = raw.replace(/\r\n?/g, '\n');
@@ -292,25 +311,9 @@ export function detectSwitchPairs(raw: string): SwitchPair[] {
     const to = orderProduct(match[2]);
     if (from && to && !sameDrug(from, to)) pairs.push({ from, to });
   }
-  const visits = parseOutpatientVisits(text);
-  const visitEntries = visits.map((visit) => {
-    const drugs: string[] = [];
-    for (const order of orderLines(visit.raw, visit.date)) {
-      if (!order.product) continue;
-      if (drugs.some((existing) => sameDrug(existing, order.product))) continue;
-      drugs.push(order.product);
-    }
-    return { date: visit.date, drugs };
-  });
-  for (let i = 1; i < visitEntries.length; i += 1) {
-    const previous = visitEntries[i - 1];
-    const current = visitEntries[i];
-    const stopped = previous.drugs.filter((drug) => !current.drugs.some((next) => sameDrug(next, drug)));
-    const added = current.drugs.filter((drug) => !previous.drugs.some((prev) => sameDrug(prev, drug)));
+  for (const { date, stopped, added } of visitOrderChanges(text)) {
     // 여러 약물이 동시에 추가·중단된 경우에는 임의 조합으로 교체를 단정하지 않고 1:1 대체만 확정한다.
-    if (stopped.length === 1 && added.length === 1) {
-      pairs.push({ from: stopped[0], to: added[0], date: current.date });
-    }
+    if (stopped.length === 1 && added.length === 1) pairs.push({ from: stopped[0], to: added[0], date });
   }
   const seen = new Set<string>();
   return pairs.filter((pair) => {

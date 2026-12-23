@@ -77,7 +77,8 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('%s', (_label, pref
   });
 
   test('외래 기록에 마지막 복용일이 없어도 평가자가 적은 종료일은 남는다', async () => {
-    const source = `${prefix}2026-12-07 외래경과 작성과: 피부과\n${SOURCE}`;
+    const visit = (date: string, drug: string) => `외래경과 작성과: 피부과 (${date})\n정규 오더 >\n  (1) ${drug} 20mg tab\n\n`;
+    const source = `${prefix}${visit('2026-12-01', '합성약 A')}${visit('2026-12-05', '합성약 D')}${SOURCE}`;
     for (const endDate of ['', SUSPECT.endDate]) {
       const { final, violations } = await review(caseOf(source), { ...TABLES, suspectRows: [{ ...SUSPECT, endDate }] });
       expect(final.suspectRows[0].endDate).toBe(SUSPECT.endDate);
@@ -85,7 +86,7 @@ describe.each([['짧은 원문', ''], ['긴 원문', LONG]])('%s', (_label, pref
     }
     const guessed = await review(caseOf(source), { ...TABLES, suspectRows: [{ ...SUSPECT, endDate: '2026-12-05' }] });
     expect(guessed.final.suspectRows[0].endDate).toBe(SUSPECT.endDate);
-    expect(guessed.violations.map((item) => item.message).join()).toContain('endDate(2026-12-05)를 추정했습니다');
+    expect(guessed.violations.map((item) => item.message).join()).toContain("처방이 바뀐 날(2026-12-05)을 '합성약 A'의 종료일로");
   });
 
   test('AI가 비운 칸도 보고서에 남을 값으로 검증한다', async () => {

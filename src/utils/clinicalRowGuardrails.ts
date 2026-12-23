@@ -1,6 +1,6 @@
 import { judgeMention } from '../domain/emrIndex/contextTagger';
 import type { ContextVerdict } from '../types/emrIndex';
-import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
+import { detectSwitchPairs, normalizeDateKey, visitOrderChanges } from './emrExtract';
 import { drugNameMatches } from './drugNameMatch';
 
 /**
@@ -23,8 +23,11 @@ export interface RecordedActionGuardrailResult<T> {
 const ACTIVE_DRUG_ACTIONS = ['투여중지', '용량감소', '용량증가'] as const;
 type ActiveDrugAction = (typeof ACTIVE_DRUG_ACTIONS)[number];
 
+const STOP_WORDS = '(?:중단|중지|보류|정지|종료|중절|끊|멈(?:추|췄|춰|춤|추었|추지|출)|그만(?:두|뒀|둬|두었|두지|둠)|끝(?:냈|내|냄))';
+const STOP_WORDS_EN = '\\b(?:discontinu\\w*|stop(?:ped|s|ping)?|ceas\\w*|withdraw\\w*|hold|held|d\\/c)\\b';
+
 const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
-  투여중지: /(?:투여|복용|약물|약제)?\s*(?:중단|중지|보류|정지|종료|중절|끊|멈(?:추|췄|춰|춤|추었|추지|출)|그만(?:두|뒀|둬|두었|두지|둠)|끝(?:냈|내|냄))|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped|s|ping)?|ceas\w*|withdraw\w*|hold|held|d\/c)\b/i,
+  투여중지: new RegExp(`(?:투여|복용|약물|약제)?\\s*${STOP_WORDS}|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\\s*(?:변경|교체|전환)(?!\\s*(?:없|하지|않))|${STOP_WORDS_EN}`, 'i'),
   용량감소: /(?:감량|용량\s*감소|용량\s*줄임|dose\s*reduc|dose\s*decreas|down[\s-]?titrat|줄여|줄임)/i,
   용량증가: /(?:증량|용량\s*증가|용량\s*늘림|dose\s*increas|up[\s-]?titrat|늘려|늘림)/i,
 };
@@ -206,14 +209,12 @@ function sameDrugToken(left: string, right: string): boolean {
   return a === b || a.includes(b) || b.includes(a);
 }
 
-export function isOutpatientRecord(source: string): boolean {
-  return parseOutpatientVisits(source).length > 0 || /외래\s*경과/.test(source);
-}
-
-const STOP_PHRASE_RE = /(투여\s*중단|복용\s*중단|약물\s*중단|중단|중지|discontinu|stopped|withdraw)/i;
+const STOP_PHRASE_RE = new RegExp(`${STOP_WORDS}|${STOP_WORDS_EN}`, 'i');
 const LAST_DOSE_RE = /(마지막|최종|last)\s*(복용|투여|dose)?/i;
 const UNTIL_DOSE_RE = /까지.*?(?:복용|투여|사용)/;
 const CONDITIONAL_STOP_RE = /(발생하면|발생\s*시|나타나면|주의\s*:)/;
+const recordsStop = (line: string) => !CONDITIONAL_STOP_RE.test(line)
+  && (LAST_DOSE_RE.test(line) || STOP_PHRASE_RE.test(line) || UNTIL_DOSE_RE.test(line));
 
 function buildExplicitDatePattern(date: string): RegExp | null {
   const cleaned = date.trim().replace(/[-/.]/g, '-');
@@ -248,18 +249,28 @@ export function hasExplicitLastDoseDate(source: string, drug: string, date: stri
   return false;
 }
 
+/** 외래 처방이 바뀐 날을 마지막 복용일로 적지 않게 AI에게 먼저 알려 주는 규칙. */
+export const LAST_DOSE_DATE_RULE =
+  '- 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.';
+
 /**
- * 외래 환자는 처방 변경일이 있어도 실제 마지막 복용일을 알 수 없으므로,
- * 원문에 명시적 최종 복용·중단 날짜가 없으면 의심약 `endDate`를 빈칸으로 유지한다.
- * 입원 투약기록이나 명시적 날짜가 있으면 값을 보존한다.
+ * 종료일이 외래에서 그 약이 처방에서 빠진 방문일일 뿐인지 본다. 실제로 언제까지 먹었는지는 그 날짜로 알 수 없다.
+ * 그 방문 기록에 중단했다는 말이 있으면 어느 약의 언제인지는 문맥이므로 AI의 답을 따른다.
+ * 그 밖의 날짜는 의심하지 않는다. 기록의 형식이 제각각이라 근거를 찾지 못한 것과 근거가 없는 것을 구분할 수 없다.
  */
+export function isPrescriptionChangeDate(source: string, drug: string, endDate: string): boolean {
+  const date = normalizeDateKey(endDate);
+  return visitOrderChanges(source).some((change) => change.date === date
+    && change.stopped.some((product) => sameDrugToken(product, drug) || switchPairLineMentionsDrug(source, product, drug))
+    && !change.note.split('\n').some(recordsStop)) && !hasExplicitLastDoseDate(source, drug, endDate);
+}
+
+/** 처방이 바뀐 방문일을 종료일로 적은 의심약의 `endDate`를 빈칸으로 둔다. */
 export function applyOutpatientEndDateGuardrail<T extends DrugRowLike>(rows: T[], source: string): T[] {
-  if (!isOutpatientRecord(source)) return rows;
   let changed = false;
   const next = rows.map((row) => {
     const endDate = (row.endDate ?? '').trim();
-    if (!endDate || !row.drug.trim()) return row;
-    if (hasExplicitLastDoseDate(source, row.drug, endDate)) return row;
+    if (!endDate || !row.drug.trim() || !isPrescriptionChangeDate(source, row.drug, endDate)) return row;
     changed = true;
     return { ...row, endDate: '' };
   });

@@ -7,6 +7,7 @@ import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { KAERS_CHOICES } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
+import { LAST_DOSE_DATE_RULE } from './clinicalRowGuardrails';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
 import { buildMeddraReviewSourceInputs, buildMeddraSourceSegments } from '../domain/meddraSources';
 export { buildCasualSystemPrompt, buildQuestionSystemPrompt } from './chatPromptHelpers';
@@ -140,8 +141,6 @@ const SHARED_FORMULATION_RULE =
   '- 제형·함량 접미사(SEMI·ER·SR·XR·JR 등)는 방출 양상·함량이 다른 별도 허가 품목이다. 같은 성분의 일반형과 변형을 동일 약으로 합치거나 "반정"처럼 분할 복용으로 해석하지 말고, 본문 처방의 정확한 품목명을 쓴다.';
 const SHARED_FORMULATION_MISMATCH_RULE =
   '- 상단 약식 표기와 본문 품목명·제형·함량이 어긋나면 임의로 단정하지 말고 questions 선택지로 확인한다.';
-const SHARED_ENDDATE_RULE =
-  '- 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.';
 const SHARED_SWITCH_DRUG_RULE =
   '- 발현 후 대체·교체한 약(switch drug)은 발현 시점 병용약이 아니므로 concomRows에서 제외하고 검토의견의 후속 조치로만 서술한다. 발현 전부터 복용하다 발현 후 중단한 기존 병용약은 concomRows에 유지한다.';
 const SHARED_PAST_HISTORY_RULE =
@@ -152,7 +151,7 @@ const SHARED_TIMING_RULE =
 const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_FORMULATION_RULE,
   SHARED_FORMULATION_MISMATCH_RULE,
-  SHARED_ENDDATE_RULE,
+  LAST_DOSE_DATE_RULE,
   SHARED_SWITCH_DRUG_RULE,
   SHARED_PAST_HISTORY_RULE,
   SHARED_TIMING_RULE,

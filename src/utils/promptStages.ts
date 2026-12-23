@@ -10,6 +10,7 @@ import { isLinkOnlyLiteratureItem } from './drugQuery';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { KAERS_VALUE_RULE } from '../constants/kaers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
+import { LAST_DOSE_DATE_RULE } from './clinicalRowGuardrails';
 import { DETAIL_H1_RULES } from './detailDistill';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
@@ -120,6 +121,7 @@ export function buildStepAPrompt(params: {
     '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
     '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
     '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라.',
+    LAST_DOSE_DATE_RULE,
     SERIOUSNESS_CRITERIA_RULE,
     KAERS_VALUE_RULE,
     CLEARED_CELLS_RULE,
