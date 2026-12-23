@@ -16,6 +16,7 @@ import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import { buildReportSystemPrompt, reasoningEffortNote } from '../../utils/chatPrompt';
+import { ignoreUnrequestedClears } from '../../utils/clearedCells';
 import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
@@ -49,6 +50,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { keepTableValues } from '../../domain/verification/previousRows';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -94,6 +96,11 @@ export type ReviewAiCallResult = AdrJsonRetryResult & {
   verification?: ReviewVerificationSummary;
   meddraExtraction?: { rawTerms: unknown[]; segments?: MeddraSourceSegment[] };
 };
+
+/** AI에게 보내는 평가자의 표. 전송 승인 화면과 환자 이름 검색이 같은 글을 본다. */
+const tableTextOf = (c: AdrCase) => [c.suspectRows, c.concomRows, c.adrRows].flatMap((rows) => (rows.length > 0 ? [JSON.stringify(rows)] : [])).join('\n');
+const reviewPatientNames = (opts: ReviewAiCallOptions) =>
+  collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}\n${tableTextOf(opts.working)}`);
 
 async function evaluateRowsForReview(
   opts: ReviewAiCallOptions,
@@ -240,7 +247,9 @@ async function verifySingleReview(
     suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
     concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],
   });
-  const preSanitized = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
+  const numericChecked = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
+  // 규칙 평가와 검증이 보고서에 남을 표와 같은 표를 보게 한다.
+  const preSanitized = { ...numericChecked, data: keepTableValues(numericChecked.data, previousRows) };
   const rows: StepAExtraction = {
     adrRows: (preSanitized.data.adrRows ?? []) as StepAExtraction['adrRows'],
     suspectRows: (preSanitized.data.suspectRows ?? []) as StepAExtraction['suspectRows'],
@@ -362,7 +371,7 @@ async function legacyReviewCall(
         caseId: opts.working.id,
         systemPrompt,
         userPrompt: opts.userPrompt,
-        patientNames: collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`),
+        patientNames: reviewPatientNames(opts),
         structuredMaskTerms: collectStructuredPhiTerms(opts.working),
         signal: opts.signal,
         onProgress: opts.reportProgress,
@@ -373,7 +382,7 @@ async function legacyReviewCall(
       });
   if (!result.live.ok || !result.parsed?.ok) return result;
   attachReplyEvidenceSpans(result.parsed, result.live.data.reply);
-  const checked = await verifySingleReview(opts, result.parsed);
+  const checked = await verifySingleReview(opts, { ...result.parsed, data: ignoreUnrequestedClears(result.parsed.data, opts.userPrompt) });
   const rawMeddraTerms = parseReviewMeddraTermsFromReply(result.live.data.reply);
   return {
     ...result,
@@ -393,7 +402,7 @@ async function decomposedReviewCall(
   let cancelled = false;
   let offline = false;
   let lastError = '';
-  const patientNames = collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`);
+  const patientNames = reviewPatientNames(opts);
   const structuredMaskTerms = collectStructuredPhiTerms(opts.working);
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
@@ -540,15 +549,14 @@ export async function callReviewAi(opts: ReviewAiCallOptions): Promise<ReviewAiC
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
-      const previewSystem = opts.working.rawEmr.trim()
-        ? `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}`
-        : (opts.working.detail || opts.working.rawEmr || opts.userPrompt);
+      // 의견 단계는 평가자의 표도 보내므로 승인 화면에 원문과 함께 보여 준다.
+      const previewSystem = `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}\n\n${tableTextOf(opts.working)}`;
       session = await opts.prepareChatSession({
         actionLabel: 'AI 리뷰',
         caseId: opts.working.id,
         systemPrompt: previewSystem,
         userPrompt: opts.userPrompt,
-        patientNames: collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`),
+        patientNames: reviewPatientNames(opts),
         imagesBase64: [],
         structuredMaskTerms: collectStructuredPhiTerms(opts.working),
         signal: opts.signal,

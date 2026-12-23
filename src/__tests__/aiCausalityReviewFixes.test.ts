@@ -416,7 +416,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     })).toBe(true);
   });
 
-  test('단문 리뷰 V5는 이전 표가 아니라 새 응답 rows.adrRows의 회복 결과를 사용한다', async () => {
+  test('단문 리뷰 V5는 이전 표가 아니라 새 응답의 회복 결과를 쓰고, AI가 모른다고 하면 평가자가 적은 결과를 쓴다', async () => {
     const raw = '2026-01-01 합성약 A 10mg 투여 후 2026-01-02 발진이 발생하였다. 이후 경과는 기록되지 않았다.';
     const runLegacy = async (caseId: string, oldOutcome: string, newOutcome: string) => {
       const suspect = suspectRow({
@@ -458,7 +458,9 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
         (item) => item.code === 'V5' && item.message.startsWith('AI 판정')
           && item.message.includes('중단·감량 후 호전이 확인되지 않았는데 Probable 이상'),
       );
-    expect(recoveryErrors(await runLegacy('synth_fix_review_old_recovered', '회복됨', '모름'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_old_recovered', '회복됨', '회복되지 않음'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_kept_recovered', '회복됨', '모름'))).toHaveLength(0);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_both_unknown', '모름', '모름'))).toHaveLength(1);
     expect(recoveryErrors(await runLegacy('synth_fix_review_new_recovered', '모름', '회복됨'))).toHaveLength(0);
   });
 });

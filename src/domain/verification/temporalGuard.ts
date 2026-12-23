@@ -1,6 +1,7 @@
 import type { EditQuestionItem } from '../../types/adr';
 import { comparePartialDates, isDatePlaceholderValue } from '../../utils/dateValidation';
 import { hasExplicitLastDoseDate } from '../../utils/clinicalRowGuardrails';
+import { previousRowsFor, previousTable, type DrugTables, type RowRecord } from './previousRows';
 import { rowLabel } from './spanGuard';
 import type {
   AnnotationLike,
@@ -31,6 +32,8 @@ export interface FullTemporalInput {
   rawText?: string;
   sourceText?: string;
   spanAnnotations?: readonly AnnotationLike[];
+  /** 평가자가 적어 둔 표. 여기 적힌 종료일은 AI가 추정한 값이 아니다. */
+  confirmed?: DrugTables;
 }
 
 export interface FullTemporalResult extends VerificationResult {
@@ -108,11 +111,15 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
   }
 
   if (/외래경과|정규\s*오더|외래\s*처방/.test(source)) {
-    for (const row of [...suspects, ...concoms]) {
-      const endDate = String(row.endDate ?? '').trim();
-      if (!endDate || isDatePlaceholderValue(endDate)) continue;
-      const drug = String(row.drug ?? '');
-      if (!hasExplicitLastDoseDate(source, drug, endDate)) {
+    for (const [kind, list] of [['suspect', suspects], ['concom', concoms]] as const) {
+      const rows = list as unknown as RowRecord[];
+      rows.forEach((row, index) => {
+        const endDate = String(row.endDate ?? '').trim();
+        if (!endDate || isDatePlaceholderValue(endDate)) return;
+        const written = previousRowsFor(rows, index, 'endDate', previousTable(input.confirmed, kind, row));
+        if (written.some((mate) => String(mate.endDate ?? '').trim() === endDate)) return;
+        const drug = String(row.drug ?? '');
+        if (hasExplicitLastDoseDate(source, drug, endDate)) return;
         violations.push({
           code: 'V2',
           severity: 'error',
@@ -120,7 +127,7 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
           rowKey: drug,
           details: { endDate },
         });
-      }
+      });
     }
   }
 

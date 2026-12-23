@@ -23,6 +23,7 @@ import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
+import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { fetchReviewEvidence } from './reviewLiterature';
@@ -273,9 +274,7 @@ export function useReviewWorkflow({
         const aiStarted = performance.now();
         reportProgress('보고서를 준비하고 AI에 검토 요청 중');
         if (truncationNotice) reportProgress(truncationNotice);
-        const promptText =
-          opts?.userPrompt ||
-          '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
+        const promptText = opts?.userPrompt || DEFAULT_REVIEW_REQUEST;
         const reviewAiResult = await callReviewAi({
           working,
           userPrompt: promptText,

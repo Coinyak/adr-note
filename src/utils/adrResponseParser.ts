@@ -17,7 +17,8 @@ import type {
   EditQuestionOption,
   SuspectRow,
 } from '../types/adr';
-import { isPlaceholderText } from './casePlaceholder';
+import { isPlaceholderText, isUnknownText } from './casePlaceholder';
+import { parseClearedCells, type ClearedCell } from './clearedCells';
 
 export interface ParsedAdrEdit {
   orig: string;
@@ -80,6 +81,7 @@ export interface ParsedAdrUpdate {
   adrRows?: AdrRow[];
   suspectRows?: SuspectRow[];
   concomRows?: ConcomRow[];
+  clearedCells?: ClearedCell[];
   reportSplit?: ParsedReportSplit;
   symptomGroups?: ParsedSymptomGroup[];
   causality?: {
@@ -440,10 +442,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
     const p = obj.patient as Record<string, unknown>;
-    const knownPatientValue = (value: unknown) => {
-      const text = asTrimmedString(value);
-      return /^(확인되지\s*않음|확인\s*불가|미상|불명|모름|알\s*수\s*없음|unknown|not\s*(known|available))$/i.test(text) ? '' : text;
-    };
+    const knownPatientValue = (value: unknown) => (isUnknownText(asTrimmedString(value)) ? '' : asTrimmedString(value));
     const patient: ParsedPatientPatch = {
       weight: knownPatientValue(p.weight),
       ward: knownPatientValue(p.ward),
@@ -482,13 +481,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
 function cleanOptionalField(v: unknown): string {
   const s = asTrimmedString(v);
-  if (!s) return '';
-  if (/^(확인되지\s*않음|확인\s*불가|알\s*수\s*없음?|미상|모름|불명|없음|unknown|n\/a|-+)$/i.test(s)) {
-    return '';
-  }
-  return s;
+  return s === '없음' || isUnknownText(s) ? '' : s;
 }
 
+  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells);
   if (Array.isArray(obj.suspectRows)) {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {
@@ -501,8 +497,8 @@ function cleanOptionalField(v: unknown): string {
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
         dose: cleanOptionalField(r.dose),
         doseNote: cleanOptionalField(r.doseNote),
-        freq: asTrimmedString(r.freq),
-        interval: asTrimmedString(r.interval),
+        freq: cleanOptionalField(r.freq),
+        interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
@@ -527,8 +523,8 @@ function cleanOptionalField(v: unknown): string {
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
         dose: cleanOptionalField(r.dose),
         doseNote: cleanOptionalField(r.doseNote),
-        freq: asTrimmedString(r.freq),
-        interval: asTrimmedString(r.interval),
+        freq: cleanOptionalField(r.freq),
+        interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
