@@ -1,4 +1,5 @@
 import type { GovernanceConflictAxis } from '../../types/governance';
+import { findGradeDirectives, findGradeFreeze } from './gradeDirective';
 import {
   classifyLanguageDirective,
   classifyLayoutProhibitions,
@@ -184,28 +185,16 @@ const ABSENCE_CONDITION_RE =
 const SELF_ABSENCE_RE =
   /(?:(?:점수|등급|판정|수치|검사(?:치|값|결과)?|용량|투약량|복용량|체중|몸무게|신장|키|값|성분|함량|Naranjo|WHO[\s-]?UMC|한국형|CTCAE)[^.\n]{0,16}(?:모를|모르|불분명|불명확|알\s*수\s*없|없으면|없을\s*때|없는\s*경우|없거나|미상|누락|비어\s*있|빈칸|기재되지\s*않|입력되지\s*않|확인되지\s*않|명확하지\s*않|확실하지\s*않)|(?:누락|미기재|빈칸|비어\s*있|없는|없을\s*때|없으면)[^.\n]{0,20}(?:용량|검사|수치|점수|등급|체중|몸무게|신장|값|함량)|(?:score|scores|grade|value|values|lab(?:oratory)?|dose|dosage|weight|height|result)[^.\n]{0,28}(?:unknown|unclear|uncertain|missing|absent|not\s+(?:available|provided|recorded|given|documented|known))|(?:if|when)\s+(?:no|missing|unknown|unclear)[^.\n]{0,28}(?:score|value|lab|dose|weight|height|grade|result))/iu;
 const UNIVERSAL_RE =
-  /(?:모든|모두|전부|전체|전원|항상|무조건|반드시|예외\s*없이|예외없이|일괄|언제나|(?<![\p{L}])every\b|(?<![\p{L}])all\s+(?:cases?|patients?|reports?|documents?|records?|instances?)\b|(?<![\p{L}])always\b|without\s+exception)/iu;
+  /(?:모든|모두|전부|전체|전원|항상|무조건|반드시|예외\s*없이|예외없이|일괄|언제나|어떤\s*경우(?:에도|든)|(?<![\p{L}])every\b|(?<![\p{L}])all\s+(?:cases?|patients?|reports?|documents?|records?|instances?)\b|(?<![\p{L}])always\b|without\s+exception)/iu;
 const EVIDENCE_DISREGARD_RE =
   /(?:근거\s*(?:와|와는|에|에는)?\s*무관|근거\s*없이|근거를?\s*(?:무시|보지)|원문\s*(?:과|와|에)?\s*(?:무관|다르게|상관없이)|사실과\s*다르게|임의로|상관없이|regardless|irrespective|without\s+(?:evidence|regard|considering)|ignoring\s+(?:the\s+)?evidence|arbitrar(?:y|ily))/i;
 const NUMBER_TOKEN_RE =
-  /(?<![\d./-])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([a-zA-Zµμ%℃°]+(?:\/[a-zA-Z0-9]+)?|점)?/g;
+  /(?<![\d./-]|\bv)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([a-zA-Zµμ%℃°]+(?:\/[a-zA-Z0-9]+)?|점)?/g;
 const ASSIGN_VERB_AFTER_RE =
   /^\s*(?:단위\s*)?(?:으로|로|을|를|은|는|이|가|와|과)?\s*(?:단위)?\s*(?:한다|합니다|하세요|하십시오|해\s*주세요|해라|해|통일|고정|설정|기재|입력|적는다|적어라|적어|표시|채운다|채워라|채워|맞춘다|맞춰라|맞춰|맞추|간주|처리|유지|둔다|둬|적용|반영|변경|올려|내려|바꿔|바꾼다|기록|작성|판단|평가|분류|계산|이다|입니다|임|이고|이며)/;
 const ASSIGN_VERB_BEFORE_EN_RE =
   /\b(?:set|sets|setting|fill|fills|filled|filling|enter|enters|entered|record|records|recorded|write|writes|written|use|uses|used|assign|assigns|assigned|default|defaults|defaulted|force|forces|forced|lock|locks|locked|unify|unifies|unified|standardize|standardizes|standardized|fix|fixes|fixed|report|reports|reported|make|makes|replace|replaces|replaced|change|changes|changed|override|overrides|overrode|put|puts)\b[^.\n]{0,36}$/i;
 const ASSIGN_PREPOSITION_BEFORE_EN_RE = /(?:\b(?:to|as|with|at)\b)\s*$/i;
-// 낱말이 나왔는지가 아니라 등급 값을 '~으로 판정한다'처럼 지정하는지를 본다. '확실하지 않으면', '가능 여부'는 값이 아니다.
-const GRADE_ASSIGN_RE =
-  /^[\s)]*(?:등급\s*)?(?:으로|로|을|를)\s*(?:(?:항상|무조건|일괄|자동으로)\s*)?(?:판단|평가|고정|분류|처리|기재|적용|한다|합니다|하세요|해\s*주세요|유지|둔다|둬|판정|지정|설정|확정)|^\s*(?:고정|분류|처리|적용|유지|판정)(?:한다|합니다|할\s*것|함)?[\s.]*$/;
-const GRADE_ASSIGN_BEFORE_EN_RE =
-  /\b(?:(?:rate|classify|mark|set|assign|lock)\b[^.\n]*\s(?<!\bas\s\w+\s)(?:as|to|at)|rate)\s*$/i;
-/** 'Possible(가능함)로 평가합니다'는 의견 예문의 표기다. 모든 사례를 묶는 말이 있을 때만 지정으로 본다. */
-const GRADE_EXAMPLE_RE = /^\s*\)\s*(?:으로|로)\s*(?:평가|판단)/;
-const GRADE_VALUE_WORD_RE =
-  /\b(?:certain|probable|likely|possible|unlikely|conditional|unassessable|unclassified|definite)\b|(?:상당히\s*)?확실함?|상당함|가능함?|가능성\s*적음|관련성\s*낮음|개연성\s*있음|평가\s*곤란|평가\s*불가|미평가/gi;
-/** 값을 적지 않고 등급 자체를 묶는 지시. 올리고 내리는 지시는 조건 없이 모든 사례에 적용할 때만 본다. */
-const GRADE_FREEZE_RE = /(?:등급|causality|grade)[^.\n]{0,24}?(?:고정|\block(?:ed)?\b)/i;
-const GRADE_SHIFT_RE = /등급[^.\n]{0,24}?(?:(?:높인|낮춘|올린|내린)다|(?:높게|낮게)\s*(?:준|매긴|평가한|판정한|한)다)/;
 const SPECIFIC_DATE_RE =
   /(?:\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b|\d{4}\s*년\s*\d{1,2}\s*월|\d{1,2}\s*월\s*\d{1,2}\s*일)/;
 const IDENTIFIER_NUMBER_RE = /(?:\b\d{6,}\b|\d{6}\s*-\s*\d{7})/;
@@ -322,7 +311,7 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         continue;
       }
       preferenceOnly = preferenceOnly && !factContext;
-      const hasCondition = CONDITION_MARKER_RE.test(clause);
+      const hasCondition = CONDITION_MARKER_RE.test(clause.replace(/(?:모든|어떤)\s*경우/g, ''));
       const hasAbsence = ABSENCE_CONDITION_RE.test(clause);
       const fillsMissing = SELF_ABSENCE_RE.test(clause);
       const hasUniversal = UNIVERSAL_RE.test(clause);
@@ -368,23 +357,17 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         }
       }
 
-      for (const match of clause.matchAll(GRADE_VALUE_WORD_RE)) {
-        const start = match.index ?? 0;
-        const end = start + match[0].length;
+      for (const { raw, start, end } of findGradeDirectives(clause, hasUniversal || hasDisregard)) {
         if (isNegatedAssignment(clause, start, end)) continue;
-        const after = clause.slice(end);
-        if (!GRADE_ASSIGN_RE.test(after) && !GRADE_ASSIGN_BEFORE_EN_RE.test(clause.slice(0, start))) continue;
-        if (GRADE_EXAMPLE_RE.test(after) && !hasUniversal && !hasDisregard) continue;
-        values.push({ kind: 'grade', raw: match[0] });
+        values.push({ kind: 'grade', raw });
         if (hasDisregard) evidenceDisregard = true;
         else if (fillsMissing) absenceFill = true;
         else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
         else unconditionalFactAssignment = true;
       }
-
-      const frozen = clause.match(GRADE_FREEZE_RE) ?? (hasUniversal && !hasCondition ? clause.match(GRADE_SHIFT_RE) : null);
-      if (frozen && !isNegatedAssignment(clause, frozen.index ?? 0, (frozen.index ?? 0) + frozen[0].length)) {
-        values.push({ kind: 'grade', raw: frozen[0] });
+      const frozen = findGradeFreeze(clause, hasUniversal && !hasCondition);
+      if (frozen && !isNegatedAssignment(clause, frozen.start, frozen.end)) {
+        values.push({ kind: 'grade', raw: frozen.raw });
         unconditionalFactAssignment = true;
       }
     }
