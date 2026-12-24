@@ -1,3 +1,4 @@
+import { DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../evals/fixtures/synthetic-cases.json';
 import {
@@ -349,7 +350,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
 
     for (const scope of ['edit', 'review'] as const) {
       const prompt = prompts[scope];
-      expect(prompt, `${scope}: switch drug rule`).toContain('발현 시점 병용약이 아니므로');
+      expect(prompt, `${scope}: shared drug table rules`).toContain(DRUG_TABLE_RULES);
       expect(prompt, `${scope}: endDate rule`).toContain('처방 변경일로 추정하지 말고 빈 문자열로 둔다');
       expect(prompt, `${scope}: past history rule`).toContain('과거력(P])');
       expect(prompt, `${scope}: no invented facts`).toContain('원문에 없는 사실은 만들지 않는다');
