@@ -1,17 +1,16 @@
 import { GOVERNANCE_PRIORITY, type GovernanceScope, type GovernanceSlot } from '../../types/governance';
 import { classifySlotValues } from './ruleConflicts';
 import { SLOT_ORDER } from './ruleDefaults';
+import { setsWholeLength } from './ruleSlotClassification';
 
 type ScopedRule = { text: string; scope: GovernanceScope };
 export type SlotOwners = Map<GovernanceSlot, GovernanceScope>;
-
-const EXPLICIT_LENGTH_CUE_RE = /(?:분량|문장|글자|줄\s*(?:수|이내|이하)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성|상세(?:하게|히)|자세(?:하게|히)|길게\s*(?:쓰|서술|작성)|한\s*문단)/;
 
 function slotsForShadowing(text: string): GovernanceSlot[] {
   const classified = classifySlotValues(text);
   return SLOT_ORDER.filter((slot) => {
     if (classified[slot] === undefined) return false;
-    if (slot === 'length') return EXPLICIT_LENGTH_CUE_RE.test(text);
+    if (slot === 'length') return setsWholeLength(text);
     return true;
   });
 }
