@@ -174,13 +174,26 @@ export function unmappedRows(registry = areas, wiki = readWiki()) {
   return [...wikiRows(wiki).keys()].filter((title) => !mapped.has(title));
 }
 
-/** 위키 전체를 읽지 않아도 되도록, 영역에 연결된 행의 원문과 테스트만 모은다. */
-export function areaContext(name, registry = areas, exists = fs.existsSync, wiki = readWiki()) {
+/**
+ * 위키 전체를 읽지 않아도 되도록, 영역에 연결된 행의 원문과 테스트만 모은다.
+ * 키워드를 주면 하나라도 들어간 행만 원문으로 싣고, 빠진 행은 제목을 남겨 놓친 조건을 알아볼 수 있게 한다.
+ */
+export function areaContext(name, keywords = [], registry = areas, exists = fs.existsSync, wiki = readWiki()) {
   const area = validateArea(name, registry, exists, wiki);
   const rows = wikiRows(wiki);
+  const titles = evidenceTitles(area);
+  const terms = keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean);
+  const matches = (title) => !terms.length || terms.some((term) => rows.get(title).toLowerCase().includes(term));
+  const shown = titles.filter(matches);
+  const omitted = titles.filter((title) => !matches(title));
+  if (!shown.length) throw new Error(`No ${name} row contains: ${keywords.join(', ')}. Rows:\n- ${omitted.join('\n- ')}`);
   return [
     `# ${name}: 유지할 동작 (${wikiPath})`,
-    ...evidenceTitles(area).map((title) => rows.get(title)),
+    ...shown.map((title) => rows.get(title)),
+    ...(omitted.length ? [
+      `# 키워드가 없어 제목만 표시한 행 ${omitted.length}개 (전체 ${titles.length}개). 관련 있으면 제목을 키워드로 다시 실행`,
+      ...omitted.map((title) => `- ${title}`),
+    ] : []),
     `# 먼저 실행할 테스트: npm run verify -- quick ${name}`,
     ...area.tests.map((file) => `- ${file}`),
   ].join('\n\n').replace(/\n\n(?=- )/g, '\n');

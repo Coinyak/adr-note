@@ -102,11 +102,27 @@ test('context prints only the linked rows verbatim, then the tests to run', () =
   const rows = ['| 쓰기 원문 | `질문 \\| 실행` 유지 | 코드 |', '| 본문 메모 | 나 | 코드 |', '| 채팅 | 다 | 코드 |'];
   const wiki = ['# 제목', '', '| 영역 | 유지할 동작 | 코드 |', '| --- | --- | --- |', ...rows, '', '표 밖 문단'].join('\r\n');
   const registry = { writing: { evidence: ['본문 메모', '쓰기 원문'], tests: ['a.test.ts', 'b.test.ts'] } };
-  const output = areaContext('writing', registry, () => true, wiki);
+  const output = areaContext('writing', [], registry, () => true, wiki);
   assert.ok(output.indexOf(rows[1]) < output.indexOf(rows[0]));
   assert.ok(output.endsWith('npm run verify -- quick writing\n- a.test.ts\n- b.test.ts'));
   assert.doesNotMatch(output, /채팅|표 밖 문단|유지할 동작 \| 코드/);
-  assert.throws(() => areaContext('unknown', registry, () => true, wiki), /unknown area.*writing/i);
+  assert.throws(() => areaContext('unknown', [], registry, () => true, wiki), /unknown area.*writing/i);
+});
+
+test('context keywords narrow the rows but still name every row left out', () => {
+  const rows = ['| 쓰기 원문 | KAERS 유지 | 코드 |', '| 본문 메모 | 나 | 코드 |', '| 채팅 기록 | 다 | 코드 |'];
+  const registry = { writing: { evidence: ['쓰기 원문', '본문 메모', '채팅 기록'], tests: ['a.test.ts'] } };
+  const context = (...keywords) => areaContext('writing', keywords, registry, () => true, rows.join('\n'));
+  const narrowed = context('kaers');
+  assert.ok(narrowed.includes(rows[0]));
+  assert.ok(!narrowed.includes(rows[1]) && !narrowed.includes(rows[2]));
+  assert.match(narrowed, /행 2개 \(전체 3개\).*\n- 본문 메모\n- 채팅 기록\n/);
+  assert.ok(narrowed.endsWith('npm run verify -- quick writing\n- a.test.ts'));
+  const either = context('KAERS', '채팅 기록');
+  assert.ok(either.includes(rows[0]) && either.includes(rows[2]) && !either.includes(rows[1]));
+  assert.equal(context(' '), context());
+  assert.doesNotMatch(context(), /제목만 표시/);
+  assert.throws(() => context('없는 말'), /no writing row contains: 없는 말.*\n- 쓰기 원문\n- 본문 메모\n- 채팅 기록/i);
 });
 
 test('every workspace row is well formed and reachable from an area', () => {
