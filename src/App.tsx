@@ -110,7 +110,7 @@ export const App: React.FC = () => {
     uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
-    pathBCases, updatePathBCases, updateStyleRules,
+    pathBCases, updatePathBCases,
     applyLoadedReferences,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
@@ -271,7 +271,6 @@ export const App: React.FC = () => {
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
     rewriteCasesLocal((c) => rebuildCaseTexts(c, nextCfg, false));
-    updateStyleRules(nextCfg.customRules);
     persistSettings({ reportConfig: nextCfg });
   };
 

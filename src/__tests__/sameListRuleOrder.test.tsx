@@ -101,7 +101,7 @@ describe('방금 추가한 규칙은 어느 화면에서 넣어도 같은 목록
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical', initialReportConfig: DEFAULT_REPORT_CONFIG, waitForPersistedSettings: true,
     }));
-    act(() => { result.current.updateStyleRules([{ id: 'new', text: POLITE, enabled: true }]); });
+    act(() => { result.current.persistSettings({ reportConfig: { ...DEFAULT_REPORT_CONFIG, customRules: [{ id: 'new', text: POLITE, enabled: true }] } }); });
     let loaded: ReturnType<typeof result.current.applyLoadedReferences> = null;
     await act(async () => {
       loaded = result.current.applyLoadedReferences({

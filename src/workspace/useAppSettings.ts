@@ -3,6 +3,7 @@ import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathB
 import { detectProvidersSafe, listenCodexRuntimeUpdated } from '../services/tauri/ai';
 import { getMeddraStatusSafe, type MeddraStatus } from '../services/tauri/meddra';
 import { readStyleRulesSafe } from '../services/tauri/save';
+import { mergeById, mergePendingReportConfig, queueSettingsPatch, type PendingSettings } from './pendingSettings';
 import { useReferencePersistence } from './useReferencePersistence';
 import { DEFAULT_DOC_STYLE } from '../data/seedCases';
 
@@ -72,13 +73,6 @@ export async function readSettingsBundle(): Promise<SettingsBundleReadResult> {
   };
 }
 
-/** Keeps the newer copy of a thread/set and appends items that only exist in the other list. */
-function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
-  const seen = new Set(primary.map((item) => item.id));
-  return [...primary, ...secondary.filter((item) => !seen.has(item.id))];
-}
-
-
 export interface ApplyLoadedSettingsArgs {
   saved: SettingsBundle;
   failures?: readonly SettingsReadFailure[];
@@ -120,7 +114,6 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     customDict,
     userRefs,
     pathBCases,
-    loadedRulesRef,
     updateCustomDict,
     updateUserRefs,
     updatePathBCases,
@@ -149,7 +142,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   /** Becomes true only after the persisted settings JSON was read (or confirmed absent). */
   const settingsLoadedRef = useRef(!waitForPersistedSettings);
   /** Settings changed before hydration are replayed instead of overwriting disk with defaults. */
-  const pendingSettingsPatchesRef = useRef<Partial<PersistedSettings>>({});
+  const pendingSettingsPatchesRef = useRef<PendingSettings>({});
   const latestSettingsRef = useRef<PersistedSettings>({
     onboardingDone: false,
     policy: initialPolicy,
@@ -170,11 +163,16 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   deferStartupProbesRef.current = deferStartupProbes;
   const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
-  const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+  const persistSettings = useCallback((patch: Partial<PersistedSettings> = {}) => {
+    // 앱을 열 때 규칙 파일이 설정의 공통 규칙보다 우선하므로, 바뀐 규칙 목록은 항상 두 곳에 함께 쓴다.
+    const customRules = patch.reportConfig?.customRules;
+    if (customRules && customRules !== latestSettingsRef.current.reportConfig?.customRules) updateStyleRules(customRules);
     if (!settingsLoadedRef.current) {
       // Keep the user's change in memory and replay it after the persisted settings load.
       // Writing now would replace saved conversations and preferences with bootstrap defaults.
-      pendingSettingsPatchesRef.current = { ...pendingSettingsPatchesRef.current, ...patch };
+      // The next edit builds on latestSettingsRef, so it must already include this one.
+      pendingSettingsPatchesRef.current = queueSettingsPatch(pendingSettingsPatchesRef.current, latestSettingsRef.current, patch);
+      latestSettingsRef.current = { ...latestSettingsRef.current, ...patch };
       return;
     }
     const next: PersistedSettings = {
@@ -184,7 +182,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     };
     latestSettingsRef.current = next;
     saveSettingsSafe(next).catch(() => {});
-  };
+  }, [updateStyleRules]);
 
   const clearUrlProbeTimer = () => {
     if (urlProbeTimerRef.current) {
@@ -307,7 +305,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     persistSettings({ llmConfig: nextCfg });
     clearUrlProbeTimer();
     await refreshProviders(nextCfg);
-  }, [refreshProviders]);
+  }, [persistSettings, refreshProviders]);
 
   const updateDocStyle = (next: DocStyle) => {
     setDocStyle(next);
@@ -383,7 +381,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     const savedSettings = saved.savedSettings;
     const pending = pendingSettingsPatchesRef.current;
     pendingSettingsPatchesRef.current = {};
-    const patched = <K extends keyof PersistedSettings>(key: K, loaded: PersistedSettings[K]): PersistedSettings[K] =>
+    const patched = <K extends Exclude<keyof PersistedSettings, 'reportConfig'>>(key: K, loaded: PersistedSettings[K]): PersistedSettings[K] =>
       Object.prototype.hasOwnProperty.call(pending, key) ? (pending[key] as PersistedSettings[K]) : loaded;
 
     const normalizedEvaluation = normalizeStoredEvaluationSettings(
@@ -391,7 +389,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
       savedSettings?.reportConfig,
       currentReportConfig,
     );
-    let loadedCfg = patched('reportConfig', normalizedEvaluation.reportConfig) ?? normalizedEvaluation.reportConfig;
+    let loadedCfg = mergePendingReportConfig(normalizedEvaluation.reportConfig, pending.reportConfig);
     setReportConfig(loadedCfg);
     let loadedLlm = llmConfig;
     const settingsLlm = savedSettings?.llmConfig
@@ -459,6 +457,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
       loadedCfg = { ...loadedCfg, customRules: loadedRules };
       latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
       setReportConfig(loadedCfg);
+    } else if (pending.reportConfig?.customRules) {
+      updateStyleRules(loadedCfg.customRules);
     }
     if (Object.keys(pending).length > 0 || normalizedEvaluation.migratedLegacyAcademic) {
       const normalizedSettings: PersistedSettings = {
@@ -525,9 +525,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     updateUserRefs,
     pathBCases,
     updatePathBCases,
-    updateStyleRules,
     applyLoadedReferences,
-    loadedRulesRef,
     meddraCount,
     meddraStatus,
     loadMeddraStatus,
