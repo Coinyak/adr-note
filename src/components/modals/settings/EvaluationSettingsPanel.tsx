@@ -67,7 +67,7 @@ function DraftStyleRulesBox({
   onDeleteRule,
 }: {
   draftStyleRules: string[];
-  excludedReasons: ReadonlyMap<string, string>;
+  excludedReasons: ReadonlyArray<string | undefined>;
   onDeleteRule: (index: number) => void;
 }) {
   return (
@@ -84,7 +84,7 @@ function DraftStyleRulesBox({
             <div key={`${index}-${rule.slice(0, 12)}`} role="listitem" className="custom-rule-row">
               <span className="custom-rule-text">
                 {rule}
-                {excludedReasons.has(rule) && <span className="rule-excluded-note">{excludedReasons.get(rule)}</span>}
+                {excludedReasons[index] && <span className="rule-excluded-note">{excludedReasons[index]}</span>}
               </span>
               <button
                 type="button"

@@ -10,6 +10,7 @@ import * as tauriSettings from '../services/tauri/settings';
 import type { CustomRule, EvaluationProfile, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
+import type { UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import { baseLlmConfig, makeCase, setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
 afterEach(() => {
@@ -117,6 +118,59 @@ describe('설정에서 어긋나는 공통 규칙이 생기면 저장하기 전�
     answer('새 규칙 사용');
     expect(saved[0].customRules).toEqual([rule('l', POLITE), rule('c', CONCISE)]);
   });
+
+  const startEdit = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `${from} 수정` }));
+    fireEvent.change(screen.getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: to } });
+  };
+  const saveEdit = () => fireEvent.click(screen.getByRole('button', { name: '규칙 수정 저장' }));
+
+  test('적용 중인 규칙의 표현만 다듬으면 이미 제외된 규칙과 어긋난다고 묻지 않는다', () => {
+    const { saved } = renderSettings(configWith(rule('p', POLITE), rule('c', CONCISE), rule('l', LAB)));
+    expect(row(CONCISE)).toHaveTextContent('제외됨');
+    startEdit(POLITE, '검토의견은 존댓말로 작성한다.');
+    saveEdit();
+    expect(question()).toBeNull();
+    expect(saved[0].customRules).toEqual([rule('p', '검토의견은 존댓말로 작성한다.'), rule('c', CONCISE), rule('l', LAB)]);
+
+    // 적용 중인 다른 규칙과 새로 어긋나게 고치면 계속 묻는다.
+    startEdit('검토의견은 존댓말로 작성한다.', '검토의견은 존댓말로 쓰고 간수치는 목록으로 적는다.');
+    saveEdit();
+    expect(question()).toBeNull();
+    startEdit(LAB, CONCISE.replace('쓴다', '적는다'));
+    saveEdit();
+    expect(question()).toHaveTextContent('기존 규칙: 검토의견은 존댓말로 쓰고 간수치는 목록으로 적는다.');
+    expect(question()).not.toHaveTextContent(`기존 규칙: ${CONCISE}`);
+  });
+
+  test('질문이 떠 있을 때 다른 규칙을 고치거나 입력을 바꾸면 예전 질문을 닫아 엉뚱한 수정이 저장되지 않는다', () => {
+    const { saved, add, input } = renderSettings(configWith(rule('c', CONCISE), rule('l', LAB), rule('x', '투여 경로를 적는다.')));
+    startEdit(LAB, POLITE);
+    saveEdit();
+    expect(question()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '투여 경로를 적는다. 수정' }));
+    expect(question()).toBeNull();
+    expect(screen.getByRole('textbox', { name: '작성 규칙 수정' })).toHaveValue('투여 경로를 적는다.');
+
+    startEdit(LAB, POLITE);
+    saveEdit();
+    fireEvent.change(screen.getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '간수치만 적는다.' } });
+    expect(question()).toBeNull();
+
+    add(POLITE);
+    expect(question()).not.toBeNull();
+    fireEvent.change(input, { target: { value: '투여 용량을 적는다.' } });
+    expect(question()).toBeNull();
+    expect(saved).toHaveLength(0);
+  });
+
+  test('같은 문장이 두 번 저장돼 있어도 누른 규칙만 켜고 다른 규칙은 지우지 않는다', () => {
+    const { saved } = renderSettings(configWith(rule('c', CONCISE), rule('p1', POLITE, false), rule('p2', ` ${POLITE}`, false)));
+    const rows = screen.getAllByText(POLITE).map((item) => item.closest('.custom-rule-row')).filter(Boolean) as HTMLElement[];
+    fireEvent.click(within(rows[1]).getByRole('checkbox'));
+    answer('새 규칙 사용');
+    expect(saved[0].customRules).toEqual([rule('p2', ` ${POLITE}`), rule('c', CONCISE), rule('p1', POLITE, false)]);
+  });
 });
 
 test('온보딩에서도 저장하기 전에 묻는다', () => {
@@ -133,13 +187,17 @@ test('온보딩에서도 저장하기 전에 묻는다', () => {
   fireEvent.change(screen.getByPlaceholderText(/WHO-UMC로 평가하되/), { target: { value: POLITE } });
   fireEvent.click(screen.getByRole('button', { name: '+ 추가' }));
   expect(setReportConfig).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '← 이전' }));
+  fireEvent.click(screen.getByRole('button', { name: '다음 →' }));
+  expect(question()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '+ 추가' }));
   answer('새 규칙 사용');
   expect(summary(setReportConfig.mock.calls[0][0])).toEqual([`켜짐 ${POLITE}`, `켜짐 ${CONCISE}`]);
 });
 
 test('평가 방식을 고치는 폼은 저장하기 전에 어떤 표현 규칙이 빠질지 보여 준다', () => {
   const profile: EvaluationProfile = {
-    id: 'p1', name: '합성 방식', policy: 'clinical', criteria: '', ending: 'concise', styleRules: [CONCISE, LAB, POLITE],
+    id: 'p1', name: '합성 방식', policy: 'clinical', criteria: '', ending: 'concise', styleRules: [`검토의견은  ${CONCISE.slice(6)} `, LAB, POLITE],
     evalTools: DEFAULT_REPORT_CONFIG.evalTools, opinionParts: DEFAULT_REPORT_CONFIG.opinionParts,
   };
   renderSettings({ ...DEFAULT_REPORT_CONFIG, evaluationProfiles: [profile] });
@@ -178,14 +236,14 @@ describe('채팅에서 어긋나는 규칙을 말하면 확인 카드로 묻는�
     parsed: { ok: true, cleanReply: '초안 완료', data: { title: '합성 제목', detail: '합성 초안 본문' }, warnings: [] },
   } as unknown as AdrJsonRetryResult;
 
-  function setup(caseRules: string[], reportConfig: ReportConfig = DEFAULT_REPORT_CONFIG) {
+  function setup(caseRules: string[], reportConfig: ReportConfig = DEFAULT_REPORT_CONFIG, overrides: Partial<UseAiWorkflowOptions> = {}) {
     const curCase = makeCase();
     const reportScopedRulesRef = { current: { [curCase.id]: caseRules } as Record<string, string[]> };
     const callAi = vi.fn().mockResolvedValue(reply);
     const updateReportConfig = vi.fn();
     const chat = setupWithStatefulChat({
       curCase, reportConfig, reportScopedRulesRef, updateReportConfig, callAiWithAdrJsonRetry: callAi,
-      latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig } },
+      latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig } }, ...overrides,
     });
     const messages = () => chat.chatThreadsRef.current[0].messages;
     return {
@@ -226,6 +284,42 @@ describe('채팅에서 어긋나는 규칙을 말하면 확인 카드로 묻는�
     expect(chat.messages().some((message) => message.text.includes('기존 규칙을 유지했어요'))).toBe(true);
   });
 
+  test.each(['rule_save', 'rule_cancel'] as const)('리뷰 단계에서 %s를 골라도 함께 부탁한 초안은 쓰기로 처리한다', async (choice) => {
+    const chat = setup(['간결 보고체로'], DEFAULT_REPORT_CONFIG, { chatScope: 'review' });
+    await chat.send('이번 보고서만 존댓말로 쓰고 초안 만들어줘');
+    chat.choose(choice);
+    await waitFor(() => expect(chat.callAi).toHaveBeenCalledTimes(1));
+    expect(chat.callAi.mock.calls[0][0].systemPrompt).toContain('쓰기 (초안 작성)');
+  });
+
+  test('이번 보고서 규칙과 공통 규칙을 함께 말하면 어느 범위의 기존 규칙과 어긋나는지 나눠 적는다', async () => {
+    const text = '이번 보고서만 존댓말로 써줘. 앞으로 모든 보고서는 존댓말로 작성해줘.';
+    const details = (chat: ReturnType<typeof setup>) => chat.card()!.choicePrompt!;
+
+    const onlyReport = setup([CONCISE], configWith(rule('l', LAB)));
+    await onlyReport.send(text);
+    expect(details(onlyReport).question).toBe('이번 보고서에 어느 규칙을 쓸까요?');
+    expect(details(onlyReport).originalRequest).toContain(`이번 보고서의 기존 규칙: ${CONCISE}`);
+    expect(details(onlyReport).originalRequest).not.toContain('기존 공통 규칙:');
+    expect(details(onlyReport).originalRequest).toContain('기존 규칙을 유지하면 위의 새 규칙은 모두 저장하지 않습니다.');
+
+    const both = setup([CONCISE], configWith(rule('c', CONCISE)));
+    await both.send(text);
+    expect(details(both).question).toBe('어느 규칙을 쓸까요?');
+    expect(details(both).originalRequest).toContain(`기존 공통 규칙: ${CONCISE}`);
+    expect(details(both).originalRequest).toContain(`이번 보고서의 기존 규칙: ${CONCISE}`);
+  });
+
+  test('취소라고 입력해도 카드에는 고른 선택지의 이름이 남는다', async () => {
+    const chat = setup(['간결 보고체로']);
+    await chat.send('이번 보고서만 존댓말로 써줘');
+    await chat.send('규칙 저장 취소해줘');
+    const card = chat.messages().find((message) => message.ruleConfirm?.conflict)!;
+    expect(card.ruleConfirm?.status).toBe('cancelled');
+    expect(card.choicePrompt?.resolvedRequest).toBe('기존 규칙 유지');
+    expect(chat.rules()).toEqual(['간결 보고체로']);
+  });
+
   test('어긋나지 않는 이번 보고서 규칙은 지금처럼 바로 적용한다', async () => {
     const chat = setup([LAB]);
     await chat.send('이번 보고서만 존댓말로 써줘');
@@ -236,7 +330,7 @@ describe('채팅에서 어긋나는 규칙을 말하면 확인 카드로 묻는�
   test('공통 규칙 카드는 대신 빠질 기존 규칙을 적고 새 규칙과 기존 규칙 중에서 고르게 한다', async () => {
     const chat = setup([], configWith(rule('c', CONCISE), rule('l', LAB)));
     await chat.send('앞으로 모든 보고서는 존댓말로 작성해줘');
-    expect(chat.card()?.choicePrompt?.originalRequest).toContain(`기존 규칙: ${CONCISE}`);
+    expect(chat.card()?.choicePrompt?.originalRequest).toContain(`기존 공통 규칙: ${CONCISE}`);
     expect(chat.card()?.choicePrompt?.originalRequest).not.toContain(LAB);
     expect(chat.card()?.choicePrompt?.options.map((option) => option.label)).toEqual(['새 규칙 사용', '기존 규칙 유지', '저장하지 않고 답변받기']);
     chat.choose('rule_save');

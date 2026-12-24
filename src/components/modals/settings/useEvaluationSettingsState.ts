@@ -120,11 +120,15 @@ export function useEvaluationSettingsState({
   useEffect(() => {
     setEditingRuleId(null);
     setEditingRuleText('');
-    dismissQuestion();
     if (!isReportPanelVisible) {
       ruleEditReturnFocusRef.current = null;
     }
-  }, [activeModal, isReportPanelVisible, dismissQuestion]);
+  }, [activeModal, isReportPanelVisible]);
+
+  // 질문은 물은 순간의 문장에 대한 것이므로, 입력이나 고치는 규칙이 바뀌면 닫는다.
+  useEffect(() => {
+    dismissQuestion();
+  }, [activeModal, isReportPanelVisible, ruleInput, editingRuleId, editingRuleText, dismissQuestion]);
 
   useEffect(() => {
     if (!isReportPanelVisible) return;

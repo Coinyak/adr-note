@@ -10,8 +10,9 @@ type GlobalRuleCommand = Extract<ChatRuleCommand, { scope: 'global' }>;
 type ReportRuleCommand = Extract<ChatRuleCommand, { scope: 'report' }>;
 
 function cancelReply(prompt: ChatRuleConfirmPrompt): Pick<ChatMessage, 'text' | 'meta'> {
+  const unsaved = [prompt.text, ...(prompt.reportText ? [prompt.reportText] : [])].map((text) => `> ${text}`).join('\n');
   return prompt.conflict
-    ? { text: `기존 규칙을 유지했어요. 새 규칙은 저장하지 않았어요.\n> ${prompt.text}`, meta: '기존 규칙 유지' }
+    ? { text: `기존 규칙을 유지했어요. 새 규칙은 저장하지 않았어요.\n${unsaved}`, meta: '기존 규칙 유지' }
     : { text: '공통 규칙을 저장하지 않고 취소했어요.', meta: '규칙 저장 취소' };
 }
 
@@ -70,18 +71,30 @@ function settleRuleCard(
     : message));
 }
 
+/** 새 규칙을 쓰면 대신 빠질 기존 규칙. 공통 규칙과 이번 보고서 규칙은 적용 범위가 달라 따로 적는다. */
+interface ReplacedRules { common: readonly string[]; report: readonly string[] }
+
+function ruleQuestion({ common, report }: ReplacedRules): string {
+  if (common.length > 0 && report.length > 0) return '어느 규칙을 쓸까요?';
+  if (common.length > 0) return '모든 보고서에 어느 규칙을 쓸까요?';
+  return report.length > 0 ? '이번 보고서에 어느 규칙을 쓸까요?' : '공통 작성 규칙을 저장할까요?';
+}
+
 /** 영구 공통 규칙 변경은 대상·범위·내용을 먼저 보여 주고 명시적 승인 뒤에만 저장한다. */
 export function buildRuleConfirmMessage(
-  ruleCommand: GlobalRuleCommand, caseId: string, sourceText: string, replaced: readonly string[] = [],
+  ruleCommand: GlobalRuleCommand, caseId: string, sourceText: string, replaced: ReplacedRules,
 ): ChatMessage {
+  const conflicting = replaced.common.length + replaced.report.length > 0;
   const details = [
     '변경 대상: 공통 작성 규칙 (설정의 공통 작성 규칙)',
     '적용 범위: 모든 보고서',
     ...(ruleCommand.reportText ? [`이번 보고서에만: ${ruleCommand.reportText}`] : []),
     ...(ruleCommand.promotedFromReport ? ['현재 보고서의 임시 규칙을 공통 규칙으로 승격합니다.'] : []),
     `변경 내용: ${ruleCommand.text}`,
-    ...replaced.map((rule) => `기존 규칙: ${rule}`),
-    ...(replaced.length > 0 ? ['기존 규칙과 어긋납니다. 새 규칙을 쓰면 기존 규칙은 목록에 남지만 적용되지 않습니다.'] : []),
+    ...replaced.common.map((rule) => `기존 공통 규칙: ${rule}`),
+    ...replaced.report.map((rule) => `이번 보고서의 기존 규칙: ${rule}`),
+    ...(conflicting ? ['기존 규칙과 어긋납니다. 새 규칙을 쓰면 기존 규칙은 목록에 남지만 적용되지 않습니다.'] : []),
+    ...(conflicting && ruleCommand.reportText ? ['기존 규칙을 유지하면 위의 새 규칙은 모두 저장하지 않습니다.'] : []),
   ].join('\n');
   return {
     id: `rule_confirm_${crypto.randomUUID()}`,
@@ -89,16 +102,16 @@ export function buildRuleConfirmMessage(
     text: '공통 규칙을 저장할까요? 변경 대상·적용 범위·변경 내용을 확인한 뒤 저장해 주세요.',
     meta: '규칙 저장 확인',
     choicePrompt: {
-      question: replaced.length > 0 ? '모든 보고서에 어느 규칙을 쓸까요?' : '공통 작성 규칙을 저장할까요?',
+      question: ruleQuestion(replaced),
       originalRequest: details,
       attachmentLabels: [],
-      options: ruleChoices(replaced.length > 0),
+      options: ruleChoices(conflicting),
     },
     ruleConfirm: {
       caseId,
       text: ruleCommand.text,
       sourceText,
-      ...(replaced.length > 0 ? { conflict: true } : {}),
+      ...(conflicting ? { conflict: true } : {}),
       ...(ruleCommand.reportText ? { reportText: ruleCommand.reportText } : {}),
       ...(ruleCommand.promotedFromReport ? { promotedFromReport: true } : {}),
       ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}),
@@ -162,10 +175,10 @@ export function routeChatRuleCommand(args: RuleCommandRouteArgs): RuleCommandRou
     text ? rulesReplacedByAdding(activeReportConfig, activeCaseReportRules, text) : []
   );
   if (ruleCommand.scope === 'global') {
-    const replaced = [
-      ...rulesReplacedByAdding(activeReportConfig, activeCustomRuleTexts(activeReportConfig.customRules), ruleCommand.text),
-      ...replacedInCase(ruleCommand.reportText),
-    ];
+    const replaced = {
+      common: rulesReplacedByAdding(activeReportConfig, activeCustomRuleTexts(activeReportConfig.customRules), ruleCommand.text),
+      report: replacedInCase(ruleCommand.reportText),
+    };
     appendReplyToThread(args.threadId, args.afterUser, buildRuleConfirmMessage(ruleCommand, args.targetCaseId, args.text, replaced));
     args.showToast('공통 규칙은 변경 내용을 확인한 뒤 저장됩니다.');
     return { handled: true, ...keep };
@@ -211,7 +224,8 @@ export function cancelPendingRuleConfirmFromText(args: {
   const owner = args.chatThreadsRef.current.find((thread) => thread.id === args.threadId);
   const pending = [...(owner?.messages ?? [])].reverse().find((message) => message.ruleConfirm?.status === 'pending');
   if (!owner || !pending?.ruleConfirm) return false;
-  const nextMessages = settleRuleCard(owner.messages, pending.id, 'cancelled', 'rule_cancel', '공통 규칙 저장 취소');
+  const cancelLabel = pending.choicePrompt?.options.find((option) => option.id === 'rule_cancel')?.label ?? '취소';
+  const nextMessages = settleRuleCard(owner.messages, pending.id, 'cancelled', 'rule_cancel', cancelLabel);
   args.commitMessagesToThread(owner.id, nextMessages);
   args.appendReplyToThread(owner.id, nextMessages, { id: `a_${crypto.randomUUID()}`, sender: 'ai', ...cancelReply(pending.ruleConfirm) });
   args.showToast(pending.ruleConfirm.conflict ? '기존 규칙을 유지합니다.' : '공통 규칙 저장을 취소했습니다.');
@@ -224,13 +238,17 @@ export function cancelExplicitRuleConfirm(args: Parameters<typeof cancelPendingR
 }
 
 export interface ResolvedRuleConfirm {
-  continuationRequest?: string;
-  reportConfigForContinuation?: ReportConfig;
+  /** 규칙과 함께 부탁한 작업. 설정을 함께 넘겨야 리뷰 단계에서도 초안 요청을 쓰기로 처리한다. */
+  continuation?: { request: string; reportConfig: ReportConfig };
 }
 
 /** 카드를 만든 문서가 지금 열려 있고, 카드가 있는 대화도 그 문서의 것인지. */
 function onCardCase(args: { curCaseId: string; owner: ChatThread }, prompt: ChatRuleConfirmPrompt): boolean {
   return args.curCaseId === prompt.caseId && (!args.owner.caseId || args.owner.caseId === prompt.caseId);
+}
+
+function continueWith(prompt: ChatRuleConfirmPrompt, reportConfig: ReportConfig): ResolvedRuleConfirm {
+  return prompt.remainingRequest ? { continuation: { request: prompt.remainingRequest, reportConfig } } : {};
 }
 
 /** 확인 카드의 저장·취소 선택을 한 번만 반영한다. 문서가 바뀐 경우에는 저장하지 않는다. */
@@ -272,7 +290,7 @@ export function resolveRuleConfirmChoice(args: {
     }
     // 어느 규칙을 쓸지만 고른 것이므로 함께 부탁한 작업은 기존 규칙으로 이어서 한다.
     args.showToast('기존 규칙을 유지합니다.');
-    return onCardCase(args, prompt) && prompt.remainingRequest ? { continuationRequest: prompt.remainingRequest } : {};
+    return onCardCase(args, prompt) ? continueWith(prompt, args.getLatestReportConfig()) : {};
   }
   const targetCase = args.getCaseById(prompt.caseId) ?? args.curCase;
   const ruleCommand: ChatRuleCommand = prompt.scope === 'report' ? { scope: 'report', text: prompt.text } : {
@@ -297,10 +315,7 @@ export function resolveRuleConfirmChoice(args: {
     appendReplyToThread: args.appendReplyToThread,
     showToast: args.showToast,
   });
-  return {
-    ...(prompt.remainingRequest ? { continuationRequest: prompt.remainingRequest } : {}),
-    reportConfigForContinuation: result.activeReportConfig,
-  };
+  return continueWith(prompt, result.activeReportConfig);
 }
 
 type RuleConfirmChoiceArgs = Parameters<typeof resolveRuleConfirmChoice>[0] & {
@@ -333,10 +348,7 @@ export function handleRuleConfirmChoice(args: RuleConfirmChoiceArgs): boolean {
     answerInsteadOfRule(args, prompt);
     return true;
   }
-  const resolved = resolveRuleConfirmChoice(args);
-  if (resolved?.continuationRequest) {
-    const config = resolved.reportConfigForContinuation;
-    args.continueChat(resolved.continuationRequest, config ? { approvedRuleConfig: config } : undefined);
-  }
+  const continuation = resolveRuleConfirmChoice(args)?.continuation;
+  if (continuation) args.continueChat(continuation.request, { approvedRuleConfig: continuation.reportConfig });
   return true;
 }

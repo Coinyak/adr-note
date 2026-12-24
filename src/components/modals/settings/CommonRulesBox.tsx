@@ -67,10 +67,7 @@ export function CommonRulesBox({ state, reportConfig, onToast }: {
                     type="button"
                     className="btn-xs"
                     aria-label="규칙 수정 취소"
-                    onClick={() => {
-                      commonRules.dismissQuestion();
-                      closeEditor();
-                    }}
+                    onClick={closeEditor}
                   >
                     취소
                   </button>

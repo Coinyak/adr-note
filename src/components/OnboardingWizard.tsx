@@ -140,6 +140,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
   const commonRules = useCommonRuleEditor({ reportConfig, setReportConfig });
+  const { dismissQuestion } = commonRules;
+  useEffect(() => { dismissQuestion(); }, [tab, step, ruleInput, dismissQuestion]);
   const [loggingIn, setLoggingIn] = useState(false);
   const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 
