@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { addNewestCustomRule } from '../../domain/governance/ruleOrder';
 import { activeCustomRuleTexts, rulesReplacedByAdding } from '../../domain/governance/ruleReplacement';
 import type { CustomRule, ReportConfig } from '../../types/adr';
@@ -28,12 +28,15 @@ export interface RuleQuestion {
 const moveToNewest = (rule: CustomRule): ChangeRules => (rules) => [rule, ...rules.filter((item) => item.id !== rule.id)];
 
 /** 공통 규칙을 바꾸는 한 곳. 켜진 규칙과 어긋나면 저장하지 않고 어느 규칙을 쓸지 먼저 묻는다. */
-export function useCommonRuleEditor({ reportConfig, setReportConfig }: {
+export function useCommonRuleEditor({ reportConfig, setReportConfig, context }: {
   reportConfig: ReportConfig;
   setReportConfig: (next: ReportConfig) => void;
+  /** 사용자가 지금 보고 있는 입력과 화면. 질문은 물은 순간의 문장에 대한 것이므로 이 값이 바뀌면 닫는다. */
+  context: ReadonlyArray<string | number | boolean | null>;
 }) {
   const [pending, setPending] = useState<(RuleRequest & { replaced: string[] }) | null>(null);
-  const dismissQuestion = useCallback(() => setPending(null), []);
+  const contextKey = JSON.stringify(context);
+  useEffect(() => { setPending(null); }, [contextKey]);
 
   const change = (update: ChangeRules) => {
     setPending(null);
@@ -89,5 +92,5 @@ export function useCommonRuleEditor({ reportConfig, setReportConfig }: {
       pending.onKept?.();
     },
   };
-  return { question, dismissQuestion, add, edit, setEnabled, remove };
+  return { question, add, edit, setEnabled, remove };
 }

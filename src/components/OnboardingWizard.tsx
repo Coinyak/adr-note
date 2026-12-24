@@ -139,9 +139,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
-  const commonRules = useCommonRuleEditor({ reportConfig, setReportConfig });
-  const { dismissQuestion } = commonRules;
-  useEffect(() => { dismissQuestion(); }, [tab, step, ruleInput, dismissQuestion]);
+  const commonRules = useCommonRuleEditor({ reportConfig, setReportConfig, context: [tab, step, ruleInput] });
   const [loggingIn, setLoggingIn] = useState(false);
   const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 

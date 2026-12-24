@@ -42,14 +42,15 @@ export function useEvaluationSettingsState({
   onExtractRulesFromLongText,
   onToast,
 }: UseEvaluationSettingsStateOptions) {
-  const commonRules = useCommonRuleEditor({ reportConfig, setReportConfig });
-  const { dismissQuestion } = commonRules;
   const [ruleInput, setRuleInput] = useState('');
   const ruleEditInputRef = useRef<HTMLInputElement | null>(null);
   const ruleEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const ruleEditReturnFocusRef = useRef<string | null>(null);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [editingRuleText, setEditingRuleText] = useState('');
+  const commonRules = useCommonRuleEditor({
+    reportConfig, setReportConfig, context: [activeModal, isReportPanelVisible, ruleInput, editingRuleId, editingRuleText],
+  });
 
   const [evaluationProfileName, setEvaluationProfileName] = useState('');
   const [showEvaluationProfileForm, setShowEvaluationProfileForm] = useState(false);
@@ -124,11 +125,6 @@ export function useEvaluationSettingsState({
       ruleEditReturnFocusRef.current = null;
     }
   }, [activeModal, isReportPanelVisible]);
-
-  // 질문은 물은 순간의 문장에 대한 것이므로, 입력이나 고치는 규칙이 바뀌면 닫는다.
-  useEffect(() => {
-    dismissQuestion();
-  }, [activeModal, isReportPanelVisible, ruleInput, editingRuleId, editingRuleText, dismissQuestion]);
 
   useEffect(() => {
     if (!isReportPanelVisible) return;
