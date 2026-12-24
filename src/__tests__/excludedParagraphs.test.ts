@@ -6,6 +6,7 @@ import * as emr from '../services/tauri/emr';
 import type { AdrCase } from '../types/adr';
 import { applyReviewMeddraExtraction } from '../workspace/ai/reviewMeddraApply';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
+import { REWRITTEN_EXCLUDED_SENT } from '../workspace/ai/singleReviewPrompt';
 import { applyParsedReview, prepareReviewedCase } from '../workspace/reviewResult';
 import { excludeSpan } from './support/excludeSpan';
 import { baseLlmConfig } from './support/useAiWorkflowHarness';
@@ -96,11 +97,30 @@ describe('보고서에서 제외한 문단', () => {
     ['다른 줄을 고친', RAW.replace('복용 시작', '복용을 시작'), '복용을 시작'],
     ['문장을 덧붙인', `${RAW}\n평가자가 덧붙인 문장.`, '평가자가 덧붙인 문장.'],
     ['빈 줄을 지워 문단이 붙은', RAW.replace(/\n\n/g, '\n'), '전신 발진 발생하여'],
+    ['제외한 문단의 띄어쓰기를 교정한', RAW.replace('물리치료함', '물리 치료함'), '전신 발진 발생하여'],
+    ['제외한 문단의 머리줄을 지운', RAW.replace('외래경과 작성과: 정형외과 (2026-12-02)\n', ''), '전신 발진 발생하여'],
+    ['제외한 문단의 두 줄을 합친', RAW.replace('(2026-12-02)\n', '(2026-12-02) '), '전신 발진 발생하여'],
   ])('%s 본문에서도 빠지고, 고친 내용과 저장된 본문은 그대로다', async (_label, detail, kept) => {
     const { sent, working } = await review({ rawEmr: RAW, detail, originalDetail: RAW });
     expect(sent[0]).not.toContain('제외표식');
     expect(sent[0]).toContain(kept);
     expect(working.detail).toBe(detail);
+  });
+
+  test('제외한 문단의 낱말을 고쳐 쓰면 추측으로 빼지 않고 함께 보냈다고 알린다', async () => {
+    const { sent, result } = await review({ rawEmr: RAW, detail: RAW.replace('물리치료함', '도수치료 시행함'), originalDetail: RAW });
+    expect(sent[0].match(/제외표식/g)).toHaveLength(1);
+    expect(result.rewrittenExcluded).toEqual(['제외표식 발목 염좌로 도수치료 시행함.']);
+    expect(REWRITTEN_EXCLUDED_SENT).not.toContain('제외표식');
+  });
+
+  test.each([
+    ['정리한 본문', '환자는 합성정 복용 나흘 뒤 전신 발진이 생겨 약을 중단하였다.'],
+    ['다른 줄만 고친 본문', RAW.replace('복용 시작', '복용을 시작')],
+    ['원문 그대로인 본문', RAW],
+  ])('%s에는 고쳐 쓴 문장이 있다고 알리지 않는다', async (_label, detail) => {
+    const { result } = await review({ rawEmr: RAW, detail, originalDetail: RAW });
+    expect(result.rewrittenExcluded).toEqual([]);
   });
 
   test('같은 문단이 두 번 나오면 제외한 쪽만 뺀다', async () => {

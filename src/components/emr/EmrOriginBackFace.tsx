@@ -9,6 +9,7 @@ import {
   saveEmrIndexLocal,
   spanPoolCounts,
 } from '../../domain/emrIndex/index';
+import { rewrittenExcludedLines } from '../../domain/emrIndex/excludedText';
 import {
   indexEmrSafe,
   loadEmrIndexSafe,
@@ -19,6 +20,8 @@ import {
 export interface EmrOriginBackFaceProps {
   caseId: string;
   rawText?: string;
+  /** 보고서 본문. 제외한 문단을 고쳐 쓴 문장이 남아 있으면 알린다. */
+  bodyText?: string;
   doc?: EmrIndexDocument | null;
   primaryDept?: string;
   referenceDate?: string;
@@ -81,6 +84,7 @@ function reasonFor(hit: EmrSpanSearchHit, curationMap: Map<string, EmrCurationSt
 export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   caseId,
   rawText,
+  bodyText = '',
   doc: docProp,
   primaryDept,
   referenceDate,
@@ -212,6 +216,8 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
     [doc],
   );
 
+  const rewritten = useMemo(() => (doc ? rewrittenExcludedLines(bodyText, doc) : []), [doc, bodyText]);
+
   const displayedHits = useMemo(() => {
     if (!doc || !selectedSpanId) return hits;
     if (hits.some((hit) => hit.span.spanId === selectedSpanId)) return hits;
@@ -315,6 +321,11 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
         </div>
       </div>
       {message && <p className="emr-origin-note" role="status">{message}</p>}
+      {rewritten.length > 0 && (
+        <p className="emr-origin-note" role="note">
+          제외한 문단을 고친 것으로 보이는 문장이 본문에 남아 있습니다. 리뷰할 때 전송되므로, 보내지 않으려면 본문에서 지우세요: “{rewritten[0].slice(0, 60)}”{rewritten.length > 1 ? ` 외 ${rewritten.length - 1}건` : ''}
+        </p>
+      )}
       {!doc && (
         <p className="emr-origin-note">
           {loading

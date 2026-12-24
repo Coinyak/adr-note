@@ -25,6 +25,7 @@ import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmMo
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
+import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { fetchReviewEvidence } from './reviewLiterature';
@@ -319,6 +320,7 @@ export function useReviewWorkflow({
             reviewQuestionsStatus = applied.questionsStatus;
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
+            if (reviewAiResult.rewrittenExcluded?.length) guardrailWarnings.add(REWRITTEN_EXCLUDED_SENT);
             verification?.violations.forEach((item) => item.code === 'V1' && item.severity === 'warning' && guardrailWarnings.add(item.message));
             changedCount += applied.changedCount;
             reviewDetailCandidate = applied.detailCandidate;

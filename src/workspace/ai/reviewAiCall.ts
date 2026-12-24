@@ -97,6 +97,8 @@ export interface ReviewAiCallOptions {
 export type ReviewAiCallResult = AdrJsonRetryResult & {
   verification?: ReviewVerificationSummary;
   meddraExtraction?: { rawTerms: unknown[]; segments?: MeddraSourceSegment[] };
+  /** 제외한 문단을 본문에서 고쳐 써서 함께 보낸 줄. */
+  rewrittenExcluded?: string[];
 };
 
 /** AI에게 보내는 평가자의 표. 전송 승인 화면과 환자 이름 검색이 같은 글을 본다. */
@@ -544,9 +546,11 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
     evidence: [...requestOpts.evidence],
   };
   const stopped = (error: string): ReviewAiCallResult => ({ live: { ok: false, offlinePreview: false, error }, parsed: null });
-  const sent = await caseForReviewPrompt(opts.working).catch(() => null);
-  if (!sent) return stopped('제외한 문단을 확인하지 못해 보내지 않음. 다시 시도해 주세요');
+  const prepared = await caseForReviewPrompt(opts.working).catch(() => null);
+  if (!prepared) return stopped('제외한 문단을 확인하지 못해 보내지 않음. 다시 시도해 주세요');
   if (opts.signal.aborted) return stopped('사용자가 작업을 중단했습니다.');
+  const { sent, rewritten } = prepared;
+  const single = async (session?: PreparedChatSession) => ({ ...await legacyReviewCall(opts, sent, session), rewrittenExcluded: rewritten });
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
@@ -580,7 +584,7 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };
     }
-    if (session) return legacyReviewCall(opts, sent, session);
+    if (session) return single(session);
   }
-  return legacyReviewCall(opts, sent);
+  return single();
 }

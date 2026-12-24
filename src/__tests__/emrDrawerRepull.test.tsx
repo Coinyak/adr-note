@@ -4,6 +4,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, ChatMessage } from '../types/adr';
 import type { EmrSpanSearchHit } from '../types/emrIndex';
 import { indexEmrLocal, loadEmrIndexLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
+import { excludeSpan } from './support/excludeSpan';
 import { EmrOriginBackFace } from '../components/emr/EmrOriginBackFace';
 import { EmrRepullHitList } from '../components/emr/EmrRepullHitList';
 import { ChatMessageList } from '../components/chat/ChatMessageList';
@@ -165,6 +166,22 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
       await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation[0]).toMatchObject({ pool, promotedBy: 'user' }));
     }
     expect(within(back).getByRole('status')).toHaveTextContent('이 문단에만 있는 약과 증상은 AI 검토에 반영되지 않습니다');
+    expect(within(back).queryByRole('note')).toBeNull();
+  });
+
+  test('제외한 뒤 본문에서 그 문단을 고쳐 쓰면 전송된다고 계속 알린다', async () => {
+    const caseId = 'case_origin_rewritten';
+    const raw = '외래경과 작성과: 내과 (2026-12-01)\n합성정 복용 시작.\n\n합성 메모, 발목 염좌로 물리치료함.\n';
+    const doc = indexEmrLocal(raw, caseId);
+    saveEmrIndexLocal(excludeSpan(doc, doc.spans[1].spanId));
+    const view = render(<EmrOriginBackFace caseId={caseId} rawText={raw} bodyText={raw} />);
+    const back = screen.getByRole('region', { name: '원문 · AI 반영 현황' });
+    await waitFor(() => expect(back.querySelector('[data-pool="folded"]')).not.toBeNull());
+    expect(within(back).queryByRole('note')).toBeNull();
+    view.rerender(<EmrOriginBackFace caseId={caseId} rawText={raw} bodyText={raw.replace('물리치료함', '도수치료 시행함')} />);
+    expect(within(back).getByRole('note')).toHaveTextContent('합성 메모, 발목 염좌로 도수치료 시행함.');
+    view.rerender(<EmrOriginBackFace caseId={caseId} rawText={raw} bodyText={raw.replace('물리치료함', '물리 치료함')} />);
+    expect(within(back).queryByRole('note')).toBeNull();
   });
 
   test('useEmrRepullUi는 스팬 점프 요청과 재조회 편입 상태를 갱신한다', async () => {
