@@ -117,7 +117,7 @@ export function loadEmrIndexLocal(caseId: string): EmrIndexDocument | null {
  * 원문이 바뀌면 문단 번호가 밀리므로 번호가 아니라 문단 내용으로 찾는다. 같은 내용이 반복되면 나온 순서로 맞추고,
  * 내용이 바뀐 문단에는 이어받지 않는다. Rust `keep_user_choices`와 같은 기준이다.
  */
-function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | null): EmrIndexDocument {
+export function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | null): EmrIndexDocument {
   const chosen = new Map((previous?.curation ?? []).filter((item) => item.promotedBy !== 'auto').map((item) => [item.spanId, item]));
   if (chosen.size === 0) return next;
   const byText = new Map<string, Array<EmrCurationState | undefined>>();

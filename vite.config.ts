@@ -18,7 +18,7 @@ export default defineConfig({
     },
   },
   test: {
-    exclude: [...configDefaults.exclude, 'tests/browser/**'],
+    exclude: [...configDefaults.exclude, 'tests/browser/**', '.claude/worktrees/**'],
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/testSetup.ts'],
