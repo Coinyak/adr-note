@@ -33,7 +33,7 @@ function mergeDictionary(saved: string[], pending: string[]): string[] {
 }
 
 /** 파일을 읽기 전에 넣은 규칙이 더 최근 규칙이므로 저장된 규칙보다 위에 둔다. */
-function mergeRules(saved: CustomRule[], pending: CustomRule[]): CustomRule[] {
+export function mergeRules(saved: CustomRule[], pending: CustomRule[]): CustomRule[] {
   const pendingTexts = new Set(pending.map((rule) => rule.text.trim()));
   return [...pending, ...saved.filter((rule) => !pendingTexts.has(rule.text.trim()))];
 }
@@ -79,8 +79,10 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
     rules: 'unseen',
   });
   const pendingRef = useRef<PendingReferenceEdits>({});
-  const loadedRulesRef = useRef<CustomRule[] | null>(null);
-  loadedRulesRef.current = null;
+  /** 규칙 파일을 읽은 뒤의 최신 목록. 다시 불러올 때 그동안의 편집을 예전 값으로 되돌리지 않는다. */
+  const currentRulesRef = useRef<CustomRule[]>([]);
+  /** 규칙 파일에 규칙이 없으면 설정의 공통 규칙을 쓴다. */
+  const fileHadRulesRef = useRef(false);
   const currentRef = useRef({ customDict, userRefs, pathBCases });
   currentRef.current = { customDict, userRefs, pathBCases };
   const [, setRevision] = useState(0);
@@ -115,6 +117,7 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
   };
 
   const updateStyleRules = useCallback((next: CustomRule[]) => {
+    currentRulesRef.current = next;
     if (statusRef.current.rules !== 'loaded') pendingRef.current.rules = next;
     return queueIfUnavailable('rules', () => saveStyleRulesSafe(styleRulesMd(next)));
   }, []);
@@ -142,15 +145,6 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
         : pendingRef.current.pathB
           ? mergeById(disk.savedPathB ?? [], pendingRef.current.pathB)
           : disk.savedPathB ?? [];
-    const savedRules = parseStyleRulesMd(disk.savedRulesMd ?? '');
-    const nextRules = resultRef.current.rules === 'loaded'
-      ? loadedRulesRef.current
-      : failed.has('rules')
-        ? loadedRulesRef.current
-        : pendingRef.current.rules
-          ? mergeRules(savedRules, pendingRef.current.rules)
-          : savedRules;
-    const loadedRules = nextRules && nextRules.length > 0 ? nextRules : null;
 
     if (resultRef.current.dictionary !== 'loaded') {
       setCustomDict(nextDict);
@@ -177,11 +171,13 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
       }
     }
     if (resultRef.current.rules !== 'loaded') {
-      loadedRulesRef.current = loadedRules;
       setStatus('rules', failed.has('rules') ? 'failed' : 'loaded');
       resultRef.current.rules = failed.has('rules') ? 'failed' : 'loaded';
-      if (!failed.has('rules') && pendingRef.current.rules) {
-        void saveStyleRulesSafe(styleRulesMd(nextRules ?? [])).catch(() => {});
+      if (!failed.has('rules')) {
+        const savedRules = parseStyleRulesMd(disk.savedRulesMd ?? '');
+        fileHadRulesRef.current = savedRules.length > 0;
+        currentRulesRef.current = mergeRules(savedRules, pendingRef.current.rules ?? []);
+        if (pendingRef.current.rules) void saveStyleRulesSafe(styleRulesMd(currentRulesRef.current)).catch(() => {});
       }
     }
 
@@ -189,7 +185,7 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
       customDict: nextDict,
       userRefs: nextRefs,
       pathBCases: nextPathB,
-      loadedRules,
+      loadedRules: fileHadRulesRef.current ? currentRulesRef.current : null,
       referenceFailures: SOURCES.filter((source) => statusRef.current[source] !== 'loaded'),
     };
   }, []);
@@ -198,7 +194,6 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
     customDict,
     userRefs,
     pathBCases,
-    loadedRulesRef,
     updateCustomDict,
     updateUserRefs,
     updatePathBCases,
