@@ -18,6 +18,7 @@ const LAB = '간수치 추이를 날짜와 함께 적는다.';
 const OFF = '표 제목은 짧게 쓴다.';
 const QUESTION = '재투여 여부를 확인했는지 묻는다.';
 const NEW = { text: SUGGESTED_RULE, enabled: true };
+const LAB_ON = { text: LAB, enabled: true };
 
 async function rulesShownAfterRestart() {
   cleanup();
@@ -48,6 +49,24 @@ describe('문장 다듬기에서 저장한 공통 규칙', { timeout: 15000 }, (
     expect(screen.getByTestId('opinion-editor').textContent).toBe(OPINION_BEFORE);
     expectBothStores(ruleStates(before));
     expect(await rulesShownAfterRestart()).toEqual(ruleStates(before));
+  });
+
+  test.each([
+    ['그대로 두면 원래 자리로 돌아간다', true, () => {}, [LAB_ON, NEW]],
+    ['꺼져 있던 규칙이면 꺼진 채 원래 자리로 돌아간다', false, () => {}, [LAB_ON, { ...NEW, enabled: false }]],
+    ['지웠으면 되살리지 않는다', true, () => { fireEvent.click(within(ruleRow(SUGGESTED_RULE)).getByRole('button', { name: '×' })); }, [LAB_ON]],
+    ['껐으면 다시 켜지 않는다', true, () => { fireEvent.click(within(ruleRow(SUGGESTED_RULE)).getByRole('checkbox')); }, [LAB_ON, { ...NEW, enabled: false }]],
+    ['새 규칙을 더했으면 그 규칙을 남긴다', true, () => addRuleInSettings(QUESTION), [{ text: QUESTION, enabled: true }, LAB_ON, NEW]],
+  ])('이미 있던 규칙을 다시 저장한 뒤 되돌리기: 그 사이 설정에서 %s', async (_label, wasEnabled, changeInSettings, expected) => {
+    seedRules([{ id: 'lab', ...LAB_ON }, { id: 'again', text: SUGGESTED_RULE, enabled: wasEnabled }]);
+    await openCase();
+    await saveAsCommonRule();
+    expectBothStores([NEW, LAB_ON]);
+    await shownRules();
+    await changeInSettings();
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    expectBothStores(expected);
+    expect(await rulesShownAfterRestart()).toEqual(expected);
   });
 
   test('하나뿐인 규칙을 되돌리면 규칙 파일에서도 지워진다', async () => {
