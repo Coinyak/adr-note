@@ -1,3 +1,4 @@
+import { getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { countOpinionMetrics, suggestEndingRuleFromDiff } from './opinionStyle';
 
 export type SuggestedRuleKind = 'style' | 'criteria';
@@ -9,14 +10,6 @@ export interface RuleSuggestionCandidate {
   rationale: string;
   source: 'deterministic' | 'ai';
 }
-
-const GRADE_WORDS_RE =
-  /\b(certain|probable|likely|possible|unlikely|conditional|unassessable|unclassified|definite)\b|(확실함|확실|상당함|개연성|가능함|가능|관련성\s*낮음|평가\s*곤란|평가\s*불가|미평가)/i;
-const GRADE_LOCK_ACTION_RE =
-  /(항상|무조건|고정|자동으로|예외\s*없이|반드시\s*(?:확실|상당|가능|certain|probable|possible|unlikely)|등급(?:을|으로)\s*(?:지정|고정|판정|유지|처리)|(?:으로|로)\s*(?:판정|분류|고정|처리)(?:한다|합니다)|always\s+(?:rate|classify|mark|set))/i;
-const SPECIFIC_DATE_RE =
-  /(?:\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b|\d{4}\s*년\s*\d{1,2}\s*월|\d{1,2}\s*월\s*\d{1,2}\s*일)/;
-const IDENTIFIER_NUMBER_RE = /(?:\b\d{6,}\b|\d{6}\s*-\s*\d{7})/;
 
 export const LONG_TEXT_RULE_MIN_CHARS = 80;
 
@@ -51,32 +44,8 @@ function stableCandidateId(prefix: string, kind: SuggestedRuleKind, rule: string
   return `${prefix}-${kind}-${idx}-${clean || 'rule'}`;
 }
 
-export function getUnsafeRuleReason(rule: string, patientNames: string[] = []): string | null {
-  const trimmed = normalizeRuleText(rule);
-  if (trimmed.length < 4) return '규칙 내용이 너무 짧습니다.';
-  if (SPECIFIC_DATE_RE.test(trimmed)) return '구체적인 날짜가 포함되어 있습니다.';
-  if (IDENTIFIER_NUMBER_RE.test(trimmed)) return '등록번호 같은 긴 숫자가 포함되어 있습니다.';
-
-  for (const name of patientNames) {
-    const cleanName = name.trim();
-    if (cleanName.length >= 2 && trimmed.toLowerCase().includes(cleanName.toLowerCase())) {
-      return '환자 실명이 포함되어 있습니다.';
-    }
-  }
-
-  if (GRADE_WORDS_RE.test(trimmed) && GRADE_LOCK_ACTION_RE.test(trimmed)) {
-    return '특정 약물·증상의 인과성 등급을 고정합니다.';
-  }
-
-  if (/(?:등급|causality|grade).*(?:고정|항상|무조건|locked|always)/i.test(trimmed)) {
-    return '인과성 등급을 고정합니다.';
-  }
-
-  return null;
-}
-
 export function isUnsafeGradeLockRule(rule: string, patientNames: string[] = []): boolean {
-  return getUnsafeRuleReason(rule, patientNames) !== null;
+  return getTier1SafetyReason(rule, patientNames) !== null;
 }
 
 export function filterRuleSuggestionsWithReport(
@@ -88,7 +57,7 @@ export function filterRuleSuggestionsWithReport(
   const excluded: ExcludedRuleSuggestion[] = [];
   for (const item of candidates) {
     const rule = normalizeRuleText(item.rule);
-    const unsafeReason = getUnsafeRuleReason(rule, patientNames);
+    const unsafeReason = getTier1SafetyReason(rule, patientNames);
     if (unsafeReason) {
       excluded.push({ kind: item.kind, rule, reason: unsafeReason });
       continue;
