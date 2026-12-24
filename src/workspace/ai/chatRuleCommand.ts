@@ -59,6 +59,7 @@ export function applyChatRuleCommand(args: {
   let activeCaseReportRules = args.activeCaseReportRules;
     if (ruleCommand?.scope === 'report') {
       const addedRule = !activeCaseReportRules.includes(ruleCommand.text);
+      const previousRules = activeCaseReportRules;
       activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, addNewestRuleText(activeCaseReportRules, ruleCommand.text));
       appendReplyToThread(threadId, afterUser, {
         id: `a_${crypto.randomUUID()}`,
@@ -71,7 +72,7 @@ export function applyChatRuleCommand(args: {
           attachmentLabels: [],
           options: [{ id: 'rule_answer', label: '규칙 취소하고 답변받기' }],
         },
-        ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, addedRule, status: 'applied' },
+        ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, addedRule, ...(addedRule ? {} : { previousRules }), status: 'applied' },
       });
       showToast('이 보고서에만 임시 규칙을 적용했습니다.');
       return { activeReportConfig, activeCaseReportRules, ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}) };
