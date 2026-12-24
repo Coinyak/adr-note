@@ -257,10 +257,9 @@ function answerInsteadOfRule(args: RuleConfirmChoiceArgs, prompt: ChatRuleConfir
     return;
   }
   args.resolvedIds.add(id);
-  const isRule = (rule: string) => rule === prompt.text;
-  const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
-  if ((prompt.addedRule || prompt.previousRules) && rules.some(isRule)) {
-    writeCaseRules(args, prompt.caseId, withdrawRule(rules, prompt.previousRules ?? [], isRule));
+  if (prompt.addedRule || prompt.previousRules) {
+    const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
+    writeCaseRules(args, prompt.caseId, withdrawRule('case', rules, prompt.previousRules ?? [], prompt.text));
   }
   args.commitMessagesToThread(args.owner.id, settleRuleCard(args.owner.messages, id, 'cancelled', args.optionId, args.request));
   args.continueChat(prompt.sourceText, { choiceMessageId: id, choiceId: 'rule_answer' });

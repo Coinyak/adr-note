@@ -55,3 +55,9 @@ test('보고서 설정을 바꾸지 않았으면 저장된 설정을 그대로 �
   expect(pending).toEqual({ theme: 'clean' });
   expect(mergePendingReportConfig(saved, pending.reportConfig)).toBe(saved);
 });
+
+test('띄어쓰기 수만 다른 규칙은 합칠 때 두 번 넣지 않고 새로 저장한 것을 남긴다', () => {
+  const stored = { ...saved, customRules: [rule('존댓말로  쓴다'), rule('저장된 규칙')] };
+  expect(mergePendingReportConfig(stored, { customRules: [rule('존댓말로 쓴다')] }).customRules)
+    .toEqual([rule('존댓말로 쓴다'), rule('저장된 규칙')]);
+});

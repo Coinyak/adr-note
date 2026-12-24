@@ -135,6 +135,40 @@ describe('채팅에서 규칙으로 오인한 말을 취소하면 규칙 목록�
     expect(await sendThenCancel([LAB])).toEqual({ applied: [LAB, '존댓말로 써줘'], cancelled: [LAB] });
   });
 
+  async function sendAll(before: string[], texts: string[]) {
+    const curCase = makeCase();
+    const reportScopedRulesRef = { current: { [curCase.id]: before } as Record<string, string[]> };
+    const { result, chatThreadsRef } = setupWithStatefulChat({ curCase, reportScopedRulesRef });
+    for (const text of texts) await act(async () => { await result.current.handleSendChat(text, []); });
+    const cards = chatThreadsRef.current[0].messages.filter((message) => message.ruleConfirm);
+    return {
+      rules: () => reportScopedRulesRef.current[curCase.id],
+      cancel: (index: number) => act(async () => { result.current.handleResolveChatChoice(cards[index].id, 'rule_answer', '규칙 취소하고 답변받기'); }),
+    };
+  }
+
+  test('다른 규칙이 그 뒤에 움직였어도 취소한 규칙만 원래 순서로 돌린다', async () => {
+    const chat = await sendAll(['간결하게 써줘', '존댓말로 써줘', LAB], ['이번 보고서만 존댓말로 써줘', '이번 보고서만 간결하게 써줘']);
+    expect(chat.rules()).toEqual([LAB, '존댓말로 써줘', '간결하게 써줘']);
+    await chat.cancel(0);
+    expect(chat.rules()).toEqual(['존댓말로 써줘', LAB, '간결하게 써줘']);
+  });
+
+  test('같은 말을 두 번 했어도 자리를 옮긴 첫 카드를 취소하면 원래 자리로 돌아가고, 남은 카드는 더 바꾸지 않는다', async () => {
+    const chat = await sendAll(['존댓말로 써줘', LAB], ['이번 보고서만 존댓말로 써줘', '이번 보고서만 존댓말로 써줘']);
+    await chat.cancel(0);
+    expect(chat.rules()).toEqual(['존댓말로 써줘', LAB]);
+    await chat.cancel(1);
+    expect(chat.rules()).toEqual(['존댓말로 써줘', LAB]);
+  });
+
+  test('띄어쓰기만 다른 규칙을 다시 말하면 두 번 넣지 않고 최근 자리로 옮긴다', async () => {
+    const chat = await sendAll(['존댓말로  써줘', LAB], ['이번 보고서만 존댓말로 써줘']);
+    expect(chat.rules()).toEqual([LAB, '존댓말로 써줘']);
+    await chat.cancel(0);
+    expect(appliedUserRules(DEFAULT_REPORT_CONFIG, chat.rules())).toEqual(['존댓말로 써줘', LAB]);
+  });
+
   test('그 사이 목록에서 사라진 규칙을 취소로 되살리지 않는다', async () => {
     expect((await sendThenCancel(['존댓말로 써줘', LAB], () => [])).cancelled).toEqual([]);
   });
@@ -146,8 +180,11 @@ test('앞뒤 공백이 섞여 들어와도 같은 규칙을 두 번 넣지 않�
 });
 
 test('넣은 규칙을 거두면 원래 자리로 돌리고 그 뒤에 바뀐 다른 규칙은 남긴다', () => {
-  const isPolite = (rule: string) => rule === POLITE;
-  expect(withdrawRule([CONCISE, LAB, POLITE], [CONCISE, LAB], isPolite)).toEqual([CONCISE, LAB]);
-  expect(withdrawRule([CONCISE, LAB, POLITE], [POLITE, CONCISE, LAB], isPolite)).toEqual([POLITE, CONCISE, LAB]);
-  expect(withdrawRule([CONCISE, POLITE, '새 규칙'], [POLITE, CONCISE, LAB], isPolite)).toEqual([POLITE, CONCISE, '새 규칙']);
+  const undo = (current: string[], previous: string[]) => withdrawRule('case', current, previous, POLITE);
+  expect(undo([CONCISE, LAB, POLITE], [CONCISE, LAB])).toEqual([CONCISE, LAB]);
+  expect(undo([CONCISE, LAB, POLITE], [POLITE, CONCISE, LAB])).toEqual([POLITE, CONCISE, LAB]);
+  expect(undo([CONCISE, POLITE, '새 규칙'], [POLITE, CONCISE, LAB])).toEqual([POLITE, CONCISE, '새 규칙']);
+  // 원래 가장 최근이던 규칙은 그 뒤에 더한 규칙 앞에 그대로 둔다.
+  expect(undo([CONCISE, POLITE, '새 규칙'], [CONCISE, POLITE])).toEqual([CONCISE, POLITE, '새 규칙']);
+  expect(undo([CONCISE, LAB], [POLITE, CONCISE, LAB])).toEqual([CONCISE, LAB]);
 });

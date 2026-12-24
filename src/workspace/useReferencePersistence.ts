@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { isSameRule } from '../domain/governance/ruleOrder';
 import { saveStyleRulesSafe } from '../services/tauri/save';
 import { saveDictionarySafe, savePathBCasesSafe, saveWikiRefsSafe } from '../services/tauri/settings';
 import type { CustomRule, PathBCase, UserRefItem } from '../types/adr';
@@ -34,8 +35,7 @@ function mergeDictionary(saved: string[], pending: string[]): string[] {
 
 /** 파일을 읽기 전에 넣은 규칙이 더 최근 규칙이므로 저장된 규칙보다 위에 둔다. */
 export function mergeRules(saved: CustomRule[], pending: CustomRule[]): CustomRule[] {
-  const pendingTexts = new Set(pending.map((rule) => rule.text.trim()));
-  return [...pending, ...saved.filter((rule) => !pendingTexts.has(rule.text.trim()))];
+  return [...pending, ...saved.filter((rule) => !pending.some((item) => isSameRule(item.text, rule.text)))];
 }
 
 export function parseStyleRulesMd(md: string): CustomRule[] {

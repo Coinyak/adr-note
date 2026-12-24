@@ -669,11 +669,10 @@ export function useOpinionStyleRules({
         persistSettings({ reportConfig: nextConfig });
       } else if (undo.scope === 'case' && undo.ruleKind !== 'criteria') {
         const current = reportScopedRulesRef.current[undo.caseId] ?? [];
-        setReportScopedRules(undo.caseId, withdrawRule(current, undo.prevCaseRules, (item) => item === ruleText));
+        setReportScopedRules(undo.caseId, withdrawRule('case', current, undo.prevCaseRules, ruleText));
       } else if (undo.scope === 'profile' && undo.profileId) {
         const prevRules = undo.prevConfig.evaluationProfiles.find((p) => p.id === undo.profileId)?.styleRules ?? [];
-        const withdraw = (current: string[] = [], previous = prevRules) =>
-          withdrawRule(current, previous, (item) => item === ruleText);
+        const withdraw = (current: string[] = [], previous = prevRules) => withdrawRule('profile', current, previous, ruleText);
         const nextProfiles = latestConfig.evaluationProfiles.map((p) => {
           if (p.id !== undo.profileId) return p;
           const restored = withdraw(p.styleRules);
@@ -693,7 +692,7 @@ export function useOpinionStyleRules({
       } else if (undo.scope === 'global' || undo.ruleKind === 'criteria') {
         const nextConfig: ReportConfig = {
           ...latestConfig,
-          customRules: withdrawRule(latestConfig.customRules, undo.prevConfig.customRules, (r) => r.text.trim() === ruleText),
+          customRules: withdrawRule('global', latestConfig.customRules, undo.prevConfig.customRules, ruleText),
         };
         setReportConfig(nextConfig);
         persistSettings({ reportConfig: nextConfig });

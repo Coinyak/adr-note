@@ -10,24 +10,49 @@ export function newestRulesFirst<T>(scope: GovernanceScope, rules: readonly T[])
   return scope === 'global' ? [...rules] : [...rules].reverse();
 }
 
+/** 규칙 문장을 비교하고 전달할 때 쓰는 한 가지 정리 방식. 띄어쓰기 수만 다르면 같은 규칙이다. */
+export function cleanRuleText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+export function isSameRule(a: string, b: string): boolean {
+  return cleanRuleText(a) === cleanRuleText(b);
+}
+
 /** 이미 있는 규칙을 다시 넣으면 켜고 가장 최근 자리로 옮긴다. */
 export function addNewestCustomRule(rules: readonly CustomRule[], text: string): CustomRule[] {
-  const clean = text.trim();
-  const existing = rules.find((rule) => rule.text.trim() === clean);
+  const existing = rules.find((rule) => isSameRule(rule.text, text));
   return [
-    existing ? { ...existing, enabled: true } : { id: `cr_${Date.now()}`, text: clean, enabled: true },
-    ...rules.filter((rule) => rule.text.trim() !== clean),
+    existing ? { ...existing, enabled: true } : { id: `cr_${Date.now()}`, text: text.trim(), enabled: true },
+    ...rules.filter((rule) => !isSameRule(rule.text, text)),
   ];
 }
 
 export function addNewestRuleText(rules: readonly string[], text: string): string[] {
-  const clean = text.trim();
-  return [...rules.filter((rule) => rule.trim() !== clean), clean];
+  return [...rules.filter((rule) => !isSameRule(rule, text)), text.trim()];
 }
 
-/** 방금 넣은 규칙만 넣기 전 상태로 돌린다. 원래 있던 규칙이면 자리와 켜짐 여부를 되살린다. */
-export function withdrawRule<T>(current: readonly T[], previous: readonly T[], isRule: (rule: T) => boolean): T[] {
-  const others = current.filter((rule) => !isRule(rule));
-  const index = previous.findIndex(isRule);
-  return index < 0 ? others : [...others.slice(0, index), previous[index], ...others.slice(index)];
+const textOf = (rule: string | CustomRule) => (typeof rule === 'string' ? rule : rule.text);
+
+/**
+ * 규칙 하나를 넣은 일만 되돌린다. 그 뒤에 사용자가 지우거나 끄거나 옮긴 것은 그대로 둔다.
+ * 자리 번호는 그 사이 달라질 수 있으므로, 넣기 전에 더 최근이던 규칙들 바로 뒤로 돌린다.
+ */
+export function withdrawRule<T extends string | CustomRule>(
+  scope: GovernanceScope, current: readonly T[], previous: readonly T[], text: string,
+): T[] {
+  const isRule = (rule: T) => isSameRule(textOf(rule), text);
+  const now = newestRulesFirst(scope, current);
+  const before = newestRulesFirst(scope, previous);
+  const position = now.findIndex(isRule);
+  if (position < 0) return [...current];
+  const others = now.filter((rule) => !isRule(rule));
+  const index = before.findIndex(isRule);
+  if (index < 0) return newestRulesFirst(scope, others);
+  const wasNewer = others.map((rule) => before.slice(0, index).some((item) => isSameRule(textOf(item), textOf(rule))));
+  const target = Math.max(position, wasNewer.lastIndexOf(true) + 1);
+  const old = before[index];
+  // 넣기 전에 꺼져 있던 규칙은 그때 상태로 돌린다. 켜져 있던 규칙은 지금 상태를 따른다.
+  const restored = typeof old !== 'string' && !old.enabled ? old : now[position];
+  return newestRulesFirst(scope, [...others.slice(0, target), restored, ...others.slice(target)]);
 }

@@ -1,6 +1,6 @@
 import type { AdrCase, ChatMessage, ChatScope, ReportConfig } from '../../types/adr';
 import type { ChatRuleCommand } from '../../domain/chatActions';
-import { addNewestCustomRule, addNewestRuleText } from '../../domain/governance/ruleOrder';
+import { addNewestCustomRule, addNewestRuleText, isSameRule } from '../../domain/governance/ruleOrder';
 
 export interface ChatRuleCommandResult {
   activeReportConfig: ReportConfig;
@@ -58,7 +58,7 @@ export function applyChatRuleCommand(args: {
   let activeReportConfig = args.activeReportConfig;
   let activeCaseReportRules = args.activeCaseReportRules;
     if (ruleCommand?.scope === 'report') {
-      const addedRule = !activeCaseReportRules.includes(ruleCommand.text);
+      const addedRule = !activeCaseReportRules.some((rule) => isSameRule(rule, ruleCommand.text));
       const previousRules = activeCaseReportRules;
       activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, addNewestRuleText(activeCaseReportRules, ruleCommand.text));
       appendReplyToThread(threadId, afterUser, {
