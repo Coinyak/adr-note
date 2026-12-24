@@ -288,6 +288,27 @@ describe('useOpinionStyleRules', () => {
     expect(settings.reportConfig).toEqual(latest);
   });
 
+  test.each([
+    ['지운', (rules: ReportConfig['customRules']) => rules.filter((rule) => rule.id !== 'again'), ['newer']],
+    ['끈', (rules: ReportConfig['customRules']) => rules.map((rule) => (rule.id === 'again' ? { ...rule, enabled: false } : rule)), ['newer', 'again:꺼짐']],
+    ['새 규칙을 더한', (rules: ReportConfig['customRules']) => [{ id: 'later', text: '투여 경로를 적는다.', enabled: true }, ...rules], ['later', 'newer', 'again']],
+  ])('다시 저장한 뒤 설정에서 %s 것은 되돌리기가 덮어쓰지 않는다', (_label, change, expected) => {
+    const latest = makeConfig({
+      customRules: [{ id: 'newer', text: '검토의견은 간결 보고체로 쓴다.', enabled: true }, { id: 'again', text: '검토의견은 존댓말로 쓴다.', enabled: true }],
+    });
+    const settingsRef = { current: makeSettings(latest) };
+    const { result } = setup({ latestSettingsRef: settingsRef });
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '원래 검토의견입니다.', prevOpinion: '원래 검토의견입니다.', ruleText: '검토의견은 존댓말로 쓴다.', scope: 'global', check: passingCheck,
+      });
+    });
+    const applied = settingsRef.current.reportConfig!;
+    settingsRef.current = makeSettings({ ...applied, customRules: change(applied.customRules) });
+    act(() => result.current.handleUndoOpinionStyle());
+    expect(settingsRef.current.reportConfig!.customRules.map((rule) => `${rule.id}${rule.enabled ? '' : ':꺼짐'}`)).toEqual(expected);
+  });
+
   test('the latest configured rule set replaces a removed global rule on the next evaluation', () => {
     const initial = makeConfig({ customRules: [{ id: 'cr_old', text: '해제할 규칙', enabled: true }] });
     const settingsRef = { current: makeSettings(initial) };
