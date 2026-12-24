@@ -4,14 +4,14 @@ import { OnboardingWizard } from '../components/OnboardingWizard';
 import { useEvaluationSettingsState } from '../components/modals/settings/useEvaluationSettingsState';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { compileRules } from '../domain/governance/ruleCompiler';
-import { withdrawRule } from '../domain/governance/ruleOrder';
+import { addNewestCustomRule, addNewestRuleText, withdrawRule } from '../domain/governance/ruleOrder';
 import * as tauriSave from '../services/tauri/save';
 import * as tauriSettings from '../services/tauri/settings';
 import type { ChatRuleCommand } from '../domain/chatActions';
 import type { ReportConfig } from '../types/adr';
 import { applyChatRuleCommand } from '../workspace/ai/chatRuleCommand';
 import { useAppSettings } from '../workspace/useAppSettings';
-import { baseLlmConfig } from './support/useAiWorkflowHarness';
+import { baseLlmConfig, makeCase, setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
 afterEach(() => {
   cleanup();
@@ -113,6 +113,36 @@ describe('방금 추가한 규칙은 어느 화면에서 넣어도 같은 목록
     expect(saveRules).toHaveBeenCalledWith(`# ADR Note 자유 작성 규칙\n- [x] ${POLITE}\n- [x] ${CONCISE}\n- [x] ${LAB}`);
     expect(appliedUserRules({ ...DEFAULT_REPORT_CONFIG, customRules: loaded! })).toEqual([POLITE, LAB]);
   });
+});
+
+describe('채팅에서 규칙으로 오인한 말을 취소하면 규칙 목록이 말하기 전으로 돌아간다', () => {
+  async function sendThenCancel(before: string[], change?: (rules: string[]) => string[]) {
+    const curCase = makeCase();
+    const reportScopedRulesRef = { current: { [curCase.id]: before } as Record<string, string[]> };
+    const { result, chatThreadsRef } = setupWithStatefulChat({ curCase, reportScopedRulesRef });
+    await act(async () => { await result.current.handleSendChat('이번 보고서만 존댓말로 써줘', []); });
+    const applied = reportScopedRulesRef.current[curCase.id];
+    if (change) reportScopedRulesRef.current = { [curCase.id]: change(applied) };
+    const card = chatThreadsRef.current[0].messages.find((message) => message.ruleConfirm)!;
+    await act(async () => { result.current.handleResolveChatChoice(card.id, 'rule_answer', '규칙 취소하고 답변받기'); });
+    return { applied, cancelled: reportScopedRulesRef.current[curCase.id] };
+  }
+
+  test('이미 있던 규칙은 원래 자리로 돌아가고, 새로 넣은 규칙은 빠진다', async () => {
+    expect(await sendThenCancel(['존댓말로 써줘', LAB])).toEqual({
+      applied: [LAB, '존댓말로 써줘'], cancelled: ['존댓말로 써줘', LAB],
+    });
+    expect(await sendThenCancel([LAB])).toEqual({ applied: [LAB, '존댓말로 써줘'], cancelled: [LAB] });
+  });
+
+  test('그 사이 목록에서 사라진 규칙을 취소로 되살리지 않는다', async () => {
+    expect((await sendThenCancel(['존댓말로 써줘', LAB], () => [])).cancelled).toEqual([]);
+  });
+});
+
+test('앞뒤 공백이 섞여 들어와도 같은 규칙을 두 번 넣지 않는다', () => {
+  expect(addNewestCustomRule([{ id: 'p', text: POLITE, enabled: false }], ` ${POLITE} `)).toEqual([{ id: 'p', text: POLITE, enabled: true }]);
+  expect(addNewestRuleText([POLITE, LAB], ` ${POLITE} `)).toEqual([LAB, POLITE]);
 });
 
 test('넣은 규칙을 거두면 원래 자리로 돌리고 그 뒤에 바뀐 다른 규칙은 남긴다', () => {
