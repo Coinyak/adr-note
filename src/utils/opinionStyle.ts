@@ -6,6 +6,7 @@ import {
 } from './clinicalInvariants';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { compileRules } from '../domain/governance/ruleCompiler';
+import { addNewestRuleText } from '../domain/governance/ruleOrder';
 import { maskProtectedText, styleFactViolationMessages } from './protectedText';
 import {
   canRewriteFinalEndingWithSuffix, endsWithEnding, replaceFinalPredicate,
@@ -519,7 +520,7 @@ export interface OpinionStyleRuleContext {
 function compileOpinionStyleRules(params: OpinionStyleRuleContext) {
   return compileRules({
     reportConfig: params.reportConfig,
-    caseRules: [params.ruleText, ...(params.reportRules ?? [])],
+    caseRules: addNewestRuleText(params.reportRules ?? [], params.ruleText.trim()),
     policy: params.policy ?? 'clinical',
     writingSettings: params.writingSettings,
     patientNames: params.patientNames ?? [],
@@ -578,8 +579,7 @@ export function buildOpinionStyleSystemPrompt(params: {
     .filter((pair) => pair.drug || pair.term)
     .map((pair) => `- ${pair.drug || '(약물)'} × ${pair.term || '(이상반응)'}: ${pair.who || '미평가'}`)
     .join('\n');
-  const compiled = compileOpinionStyleRules(params);
-  const ruleBlock = compiled.promptBlock;
+  const ruleBlock = compileOpinionStyleRules(params).promptBlock;
 
   return [
     '너는 약물이상반응(ADR) 보고서의 한국어 검토의견 문체·분량 편집기다.',

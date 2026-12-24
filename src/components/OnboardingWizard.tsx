@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauri/settings';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
+import { addNewestCustomRule } from '../domain/governance/ruleOrder';
 
 import type {
   LlmConfig,
@@ -181,11 +182,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const addQuickRule = (txt: string) => {
     const clean = txt.trim();
     if (!clean) return;
-    if (reportConfig.customRules.some((r) => r.text === clean)) return;
-    setReportConfig({
-      ...reportConfig,
-      customRules: [{ id: `cr_${Date.now()}`, text: clean, enabled: true }, ...reportConfig.customRules],
-    });
+    setReportConfig({ ...reportConfig, customRules: addNewestCustomRule(reportConfig.customRules, clean) });
     setRuleInput('');
     onToast('자유 규칙에 추가했습니다.');
   };

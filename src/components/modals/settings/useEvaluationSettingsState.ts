@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdrCase, EvaluationProfile, ReportConfig } from '../../../types/adr';
+import { addNewestCustomRule, addNewestRuleText } from '../../../domain/governance/ruleOrder';
 import { collectPatientNames } from '../../../utils/phiMask';
 import {
   filterUnsafeRuleSuggestions,
@@ -138,11 +139,7 @@ export function useEvaluationSettingsState({
   const addCustomRule = (txt: string) => {
     const clean = txt.trim();
     if (!clean) return;
-    const exist = reportConfig.customRules.find((r) => r.text === clean);
-    const nextRules = exist
-      ? reportConfig.customRules.map((r) => (r.text === clean ? { ...r, enabled: true } : r))
-      : [{ id: `cr_${Date.now()}`, text: clean, enabled: true }, ...reportConfig.customRules];
-    setReportConfig({ ...reportConfig, customRules: nextRules });
+    setReportConfig({ ...reportConfig, customRules: addNewestCustomRule(reportConfig.customRules, clean) });
     setRuleInput('');
     onToast('작성 규칙을 반영했습니다.');
   };
@@ -220,10 +217,7 @@ export function useEvaluationSettingsState({
         : existingCriteria
           ? `${current.criteria.trimEnd()}\n${additions.map((rule) => `- ${rule}`).join('\n')}`
           : additions.map((rule) => `- ${rule}`).join('\n');
-      const nextStyleRules = [...(current.styleRules ?? [])];
-      styleRules.forEach((rule) => {
-        if (!nextStyleRules.includes(rule)) nextStyleRules.push(rule);
-      });
+      const nextStyleRules = styleRules.reduce(addNewestRuleText, current.styleRules ?? []);
       return {
         ...current,
         criteria: nextCriteria,

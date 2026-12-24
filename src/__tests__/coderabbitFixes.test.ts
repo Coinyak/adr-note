@@ -63,12 +63,13 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
     const compiled = compileRules({
       reportConfig: {
         ...DEFAULT_REPORT_CONFIG,
-        activeEvaluationStyleRules: ['원문 전체를 빠짐없이 보존한다.', '핵심만 요약한다.'],
-        customRules: [{ id: 'g_core', text: '핵심만 요약한다.', enabled: true }],
+        activeEvaluationStyleRules: ['원문 전체를 빠짐없이 보존하고 검토의견은 줄글로 쓴다.', '핵심만 요약한다.'],
+        customRules: [{ id: 'g_list', text: '검토의견은 목록으로 쓴다.', enabled: true }],
       },
     });
     expect(compiled.conflicts.some((item) => item.axis === 'extraction_scope' && item.higherScope === 'profile' && item.lowerScope === 'profile')).toBe(true);
-    expect(compiled.applied.some((item) => item.scope === 'global' && item.text === '핵심만 요약한다.')).toBe(true);
+    expect(compiled.applied.some((item) => item.scope === 'profile' && item.text === '핵심만 요약한다.')).toBe(true);
+    expect(compiled.applied.some((item) => item.scope === 'global' && item.text === '검토의견은 목록으로 쓴다.')).toBe(true);
     const extra = compileRules({
       reportConfig: {
         ...DEFAULT_REPORT_CONFIG,

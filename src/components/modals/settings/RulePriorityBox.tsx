@@ -32,7 +32,9 @@ export function RulePriorityBox({ reportConfig, policy, writingSettings, caseRul
     if (conflict.higherScope === conflict.lowerScope) {
       for (const id of conflict.ruleIds) {
         const rule = notAppliedById.get(id);
-        if (rule) addNotice(id, rule.text, `같은 목록의 다른 규칙과 상충함 · 대상: ${ruleTargetLabels(rule.text).join(', ')}`);
+        if (rule?.category === 'same_scope_conflict') {
+          addNotice(id, rule.text, `${rule.reason} · 대상: ${ruleTargetLabels(rule.text).join(', ')}`);
+        }
       }
       continue;
     }
@@ -51,6 +53,9 @@ export function RulePriorityBox({ reportConfig, policy, writingSettings, caseRul
           <h4>규칙 적용 순서</h4>
           <p style={DESCRIPTION_STYLE}>
             {plan.priority.map((scope) => RULE_SCOPE_LABELS[scope]).join(' > ')}
+          </p>
+          <p style={DESCRIPTION_STYLE}>
+            같은 목록에서 어긋나면 나중에 추가한 규칙을 적용합니다. 평가 방식의 기준과 쓰기 설정의 추가 지시는 같은 목록의 다른 항목보다 우선합니다.
           </p>
           <p style={DESCRIPTION_STYLE}>
             스타일 규칙은 표현만 바꿀 수 있으며 약물·용량·날짜·검사값·인과성 등급·불확실성·안전성 판정을 변경할 수 없습니다.
