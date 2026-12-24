@@ -120,6 +120,25 @@ describe('같은 목록에서 어긋난 규칙은 나중에 추가한 규칙만 
     expect(slotValue(compiled, 'length')).toBe('상한 5문장');
   });
 
+  test('상위 목록에 가려진 규칙은 하위 목록의 규칙도 밀어내지 않는다', () => {
+    const upper = '검토의견은 최대 5문장 이내로 쓴다.';
+    const hidden = '검토의견은 최대 3문장 이내로 쓴다.';
+    const lower = '검토의견은 최소 4문장 이상 쓰고 간수치 추이를 적는다.';
+    const compiled = compileRules({
+      reportConfig: { ...withGlobal(lower), activeEvaluationStyleRules: [hidden] },
+      caseRules: [upper],
+    });
+    expect(appliedTexts(compiled)).toEqual([upper, lower]);
+    expect(compiled.notApplied).toEqual([expect.objectContaining({ text: hidden, category: 'shadowed' })]);
+    expect(compiled.conflicts).toEqual([]);
+    expect(slotValue(compiled, 'length')).toBe('상한 5문장');
+
+    // 가려지지 않은 상위 규칙은 지금처럼 하위 규칙을 이긴다.
+    const beaten = compileRules({ reportConfig: { ...withGlobal(lower), activeEvaluationStyleRules: [hidden] } });
+    expect(appliedTexts(beaten)).toEqual([hidden]);
+    expect(beaten.notApplied).toEqual([expect.objectContaining({ text: lower, category: 'priority_conflict' })]);
+  });
+
   test('표현 다듬기에서 새로 적은 규칙은 이 보고서에 먼저 있던 반대 규칙보다 우선한다', () => {
     const params = { reportConfig: DEFAULT_REPORT_CONFIG, reportRules: [POLITE, CONCISE], ruleText: POLITE };
     expect(getOpinionStyleRuleBlockReason(params)).toBeNull();
