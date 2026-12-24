@@ -6,7 +6,7 @@ import type {
   EmrSpanPool,
   EmrSpanSearchHit,
 } from '../../types/emrIndex';
-import { EMR_PARSER_VERSION, segmentEmr } from './segmenter';
+import { concatEmrSpans, EMR_PARSER_VERSION, segmentEmr } from './segmenter';
 import { drugTokens, initialSpanPool, tagEmrSpan } from './contextTagger';
 
 export { concatEmrSpans, verifyLosslessSpans } from './segmenter';
@@ -131,6 +131,13 @@ function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | nu
   });
   const counts = spanPoolCounts({ curation });
   return { ...next, curation, stats: { ...next.stats, activeCount: counts.active, flaggedCount: counts.flagged, foldedCount: counts.folded } };
+}
+
+/** 저장된 제외를 문단 내용으로 맞춰 뺀 글. 저장된 인덱스는 바꾸지 않으며, 뺄 문단이 없으면 받은 글 그대로다. */
+export function textWithoutExcluded(text: string, doc: EmrIndexDocument): string {
+  const view = doc.source.rawText === text ? doc : keepUserChoices(indexEmrLocal(text, doc.source.caseId), doc);
+  const excluded = new Set(view.curation.filter((item) => item.pool === 'folded').map((item) => item.spanId));
+  return excluded.size === 0 ? text : concatEmrSpans(view.spans.filter((span) => !excluded.has(span.spanId)));
 }
 
 /** 원문을 다시 인덱싱해 로컬에 저장한다. 평가자가 고른 제외·포함은 이어받는다. */

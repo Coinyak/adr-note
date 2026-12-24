@@ -614,7 +614,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         transition={uiSettings.originTransition}
         onFlipToBack={flipToBack}
         onFlipToFront={flipToFront}
-        back={<EmrOriginBackFace caseId={curCase.id} rawText={originText} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
+        back={<EmrOriginBackFace caseId={curCase.id} rawText={originText} bodyText={curCase.detail} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
       >
       <article
         ref={sheetRef}

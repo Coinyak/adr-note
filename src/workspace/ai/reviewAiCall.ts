@@ -15,7 +15,7 @@ import type { MeddraSourceSegment } from '../../types/meddra';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
-import { buildReportSystemPrompt, reasoningEffortNote } from '../../utils/chatPrompt';
+import { reasoningEffortNote } from '../../utils/chatPrompt';
 import { ignoreUnrequestedClears } from '../../utils/clearedCells';
 import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
@@ -31,7 +31,6 @@ import {
   type VerificationResult,
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
-import { reasoningEffortHint } from './effortHint';
 import { runLongEmrPipeline, type LongEmrPipelineOutput } from './longEmrPipeline';
 import {
   buildFactsFromRows,
@@ -46,8 +45,9 @@ import {
   type ParsedReview,
 } from './reviewReplySpans';
 import { repullEmrSpans } from './emrRepull';
+import { buildSingleReviewPrompt, caseForReviewPrompt } from './singleReviewPrompt';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
-import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
+import { buildMeddraReviewSources, parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
@@ -205,6 +205,7 @@ async function collectRepullHits(
       query,
       rawText,
       doc,
+      skipExcluded: true,
       limit: 6,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,
@@ -343,30 +344,12 @@ async function callLegacySessionRetry(
   return { live: first, parsed: p1 };
 }
 
-/** 단일 프롬프트 경로가 보내는 전체 내용. 사용자가 넣은 자료가 모두 들어 있어 전송 확인 화면에도 그대로 쓴다. */
-function buildSingleReviewPrompt(opts: ReviewAiCallOptions): string {
-  const sys = buildReportSystemPrompt({
-    history: opts.history?.trim() || '',
-    scope: 'review',
-    reportConfig: opts.reportConfig,
-    userRefs: opts.userRefs,
-    pathBCases: opts.pathBCases,
-    curCase: opts.working,
-    reportRules: [...opts.caseRules],
-    evidence: opts.evidence,
-    confirmedAnswers: opts.confirmedAnswers,
-    policy: opts.policy,
-    writingSettings: opts.writingSettings,
-  });
-  const effortNote = reasoningEffortHint(opts.llmConfig, opts.providerStatuses);
-  return effortNote ? `${sys}\n\n${effortNote}` : sys;
-}
-
 async function legacyReviewCall(
   opts: ReviewAiCallOptions,
+  sent: AdrCase,
   session?: PreparedChatSession | null,
 ): Promise<ReviewAiCallResult> {
-  const systemPrompt = buildSingleReviewPrompt(opts);
+  const systemPrompt = buildSingleReviewPrompt(opts, sent);
   const result: AdrJsonRetryResult = session
     ? await callLegacySessionRetry(opts, session, systemPrompt, opts.userPrompt)
     : await opts.callAiWithAdrJsonRetry({
@@ -391,7 +374,7 @@ async function legacyReviewCall(
     ...result,
     parsed: checked.parsed,
     verification: checked.verification,
-    ...(rawMeddraTerms ? { meddraExtraction: { rawTerms: rawMeddraTerms } } : {}),
+    ...(rawMeddraTerms ? { meddraExtraction: { rawTerms: rawMeddraTerms, ...buildMeddraReviewSources(sent) } } : {}),
   };
 }
 
@@ -557,6 +540,8 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
     userRefs: requestOpts.userRefs.map((item) => ({ ...item })),
     evidence: [...requestOpts.evidence],
   };
+  const sent = await caseForReviewPrompt(opts.working);
+  if (opts.signal.aborted) return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
@@ -564,7 +549,7 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
         actionLabel: 'AI 리뷰',
         caseId: opts.working.id,
         // 이 승인 하나로 모든 단계와 단일 프롬프트 대체 경로를 보낸다.
-        systemPrompt: buildSingleReviewPrompt(opts),
+        systemPrompt: buildSingleReviewPrompt(opts, sent),
         userPrompt: opts.userPrompt,
         patientNames: reviewPatientNames(opts),
         imagesBase64: [],
@@ -590,7 +575,7 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };
     }
-    if (session) return legacyReviewCall(opts, session);
+    if (session) return legacyReviewCall(opts, sent, session);
   }
-  return legacyReviewCall(opts);
+  return legacyReviewCall(opts, sent);
 }

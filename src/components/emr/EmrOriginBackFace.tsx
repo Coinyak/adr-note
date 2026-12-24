@@ -15,11 +15,12 @@ import {
   searchEmrSpansSafe,
   updateEmrSpanPoolSafe,
 } from '../../services/tauri/emr';
-import { FAST_PATH_MAX_CHARS, choosePipelineMode } from '../../utils/promptStages';
 
 export interface EmrOriginBackFaceProps {
   caseId: string;
   rawText?: string;
+  /** 평가자가 보고 있는 보고서 본문. 제외한 문단이 여기 남아 있으면 알린다. */
+  bodyText?: string;
   doc?: EmrIndexDocument | null;
   primaryDept?: string;
   referenceDate?: string;
@@ -82,6 +83,7 @@ function reasonFor(hit: EmrSpanSearchHit, curationMap: Map<string, EmrCurationSt
 export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   caseId,
   rawText,
+  bodyText = '',
   doc: docProp,
   primaryDept,
   referenceDate,
@@ -269,7 +271,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       setDoc(nextDoc);
       setMessage(nextPool === 'active'
         ? '원문을 보고서에 포함했습니다.'
-        : `원문을 제외 목록으로 옮겼습니다.${choosePipelineMode(latest.source.rawText) === 'fast' ? ` ${FAST_PATH_MAX_CHARS.toLocaleString('ko-KR')}자 이하 원문은 리뷰할 때 전체를 보냅니다.` : ''}`);
+        : `원문을 제외 목록으로 옮겼습니다. 리뷰할 때 AI에게 보내지 않습니다.${bodyText.trim() !== latest.source.rawText.trim() && bodyText.includes(hit.span.rawExcerpt.trim()) ? ' 고친 본문에 같은 문단이 남아 있으니, 보내지 않으려면 본문에서도 지우세요.' : ''}`);
     } catch {
       if (poolSeqRef.current === requestSeq) setMessage('저장하지 못해 바꾸지 않았습니다. 다시 시도해 주세요.');
     } finally {
