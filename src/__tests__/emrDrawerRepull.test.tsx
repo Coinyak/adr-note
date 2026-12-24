@@ -165,18 +165,6 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
       await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation[0]).toMatchObject({ pool, promotedBy: 'user' }));
     }
     expect(within(back).getByRole('status')).toHaveTextContent('이 문단에만 있는 약과 증상은 AI 검토에 반영되지 않습니다');
-    expect(within(back).getByRole('status')).not.toHaveTextContent('본문에서도 지우세요');
-  });
-
-  test('고친 본문에 제외한 문단이 남아 있으면 본문에서도 지우라고 알린다', async () => {
-    const caseId = 'case_origin_body';
-    const raw = '외래경과 작성과: 내과 (2026-12-01)\nBP 120/80 HR 80\n';
-    saveEmrIndexLocal(indexEmrLocal(raw, caseId, { primaryDept: '내과', referenceDate: '2026-12-16' }));
-    render(<EmrOriginBackFace caseId={caseId} rawText={raw} bodyText={`${raw}\n평가자가 덧붙인 문장.`} />);
-    const back = screen.getByRole('region', { name: '원문 · AI 반영 현황' });
-    fireEvent.click((await within(back).findAllByRole('button', { name: /원문 항목/ }))[0]);
-    fireEvent.click(within(back).getByRole('button', { name: '보고서에서 제외' }));
-    await waitFor(() => expect(within(back).getByRole('status')).toHaveTextContent('본문에서도 지우세요'));
   });
 
   test('useEmrRepullUi는 스팬 점프 요청과 재조회 편입 상태를 갱신한다', async () => {

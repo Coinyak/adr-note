@@ -20,6 +20,7 @@ import { ignoreUnrequestedClears } from '../../utils/clearedCells';
 import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
+import { resolveOriginText } from '../../utils/a4Origin';
 import { choosePipelineMode } from '../../utils/promptStages';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
@@ -536,12 +537,16 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
   // 요청 시점 사본을 고정해 단문·분해·분해 실패 대체 경로가 같은 참고자료·문헌·규칙을 쓰게 한다.
   const opts: ReviewAiCallOptions = {
     ...requestOpts,
+    // 원문이 빈 예전 보고서는 화면처럼 보존된 쓰기 원문을 원문으로 쓴다. 다른 글로 다시 인덱싱하면 제외한 문단이 풀린다.
+    working: { ...requestOpts.working, rawEmr: resolveOriginText(requestOpts.working, 2) },
     caseRules: [...requestOpts.caseRules],
     userRefs: requestOpts.userRefs.map((item) => ({ ...item })),
     evidence: [...requestOpts.evidence],
   };
-  const sent = await caseForReviewPrompt(opts.working);
-  if (opts.signal.aborted) return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };
+  const stopped = (error: string): ReviewAiCallResult => ({ live: { ok: false, offlinePreview: false, error }, parsed: null });
+  const sent = await caseForReviewPrompt(opts.working).catch(() => null);
+  if (!sent) return stopped('제외한 문단을 확인하지 못해 보내지 않음. 다시 시도해 주세요');
+  if (opts.signal.aborted) return stopped('사용자가 작업을 중단했습니다.');
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {

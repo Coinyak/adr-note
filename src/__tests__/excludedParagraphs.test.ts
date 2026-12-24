@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import { indexEmrLocal, saveEmrIndexLocal, textWithoutExcluded } from '../domain/emrIndex/index';
+import { textWithoutExcluded } from '../domain/emrIndex/excludedText';
+import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
+import * as emr from '../services/tauri/emr';
 import type { AdrCase } from '../types/adr';
 import { applyReviewMeddraExtraction } from '../workspace/ai/reviewMeddraApply';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
+import { applyParsedReview, prepareReviewedCase } from '../workspace/reviewResult';
 import { excludeSpan } from './support/excludeSpan';
 import { baseLlmConfig } from './support/useAiWorkflowHarness';
 
@@ -52,7 +55,15 @@ async function review(over: Partial<AdrCase>, options: { stagedReply?: string; s
   return { working, result: await pending, sent, previews };
 }
 
+/** 앱이 리뷰 결과를 보고서에 저장하는 함수로 다음 리뷰의 보고서를 만든다. */
+function saved({ working, result }: Awaited<ReturnType<typeof review>>): AdrCase {
+  if (!result.parsed?.ok) throw new Error('리뷰 결과가 없습니다.');
+  const applied = applyParsedReview({ working, parsed: result.parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress: () => undefined });
+  return prepareReviewedCase(applied.working, applied.confirmProposals, '2026-12-24T00:00:00.000Z', '2026-12-24');
+}
+
 describe('보고서에서 제외한 문단', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(() => exclude(RAW, (text) => text.includes('제외표식')));
 
   test('짧은 원문을 처음 리뷰할 때 본문에서 빠지고, 나머지 원문은 그대로 간다', async () => {
@@ -81,16 +92,57 @@ describe('보고서에서 제외한 문단', () => {
     expect(sent[0]).toContain('전신 발진 발생하여');
   });
 
-  test('평가자가 고친 본문은 앱이 도려내지 않는다', async () => {
-    const { sent } = await review({ rawEmr: RAW, detail: `${RAW}\n평가자가 덧붙인 문장.` });
-    expect(sent[0].split('제외표식').length - 1).toBe(1);
+  test.each([
+    ['다른 줄을 고친', RAW.replace('복용 시작', '복용을 시작'), '복용을 시작'],
+    ['문장을 덧붙인', `${RAW}\n평가자가 덧붙인 문장.`, '평가자가 덧붙인 문장.'],
+    ['빈 줄을 지워 문단이 붙은', RAW.replace(/\n\n/g, '\n'), '전신 발진 발생하여'],
+  ])('%s 본문에서도 빠지고, 고친 내용과 저장된 본문은 그대로다', async (_label, detail, kept) => {
+    const { sent, working } = await review({ rawEmr: RAW, detail, originalDetail: RAW });
+    expect(sent[0]).not.toContain('제외표식');
+    expect(sent[0]).toContain(kept);
+    expect(working.detail).toBe(detail);
+  });
+
+  test('같은 문단이 두 번 나오면 제외한 쪽만 뺀다', async () => {
+    const note = '외래경과 작성과: 내과 (2026-12-03)\n특이 변화 없음.\n\n';
+    const raw = `${note}${A}${note}${B}`;
+    const doc = indexEmrLocal(raw, ID);
+    const first = doc.spans.find((span) => span.rawExcerpt.includes('특이 변화'))!;
+    saveEmrIndexLocal(excludeSpan(doc, first.spanId));
+    const { sent } = await review({ rawEmr: raw, detail: raw.replace('복용 시작', '복용을 시작') });
+    expect(sent[0].match(/특이 변화 없음/g)).toHaveLength(2); // 원문 사본과 본문에 하나씩
+  });
+
+  test('표에 붙은 근거 인용으로도 나가지 않고, 남긴 문단의 인용은 그대로 간다', async () => {
+    const raw = `${A}${SECRET.replace('발목', '합성정 10mg 복용 중 발목')}${B}`;
+    saveEmrIndexLocal(indexEmrLocal(raw, ID));
+    const next = saved(await review({ rawEmr: raw, detail: raw, originalDetail: raw }));
+    expect(JSON.stringify(next.suspectRows)).toContain('제외표식');
+    exclude(raw, (text) => text.includes('제외표식'));
+    const { sent } = await review(next);
+    expect(sent[0]).not.toContain('제외표식');
+    expect(sent[0]).toMatch(/의심약 표: .*evidenceSpans.*복용 시작/);
+    expect(JSON.stringify(next.suspectRows)).toContain('제외표식');
+  });
+
+  test('원문이 빈 예전 보고서를 거듭 리뷰해도 제외가 풀리지 않는다', async () => {
+    const next = saved(await review({ rawEmr: '', detail: `${A}${B}`, originalDetail: RAW }));
+    const { sent } = await review(next);
+    expect(sent[0]).not.toContain('제외표식');
+  });
+
+  test('저장된 제외를 읽지 못하면 모르는 채로 보내지 않고 이유를 알린다', async () => {
+    vi.spyOn(emr, 'loadEmrIndexOrThrow').mockRejectedValue(new Error('database is locked'));
+    const { sent, previews, result } = await review({ rawEmr: RAW, detail: RAW });
+    expect([...sent, ...previews]).toEqual([]);
+    expect(result.live).toMatchObject({ ok: false, offlinePreview: false, error: expect.stringContaining('제외한 문단을 확인하지 못해') });
   });
 
   test('긴 원문의 단계별 리뷰가 실패해 한 번에 보낼 때와 전송 확인 화면에서도 빠진다', async () => {
     const long = RAW + Array.from({ length: 220 }, (_, i) => `\n외래경과 작성과: 내과 (2025-01-01)\n경과 기록 ${i + 1}번째. 특이 변화 없이 지냄.\n`).join('');
     expect(long.length).toBeGreaterThan(8_000);
     exclude(long, (text) => text.includes('제외표식'));
-    const { sent, previews } = await review({ rawEmr: long, detail: long }, { stagedReply: '형식이 아닌 응답' });
+    const { sent, previews } = await review({ rawEmr: long, detail: long.replace('복용 시작', '복용을 시작') }, { stagedReply: '형식이 아닌 응답' });
     expect(sent.some((prompt) => prompt.includes('adr-update'))).toBe(true);
     expect(previews).toHaveLength(1);
     for (const prompt of [...sent, ...previews]) expect(prompt).not.toContain('제외표식');

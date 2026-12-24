@@ -6,7 +6,7 @@ import type {
   EmrSpanPool,
   EmrSpanSearchHit,
 } from '../../types/emrIndex';
-import { concatEmrSpans, EMR_PARSER_VERSION, segmentEmr } from './segmenter';
+import { EMR_PARSER_VERSION, segmentEmr } from './segmenter';
 import { drugTokens, initialSpanPool, tagEmrSpan } from './contextTagger';
 
 export { concatEmrSpans, verifyLosslessSpans } from './segmenter';
@@ -117,7 +117,7 @@ export function loadEmrIndexLocal(caseId: string): EmrIndexDocument | null {
  * 원문이 바뀌면 문단 번호가 밀리므로 번호가 아니라 문단 내용으로 찾는다. 같은 내용이 반복되면 나온 순서로 맞추고,
  * 내용이 바뀐 문단에는 이어받지 않는다. Rust `keep_user_choices`와 같은 기준이다.
  */
-function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | null): EmrIndexDocument {
+export function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | null): EmrIndexDocument {
   const chosen = new Map((previous?.curation ?? []).filter((item) => item.promotedBy !== 'auto').map((item) => [item.spanId, item]));
   if (chosen.size === 0) return next;
   const byText = new Map<string, Array<EmrCurationState | undefined>>();
@@ -131,19 +131,6 @@ function keepUserChoices(next: EmrIndexDocument, previous: EmrIndexDocument | nu
   });
   const counts = spanPoolCounts({ curation });
   return { ...next, curation, stats: { ...next.stats, activeCount: counts.active, flaggedCount: counts.flagged, foldedCount: counts.folded } };
-}
-
-/** 줄바꿈 방식과 앞뒤 공백만 다른 글은 같은 원문으로 본다. */
-export function isSameSource(a = '', b = ''): boolean {
-  const plain = (text: string) => text.replace(/\r\n?/g, '\n').trim();
-  return plain(a) === plain(b);
-}
-
-/** 저장된 제외를 문단 내용으로 맞춰 뺀 글. 저장된 인덱스는 바꾸지 않으며, 뺄 문단이 없으면 받은 글 그대로다. */
-export function textWithoutExcluded(text: string, doc: EmrIndexDocument): string {
-  const view = isSameSource(doc.source.rawText, text) ? doc : keepUserChoices(indexEmrLocal(text, doc.source.caseId), doc);
-  const excluded = new Set(view.curation.filter((item) => item.pool === 'folded').map((item) => item.spanId));
-  return excluded.size === 0 ? text : concatEmrSpans(view.spans.filter((span) => !excluded.has(span.spanId)));
 }
 
 /** 원문을 다시 인덱싱해 로컬에 저장한다. 평가자가 고른 제외·포함은 이어받는다. */

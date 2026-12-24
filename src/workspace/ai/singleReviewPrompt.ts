@@ -1,25 +1,27 @@
 import type { AdrCase } from '../../types/adr';
-import { isSameSource, textWithoutExcluded } from '../../domain/emrIndex/index';
-import { loadEmrIndexSafe } from '../../services/tauri/emr';
+import { rowsWithoutExcludedQuotes, textWithoutExcluded } from '../../domain/emrIndex/excludedText';
+import { loadEmrIndexOrThrow } from '../../services/tauri/emr';
 import { buildReportSystemPrompt } from '../../utils/chatPrompt';
 import { reasoningEffortHint } from './effortHint';
 import type { ReviewAiCallOptions } from './reviewAiCall';
 
 /**
  * 평가자가 '보고서에서 제외'한 문단을 뺀 보고서 사본. 단일 프롬프트로 리뷰를 보낼 때만 쓴다.
- * 원문 사본(rawEmr·originalDetail)에서 빼고, 본문(detail)은 원문 그대로일 때만 뺀다. 평가자가 고친 본문은 앱이 도려내지 않는다.
- * 검증·규칙 계산·저장은 원래 보고서로 한다. 제외한 문단이 없으면 받은 보고서를 그대로 돌려준다.
+ * 원문과 본문, 표의 근거 인용에서 뺀다. 본문을 고쳤어도 제외한 문단이 그대로 남아 있으면 사본에서 빠지고, 저장된 본문은 바뀌지 않는다.
+ * 검증·규칙 계산·저장은 원래 보고서로 한다. 제외한 문단이 없으면 받은 보고서를 그대로 돌려주고, 저장된 제외를 읽지 못하면 던진다.
  */
 export async function caseForReviewPrompt(working: AdrCase): Promise<AdrCase> {
-  const doc = await loadEmrIndexSafe(working.id);
+  const doc = await loadEmrIndexOrThrow(working.id);
   if (!doc?.curation.some((item) => item.pool === 'folded')) return working;
   const strip = (text: string) => (text.trim() ? textWithoutExcluded(text, doc) : text);
-  const isCopy = [doc.source.rawText, working.rawEmr, working.originalDetail].some((text) => isSameSource(text, working.detail));
   return {
     ...working,
     rawEmr: strip(working.rawEmr),
-    detail: isCopy ? strip(working.detail) : working.detail,
+    detail: strip(working.detail),
     ...(working.originalDetail === undefined ? {} : { originalDetail: strip(working.originalDetail) }),
+    adrRows: rowsWithoutExcludedQuotes(working.adrRows, doc),
+    suspectRows: rowsWithoutExcludedQuotes(working.suspectRows, doc),
+    concomRows: rowsWithoutExcludedQuotes(working.concomRows, doc),
   };
 }
 
