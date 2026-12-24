@@ -34,20 +34,21 @@ export async function indexEmrSafe(
   return reindexEmrLocal(rawText, caseId, options);
 }
 
-export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument | null> {
+/** 저장된 인덱스를 읽는다. 읽지 못했고 이번 실행에서 본 사본도 없으면 던진다. 제외한 문단을 모르는 채로 보내지 않으려는 곳에서 쓴다. */
+export async function loadEmrIndexOrThrow(caseId: string): Promise<EmrIndexDocument | null> {
   if (isTauriEnv()) {
     try {
       const doc = await tauriInvoke<EmrIndexDocument | null>('get_emr_index_cmd', { caseId });
-      if (doc) {
-        saveEmrIndexLocal(doc);
-        return doc;
-      }
-      return loadEmrIndexLocal(caseId);
-    } catch {
-      return loadEmrIndexLocal(caseId);
+      if (doc) return saveEmrIndexLocal(doc);
+    } catch (error) {
+      if (!loadEmrIndexLocal(caseId)) throw error;
     }
   }
   return loadEmrIndexLocal(caseId);
+}
+
+export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument | null> {
+  return loadEmrIndexOrThrow(caseId).catch(() => null);
 }
 
 export async function searchEmrSpansSafe(

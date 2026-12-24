@@ -244,9 +244,9 @@ test('deleting a conversation prevents a pending response from recreating it', a
   });
 
 test('animates the chatbot for document reviews and proofreading begun outside the chat', async () => {
-    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
+    const finish: Partial<Record<'review' | 'edit', (reply: tauriAi.LlmChatSafeResult) => void>> = {};
     const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
-      () => new Promise((resolve) => { finishReplies.push(resolve); })
+      ({ proofread }) => new Promise((resolve) => { finish[proofread ? 'edit' : 'review'] = resolve; })
     );
 
     try {
@@ -267,11 +267,11 @@ test('animates the chatbot for document reviews and proofreading begun outside t
       expect(status).toHaveTextContent('교정 중…');
       expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
       await flushChatSend();
-      expect(finishReplies.length).toBeGreaterThan(0);
+      expect(Object.keys(finish).sort()).toEqual(['edit', 'review']);
 
-      await act(async () => { finishReplies[0]({ ok: false, offlinePreview: false, error: '합성 연결 오류' }); });
+      await act(async () => { finish.review!({ ok: false, offlinePreview: false, error: '합성 연결 오류' }); });
       expect(status).toHaveTextContent('교정 중…');
-      await act(async () => { finishReplies[1]({ ok: false, offlinePreview: true }); });
+      await act(async () => { finish.edit!({ ok: false, offlinePreview: true }); });
       expect(status).toBeEmptyDOMElement();
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
