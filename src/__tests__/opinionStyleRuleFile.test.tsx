@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { createBlankCase } from '../data/seedCases';
 import * as tauriSave from '../services/tauri/save';
+import * as tauriSettings from '../services/tauri/settings';
 import type { CustomRule } from '../types/adr';
 import { parseStyleRulesMd } from '../workspace/useReferencePersistence';
 import {
@@ -66,10 +67,10 @@ async function openCase() {
 }
 
 /** 검토의견을 직접 고친 뒤 규칙 저장 창을 연다. */
-async function openRuleDrawer() {
+async function openRuleDrawer(edited = AFTER) {
   const editor = await screen.findByTestId('opinion-editor');
   fireEvent.focus(editor);
-  editor.textContent = AFTER;
+  editor.textContent = edited;
   fireEvent.blur(editor);
   fireEvent.click(await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' }));
   return screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
@@ -78,8 +79,8 @@ async function openRuleDrawer() {
 const scopeRadio = (drawer: HTMLElement, name: string) =>
   within(within(drawer).getByRole('group', { name: '저장 범위' })).getByRole('radio', { name });
 
-async function saveAsCommonRule() {
-  const drawer = await openRuleDrawer();
+async function saveAsCommonRule(edited = AFTER) {
+  const drawer = await openRuleDrawer(edited);
   fireEvent.click(scopeRadio(drawer, '공통 작성 규칙'));
   fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
 }
@@ -153,6 +154,31 @@ describe('문장 다듬기에서 저장한 공통 규칙', { timeout: 15000 }, (
     fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
     expect(settings().reportConfig.evaluationProfiles).toEqual(original.evaluationProfiles);
     if (!hasProfile) expectBothStores(state(before));
+  });
+
+  test.each([
+    ['설정만', false],
+    ['설정과 규칙 파일을', true],
+  ])('%s 읽지 못한 동안 이어서 저장한 규칙은 다시 불러온 뒤 기존 규칙과 함께 남는다', async (_label, ruleFileFails) => {
+    seedRules(before);
+    const saved = settings();
+    let unreadable = true;
+    vi.spyOn(tauriSettings, 'readSettingsSafe').mockImplementation(async () => {
+      if (unreadable) throw new Error('합성 읽기 실패');
+      return saved;
+    });
+    vi.mocked(tauriSave.readStyleRulesSafe).mockImplementation(async () => {
+      if (unreadable && ruleFileFails) throw new Error('합성 읽기 실패');
+      return ruleFile;
+    });
+    await openCase();
+    await saveAsCommonRule();
+    await saveAsCommonRule(AFTER.replace('평가합니다.', '사료됩니다.'));
+    unreadable = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /다시 불러/ })); });
+    await waitFor(() => expectBothStores([
+      { text: "검토의견의 마지막 문장을 '사료됩니다.'로 끝냅니다.", enabled: true }, { text: NEW_RULE, enabled: true }, ...state(before),
+    ]));
   });
 
   test('설정 화면에서 추가·해제·삭제한 공통 규칙도 두 곳에 같은 순서로 남는다', async () => {

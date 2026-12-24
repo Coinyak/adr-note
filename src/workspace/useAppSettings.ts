@@ -170,14 +170,16 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   deferStartupProbesRef.current = deferStartupProbes;
   const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
-  const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+  const persistSettings = useCallback((patch: Partial<PersistedSettings> = {}) => {
     // 앱을 열 때 규칙 파일이 설정의 공통 규칙보다 우선하므로, 바뀐 규칙 목록은 항상 두 곳에 함께 쓴다.
     const customRules = patch.reportConfig?.customRules;
     if (customRules && customRules !== latestSettingsRef.current.reportConfig?.customRules) updateStyleRules(customRules);
     if (!settingsLoadedRef.current) {
       // Keep the user's change in memory and replay it after the persisted settings load.
       // Writing now would replace saved conversations and preferences with bootstrap defaults.
+      // The next edit builds on latestSettingsRef, so it must already include this one.
       pendingSettingsPatchesRef.current = { ...pendingSettingsPatchesRef.current, ...patch };
+      latestSettingsRef.current = { ...latestSettingsRef.current, ...patch };
       return;
     }
     const next: PersistedSettings = {
@@ -187,7 +189,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     };
     latestSettingsRef.current = next;
     saveSettingsSafe(next).catch(() => {});
-  };
+  }, [updateStyleRules]);
 
   const clearUrlProbeTimer = () => {
     if (urlProbeTimerRef.current) {
@@ -310,7 +312,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     persistSettings({ llmConfig: nextCfg });
     clearUrlProbeTimer();
     await refreshProviders(nextCfg);
-  }, [refreshProviders]);
+  }, [persistSettings, refreshProviders]);
 
   const updateDocStyle = (next: DocStyle) => {
     setDocStyle(next);

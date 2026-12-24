@@ -81,7 +81,6 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
   const pendingRef = useRef<PendingReferenceEdits>({});
   const loadedRulesRef = useRef<CustomRule[] | null>(null);
   loadedRulesRef.current = null;
-  const savedReferenceRef = useRef<ReferenceBundle | null>(null);
   const currentRef = useRef({ customDict, userRefs, pathBCases });
   currentRef.current = { customDict, userRefs, pathBCases };
   const [, setRevision] = useState(0);
@@ -115,14 +114,12 @@ export function useReferencePersistence({ waitForPersistedSettings }: { waitForP
     return queueIfUnavailable('pathB', () => savePathBCasesSafe(next));
   };
 
-  const updateStyleRules = (next: CustomRule[]) => {
+  const updateStyleRules = useCallback((next: CustomRule[]) => {
     if (statusRef.current.rules !== 'loaded') pendingRef.current.rules = next;
     return queueIfUnavailable('rules', () => saveStyleRulesSafe(styleRulesMd(next)));
-  };
+  }, []);
 
-  const applyLoadedReferences = useCallback((bundle: ReferenceBundle, failures: readonly string[]) => {
-    if (failures.length > 0 || !savedReferenceRef.current) savedReferenceRef.current = bundle;
-    const disk = savedReferenceRef.current ?? bundle;
+  const applyLoadedReferences = useCallback((disk: ReferenceBundle, failures: readonly string[]) => {
     const failed = new Set(failures);
     const nextDict = resultRef.current.dictionary === 'loaded'
       ? currentRef.current.customDict
