@@ -3759,7 +3759,7 @@ describe('A4OpinionStyleEditor async race and stale-opinion guards', () => {
     const [caseId, setCaseId] = useState(Object.keys(casesById)[0]);
     const [updatedCases, setUpdatedCases] = useState(casesById);
     const curCase = updatedCases[caseId];
-    const drawer = useOpinionStyleDrawer({ curCase, reportConfig: DEFAULT_REPORT_CONFIG });
+    const drawer = useOpinionStyleDrawer({ curCase, reportConfig: DEFAULT_REPORT_CONFIG, reportScopedRules: [] });
     return (
       <div>
         {Object.keys(updatedCases).map((id) => (
