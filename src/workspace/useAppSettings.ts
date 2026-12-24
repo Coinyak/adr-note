@@ -171,6 +171,9 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+    // 앱을 열 때 규칙 파일이 설정의 공통 규칙보다 우선하므로, 바뀐 규칙 목록은 항상 두 곳에 함께 쓴다.
+    const customRules = patch.reportConfig?.customRules;
+    if (customRules && customRules !== latestSettingsRef.current.reportConfig?.customRules) updateStyleRules(customRules);
     if (!settingsLoadedRef.current) {
       // Keep the user's change in memory and replay it after the persisted settings load.
       // Writing now would replace saved conversations and preferences with bootstrap defaults.
@@ -525,7 +528,6 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     updateUserRefs,
     pathBCases,
     updatePathBCases,
-    updateStyleRules,
     applyLoadedReferences,
     loadedRulesRef,
     meddraCount,

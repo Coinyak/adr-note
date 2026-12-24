@@ -288,6 +288,25 @@ describe('useOpinionStyleRules', () => {
     expect(settings.reportConfig).toEqual(latest);
   });
 
+  test('이 보고서 범위로 넘어온 평가 확인 질문은 공통 규칙에 저장되고, 되돌리면 공통 규칙에서 빠진다', () => {
+    const latest = makeConfig({ customRules: [{ id: 'cr_existing', text: '기존 규칙', enabled: true }] });
+    const { result, currentCase, settingsRef } = setup({ latestSettingsRef: { current: makeSettings(latest) } });
+    const stored = () => settingsRef.current.reportConfig!.customRules.map((rule) => rule.text);
+    act(() => result.current.setReportScopedRules(currentCase.id, ['이 보고서 규칙']));
+
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '원래 검토의견입니다.', prevOpinion: '원래 검토의견입니다.',
+        ruleText: '재투여 여부를 확인했는지 묻는다.', scope: 'case', ruleKind: 'criteria', check: passingCheck,
+      });
+    });
+    expect(stored()).toEqual(['[평가 확인] 재투여 여부를 확인했는지 묻는다.', '기존 규칙']);
+
+    act(() => result.current.handleUndoOpinionStyle());
+    expect(stored()).toEqual(['기존 규칙']);
+    expect(result.current.reportScopedRulesByCase[currentCase.id]).toEqual(['이 보고서 규칙']);
+  });
+
   test('the latest configured rule set replaces a removed global rule on the next evaluation', () => {
     const initial = makeConfig({ customRules: [{ id: 'cr_old', text: '해제할 규칙', enabled: true }] });
     const settingsRef = { current: makeSettings(initial) };

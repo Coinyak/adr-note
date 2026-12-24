@@ -75,7 +75,9 @@ describe('reference persistence loading guards', () => {
         if (source === 'dictionary') result.current.updateCustomDict(['신규 사전']);
         if (source === 'refs') result.current.updateUserRefs([{ ...syntheticRefs[0], id: 'ref_new', name: '신규 참고' }]);
         if (source === 'pathB') result.current.updatePathBCases([{ ...syntheticPathB[0], id: 'pathb_new', title: '신규 PathB' }]);
-        if (source === 'rules') result.current.updateStyleRules([{ id: 'rule_new', enabled: true, text: '신규 규칙' }]);
+        if (source === 'rules') result.current.persistSettings({
+          reportConfig: { ...DEFAULT_REPORT_CONFIG, customRules: [{ id: 'rule_new', enabled: true, text: '신규 규칙' }] },
+        });
       });
 
       expect(saveDictionary).not.toHaveBeenCalled();
@@ -115,6 +117,29 @@ describe('reference persistence loading guards', () => {
 
     expect(result.current.customDict).toEqual(['기존 사전', '시작 중 편집']);
     expect(saveDictionary).toHaveBeenCalledWith(['기존 사전', '시작 중 편집']);
+  });
+
+  test('규칙이 그대로인 설정 저장은 규칙 파일을 쓰지 않고, 읽기 전에 넣은 규칙도 지우지 않는다', async () => {
+    const saveRules = vi.spyOn(tauriSave, 'saveStyleRulesSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical', initialReportConfig: DEFAULT_REPORT_CONFIG, waitForPersistedSettings: true,
+    }));
+    const switchEnding = (ending: 'polite' | 'concise') => act(() => result.current.persistSettings({
+      reportConfig: { ...result.current.latestSettingsRef.current.reportConfig!, ending },
+    }));
+
+    act(() => result.current.persistSettings({
+      reportConfig: { ...DEFAULT_REPORT_CONFIG, customRules: [{ id: 'early', enabled: true, text: '시작 중 규칙' }] },
+    }));
+    switchEnding('polite');
+    await act(async () => { result.current.applyLoadedSettings(loadedArgs()); });
+    expect(result.current.latestSettingsRef.current.reportConfig!.customRules.map((rule) => rule.text)).toEqual(['시작 중 규칙', '기존 규칙']);
+    expect(saveRules).toHaveBeenCalledTimes(1);
+
+    switchEnding('concise');
+    expect(saveRules).toHaveBeenCalledTimes(1);
   });
 
   test('late hydration does not replace an already-applied reference after a retry', async () => {

@@ -667,7 +667,7 @@ export function useOpinionStyleRules({
         };
         setReportConfig(nextConfig);
         persistSettings({ reportConfig: nextConfig });
-      } else if (undo.scope === 'case') {
+      } else if (undo.scope === 'case' && undo.ruleKind !== 'criteria') {
         const current = reportScopedRulesRef.current[undo.caseId] ?? [];
         setReportScopedRules(undo.caseId, withdrawRule(current, undo.prevCaseRules, (item) => item === ruleText));
       } else if (undo.scope === 'profile' && undo.profileId) {
