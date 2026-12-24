@@ -75,6 +75,12 @@ describe('보고서에서 제외한 문단', () => {
     expect(sent[0]).not.toContain('제외표식');
   });
 
+  test('본문이 원문과 줄바꿈 방식만 달라도 원문 그대로로 보고 뺀다', async () => {
+    const { sent } = await review({ rawEmr: RAW.replace(/\n/g, '\r\n'), detail: RAW.trim() });
+    expect(sent[0]).not.toContain('제외표식');
+    expect(sent[0]).toContain('전신 발진 발생하여');
+  });
+
   test('평가자가 고친 본문은 앱이 도려내지 않는다', async () => {
     const { sent } = await review({ rawEmr: RAW, detail: `${RAW}\n평가자가 덧붙인 문장.` });
     expect(sent[0].split('제외표식').length - 1).toBe(1);

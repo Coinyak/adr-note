@@ -1,11 +1,9 @@
 import type { AdrCase } from '../../types/adr';
-import { textWithoutExcluded } from '../../domain/emrIndex/index';
+import { isSameSource, textWithoutExcluded } from '../../domain/emrIndex/index';
 import { loadEmrIndexSafe } from '../../services/tauri/emr';
 import { buildReportSystemPrompt } from '../../utils/chatPrompt';
 import { reasoningEffortHint } from './effortHint';
 import type { ReviewAiCallOptions } from './reviewAiCall';
-
-const plain = (text = '') => text.replace(/\r\n?/g, '\n').trim();
 
 /**
  * 평가자가 '보고서에서 제외'한 문단을 뺀 보고서 사본. 단일 프롬프트로 리뷰를 보낼 때만 쓴다.
@@ -16,7 +14,7 @@ export async function caseForReviewPrompt(working: AdrCase): Promise<AdrCase> {
   const doc = await loadEmrIndexSafe(working.id);
   if (!doc?.curation.some((item) => item.pool === 'folded')) return working;
   const strip = (text: string) => (text.trim() ? textWithoutExcluded(text, doc) : text);
-  const isCopy = [doc.source.rawText, working.rawEmr, working.originalDetail].some((text) => plain(text) === plain(working.detail));
+  const isCopy = [doc.source.rawText, working.rawEmr, working.originalDetail].some((text) => isSameSource(text, working.detail));
   return {
     ...working,
     rawEmr: strip(working.rawEmr),

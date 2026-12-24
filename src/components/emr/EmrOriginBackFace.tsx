@@ -7,6 +7,7 @@ import type {
 } from '../../types/emrIndex';
 import {
   saveEmrIndexLocal,
+  isSameSource,
   spanPoolCounts,
 } from '../../domain/emrIndex/index';
 import {
@@ -271,7 +272,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       setDoc(nextDoc);
       setMessage(nextPool === 'active'
         ? '원문을 보고서에 포함했습니다.'
-        : `원문을 제외 목록으로 옮겼습니다. 리뷰할 때 AI에게 보내지 않습니다.${bodyText.trim() !== latest.source.rawText.trim() && bodyText.includes(hit.span.rawExcerpt.trim()) ? ' 고친 본문에 같은 문단이 남아 있으니, 보내지 않으려면 본문에서도 지우세요.' : ''}`);
+        : `제외 목록으로 옮겼습니다. 리뷰할 때 AI에게 보내지 않으므로, 이 문단에만 있는 약과 증상은 AI 검토에 반영되지 않습니다.${!isSameSource(bodyText, latest.source.rawText) && bodyText.includes(hit.span.rawExcerpt.trim()) ? ' 고친 본문에 같은 문단이 남아 있으니, 보내지 않으려면 본문에서도 지우세요.' : ''}`);
     } catch {
       if (poolSeqRef.current === requestSeq) setMessage('저장하지 못해 바꾸지 않았습니다. 다시 시도해 주세요.');
     } finally {

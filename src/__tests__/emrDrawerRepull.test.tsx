@@ -164,7 +164,7 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
       fireEvent.click(await within(back).findByRole('button', { name }));
       await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation[0]).toMatchObject({ pool, promotedBy: 'user' }));
     }
-    expect(within(back).getByRole('status')).toHaveTextContent('리뷰할 때 AI에게 보내지 않습니다');
+    expect(within(back).getByRole('status')).toHaveTextContent('이 문단에만 있는 약과 증상은 AI 검토에 반영되지 않습니다');
     expect(within(back).getByRole('status')).not.toHaveTextContent('본문에서도 지우세요');
   });
 
