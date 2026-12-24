@@ -1,5 +1,5 @@
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
-import type { AdrCase, EditQuestionItem, PairEval } from '../../types/adr';
+import type { AdrCase, EditQuestionItem } from '../../types/adr';
 import type { buildTemporalWhatIfMatrix } from '../causalityRules';
 
 export type VerifierCode = 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6';
@@ -96,7 +96,7 @@ export interface ParityConflict {
   pairKey: string;
   term: string;
   drug: string;
-  field: 'who' | 'kor' | 'naranjo' | 'severity' | 'outcome';
+  field: 'outcome';
   found: string;
   expected: string;
   sentence: string;
@@ -108,7 +108,6 @@ export interface ParityInput {
   concomRows?: readonly RowWithSpans[];
   opinion?: string;
   detail?: string;
-  pairEvals?: readonly PairEval[];
 }
 
 export interface ParityResult extends VerificationResult {
@@ -157,7 +156,6 @@ export interface CrossVerificationInput {
   opinion?: string;
   detail?: string;
   evidence?: LiteratureAuditInput['evidence'];
-  pairEvals?: readonly import('../../types/adr').PairEval[];
   meddraDictionary?: MeddraDictionarySnapshot;
   ruleEval?: { who: string };
   aiEval?: { who: string };

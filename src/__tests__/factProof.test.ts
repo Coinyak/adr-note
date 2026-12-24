@@ -55,6 +55,15 @@ describe('V6 경량 팩트 증명 커널 — words_ok / refs_ok', () => {
       adrRows: [{ term: '발진' }],
     });
     expect(empty.violations.some((item) => item.code === 'V6' && item.severity === 'warning')).toBe(true);
+    // 확인하지 못했다고 쓴 의견에도 '인용했다'고 단정하지 않는다.
+    const notCited = verifyLiteratureCitationAudit({
+      opinion: '조회된 허가사항이 없어 알려진 이상반응인지는 확인하지 못했습니다.',
+      evidence: [],
+      adrRows: [{ term: '발진' }],
+    });
+    expect(notCited.violations.map((item) => [item.severity, item.message])).toEqual([
+      ['warning', '조회된 공식 문헌·허가사항 자료가 없어 글에 나온 허가사항 언급을 확인하지 못했습니다.'],
+    ]);
     const blankQuote = verifyLiteratureCitationAudit({
       opinion: '첨부문서를 근거로 판단합니다.',
       evidence: [{ quote: '   ' }],

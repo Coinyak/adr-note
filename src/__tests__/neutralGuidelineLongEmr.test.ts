@@ -286,14 +286,10 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     const parity = verifyParity({
       adrRows: [adr({ term: '발진', outcome: '회복중', sae: '비중대' })],
       suspectRows: [suspect({ drug: '합성약 A' })],
-      opinion: '[중대한 이상사례] 합성약 A 투약 후 발진은 Certain으로 판단한다.',
-      pairEvals: [{
-        id: 'p1', term: '발진', drug: '합성약 A', who: 'Possible (가능함)',
-        kor: '4점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '회복중',
-      }],
+      opinion: '[중대한 이상사례] 합성약 A 투약 후 발진은 회복됨으로 판단한다.',
     });
     expect(parity.violations.some((item) => item.message.includes('중대 이상사례'))).toBe(true);
-    expect(parity.conflicts.some((item) => item.field === 'who' && item.found === 'Certain')).toBe(true);
+    expect(parity.conflicts).toEqual([expect.objectContaining({ field: 'outcome', found: '회복됨', expected: '회복중' })]);
     const v5 = verifyTier1GuidelineAudit({
       facts: {
         temporalOk: null, temporalState: 'missing_supplementable', dechallengeImproved: null,

@@ -61,7 +61,6 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     concomRows,
     opinion,
     detail,
-    pairEvals: input.pairEvals ?? input.caseData?.evalSummary.pairEvals,
   });
   const v5 = input.facts
     ? verifyTier1GuidelineAudit({

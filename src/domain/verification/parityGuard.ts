@@ -4,7 +4,6 @@ import type {
   ParityResult,
   VerificationViolation,
 } from './types';
-import { comparedMention, extractWhoMentions } from '../opinionGradeContext';
 
 function nameMatches(text: string, name: string): boolean {
   const norm = (value: string) => value.toLowerCase().replace(/\s+/g, '');
@@ -21,8 +20,9 @@ function splitSentences(text: string): string[] {
 }
 
 /**
- * V4. Table ↔ Detail ↔ Opinion Parity: 표·본문·검토의견의 약물·중대성·결과·등급을 대조하고
- * 자동 덮어쓰기 대신 충돌 쌍과 문장을 하이라이트용으로 반환한다.
+ * V4. Table ↔ Opinion Parity: 검토의견의 중대성 표기와 회복 결과를 표와 대조한다.
+ * 회복 결과는 같은 문장의 낱말이 누구의 무엇을 가리키는지 알 수 없어 안내로만 남긴다.
+ * 등급은 최종 평가표가 정해진 뒤 reconcileOpinionCausality가 한 번만 대조한다.
  */
 export function verifyParity(input: ParityInput): ParityResult {
   const violations: VerificationViolation[] = [];
@@ -68,34 +68,12 @@ export function verifyParity(input: ParityInput): ParityResult {
         });
         violations.push({
           code: 'V4',
-          severity: 'error',
-          message: `검토의견의 '${term}' 회복 결과(${mentioned})가 표(${outcome})와 다릅니다.`,
+          severity: 'warning',
+          message: `검토의견의 '${term}' 문장에 '${mentioned}' 표현이 있고, 표의 결과는 '${outcome}'입니다. 같은 내용인지 확인하세요.`,
           sentence,
           pairKey: term,
         });
       }
-    }
-  }
-
-  for (const pair of input.pairEvals ?? []) {
-    const sentence = splitSentences(opinion).find(
-      (item) => nameMatches(item, pair.drug) || nameMatches(item, pair.term),
-    );
-    if (!sentence) continue;
-    const expectedWho = pair.who.match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i)?.[1];
-    const whoFound = comparedMention(extractWhoMentions(sentence), (mention) => mention.grade.toLowerCase() === expectedWho?.toLowerCase())?.grade;
-    if (whoFound && expectedWho && whoFound.toLowerCase() !== expectedWho.toLowerCase()) {
-      conflicts.push({
-        pairKey: `${pair.drug}::${pair.term}`, term: pair.term, drug: pair.drug, field: 'who',
-        found: whoFound, expected: expectedWho, sentence,
-      });
-      violations.push({
-        code: 'V4',
-        severity: 'error',
-        message: `${pair.drug} — ${pair.term}의 검토의견 등급(${whoFound})이 쌍별 평가표(${expectedWho})와 다릅니다.`,
-        pairKey: `${pair.drug}::${pair.term}`,
-        sentence,
-      });
     }
   }
   return { code: 'V4', ok: violations.length === 0, violations, warnings, conflicts };

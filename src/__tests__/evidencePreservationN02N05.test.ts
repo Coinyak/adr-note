@@ -4,7 +4,6 @@ import type { AdrCase } from '../types/adr';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail, withDistilledDetail } from '../utils/detailDistill';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
-import { verifyParity } from '../domain/verification/parityGuard';
 
 const RAW_EMR = [
   '외래경과 작성과: 내과 (2026-03-12)',
@@ -192,26 +191,26 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
     expect(applied.opinion.replace(/한국형 2점 \(Unlikely\)/, '')).toContain('한국형 6점 (Probable)');
   });
 
-  test('V4 패리티 검증도 비교·과거 등급이 아니라 최종 결론만 대조한다', () => {
-    const comparison = verifyParity({
-      opinion: '합성약 A — 발진: WHO-UMC Probable로 볼 근거는 부족하며, WHO-UMC Possible (재투여 기록 없음)로 평가했다.',
+  test('쌍별 평가표와 대조할 때도 비교·과거 등급이 아니라 최종 결론만 본다', () => {
+    const comparison = reconcileOpinionCausality('합성약 A — 발진: WHO-UMC Probable로 볼 근거는 부족하며, WHO-UMC Possible (재투여 기록 없음)로 평가했다.', {
+      ...createBlankCase().evalSummary, who: 'Possible (가능함)', kor: '4점 (Possible)', naranjo: '4점 (Possible)',
       pairEvals: [{
         id: 'p1', term: '발진', drug: '합성약 A', who: 'Possible (가능함)',
         kor: '4점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '회복됨',
       }],
     });
-    expect(comparison.ok).toBe(true);
     expect(comparison.conflicts).toEqual([]);
 
-    const mismatch = verifyParity({
-      opinion: '합성약 A — 발진: 과거에는 WHO-UMC Probable로 평가했으나 현재는 WHO-UMC Possible로 평가했다.',
+    const mismatch = reconcileOpinionCausality('합성약 A — 발진: 과거에는 WHO-UMC Probable로 평가했으나 현재는 WHO-UMC Possible로 평가했다.', {
+      ...createBlankCase().evalSummary, who: 'Probable (상당히 확실함)', kor: '6점 (Probable)', naranjo: '5점 (Probable)',
       pairEvals: [{
         id: 'p1', term: '발진', drug: '합성약 A', who: 'Probable (상당히 확실함)',
         kor: '6점 (Probable)', naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '회복됨',
       }],
     });
-    // 어느 쪽이 결론인지 추측하지 않는다. 다른 등급이 함께 적힌 안내는 reconcileOpinionCausality가 남긴다.
+    // 어느 쪽이 결론인지 추측하지 않고, 다른 등급이 함께 적혀 있다고만 알린다.
     expect(mismatch.conflicts).toEqual([]);
+    expect(mismatch.warnings.join()).toContain('다른 값(Possible)도');
   });
 
   test('단일 쌍 불일치는 검토 가드에서 자동 동기화하지 않고 충돌 카드로 남긴다', () => {

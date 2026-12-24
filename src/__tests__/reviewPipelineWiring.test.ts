@@ -185,20 +185,39 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     const output = await runLongEmrPipeline({
       rawEmr: raw, caseId: 'case_v4_repair', reportConfig: DEFAULT_REPORT_CONFIG, doc,
       facts: missingFacts,
-      ruleEval: { who: 'Possible (가능함)' },
+      ruleEval: { who: 'Conditional (평가곤란)' },
       callAi: async (prompt, meta) => {
         prompts.push(`${meta.stage}:${prompt}`);
         if (meta.stage === 'extract') return JSON.stringify(rows);
         if (meta.stage === 'repair') {
           return JSON.stringify({ opinion: '발진은 회복중으로 판단합니다.', causality: { who: 'Possible (가능함)' } });
         }
-        return JSON.stringify({ opinion: '발진은 회복됨으로 판단합니다.', causality: { who: 'Possible (가능함)' } });
+        return JSON.stringify({ opinion: '[중대한 이상사례] 발진은 회복중으로 판단합니다.', causality: { who: 'Possible (가능함)' } });
       },
     });
     expect(prompts.some((item) => item.startsWith('repair:') && item.includes('C 단계'))).toBe(true);
     expect(output.repairCalls).toBe(1);
     expect(output.opinion).toBe('발진은 회복중으로 판단합니다.');
     expect(output.violations.filter((item) => item.code === 'V4' && item.severity === 'error')).toHaveLength(0);
+  });
+
+  test.each([
+    ['다른 사람의 사망', '배우자 사망 후 발생한 발진으로 판단합니다.', '사망'],
+    ['표와 다른 회복 결과', '발진은 회복됨으로 판단합니다.', '회복됨'],
+  ])('회복 결과 대조는 AI를 다시 부르지 않고 의견을 둔 채 안내만 남긴다: %s', async (_name, opinion, found) => {
+    const raw = '합성약 A 10mg 투여 후 발진이 발생하였다. 중단 후 호전되었다.';
+    const { doc, rows } = simpleRowsWithSpan(raw, `case_v4_notice_${found}`, '회복중');
+    const output = await runLongEmrPipeline({
+      rawEmr: raw, caseId: `case_v4_notice_${found}`, reportConfig: DEFAULT_REPORT_CONFIG, doc,
+      facts: missingFacts,
+      ruleEval: { who: 'Conditional (평가곤란)' },
+      callAi: async (_prompt, meta) => JSON.stringify(meta.stage === 'extract' ? rows : { opinion, causality: { who: 'Possible (가능함)' } }),
+    });
+    expect(output.repairCalls).toBe(0);
+    expect(output.opinion).toBe(opinion);
+    expect(output.violations.filter((item) => item.code === 'V4')).toEqual([expect.objectContaining({
+      severity: 'warning', message: `검토의견의 '발진' 문장에 '${found}' 표현이 있고, 표의 결과는 '회복중'입니다. 같은 내용인지 확인하세요.`,
+    })]);
   });
 
   test('Step B supplies extracted rows to fetchEvidence/evaluateRules and feeds Step C and V6', async () => {

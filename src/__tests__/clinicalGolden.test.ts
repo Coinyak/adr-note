@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
+import { createBlankCase } from '../data/seedCases';
 import { parseChatRuleCommand } from '../domain/chatActions';
+import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { hasNarrativeSeriousOutcome, hasObjectiveSevereEvidence } from '../domain/severityInference';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import { verifyParity } from '../domain/verification/parityGuard';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 
 /**
@@ -35,8 +36,9 @@ describe('환자의 실제 중대 사건을 버리지 않는다', () => {
 });
 
 describe('검토의견 등급과 평가표의 불일치를 숨기지 않는다', () => {
-  const conflictsOf = (opinion: string) => verifyParity({
-    opinion,
+  const conflictsOf = (opinion: string) => reconcileOpinionCausality(opinion, {
+    ...createBlankCase().evalSummary,
+    who: 'Possible (가능함)', kor: '', naranjo: '',
     pairEvals: [{
       id: 'p1', term: '발진', drug: '합성약 A', who: 'Possible (가능함)', kor: '', naranjo: '',
       ctcae: 'G1', sae: '비중대', outcome: '회복됨',

@@ -3,7 +3,6 @@ import { createBlankCase } from '../data/seedCases';
 import type { AdrCase } from '../types/adr';
 import { reconcileAdrSeverity, severityRecordNotices } from '../domain/severityInference';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
-import { verifyParity } from '../domain/verification/parityGuard';
 import { sanitizeClinicalDetail } from '../utils/detailDistill';
 
 describe('중대성 — 코드는 숫자만 판정하고 서술은 원문 그대로 참고로 보여 준다', () => {
@@ -51,13 +50,6 @@ describe('인과성 등급 — 시점 표현이 평가가 아니라 증상을 �
   const evalSummary: AdrCase['evalSummary'] = {
     ...createBlankCase().evalSummary, who: 'Possible (가능함)', kor: '미평가', naranjo: '미평가',
   };
-  const parityOf = (opinion: string) => verifyParity({
-    opinion,
-    pairEvals: [{
-      id: 'p1', term: '발진', drug: '합성약 A', who: 'Possible (가능함)', kor: '', naranjo: '',
-      ctcae: 'G1', sae: '비중대', outcome: '회복됨',
-    }],
-  });
 
   test.each([
     '합성약 A 투여 당시 발생한 발진으로 WHO-UMC 기준 Probable로 평가한다.',
@@ -72,7 +64,6 @@ describe('인과성 등급 — 시점 표현이 평가가 아니라 증상을 �
     const result = reconcileOpinionCausality(opinion, evalSummary);
     expect(result.opinion).toBe(opinion);
     expect(result.conflicts).toHaveLength(1);
-    expect(parityOf(opinion).conflicts).toHaveLength(1);
   });
 
   test.each([
