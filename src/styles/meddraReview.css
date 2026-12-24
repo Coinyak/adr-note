@@ -1,0 +1,185 @@
+/* ================= REVIEW PANEL: MEDDRA STANDARD TERMS CARD ================= */
+.meddra-review-card {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.workspace.right-hidden .meddra-review-card {
+  display: none;
+}
+
+.meddra-review-card .card-head {
+  flex-wrap: wrap;
+}
+
+.meddra-review-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.meddra-review-head-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.meddra-review-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.meddra-review-group-head .meddra-bulk-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.meddra-review-group-head .meddra-bulk-note {
+  order: -1;
+}
+
+.meddra-review-group-head .meddra-bulk-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+}
+
+.meddra-review-group-head ~ .meddra-copy-feedback {
+  min-height: 0;
+}
+
+/* One line per term; long evidence wraps instead of being cut so a qualifier is never hidden. */
+.meddra-term-list {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.meddra-term + .meddra-term {
+  border-top: 1px solid var(--border);
+}
+
+.meddra-term.needs-attention {
+  background: var(--amber-bg);
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+
+.meddra-term-summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  padding: 4px 7px 4px 20px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  cursor: pointer;
+  list-style: none;
+}
+
+.meddra-term-summary::-webkit-details-marker { display: none; }
+
+.meddra-term-summary::before {
+  content: '▸';
+  position: absolute;
+  left: 8px;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.meddra-term[open] > .meddra-term-summary::before { content: '▾'; }
+
+.meddra-term-summary:hover { background: var(--surface-sub); }
+
+.meddra-term-summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.meddra-term-original {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.meddra-term-original.is-missing {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+/* The full drug name stays in the tooltip and in the unfolded table. */
+.meddra-term-drug {
+  flex: 1 1 48px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--blue);
+}
+
+.meddra-term-result {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 1px 5px;
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+}
+
+.meddra-term-value {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.meddra-term-result .meddra-status-badge { margin-left: 0; }
+
+.meddra-term-count,
+.meddra-term-confirmed {
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.meddra-term-count { color: var(--blue); }
+.meddra-term-confirmed { color: var(--green); }
+
+.meddra-term-body {
+  padding: 2px 7px 7px;
+}
+
+.meddra-review-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.meddra-review-group-count {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.meddra-review-adr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.meddra-review-empty {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.meddra-review-loading {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}

@@ -11,7 +11,6 @@ export const MeddraChatResult: React.FC<{ table: MeddraChatTable }> = ({ table }
       {hasRows && (
         <MeddraLltTable
           rows={table.rows}
-          variant="chat"
           ariaLabel="MedDRA LLT 조회 결과"
         />
       )}
