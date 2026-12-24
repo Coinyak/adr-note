@@ -1,5 +1,6 @@
 import type { AdrCase, ReportConfig } from '../types/adr';
 import type { ReviewVerificationSummary } from './ai/reviewVerification';
+import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
 import { normalizeClarificationQuestions } from './clarification';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
@@ -48,7 +49,7 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
       const drugLabel = pe.drug?.trim() || '의심약 미지정';
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
       const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
-      const conflictNotice = pe.gradeConflict && !pe.whoLocked ? ` / ${pe.gradeConflict}` : '';
+      const conflictNotice = showsRuleGrade(pe) ? ` / ${pe.gradeConflict}` : '';
       const grades = [
         evalTools.who ? `WHO-UMC ${pe.who}` : '',
         evalTools.kor ? `한국형 ${pe.kor}` : '',
@@ -62,7 +63,8 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
     evalTools.kor ? `한국형: ${curCase.evalSummary.kor}` : '',
     evalTools.naranjo ? `Naranjo: ${curCase.evalSummary.naranjo}` : '',
   ].filter(Boolean).join(' / ');
-  const evalOpinionTxt = `${evalLines}${ctcaePart}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
+  const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(curCase.evalSummary.who, validPairEvals);
+  const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
   const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
   return {
     sections: [
@@ -95,6 +97,7 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     && q.status !== 'not_applicable'
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
+  const uncheckedGrades = (curCase.evalSummary.pairEvals ?? []).filter(needsGradeCheck);
   const hasV5Fatal = Boolean(
     reviewVerification
     && reviewVerification.caseId === curCase.id
@@ -103,6 +106,7 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
+    uncheckedGrades.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${uncheckedGrades.map((pe) => pe.term).join(', ')})` : '',
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

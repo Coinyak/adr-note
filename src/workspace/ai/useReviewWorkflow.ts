@@ -1,3 +1,4 @@
+import { gradeStatusLabel } from '../../domain/gradeStatus';
 import { useRef, useState } from 'react';
 import { auditCitationsSafe } from '../../services/tauri/literature';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
@@ -499,7 +500,7 @@ export function useReviewWorkflow({
         gradePartsOf(pair)[0] ?? '평가 결과';
       const pairLines = pairEvals.map((p, i) => {
         const gradeParts = gradePartsOf(p);
-        return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${p.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}`;
+        return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
       });
       const summaryParts = [
         toolSelection.who && finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${finalCase.evalSummary.who}` : '',

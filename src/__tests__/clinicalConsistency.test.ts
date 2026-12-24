@@ -164,7 +164,7 @@ describe('임상 판정 일관성 가드', () => {
     expect(representativePairEval(pairs)?.who).toBe('Probable');
   });
 
-  test('모든 쌍이 같은 등급이면 상단 대표 카드를 일치시키고 등급이 섞이면 null을 유지한다', () => {
+  test('상단 대표 카드는 등급이 섞이면 AI·규칙과 관계없이 가장 높은 쌍을 쓰고, 매긴 쌍이 없으면 비운다', () => {
     const unanimous = [
       {
         id: 'p1', term: '두통', drug: '합성약 G', who: 'Possible (가능함)', kor: '3점 (Possible)',
@@ -191,7 +191,9 @@ describe('임상 판정 일관성 가드', () => {
         naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
       },
     ];
-    expect(representativePairForPanel(mixed)).toBeNull();
+    expect(representativePairForPanel(mixed)?.id).toBe('m1');
+    expect(representativePairForPanel([{ ...mixed[0], who: '미평가' }, mixed[2]])?.id).toBe('m3');
+    expect(representativePairForPanel([{ ...mixed[0], who: '미평가' }])).toBeNull();
   });
 
   test('ANC 단위 변환, 부정된 중대성·회복 표현, 본원 기록 공존 및 행별 중대성 격리를 검증한다', () => {

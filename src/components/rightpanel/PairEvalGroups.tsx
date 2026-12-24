@@ -1,7 +1,9 @@
 import React from 'react';
 import type { AdrCase, PairEval } from '../../types/adr';
 import { reconcileOpinionCausality } from '../../domain/evalChecklist';
+import { representativeNote } from '../../domain/gradeStatus';
 import type { EvalToolSelection } from '../../utils/evalToolSelection';
+import { CASE_GRADE } from '../../workspace/whoChoice';
 import { PairEvalListItem } from '../PairEvalListItem';
 
 interface PairEvalGroupsProps {
@@ -21,12 +23,21 @@ export const PairEvalGroups: React.FC<PairEvalGroupsProps> = ({ curCase, tools, 
     groups.set(drug, [...(groups.get(drug) ?? []), { pe, origIdx }]);
   });
   // 등급을 고르면 이미 쓴 검토의견과 어긋날 수 있다. 의견은 자동으로 고치지 않는다.
-  const mismatches = pairEvals.some((pe) => pe.whoLocked)
-    ? reconcileOpinionCausality(curCase.opinion, curCase.evalSummary).conflicts.filter((conflict) => conflict.field === 'who')
+  const { evalSummary } = curCase;
+  const caseGradeChosen = pairEvals.length > 1 && Boolean(evalSummary.whoLockedFor);
+  const mismatches = caseGradeChosen || pairEvals.some((pe) => pe.whoLocked)
+    ? reconcileOpinionCausality(curCase.opinion, caseGradeChosen ? { ...evalSummary, pairEvals: [] } : evalSummary).conflicts.filter((conflict) => conflict.field === 'who')
     : [];
+  const note = representativeNote(evalSummary.who, pairEvals);
   return (
     <div className="pair-eval-list">
       <div className="pair-eval-list-title">의심약–이상반응 쌍별 평가 ({pairEvals.length}건)</div>
+      {caseGradeChosen ? (
+        <p className="pair-who-note">
+          대표 등급은 평가자가 고른 {evalSummary.who}입니다. 쌍별 등급을 바꿔도 그대로입니다.
+          {onSelectWho && <button type="button" className="btn-xs" onClick={() => onSelectWho(CASE_GRADE, null)}>자동 판정으로</button>}
+        </p>
+      ) : tools.who && note && <p className="pair-who-note">위의 대표 등급은 {note}입니다.</p>}
       {mismatches.length > 0 && (
         <p className="pair-who-note" role="status">
           검토의견의 등급은 {mismatches[0].found}입니다. 고른 등급과 다르니 의견을 확인해 주세요.

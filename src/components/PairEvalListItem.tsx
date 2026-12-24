@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PairEval } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
+import { gradeStatusLabel, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
 
@@ -37,9 +38,8 @@ export const PairEvalListItem: React.FC<{
             {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
             {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
-            {pe.whoLocked && <span className="pair-grade-chip">평가자 선택</span>}
-            {pe.gradeConflict && !pe.whoLocked && (
-              <span className={`pair-grade-chip ${pe.whoBlocked ? 'warn' : 'note'}`} title={pe.gradeConflict}>등급 확인</span>
+            {gradeStatusLabel(pe) && (
+              <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
             )}
           </span>
         </span>

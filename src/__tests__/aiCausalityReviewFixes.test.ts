@@ -316,7 +316,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     const firstResult = await buildPairEvalsForCase(first, 'clinical', [
       aiPair({ term: '발진', who: 'Probable (상당히 확실함)', korItems: korChecklist(), naranjoItems: naranjoChecklist() }),
     ]);
-    expect(firstResult[0].gradeConflict).toContain('중단 후 호전 여부 미상');
+    expect(firstResult[0].gradeConflict).toContain('중단 후 호전(계속 투여함)');
     expect(firstResult[0].source).toBe('ai');
 
     const second: AdrCase = {

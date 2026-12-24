@@ -139,8 +139,6 @@ export function useOpinionStyleRules({
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(
       rewrittenTarget,
       draft.policy,
-      undefined,
-      { recomputePairs: true },
     ));
     if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
 
@@ -204,7 +202,7 @@ export function useOpinionStyleRules({
     const requestSeq = ++policyRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const snapshot = evaluationSnapshot(curCase);
-    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
+    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p));
     if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
     const latestCase = getCaseById(targetId);
     if (!latestCase) return;

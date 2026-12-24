@@ -6,11 +6,13 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as tauriClinical from '../services/tauri/clinical';
 import * as tauriLiterature from '../services/tauri/literature';
 import * as tauriSave from '../services/tauri/save';
-import type { AdrCase, AdrRow, SuspectRow } from '../types/adr';
+import { PairEvalGroups } from '../components/rightpanel/PairEvalGroups';
+import { gradeStatusLabel, representativeNote } from '../domain/gradeStatus';
+import type { AdrCase, AdrRow, PairEval, SuspectRow } from '../types/adr';
 import { buildStepBContext } from '../utils/promptStages';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
-import { buildKaersReportText } from '../workspace/kaersReportText';
-import { applyEvalSummaryPatch, choosePairWho } from '../workspace/whoChoice';
+import { buildKaersReportText, kaersCopyWarnings } from '../workspace/kaersReportText';
+import { applyEvalSummaryPatch, CASE_GRADE, choosePairWho } from '../workspace/whoChoice';
 import { installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 installWorkspaceTestHooks();
@@ -90,11 +92,54 @@ describe('평가자가 고른 등급', () => {
 
   test('KAERS 복사에는 고른 등급이 들어가고 해결된 안내는 빠진다', async () => {
     const { final } = await review(doc(), PROBABLE);
-    expect(buildKaersReportText(final).allText).toContain('확인하지 못한 기준');
-    const text = buildKaersReportText(choosePairWho(final, final.evalSummary.pairEvals![0].id, CONDITIONAL)).allText;
+    // 앱의 안내는 제출할 글에 섞지 않고 복사 전 경고로 알린다.
+    expect(buildKaersReportText(final).allText).not.toContain('확인하지 못한 기준');
+    expect(kaersCopyWarnings(final).join()).toContain('WHO-UMC 등급을 확인할 쌍이 있습니다(말초부종)');
+    const chosen = choosePairWho(final, final.evalSummary.pairEvals![0].id, CONDITIONAL);
+    const text = buildKaersReportText(chosen).allText;
     expect(text).toContain(`WHO-UMC: ${CONDITIONAL}`);
     expect(text).toContain(`WHO-UMC ${CONDITIONAL}`);
-    expect(text).not.toContain('확인하지 못한 기준');
+    expect(kaersCopyWarnings(chosen).join()).not.toContain('WHO-UMC');
+  });
+
+  test('평가 방식을 바꿔도 AI 등급이 규칙 등급으로 바뀌지 않는다', async () => {
+    const { final } = await review(doc(), PROBABLE);
+    const strict = await applyCaseCausalityFromFacts(final, 'strict', DEFAULT_REPORT_CONFIG);
+    expect(strict.evalSummary.pairEvals?.[0]).toMatchObject({ who: PROBABLE, aiWho: PROBABLE, ruleWho: CONDITIONAL });
+  });
+
+  describe('쌍이 여럿일 때', () => {
+    const pair = (term: string, who: string, source: 'ai' | 'rule' = 'ai'): PairEval => ({ id: term, term, drug: '합성약 A', who, ruleWho: who, ...(source === 'ai' ? { aiWho: who } : {}), kor: '4점 (Possible)', naranjo: '4점 (Possible)', ctcae: '', sae: '비중대', outcome: '회복됨', source });
+    const two = (source: 'ai' | 'rule' = 'ai') => { const c = doc(); return { ...c, opinion: `WHO-UMC ${PROBABLE}로 판단한다.`, evalSummary: { ...c.evalSummary, who: PROBABLE, pairEvals: [pair('발진', PROBABLE, source), pair('구역', POSSIBLE, source)] } }; };
+
+    test('대표 등급이 어느 쌍의 것인지 화면과 KAERS 복사에 함께 적는다', () => {
+      expect(representativeNote(PROBABLE, two().evalSummary.pairEvals)).toBe('가장 높은 쌍(합성약 A — 발진) 기준');
+      expect(representativeNote(PROBABLE, [pair('발진', PROBABLE)])).toBe('');
+      const text = buildKaersReportText({ ...two(), suspectRows: [SUSPECT], adrRows: [{ ...ADR, term: '발진' }, { ...ADR, term: '구역' }] }).allText;
+      expect(text).toContain('가장 높은 쌍(합성약 A — 발진) 기준');
+    });
+
+    test.each(['ai', 'rule'] as const)('평가 창에서 고른 대표 등급은 쌍별 선택보다 우선한다고 알리고, 풀면 가장 높은 쌍으로 돌아간다(%s)', (source) => {
+      const onSelectWho = vi.fn();
+      const chosen = applyEvalSummaryPatch(two(source), { who: 'Unlikely (가능성 적음)' });
+      const changed = choosePairWho(chosen, '구역', 'Certain (확실함)');
+      expect(changed.evalSummary.who).toBe('Unlikely (가능성 적음)');
+      render(<PairEvalGroups curCase={changed} tools={{ who: true, kor: true, naranjo: true, ctcae: true }} onSelectWho={onSelectWho} />);
+      expect(screen.getByText(/대표 등급은 평가자가 고른 Unlikely/)).toBeInTheDocument();
+      expect(screen.getByText(/검토의견의 등급은 Probable/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '자동 판정으로' }));
+      expect(onSelectWho).toHaveBeenCalledWith(CASE_GRADE, null);
+      expect(choosePairWho(changed, CASE_GRADE, null).evalSummary.who).toBe('Certain (확실함)');
+      expect(applyEvalSummaryPatch(changed, { whoLockedFor: undefined }).evalSummary.who).toBe(PROBABLE);
+    });
+  });
+
+  test('등급 상태는 실제로 표시한 등급과 같은 말을 한다', () => {
+    const base = { id: 'p', term: '발진', drug: '합성약 A', kor: '', naranjo: '', ctcae: '', sae: '', outcome: '', aiWho: PROBABLE, ruleWho: POSSIBLE, gradeConflict: '안내' };
+    expect(gradeStatusLabel({ ...base, who: PROBABLE })).toBe('등급 확인');
+    expect(gradeStatusLabel({ ...base, who: POSSIBLE, whoBlocked: true })).toBe('등급 확인 · 규칙 등급 표시');
+    expect(gradeStatusLabel({ ...base, who: POSSIBLE, whoLocked: true })).toBe('평가자 선택');
+    expect(gradeStatusLabel({ ...base, who: PROBABLE, gradeConflict: undefined })).toBe('');
   });
 
   test('화면에서 두 등급을 나란히 보고 고르면 요약과 의견 확인 안내에 바로 반영된다', async () => {

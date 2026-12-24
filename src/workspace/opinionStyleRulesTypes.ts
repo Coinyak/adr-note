@@ -20,7 +20,7 @@ export interface UseOpinionStyleRulesOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+    opts?: { onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;

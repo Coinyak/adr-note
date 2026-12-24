@@ -126,7 +126,7 @@ describe('workspace/caseCausality', () => {
     expect(retained?.note).toBe('쌍 수동 잠금');
   });
 
-  test('selectRepresentativeCausalitySummary keeps unanimous pair, rejects mixed pairs, guards Unassessable, and respects case locks', () => {
+  test('selectRepresentativeCausalitySummary keeps unanimous pair, uses the highest of mixed pairs, guards Unassessable, and respects case locks', () => {
     const korItems: CausalityChecklistItem[] = [
       { label: '1. 투여 후 발현 시간관계', state: 'ok', score: 3, note: '시간 합당', locked: true },
     ];
@@ -172,7 +172,7 @@ describe('workspace/caseCausality', () => {
       nextPairEvals: mixed,
       ctcaeSummary,
     });
-    expect(mixedSummary.who).toBe('Possible (가능함)');
+    expect(mixedSummary.who).toBe('Probable (상당히 확실함)');
 
     const unassessableComputed = { ...computed, who: 'Unassessable (평가불가)' };
     const guarded = selectRepresentativeCausalitySummary({

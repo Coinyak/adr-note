@@ -118,6 +118,8 @@ export interface CausalityGuardFacts {
   rechallengeRecurred?: boolean | null;
   specificTestPositive?: boolean | null;
   hasRecoveryEvidence?: boolean;
+  /** 약을 줄이거나 끊지 않고 계속 썼다. 회복했어도 중단 후 호전은 아니다. */
+  continued?: boolean;
   aiKorItems?: CausalityChecklistItem[];
 }
 
@@ -183,7 +185,8 @@ export function assessAiCausalityUpgrade(
   if (selfContradiction) conflicts.push(selfContradiction);
   const unknowns: string[] = [];
   if (facts.temporalOk !== true) unknowns.push(temporalGuardReason(facts));
-  if (facts.dechallengeImproved == null && !facts.hasRecoveryEvidence) unknowns.push('중단 후 호전 여부 미상');
+  if (facts.dechallengeImproved == null && facts.continued) unknowns.push('중단 후 호전(계속 투여함)');
+  else if (facts.dechallengeImproved == null && !facts.hasRecoveryEvidence) unknowns.push('중단 후 호전 여부 미상');
   if (conflicts.length > 0) return blockWith([...unknowns, ...conflicts].join(' · '));
   if (unknowns.length === 0) return { blocked: false };
   const unconfirmed = unknowns.join(' · ');

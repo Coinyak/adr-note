@@ -4,6 +4,7 @@ import { applyScopedAnswers } from './clarificationApply';
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { continuedActionState } from '../utils/continuedAction';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
   filterAiChecklistAgainstFacts,
@@ -160,32 +161,9 @@ export function representativePairEval(pairs: PairEval[]): PairEval | null {
   return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
 }
 
-function koreanGradeKey(kor: string): string {
-  const match = (kor || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
-  return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
-}
-
-function naranjoGradeKey(naranjo: string): string {
-  const match = (naranjo || '').match(/(Definite|Probable|Possible|Doubtful|Unassessable|평가불가)/i);
-  return match ? match[1].toLowerCase() : (naranjo || '').trim().toLowerCase();
-}
-
-/**
- * 상단 판정 카드는 대표값 하나만 보여 준다.
- * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
- * - 여러 쌍이어도 WHO-UMC·한국형·Naranjo 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
- * - 등급이 섞여 있으면 AI가 평가한 쌍 중 가장 높은 쌍을 쓴다. 규칙 계산값은 어느 쌍에도 없는 등급일 수 있다.
- * - AI가 평가한 쌍이 없으면 null을 돌려 호출부의 규칙 계산값을 쓰게 한다.
- */
+/** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 가장 높은 쌍을 쓴다. */
 export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
-  if (pairs.length === 0) return null;
-  if (pairs.length === 1) return representativePairEval(pairs);
-  const whoKeys = pairs.map((pair) => extractWhoKey(pair.who));
-  if (whoKeys.some((key) => key === null)) return null;
-  const uniformWho = new Set(whoKeys).size === 1;
-  const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
-  const uniformNaranjo = new Set(pairs.map((pair) => naranjoGradeKey(pair.naranjo))).size === 1;
-  return (uniformWho && uniformKor && uniformNaranjo) || pairs.some((pair) => pair.source === 'ai') ? representativePairEval(pairs) : null;
+  return representativePairEval(pairs.filter((pair) => extractWhoKey(pair.who) !== null));
 }
 
 export { drugNameMatches } from '../utils/drugNameMatch';
@@ -213,7 +191,11 @@ export async function buildPairEvalsForCase(
       // 확인 질문이 있다는 이유만으로 후보 쌍을 버리지 않는다. 답변은 아래 applyScopedAnswers가
       // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
+      const recorded = deriveClinicalFactsForPair(c, adr, suspect);
+      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, recorded);
+      // 확인 질문에 아직 답하지 않았다고 표에 적힌 '회복되지 않음'이 없던 일이 되지는 않는다.
+      const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
+      const dechallengeImproved = facts.dechallengeImproved ?? (recorded.dechallengeImproved === false && !continued ? false : null);
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
       const recoveryAnswered = applyScopedAnswers(
         c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
@@ -282,8 +264,10 @@ export async function buildPairEvalsForCase(
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
             ...facts,
+            dechallengeImproved,
             specificTestPositive,
             hasRecoveryEvidence,
+            continued,
             aiKorItems: aiPair?.korItems?.length
               ? (sanitizedKor?.aiAuthoredItems ?? [])
               : aiPair?.korItems?.filter((item) => !item.locked),

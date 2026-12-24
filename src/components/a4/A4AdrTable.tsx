@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
+import { gradeStatusLabel } from '../../domain/gradeStatus';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
@@ -119,7 +120,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                               evalTools.kor ? `한국형 ${rowPairEval.kor}` : '',
                               evalTools.naranjo ? `Naranjo ${shortNaranjoScore(rowPairEval.naranjo)}` : '',
                               rowPairEval.sae,
-                            ].filter(Boolean).join(' · ')}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.whoLocked ? ' · 평가자 선택' : rowPairEval.gradeConflict ? ' · 등급 확인 필요' : ''}</span>
+                            ].filter(Boolean).join(' · ')}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{gradeStatusLabel(rowPairEval) && ` · ${gradeStatusLabel(rowPairEval)}`}</span>
                             <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
                           </button>
                         )}
