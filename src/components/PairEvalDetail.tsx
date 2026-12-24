@@ -2,11 +2,16 @@ import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { ALL_EVAL_TOOLS } from '../utils/evalToolSelection';
+import { PairWhoChoice } from './PairWhoChoice';
 
 /** 쌍(의심약-이상반응)의 선택된 평가 척도 + 중대성 + 결과를 나란히 보여 준다. */
-export const PairEvalGrid: React.FC<{ pe: PairEval; tools?: EvalToolSelection }> = ({ pe, tools = ALL_EVAL_TOOLS }) => (
+export const PairEvalGrid: React.FC<{
+  pe: PairEval;
+  tools?: EvalToolSelection;
+  onSelectWho?: (pairId: string, who: string | null) => void;
+}> = ({ pe, tools = ALL_EVAL_TOOLS, onSelectWho }) => (
   <div className="pair-eval-grid">
-    {pe.gradeConflict && <div className="pair-eval-cell pair-eval-warn">{pe.gradeConflict}</div>}
+    {tools.who && <PairWhoChoice pe={pe} onSelectWho={onSelectWho} />}
     {tools.who && <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>}
     {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>}
     {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{pe.naranjo}</b></div>}

@@ -227,7 +227,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     expect(locked.korItems[0]).toMatchObject({ score: 2, locked: true, note: '수동 잠금' });
     expect(locked.kor).toBe('2점 (Possible)');
     const upgrade = assessAiCausalityUpgrade(locked.who, 'Probable (상당히 확실함)', { ...facts2 });
-    expect(upgrade.blocked).toBe(true);
+    expect(upgrade.blocked).toBe(false);
     expect(upgrade.message).toContain('시간적 선후관계 미확인');
   });
 
@@ -305,8 +305,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
       ruleWho: 'Conditional (평가곤란)',
       aiWho: 'Probable (상당히 확실함)',
     });
-    expect(v5.ok).toBe(false);
-    expect(v5.violations.some((item) => item.message.includes('시간적 선후관계'))).toBe(true);
+    expect(v5.violations).toEqual([]);
     expect(v5.cards[0]).toMatchObject({ kind: 'llm_vs_rule', llmGrade: 'Probable (상당히 확실함)', ruleGrade: 'Conditional (평가곤란)', actionable: 'choose' });
     expect(v5.cards[0].missingCriteria).toContain('시간적 선후관계');
   });

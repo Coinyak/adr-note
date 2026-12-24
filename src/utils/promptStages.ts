@@ -1,6 +1,5 @@
 import type { LiteratureItem, PolicyMode, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import type { EmrSpan } from '../types/emrIndex';
-import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
 import {
   CAUSALITY_CHECKLIST_RULE,
@@ -133,10 +132,8 @@ export function buildStepAPrompt(params: {
 
 export function buildStepBContext(params: {
   evidence?: readonly LiteratureItem[];
-  ruleEval?: { who?: string; kor?: string; naranjo?: string; ctcae?: string; emrBox?: string; dataSufficiency?: string };
-  whatIf?: ComparisonCard[];
 }): string {
-  const lines: string[] = ['[Step B — 공식 문헌·로컬 규칙 선조회 결과(LLM 호출 없음)]'];
+  const lines: string[] = ['[Step B — 공식 문헌 선조회 결과(LLM 호출 없음)]'];
   if (params.evidence?.length) {
     lines.push('[공식 문헌 근거]');
     for (const item of params.evidence) {
@@ -148,17 +145,6 @@ export function buildStepBContext(params: {
     }
   } else {
     lines.push('- 선조회된 공식 문헌 근거 없음. PMID/DOI/라벨 문구를 창작하지 않는다.');
-  }
-  if (params.ruleEval) {
-    lines.push('[공식 규칙 엔진 독립 계산]');
-    lines.push(`- WHO-UMC: ${params.ruleEval.who ?? '미평가'} · 한국형: ${params.ruleEval.kor ?? '미평가'} · Naranjo: ${params.ruleEval.naranjo ?? '미평가'} · CTCAE: ${params.ruleEval.ctcae ?? '미평가'}`);
-    if (params.ruleEval.dataSufficiency) lines.push(`- 자료 충분도: ${params.ruleEval.dataSufficiency}`);
-  }
-  if (params.whatIf?.length) {
-    lines.push('[민감도(What-If) 후보]');
-    for (const card of params.whatIf) {
-      lines.push(`- LLM ${card.llmGrade} vs 규칙 ${card.ruleGrade} · 미충족: ${card.missingCriteria.join(', ') || '없음'}`);
-    }
   }
   return lines.join('\n');
 }
@@ -172,7 +158,6 @@ export function buildStepCPrompt(params: {
   writingSettings?: WritingSettings;
   caseRules?: readonly string[];
   policy?: PolicyMode;
-  comparisonCards?: string;
   repullContext?: string;
   opinionPartsOverride?: string;
   reviewInstruction?: string;
@@ -202,7 +187,6 @@ export function buildStepCPrompt(params: {
       ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
       : '',
     params.officialContext,
-    params.comparisonCards ? `[LLM 추론 vs 공식 규칙 비교 카드 — 불일치를 숨기지 말고 한계로 서술]\n${params.comparisonCards}` : '',
     params.repullContext ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
     compiled.promptBlock,
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
@@ -212,20 +196,14 @@ export function buildStepCPrompt(params: {
     params.detailDistill ? DETAIL_H1_RULES : '',
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
-    '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다. 규칙 엔진과 견해가 다르면 차이와 미충족 기준을 명시한다.',
+    '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
-    '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',
+    '- 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 판단해 causality.who에 적는다.',
     '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
     CAUSALITY_CHECKLIST_RULE,
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
     `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"WHO-UMC 등급(예: Possible (가능함))","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
   ].filter(Boolean).join('\n\n');
-}
-
-export function buildStepCComparisonContext(violations: readonly VerificationViolation[], cards: readonly ComparisonCard[]): string {
-  const lineV = violations.map((item) => `- [${item.code}] ${item.message}`);
-  const lineC = cards.map((card) => `- LLM(${card.llmGrade}) vs 규칙(${card.ruleGrade}): ${card.missingCriteria.join(', ') || '미충족 기준 없음'}`);
-  return [...lineV, ...lineC].join('\n');
 }

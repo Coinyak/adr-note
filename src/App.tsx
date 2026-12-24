@@ -15,6 +15,7 @@ import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
 import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
+import { applyEvalSummaryPatch, choosePairWho } from './workspace/whoChoice';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -1047,6 +1048,7 @@ export const App: React.FC = () => {
           onRunReview={() => { void runReview(); }}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
+          onSelectPairWho={(pairId, who) => updateCurCase((p) => choosePairWho(p, pairId, who))}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onOpenTimelineModal={() => setActiveModal('timeline')}
           onOpenEvidenceModal={() => setActiveModal('evidence')}
@@ -1300,10 +1302,7 @@ export const App: React.FC = () => {
           showToast(msg);
         }}
         onUpdateEvalSummary={(patch, silent) => {
-          updateCurCase((p) => ({
-            ...p,
-            evalSummary: { ...p.evalSummary, ...patch },
-          }), !silent);
+          updateCurCase((p) => applyEvalSummaryPatch(p, patch), !silent);
           if (!silent) showToast('인과성 · 중증도 판정을 반영했습니다.');
         }}
         onToast={showToast}

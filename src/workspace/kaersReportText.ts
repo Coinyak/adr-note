@@ -48,7 +48,7 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
       const drugLabel = pe.drug?.trim() || '의심약 미지정';
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
       const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
-      const conflictNotice = pe.gradeConflict ? ` / ${pe.gradeConflict}` : '';
+      const conflictNotice = pe.gradeConflict && !pe.whoLocked ? ` / ${pe.gradeConflict}` : '';
       const grades = [
         evalTools.who ? `WHO-UMC ${pe.who}` : '',
         evalTools.kor ? `한국형 ${pe.kor}` : '',

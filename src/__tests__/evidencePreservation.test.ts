@@ -87,7 +87,9 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
         ctcae: '', sae: '비중대', outcome: '회복되지 않음',
       }]);
       expect(result).toHaveLength(1);
-      expect(result[0].who, status).not.toMatch(/Probable|Certain/);
+      // 답을 기다리는 사실은 미상이다. AI 등급을 남기되 확인되지 않았다고 알리고 규칙 등급을 함께 보인다.
+      expect(result[0].gradeConflict, status).toContain('중단 후 호전 여부 미상');
+      expect(result[0].ruleWho, status).not.toMatch(/Probable|Certain/);
       expect(result[0].korItems?.some((item) => item.note === 'AI 문항 보존'), status).toBe(true);
       expect(result[0].naranjoItems?.some((item) => item.note === 'AI 나란조 보존'), status).toBe(true);
     }

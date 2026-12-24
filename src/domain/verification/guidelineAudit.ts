@@ -83,13 +83,9 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     if (state === 'missing_unverifiable' && key !== 'unassessable') {
       officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
     }
-    if (state !== 'contradictory' && state !== 'missing_unverifiable' && temporalOk !== true && rank >= 4) {
-      officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
-    }
-    const noRecovery = input.facts.dechallengeImproved === false
-      || (input.facts.dechallengeImproved !== true && !input.hasRecoveryEvidence);
-    if (noRecovery && rank >= 4) {
-      officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
+    // 확인하지 못한 기준(미상)은 오류가 아니다. 아래 비교 카드의 부족한 기준으로만 보여 준다.
+    if (input.facts.dechallengeImproved === false && rank >= 4) {
+      officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전되지 않았는데 Probable 이상입니다.`);
     }
     if (key === 'certain' && input.facts.rechallengeRecurred !== true && input.facts.specificTestPositive !== true) {
       officialViolations.push(`${source} 판정 ${grade}: 재투여 시 재발 또는 결정적 특이검사가 확인되지 않았는데 Certain입니다.`);

@@ -16,10 +16,10 @@ import { hasExplicitRecoveryEvidence, selectPairScopedDetail } from '../domain/e
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, AdrRow, CausalityChecklistItem, PairEval, SuspectRow } from '../types/adr';
-import type { EmrCurationState, EmrSpan, EmrSpanAnnotation } from '../types/emrIndex';
+import type { EmrSpan } from '../types/emrIndex';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { hasRowOrSpanRecoveryEvidence, parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
+import { parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
@@ -154,32 +154,6 @@ function longStepARows(span: EmrSpan, outcome: string) {
     pairEvals: [{ term: '발진', drug: '합성약 A' }],
     clinicalReasoning: {},
     questions: [],
-  };
-}
-
-function span(id: string, rawExcerpt: string): EmrSpan {
-  return {
-    spanId: id, sourceId: 'src_synth', caseId: 'case_synth', seq: 1, nodeLevel: 1,
-    docType: 'note', sectionKind: 'note', charStart: 0, charEnd: rawExcerpt.length,
-    lineStart: 1, lineEnd: 1, rawExcerpt,
-  };
-}
-
-function annotation(
-  spanId: string,
-  over: Partial<EmrSpanAnnotation> = {},
-): EmrSpanAnnotation {
-  return {
-    sourceId: 'src_synth', spanId, polarity: 'affirmed', temporality: 'current',
-    adminStatus: 'administered', experiencer: 'patient', entities: [], riskSignals: [],
-    ...over,
-  };
-}
-
-function curation(spanId: string, pool: EmrCurationState['pool']): EmrCurationState {
-  return {
-    caseId: 'case_synth', sourceId: 'src_synth', spanId, pool, reasonCode: 'synthetic',
-    reasonLabel: '합성', promotedBy: 'auto', updatedAt: '2026-12-17T00:00:00.000Z',
   };
 }
 
@@ -329,7 +303,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     expect(hasExplicitRecoveryEvidence('중단 후 발진 호전')).toBe(true);
   });
 
-  test('합성 2종 시나리오에서 회복실·과거력·타 증상 회복·호전 없음이 현재 발진의 AI Probable을 통과시키지 않는다', async () => {
+  test('합성 2종 시나리오에서 회복실·과거력·타 증상 회복·호전 없음을 현재 발진의 회복 근거로 쓰지 않는다', async () => {
     const first: AdrCase = {
       ...createBlankCase(),
       id: 'synth_fix_recovery_history',
@@ -342,9 +316,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     const firstResult = await buildPairEvalsForCase(first, 'clinical', [
       aiPair({ term: '발진', who: 'Probable (상당히 확실함)', korItems: korChecklist(), naranjoItems: naranjoChecklist() }),
     ]);
-    expect(firstResult[0].who).not.toMatch(/Probable|Certain/);
     expect(firstResult[0].gradeConflict).toContain('중단 후 호전 여부 미상');
-    // WHO 상향은 차단하되 유효한 AI 한국형·Naranjo 문항은 보존하므로 출처는 ai다.
     expect(firstResult[0].source).toBe('ai');
 
     const second: AdrCase = {
@@ -364,56 +336,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
       aiPair({ term: '발진', who: 'Probable (상당히 확실함)', korItems: korChecklist(), naranjoItems: naranjoChecklist() }),
     ]);
     const rash = secondResult.find((pair) => pair.term === '발진');
-    expect(rash?.who).not.toMatch(/Probable|Certain/);
     expect(rash?.gradeConflict).toContain('중단 후 호전 여부 미상');
-  });
-
-  test('스팬 회복 근거는 연결된 현재 이상반응의 활성 스팬만 보며 과거력·부정·예정·미투약·접힘을 제외한다', () => {
-    const active = span('S1', '발진은 중단 후 회복됨');
-    const other = span('S2', '구역은 회복됨');
-    const noRecovery = span('S3', '발진은 지속됨');
-    const activeRows = [adrRow({ term: '발진', outcome: '모름', evidenceSpans: [{ spanId: 'S3' }] })];
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: activeRows,
-      spans: [noRecovery, other],
-      annotations: [annotation('S3'), annotation('S2')],
-      curation: [curation('S3', 'active'), curation('S2', 'active')],
-    })).toBe(false);
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [adrRow({ term: '발진', outcome: '모름' })],
-      spans: [active],
-      annotations: [annotation('S1')],
-      curation: [curation('S1', 'active')],
-    })).toBe(true);
-    for (const [ann, pool] of [
-      [annotation('S1', { temporality: 'historical' }), 'active'],
-      [annotation('S1', { polarity: 'negated' }), 'active'],
-      [annotation('S1', { temporality: 'scheduled_future' }), 'active'],
-      [annotation('S1', { adminStatus: 'not_administered' }), 'active'],
-      [annotation('S1'), 'folded'],
-    ] as const) {
-      expect(hasRowOrSpanRecoveryEvidence({
-        adrRows: [adrRow({ term: '발진', outcome: '모름' })],
-        spans: [active],
-        annotations: [ann],
-        curation: [curation('S1', pool)],
-      })).toBe(false);
-    }
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [adrRow({ term: '발진', outcome: '회복중' })],
-    })).toBe(true);
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [adrRow({ term: '발진', outcome: '호전 없음' })],
-      fallbackText: '2년 전 손목 통증은 회복됨',
-    })).toBe(false);
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [adrRow({ term: '발진', outcome: '모름' })],
-      fallbackText: '수술 후 회복실 경유',
-    })).toBe(false);
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [adrRow({ term: '발진', outcome: '모름' })],
-      fallbackText: '중단 후 발진 호전',
-    })).toBe(true);
   });
 
   test('단문 리뷰 V5는 이전 표가 아니라 새 응답의 회복 결과를 쓰고, AI가 모른다고 하면 평가자가 적은 결과를 쓴다', async () => {
@@ -421,7 +344,7 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     const runLegacy = async (caseId: string, oldOutcome: string, newOutcome: string) => {
       const suspect = suspectRow({
         drug: '합성약 A 10mg', kpicQuery: '합성약 A', dose: '1', doseNote: '10mg',
-        freq: '1', interval: '1', startDate: '2026-01-01', action: '용량변경없음', rechallenge: '재투여하지 않음',
+        freq: '1', interval: '1', startDate: '2026-01-01', action: '투여중지', rechallenge: '재투여하지 않음',
       });
       const adr = adrRow({ term: '발진', startDate: '2026-01-02', outcome: newOutcome, sae: '비중대' });
       const reply = '```adr-update\n' + JSON.stringify({
@@ -456,11 +379,12 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     const recoveryErrors = (result: Awaited<ReturnType<typeof runLegacy>>) =>
       (result.verification?.violations ?? []).filter(
         (item) => item.code === 'V5' && item.message.startsWith('AI 판정')
-          && item.message.includes('중단·감량 후 호전이 확인되지 않았는데 Probable 이상'),
+          && item.message.includes('중단·감량 후 호전되지 않았는데 Probable 이상'),
       );
     expect(recoveryErrors(await runLegacy('synth_fix_review_old_recovered', '회복됨', '회복되지 않음'))).toHaveLength(1);
     expect(recoveryErrors(await runLegacy('synth_fix_review_kept_recovered', '회복됨', '모름'))).toHaveLength(0);
-    expect(recoveryErrors(await runLegacy('synth_fix_review_both_unknown', '모름', '모름'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_kept_unrecovered', '회복되지 않음', '모름'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_both_unknown', '모름', '모름'))).toHaveLength(0);
     expect(recoveryErrors(await runLegacy('synth_fix_review_new_recovered', '모름', '회복됨'))).toHaveLength(0);
   });
 });
@@ -544,9 +468,8 @@ describe('PR #130 후속 수정 — 3. 잠금·폴백 문항을 AI 자기모순�
       aiKorItems: korChecklist({ 4: { state: 'no', score: -3, note: '병용약 단독 설명 가능(-3)' } }),
     });
     expect(same.blocked).toBe(true);
-    expect(same.message).toContain('체크리스트 근거와 모순됩니다');
-    expect(same.message).toContain('규칙 평가표로 대체했습니다');
-    expect(same.message).not.toContain('로컬 규칙의 Probable 판정과 근거가 맞지 않습니다');
+    expect(same.message).toContain('AI의 문항 판단이 서로 맞지 않습니다');
+    expect(same.message).not.toContain('규칙 등급');
     const different = assessAiCausalityUpgrade('Possible (가능함)', 'Probable (상당히 확실함)', {
       temporalOk: true,
       dechallengeImproved: true,
@@ -554,7 +477,7 @@ describe('PR #130 후속 수정 — 3. 잠금·폴백 문항을 AI 자기모순�
       aiKorItems: korChecklist({ 5: { state: 'no', score: -1, note: '비약물 단독' } }),
     });
     expect(different.blocked).toBe(true);
-    expect(different.message).toContain('로컬 규칙의 Possible 판정과 근거가 맞지 않습니다');
+    expect(different.message).toContain('규칙 등급(Possible)을 표시합니다');
   });
 });
 

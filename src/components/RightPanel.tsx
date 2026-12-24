@@ -18,7 +18,7 @@ import {
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
-import { PairEvalListItem } from './PairEvalListItem';
+import { PairEvalGroups } from './rightpanel/PairEvalGroups';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
@@ -69,6 +69,7 @@ interface RightPanelProps {
   onRunReview: () => void;
   onOpenReportConfig: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
+  onSelectPairWho?: (pairId: string, who: string | null) => void;
   onOpenRefModal: (tab: string) => void;
   onOpenTimelineModal?: () => void;
   onOpenEvidenceModal?: () => void;
@@ -129,6 +130,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRunReview,
   onOpenReportConfig,
   onOpenEvalModal,
+  onSelectPairWho,
   onOpenRefModal,
   onOpenTimelineModal,
   onOpenEvidenceModal,
@@ -179,9 +181,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
-  const pairEvals = curCase.evalSummary.pairEvals || [];
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
-  const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const kaersAudit = React.useMemo(() => auditKaersCompleteness(curCase), [curCase]);
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
@@ -422,47 +422,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="mini-box"><div className="mini-box-lbl">② EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
               </div>
 
-              {pairEvals.length > 0 && (() => {
-                const groups: Array<{ drug: string; items: Array<{ pe: (typeof pairEvals)[number]; origIdx: number }> }> = [];
-                const groupMap = new Map<string, number>();
-                pairEvals.forEach((pe, origIdx) => {
-                  const key = pe.drug?.trim() || '의심약 미지정';
-                  const existingIdx = groupMap.get(key);
-                  if (existingIdx === undefined) {
-                    groupMap.set(key, groups.length);
-                    groups.push({ drug: key, items: [{ pe, origIdx }] });
-                  } else {
-                    groups[existingIdx].items.push({ pe, origIdx });
-                  }
-                });
-                return (
-                  <div className="pair-eval-list">
-                    <div className="pair-eval-list-title">
-                      의심약–이상반응 쌍별 평가 ({pairEvals.length}건)
-                    </div>
-                    {groups.map((grp) => (
-                      <div key={grp.drug} className="pair-drug-group">
-                        <div className="pair-drug-group-head">
-                          <span className="pair-drug-group-name">{grp.drug}</span>
-                          <span className="pair-drug-group-count">{grp.items.length}건</span>
-                        </div>
-                        <div className="pair-drug-group-rows">
-                          {grp.items.map(({ pe, origIdx }) => (
-                            <PairEvalListItem
-                              key={pe.id || origIdx}
-                              pe={pe}
-                              origIdx={origIdx}
-                              isOpen={expandedPair === origIdx}
-                              tools={evalToolSelection}
-                              onToggle={(index) => setExpandedPair(expandedPair === index ? null : index)}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })()}
+              <PairEvalGroups curCase={curCase} tools={evalToolSelection} onSelectWho={onSelectPairWho} />
 
               {reviewConfirmProposals.length > 0 && (
                 <div className="confirm-inline-stack">

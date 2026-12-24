@@ -119,7 +119,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                               evalTools.kor ? `한국형 ${rowPairEval.kor}` : '',
                               evalTools.naranjo ? `Naranjo ${shortNaranjoScore(rowPairEval.naranjo)}` : '',
                               rowPairEval.sae,
-                            ].filter(Boolean).join(' · ')}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}</span>
+                            ].filter(Boolean).join(' · ')}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.whoLocked ? ' · 평가자 선택' : rowPairEval.gradeConflict ? ' · 등급 확인 필요' : ''}</span>
                             <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
                           </button>
                         )}

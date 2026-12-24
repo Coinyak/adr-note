@@ -17,6 +17,7 @@ import {
   reconcileAdrSeverity,
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
+import { keptWho } from './whoChoice';
 import type {
   AdrCase,
   CausalityChecklistItem,
@@ -240,7 +241,8 @@ export async function applyCaseCausalityFromFacts(
     opts?.recomputePairs
       ? merged.evalSummary.pairEvals?.map((pair) => ({
           ...pair,
-          who: '',
+          who: pair.whoLocked ? pair.who : '',
+          aiWho: undefined,
           kor: '',
           naranjo: '',
           ctcae: '',
@@ -268,6 +270,7 @@ export async function applyCaseCausalityFromFacts(
       evalSummary: {
         ...merged.evalSummary,
         ...panelSummary,
+        ...keptWho(merged.evalSummary, nextPairEvals),
         conditions: nextConditions,
         pairEvals: nextPairEvals,
         whoChecks: undefined,

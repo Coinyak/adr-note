@@ -5,9 +5,8 @@ import { hasChecklistSelfContradiction, isPositiveRecoveryOutcome, sanitizeAndSc
 import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import type { AdrCase, AdrRow, CausalityChecklistItem, LlmConfig, PairEval, SuspectRow } from '../types/adr';
-import type { EmrCurationState, EmrSpan, EmrSpanAnnotation } from '../types/emrIndex';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { hasRowOrSpanRecoveryEvidence, parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
+import { parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { buildPairEvalsForCase, strengthsCompatible } from '../workspace/pairEvaluation';
@@ -48,28 +47,6 @@ function aiPair(over: Partial<PairEval>): PairEval {
     id: 'ai_pair_synthetic', term: '발진', drug: '합성약 A', who: 'Certain (확실함)',
     kor: '0점 (Unlikely)', naranjo: '0점 (Doubtful)', ctcae: 'CTCAE G1', sae: '비중대',
     outcome: '회복됨', ...over,
-  };
-}
-
-function span(id: string, rawExcerpt: string): EmrSpan {
-  return {
-    spanId: id, sourceId: 'src_synth', caseId: 'case_synth', seq: 1, nodeLevel: 1,
-    docType: 'note', sectionKind: 'note', charStart: 0, charEnd: rawExcerpt.length,
-    lineStart: 1, lineEnd: 1, rawExcerpt,
-  };
-}
-
-function annotation(spanId: string, over: Partial<EmrSpanAnnotation> = {}): EmrSpanAnnotation {
-  return {
-    sourceId: 'src_synth', spanId, polarity: 'affirmed', temporality: 'current',
-    adminStatus: 'administered', experiencer: 'patient', entities: [], riskSignals: [], ...over,
-  };
-}
-
-function curation(spanId: string, pool: EmrCurationState['pool']): EmrCurationState {
-  return {
-    caseId: 'case_synth', sourceId: 'src_synth', spanId, pool, reasonCode: 'synthetic',
-    reasonLabel: '합성', promotedBy: 'auto', updatedAt: '2026-12-17T00:00:00.000Z',
   };
 }
 
@@ -395,83 +372,9 @@ describe('PR #130 신규 소견 — 6. Step C 부분 수리 응답 병합', () =
   });
 });
 
-describe('PR #130 신규 소견 — 7. 별도 활성/플래그 회복 스팬 확인', () => {
-  const onset = span('S1', '2026-01-02 발진 발생');
-  const linkedRow = (term = '발진') => adrRow({
-    term, outcome: '모름', evidenceSpans: [{ spanId: 'S1' }],
-  });
-
-  test('발생 스팬만 인용해도 같은 이상반응의 별도 활성/플래그 회복 스팬을 찾는다', () => {
-    const named = span('S2', '2026-01-03 발진은 중단 후 호전 중');
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow()],
-      spans: [onset, named],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'flagged')],
-    })).toBe(true);
-    const subjectless = span('S2', '중단 후 호전되었다');
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow()],
-      spans: [onset, subjectless],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'active')],
-    })).toBe(true);
-  });
-
-  test('과거력·부정·예정·미투약·접힘 스팬과 다른 이상반응 회복은 제외한다', () => {
-    const recovery = span('S2', '2026-01-03 발진은 호전 중');
-    for (const [ann, pool] of [
-      [annotation('S2', { temporality: 'historical' }), 'active'],
-      [annotation('S2', { polarity: 'negated' }), 'active'],
-      [annotation('S2', { temporality: 'scheduled_future' }), 'active'],
-      [annotation('S2', { adminStatus: 'not_administered' }), 'active'],
-      [annotation('S2'), 'folded'],
-    ] as const) {
-      expect(hasRowOrSpanRecoveryEvidence({
-        adrRows: [linkedRow()],
-        spans: [onset, recovery],
-        annotations: [annotation('S1'), ann],
-        curation: [curation('S1', 'active'), curation('S2', pool)],
-      })).toBe(false);
-    }
-    const otherSymptom = span('S2', '구역은 회복됨');
-    expect(hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow()],
-      spans: [onset, otherSymptom],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'active')],
-    })).toBe(false);
-    const multiple = hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow('발진'), linkedRow('구역')],
-      spans: [onset, span('S2', '두통은 호전됨')],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'active')],
-    });
-    expect(multiple).toBe(false);
-    const matchedOther = hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow('발진'), linkedRow('구역')],
-      spans: [onset, span('S2', '구역은 호전됨')],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'active')],
-    });
-    expect(matchedOther).toBe(true);
-  });
-
-  test('절 단위 회복 주어를 대조해 타 증상·영문 주어를 차단하고 회복실 내 소실은 허용한다', () => {
-    const evidence = (text: string) => hasRowOrSpanRecoveryEvidence({
-      adrRows: [linkedRow()],
-      spans: [onset, span('S2', text)],
-      annotations: [annotation('S1'), annotation('S2')],
-      curation: [curation('S1', 'active'), curation('S2', 'active')],
-    });
-    expect(evidence('발진 지속, 구역은 회복됨')).toBe(false);
-    expect(evidence('구역이 호전됨')).toBe(false);
-    expect(evidence('Nausea resolved')).toBe(false);
-    expect(evidence('발진 호전됨')).toBe(true);
-    expect(evidence('중단 후 호전됨')).toBe(true);
-    expect(hasExplicitRecoveryEvidence('회복실에서 발진이 소실됨')).toBe(true);
-    expect(hasExplicitRecoveryEvidence('수술 후 회복실 경유')).toBe(false);
-  });
+test('회복실이라는 말을 회복 근거로 읽지 않는다', () => {
+  expect(hasExplicitRecoveryEvidence('회복실에서 발진이 소실됨')).toBe(true);
+  expect(hasExplicitRecoveryEvidence('수술 후 회복실 경유')).toBe(false);
 });
 
 describe('PR #130 마감 소견 — 장문 V5 특이검사 잠금 전달', () => {

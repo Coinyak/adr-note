@@ -1852,7 +1852,8 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
 
       // 평가 카드는 카드마다 값 하나만 보여준다 (쌍별 나열 없음), 쌍별 목록은 유지된다
       const whoCard = within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ });
-      expect(whoCard).toHaveTextContent('Possible (가능함)');
+      // 쌍마다 등급이 다르면 규칙 계산값이 아니라 가장 높은 쌍의 등급을 대표로 쓴다.
+      expect(whoCard).toHaveTextContent('Certain (확실함)');
       expect(whoCard.textContent).not.toContain('건:');
       expect(within(rightPane).getByText(/쌍별 평가 \(3건\)/)).toBeInTheDocument();
 

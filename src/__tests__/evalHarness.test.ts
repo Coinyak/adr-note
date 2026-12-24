@@ -268,7 +268,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     }
   });
 
-  it('does not accept AI grade upgrades for golden cases 06 and 08 that the local facts limit to Possible', () => {
+  it('flags the unconfirmed criteria of AI grade upgrades for golden cases 06 and 08 without overriding them', () => {
     const limitedFacts = {
       temporalOk: true,
       dechallengeImproved: null,
@@ -280,7 +280,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       expect(tc, id).toBeDefined();
       expect(tc!.expectedWhoAllowed, id).toContain('Possible');
       const upgrade = assessAiCausalityUpgrade('Possible (가능함)', 'Probable (상당히 확실함)', limitedFacts);
-      expect(upgrade.blocked, id).toBe(true);
+      expect(upgrade.blocked, id).toBe(false);
       expect(upgrade.message, id).toContain('중단 후 호전 여부 미상');
       expect(checkUnverifiedClinicalClaims(tc!.sourceText, tc!.samplePassOutput.opinion, null), id).toEqual([]);
     }
