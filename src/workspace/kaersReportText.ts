@@ -1,4 +1,4 @@
-import type { AdrCase, ReportConfig } from '../types/adr';
+import type { AdrCase, PairEval, ReportConfig } from '../types/adr';
 import type { ReviewVerificationSummary } from './ai/reviewVerification';
 import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
 import { normalizeClarificationQuestions } from './clarification';
@@ -20,6 +20,19 @@ export interface KaersReportText {
   allText: string;
 }
 
+/** 지금 표에 있는 약과 이상반응의 쌍별 평가. 지운 행의 이전 평가는 뺀다. */
+function currentPairEvals(curCase: AdrCase): PairEval[] {
+  const activeAdrTerms = new Set(curCase.adrRows.map((r) => normPairKey(r.term)).filter((t) => t && !isPlaceholderText(t)));
+  const activeSuspectDrugs = new Set(curCase.suspectRows.map((r) => normPairKey(r.drug)).filter((d) => d && !isPlaceholderText(d)));
+  return (curCase.evalSummary.pairEvals || []).filter((pe) => {
+    const termKey = normPairKey(pe.term || '');
+    const drugKey = normPairKey(pe.drug || '');
+    if (!termKey || !activeAdrTerms.has(termKey)) return false;
+    if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
+    return !drugKey;
+  });
+}
+
 /** 현재 보고서를 KAERS 입력 화면의 8개 탭 순서로 옮긴 글. 표와 본문은 바꾸지 않는다. */
 export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<ReportConfig, 'evalTools'>): KaersReportText {
   const evalTools = resolveEvalToolSelection(reportConfig);
@@ -34,15 +47,7 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
     curCase.adrRows
       .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
       .join('\n') || '입력된 이상반응 없음';
-  const activeAdrTerms = new Set(curCase.adrRows.map((r) => normPairKey(r.term)).filter((t) => t && !isPlaceholderText(t)));
-  const activeSuspectDrugs = new Set(curCase.suspectRows.map((r) => normPairKey(r.drug)).filter((d) => d && !isPlaceholderText(d)));
-  const validPairEvals = (curCase.evalSummary.pairEvals || []).filter((pe) => {
-    const termKey = normPairKey(pe.term || '');
-    const drugKey = normPairKey(pe.drug || '');
-    if (!termKey || !activeAdrTerms.has(termKey)) return false;
-    if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
-    return !drugKey;
-  });
+  const validPairEvals = currentPairEvals(curCase);
   const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
   const pairLines = validPairEvals
     .map((pe) => {
@@ -63,7 +68,7 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
     evalTools.kor ? `한국형: ${curCase.evalSummary.kor}` : '',
     evalTools.naranjo ? `Naranjo: ${curCase.evalSummary.naranjo}` : '',
   ].filter(Boolean).join(' / ');
-  const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(curCase.evalSummary.who, validPairEvals);
+  const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(validPairEvals);
   const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
   const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
   return {
@@ -97,7 +102,7 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     && q.status !== 'not_applicable'
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
-  const uncheckedGrades = (curCase.evalSummary.pairEvals ?? []).filter(needsGradeCheck);
+  const uncheckedGrades = currentPairEvals(curCase).filter(needsGradeCheck);
   const hasV5Fatal = Boolean(
     reviewVerification
     && reviewVerification.caseId === curCase.id

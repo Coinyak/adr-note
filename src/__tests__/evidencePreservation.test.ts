@@ -150,8 +150,16 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       withQuestions([alternative('a', 'disease'), alternative('b', 'other_drug')]),
       '합성약 A', '발진', { nonDrugExplain: true, concomCanExplain: true },
     );
-    expect(conflictAlternative.nonDrugExplain).toBeNull();
-    expect(conflictAlternative.concomCanExplain).toBeNull();
+    // 두 답이 서로 달라도 둘 다 대체 원인을 가리킨다. 낮출 근거는 남긴다.
+    expect(conflictAlternative).toMatchObject({ nonDrugExplain: true, concomCanExplain: true });
+
+    for (const status of ['open', 'reopened', 'deferred', 'unknown', 'not_applicable'] as const) {
+      const undecided = applyScopedAnswers(
+        withQuestions((['dechallenge', 'rechallenge', 'alternative_cause'] as const).map((slot) => question({ id: slot, slot, status }))),
+        '합성약 A', '발진', { dechallengeImproved: false, rechallengeRecurred: false, nonDrugExplain: true, concomCanExplain: false },
+      );
+      expect(undecided, status).toEqual({ dechallengeImproved: false, rechallengeRecurred: false, nonDrugExplain: true, concomCanExplain: null });
+    }
   });
 
   test('재계산 뒤에도 등급·문항·의견 요약이 같은 판정을 가리키고 최초 차단 사유를 유지한다', async () => {

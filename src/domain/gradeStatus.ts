@@ -19,9 +19,21 @@ export function gradeStatusLabel(pe: PairEval): string {
 /** AI 등급과 규칙 등급이 다르거나 평가자가 등급을 골랐으면 비교해서 보여 줄 내용이 있다. */
 export const hasGradeChoice = (pe: PairEval) => Boolean(pe.whoLocked || pe.gradeConflict) || differs(pe);
 
+const WHO_ORDER = ['Unassessable', 'Unlikely', 'Conditional', 'Possible', 'Probable', 'Certain'];
+const scoreOf = (summary: string) => Number(/-?\d+/.exec(summary)?.[0] ?? -99);
+const isHigher = (a: PairEval, b: PairEval) =>
+  (WHO_ORDER.indexOf(extractWhoKey(a.who)!) - WHO_ORDER.indexOf(extractWhoKey(b.who)!)
+    || scoreOf(a.kor) - scoreOf(b.kor) || scoreOf(a.naranjo) - scoreOf(b.naranjo)) > 0;
+
+/** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */
+export function representativePair(pairs: readonly PairEval[] = []): PairEval | null {
+  return pairs.filter((pe) => extractWhoKey(pe.who) !== null)
+    .reduce<PairEval | null>((best, pe) => (!best || isHigher(pe, best) ? pe : best), null);
+}
+
 /** 쌍마다 등급이 다를 때, 대표 등급이 어느 쌍의 것인지 알린다. */
-export function representativeNote(who: string, pairs: readonly PairEval[] = []): string {
+export function representativeNote(pairs: readonly PairEval[] = []): string {
   if (new Set(pairs.map((pe) => `${pe.who}|${pe.kor}|${pe.naranjo}`)).size < 2) return '';
-  const source = pairs.find((pe) => pe.who === who);
+  const source = representativePair(pairs);
   return source ? `가장 높은 쌍(${[source.drug, source.term].filter(Boolean).join(' — ')}) 기준` : '';
 }

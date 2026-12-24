@@ -41,20 +41,18 @@ export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | n
     q.status === 'answered'
     && Boolean(q.answerValue)
     && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue));
+  // 결론이 나지 않은 질문은 등급을 올릴 근거를 없앨 수는 있어도, 기록된 낮출 근거(호전 없음, 재발 없음, 대체 원인)를 없애지 못한다.
   const clearSlot = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => {
-    if (slot === 'dechallenge') {
-      if (!action.continued) next.dechallengeImproved = null;
-    } else if (slot === 'rechallenge') {
-      next.rechallengeRecurred = null;
-    } else {
-      next.nonDrugExplain = null;
-      next.concomCanExplain = null;
+    if (slot === 'dechallenge') next.dechallengeImproved = next.dechallengeImproved === false ? false : null;
+    else if (slot === 'rechallenge') next.rechallengeRecurred = next.rechallengeRecurred === false ? false : null;
+    else {
+      next.nonDrugExplain = next.nonDrugExplain || null;
+      next.concomCanExplain = next.concomCanExplain || null;
     }
   };
   for (const slot of ['dechallenge', 'rechallenge', 'alternative_cause'] as const) {
     const questions = slotQuestions(slot);
     if (questions.length === 0) continue;
-    // 미답변·미상·보류·재개방 상태는 이전 판단을 복원하지 않고 미상으로 둔다.
     if (questions.some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred'
       || q.status === 'unknown' || q.status === 'not_applicable')) {
       clearSlot(slot);

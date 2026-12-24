@@ -28,7 +28,7 @@ export const PairEvalGroups: React.FC<PairEvalGroupsProps> = ({ curCase, tools, 
   const mismatches = caseGradeChosen || pairEvals.some((pe) => pe.whoLocked)
     ? reconcileOpinionCausality(curCase.opinion, caseGradeChosen ? { ...evalSummary, pairEvals: [] } : evalSummary).conflicts.filter((conflict) => conflict.field === 'who')
     : [];
-  const note = representativeNote(evalSummary.who, pairEvals);
+  const note = representativeNote(pairEvals);
   return (
     <div className="pair-eval-list">
       <div className="pair-eval-list-title">의심약–이상반응 쌍별 평가 ({pairEvals.length}건)</div>

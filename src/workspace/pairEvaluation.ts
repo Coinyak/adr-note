@@ -142,30 +142,6 @@ export function replaceAiPairEvals(
   return dedupePairEvals(pairs);
 }
 
-const WHO_RANK: Record<string, number> = {
-  Certain: 5,
-  Probable: 4,
-  Possible: 3,
-  Conditional: 2,
-  Unlikely: 1,
-  Unassessable: 0,
-};
-
-/** 상단 판정 카드가 쌍별 표와 어긋나지 않도록 사례 대표 쌍 하나를 고른다. */
-export function representativePairEval(pairs: PairEval[]): PairEval | null {
-  if (pairs.length === 0) return null;
-  const rank = (pair: PairEval): number => {
-    const key = Object.keys(WHO_RANK).find((candidate) => pair.who.includes(candidate));
-    return key ? WHO_RANK[key] : -1;
-  };
-  return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
-}
-
-/** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 가장 높은 쌍을 쓴다. */
-export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
-  return representativePairEval(pairs.filter((pair) => extractWhoKey(pair.who) !== null));
-}
-
 export { drugNameMatches } from '../utils/drugNameMatch';
 
 export async function buildPairEvalsForCase(
@@ -191,11 +167,8 @@ export async function buildPairEvalsForCase(
       // 확인 질문이 있다는 이유만으로 후보 쌍을 버리지 않는다. 답변은 아래 applyScopedAnswers가
       // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-      const recorded = deriveClinicalFactsForPair(c, adr, suspect);
-      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, recorded);
-      // 확인 질문에 아직 답하지 않았다고 표에 적힌 '회복되지 않음'이 없던 일이 되지는 않는다.
+      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
       const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
-      const dechallengeImproved = facts.dechallengeImproved ?? (recorded.dechallengeImproved === false && !continued ? false : null);
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
       const recoveryAnswered = applyScopedAnswers(
         c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
@@ -264,7 +237,6 @@ export async function buildPairEvalsForCase(
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
             ...facts,
-            dechallengeImproved,
             specificTestPositive,
             hasRecoveryEvidence,
             continued,

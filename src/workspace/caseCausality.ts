@@ -27,7 +27,8 @@ import type {
   ReportConfig,
 } from '../types/adr';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
-import { buildPairEvalsForCase, representativePairForPanel } from './pairEvaluation';
+import { representativePair } from '../domain/gradeStatus';
+import { buildPairEvalsForCase } from './pairEvaluation';
 
 export interface ComputedCaseCausality {
   who: string;
@@ -133,10 +134,9 @@ export function selectRepresentativeCausalitySummary(params: {
   ctcaeSummary: ResolvedCtcaeSummary;
 }): CasePanelCausalitySummary {
   const { computed, existingLocked, nextPairEvals, ctcaeSummary } = params;
-  // 상단 판정 카드는 대표값 하나를 보여 준다. 단일 쌍이거나 모든 쌍의 등급이 같으면
-  // 대표 쌍을 쓰고, 등급이 섞이거나 사례 규칙 판정이 Unassessable이면 사례 대표값을 유지한다.
+  // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. 사례 규칙 판정이 Unassessable이면 사례 값을 유지한다.
   const computedWhoKey = extractWhoKey(computed.who);
-  const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
+  const rawRepresentative = computedWhoKey !== null ? representativePair(nextPairEvals) : null;
   const representative =
     rawRepresentative &&
     (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')

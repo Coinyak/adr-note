@@ -1,5 +1,6 @@
 import type { AdrCase, EvalSummary, PairEval } from '../types/adr';
-import { pairKey, representativePairForPanel } from './pairEvaluation';
+import { representativePair } from '../domain/gradeStatus';
+import { pairKey } from './pairEvaluation';
 
 /** 어떤 쌍들에 대해 고른 대표 등급인지 나타낸다. */
 const pairSetKey = (pairs: readonly PairEval[] = []) => pairs.map((pair) => pairKey(pair.term, pair.drug)).sort().join('|');
@@ -17,6 +18,20 @@ export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Part
     : { whoLockedFor: undefined };
 }
 
+/** 쌍별 등급이 바뀐 뒤 상단 요약을 대표 쌍에 맞춘다. 세 척도와 문항이 서로 다른 쌍의 값이 되지 않게 함께 옮긴다. */
+function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho: boolean): EvalSummary {
+  const next = representativePair(pairEvals);
+  const moved = next?.id !== representativePair(summary.pairEvals)?.id;
+  const locked = (items?: EvalSummary['korItems']) => items?.some((item) => item.locked);
+  return {
+    ...summary,
+    pairEvals,
+    ...(keepWho ? {} : { who: next?.who ?? '미평가' }),
+    ...(next && moved && !locked(summary.korItems) ? { kor: next.kor, korItems: next.korItems } : {}),
+    ...(next && moved && !locked(summary.naranjoItems) ? { naranjo: next.naranjo, naranjoItems: next.naranjoItems } : {}),
+  };
+}
+
 /**
  * 쌍별 비교에서 등급을 고른다. null이면 선택을 풀고 자동 판정으로 되돌린다.
  * 평가 창에서 고른 대표 등급은 쌍별 선택보다 우선하며, 화면에 그렇게 알린다.
@@ -26,8 +41,7 @@ export function choosePairWho(c: AdrCase, pairId: string, who: string | null): A
     : who === null ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : { ...pair, who, whoLocked: true }));
   const only = pairEvals.length === 1 ? pairEvals[0] : null;
   const whoLockedFor = only ? (only.whoLocked ? pairSetKey(pairEvals) : undefined) : pairId === CASE_GRADE ? undefined : c.evalSummary.whoLockedFor;
-  const representative = whoLockedFor && !only ? undefined : representativePairForPanel(pairEvals)?.who;
-  return { ...c, evalSummary: { ...c.evalSummary, pairEvals, whoLockedFor, whoChecks: undefined, who: representative ?? c.evalSummary.who } };
+  return { ...c, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, Boolean(whoLockedFor && !only)), whoLockedFor, whoChecks: undefined } };
 }
 
 /** 평가 창에서 고친 값을 반영한다. 직접 고른 WHO 등급은 다시 계산해도 남도록 표시한다. */
@@ -36,7 +50,7 @@ export function applyEvalSummaryPatch(c: AdrCase, patch: Partial<EvalSummary>): 
   const pairs = c.evalSummary.pairEvals ?? [];
   if ('whoLockedFor' in patch && pairs.length > 0) {
     const pairEvals = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : pair));
-    return { ...next, evalSummary: { ...next.evalSummary, pairEvals, who: representativePairForPanel(pairEvals)?.who ?? '미평가' } };
+    return { ...next, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, false), ...patch } };
   }
   if (!patch.who || pairs.length === 0) return next;
   const pairEvals = pairs.length === 1 ? [{ ...pairs[0], who: patch.who, whoLocked: true }] : pairs;

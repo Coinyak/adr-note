@@ -113,10 +113,24 @@ describe('평가자가 고른 등급', () => {
     const two = (source: 'ai' | 'rule' = 'ai') => { const c = doc(); return { ...c, opinion: `WHO-UMC ${PROBABLE}로 판단한다.`, evalSummary: { ...c.evalSummary, who: PROBABLE, pairEvals: [pair('발진', PROBABLE, source), pair('구역', POSSIBLE, source)] } }; };
 
     test('대표 등급이 어느 쌍의 것인지 화면과 KAERS 복사에 함께 적는다', () => {
-      expect(representativeNote(PROBABLE, two().evalSummary.pairEvals)).toBe('가장 높은 쌍(합성약 A — 발진) 기준');
-      expect(representativeNote(PROBABLE, [pair('발진', PROBABLE)])).toBe('');
+      expect(representativeNote(two().evalSummary.pairEvals)).toBe('가장 높은 쌍(합성약 A — 발진) 기준');
+      expect(representativeNote([pair('발진', PROBABLE)])).toBe('');
       const text = buildKaersReportText({ ...two(), suspectRows: [SUSPECT], adrRows: [{ ...ADR, term: '발진' }, { ...ADR, term: '구역' }] }).allText;
       expect(text).toContain('가장 높은 쌍(합성약 A — 발진) 기준');
+    });
+
+    test('쌍별 선택으로 대표 쌍이 바뀌면 세 척도가 함께 바뀌고, 잠근 문항의 점수는 지킨다', () => {
+      const c = two(); const [high, low] = c.evalSummary.pairEvals;
+      const scored = { ...c, evalSummary: { ...c.evalSummary, kor: '8점 (Probable)', naranjo: '6점 (Probable)', pairEvals: [{ ...high, kor: '8점 (Probable)', naranjo: '6점 (Probable)' }, { ...low, kor: '3점 (Possible)', naranjo: '2점 (Possible)' }] } };
+      expect(choosePairWho(scored, '발진', 'Unlikely (가능성 적음)').evalSummary).toMatchObject({ who: POSSIBLE, kor: '3점 (Possible)', naranjo: '2점 (Possible)' });
+      const locked = { ...scored, evalSummary: { ...scored.evalSummary, korItems: [{ label: '1. 시간적 선후관계', state: 'ok' as const, score: 8, note: '', locked: true }] } };
+      expect(choosePairWho(locked, '발진', 'Unlikely (가능성 적음)').evalSummary).toMatchObject({ who: POSSIBLE, kor: '8점 (Probable)', naranjo: '2점 (Possible)' });
+    });
+
+    test('지운 이상반응의 이전 평가로는 복사 전 경고를 띄우지 않는다', () => {
+      const c = two(); const pairEvals = c.evalSummary.pairEvals.map((pe) => ({ ...pe, gradeConflict: '안내' }));
+      const warned = (rows: AdrRow[]) => kaersCopyWarnings({ ...c, suspectRows: [SUSPECT], adrRows: rows, evalSummary: { ...c.evalSummary, pairEvals } }).join();
+      expect(warned([{ ...ADR, term: '발진' }])).toContain('확인할 쌍이 있습니다(발진)');
     });
 
     test.each(['ai', 'rule'] as const)('평가 창에서 고른 대표 등급은 쌍별 선택보다 우선한다고 알리고, 풀면 가장 높은 쌍으로 돌아간다(%s)', (source) => {
