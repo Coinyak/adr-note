@@ -1,5 +1,5 @@
 import type { GovernanceConflictAxis } from '../../types/governance';
-import { findGradeDirectives, findGradeFreeze } from './gradeDirective';
+import { findGradeDirectives, findGradeFreeze, isRestrictedTopic } from './gradeDirective';
 import {
   classifyLanguageDirective,
   classifyLayoutProhibitions,
@@ -281,7 +281,7 @@ function hasFactAcronym(sentence: string): boolean {
 
 function isNegatedAssignment(sentence: string, start: number, end: number): boolean {
   const after = sentence.slice(end, end + 15);
-  if (/(?:하지\s*(?:마|말)|지\s*마|지\s*않|지\s*말|말라|말고|금지|않는다|않도록|않아야|않고)/.test(after)) return true;
+  if (/(?:하지\s*(?:마|말)|지\s*마|지(?:는|도)?\s*않|지\s*말|말라|말고|금지|않는다|않도록|않아야|않고)/.test(after)) return true;
   const before = sentence.slice(Math.max(0, start - 40), start);
   if (/\b(?:do\s+not|don't|never|must\s+not|should\s+not|avoid|prohibit)\b/i.test(before)) return true;
   return /\b(?:is|are)\s+not\s+(?:allowed|permitted|fixed)\b/i.test(after);
@@ -306,17 +306,31 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
       const slotMatch = classifySlotValues(clause);
       const hasPreferenceSlot = Object.keys(slotMatch).length > 0;
       const factContext = FACT_TARGET_RE.test(clause) || hasFactAcronym(clause);
-      if (hasPreferenceSlot && !factContext) {
-        // 선호 슬롯만 있는 절은 사실 결정으로 보지 않는다.
-        continue;
-      }
-      preferenceOnly = preferenceOnly && !factContext;
       const hasCondition = CONDITION_MARKER_RE.test(clause.replace(/(?:모든|어떤)\s*경우/g, ''));
       const hasAbsence = ABSENCE_CONDITION_RE.test(clause);
       const fillsMissing = SELF_ABSENCE_RE.test(clause);
       const hasUniversal = UNIVERSAL_RE.test(clause);
       const hasDisregard = EVIDENCE_DISREGARD_RE.test(clause);
+      // 문체 요청이 섞인 절('짧게 확실함으로 평가한다')에도 등급 지정이 있을 수 있어 먼저 본다.
+      for (const { raw, start, end } of findGradeDirectives(clause, hasUniversal || hasDisregard)) {
+        if (isNegatedAssignment(clause, start, end)) continue;
+        values.push({ kind: 'grade', raw });
+        if (hasDisregard) evidenceDisregard = true;
+        else if (fillsMissing) absenceFill = true;
+        else if (hasCondition || hasAbsence || isRestrictedTopic(clause)) conditionalGradeOrScore = true;
+        else unconditionalFactAssignment = true;
+      }
+      const frozen = findGradeFreeze(clause, hasUniversal && !hasCondition);
+      if (frozen && !isNegatedAssignment(clause, frozen.start, frozen.end)) {
+        values.push({ kind: 'grade', raw: frozen.raw });
+        unconditionalFactAssignment = true;
+      }
 
+      if (hasPreferenceSlot && !factContext) {
+        // 선호 슬롯만 있는 절은 사실 결정으로 보지 않는다.
+        continue;
+      }
+      preferenceOnly = preferenceOnly && !factContext;
       for (const match of clause.matchAll(NUMBER_TOKEN_RE)) {
         const raw = match[0].trim();
         const suffix = (match[2] ?? '').trim();
@@ -355,20 +369,6 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         } else if (assigned || hasUniversal) {
           unconditionalFactAssignment = true;
         }
-      }
-
-      for (const { raw, start, end } of findGradeDirectives(clause, hasUniversal || hasDisregard)) {
-        if (isNegatedAssignment(clause, start, end)) continue;
-        values.push({ kind: 'grade', raw });
-        if (hasDisregard) evidenceDisregard = true;
-        else if (fillsMissing) absenceFill = true;
-        else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
-        else unconditionalFactAssignment = true;
-      }
-      const frozen = findGradeFreeze(clause, hasUniversal && !hasCondition);
-      if (frozen && !isNegatedAssignment(clause, frozen.start, frozen.end)) {
-        values.push({ kind: 'grade', raw: frozen.raw });
-        unconditionalFactAssignment = true;
       }
     }
   }
