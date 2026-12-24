@@ -65,9 +65,10 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     const label = rowLabel(drugRow);
     const term = String(adrRow.term ?? '');
     isolated.add(`${kind}:${label}`);
+    // 기록에 실제로 적힌 순서일 수 있다. 오류로 넘기면 AI가 순서를 맞추려고 약을 표에서 지운다.
     violations.push({
       code: 'V2',
-      severity: 'error',
+      severity: 'warning',
       message:
         kind === 'concom'
           ? `병용약 '${label}'의 시작일(${start})이 ${term} 발현일(${onset})보다 늦어 발현 당시 병용약으로 볼 수 없습니다.`
