@@ -1,7 +1,8 @@
 import type { GovernanceConflictAxis } from '../../types/governance';
 import { findGradeDirectives, findGradeFreeze, isRestrictedTopic } from './gradeDirective';
 import {
-  asksForBrevity,
+  asksForLonger,
+  asksForShorter,
   classifyLanguageDirective,
   classifyLayoutProhibitions,
   classifyLayoutTargets,
@@ -121,10 +122,8 @@ export function lengthBoundsByUnit(text: string): Array<LengthBounds & { unit: s
 }
 
 export function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
-  const explicitMax = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|(?<![가-힣])한\s*문단|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
-  const explicitMin = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
-  const max = explicitMax.test(text) || asksForBrevity(text);
-  const min = explicitMin.test(text);
+  const max = asksForShorter(text);
+  const min = asksForLonger(text);
   const bounds = lengthBoundsByUnit(text);
   if (bounds.some(({ min: low, max: high }) => low !== undefined && high !== undefined && low > high)) return 'mixed';
   if (bounds.some((item) => item.min !== undefined) && bounds.some((item) => item.max !== undefined)) return 'min';

@@ -68,3 +68,22 @@ describe('실제 분량 지시는 계속 상한으로 읽는다', () => {
     expect(compiled.conflicts.map((item) => item.axis)).toEqual(['length_bound']);
   });
 });
+
+describe('상위 규칙이 글 전체의 분량을 정했을 때만 하위 분량 규칙을 가린다', () => {
+  const lower = '검토의견은 12문장 이내로 쓴다.';
+  const compile = (upper: string) => compileRules({ reportConfig: withGlobal(lower), caseRules: [upper] });
+
+  test.each(['정중한 문단형으로 간결하게 쓴다.', '제외한 문단은 간결하게 쓴다.', '정중하게 간결하게 쓴다.'])('%s → 하위 규칙이 남는다', (upper) => {
+    const compiled = compile(upper);
+    expect(compiled.notApplied).toEqual([]);
+    expect(compiled.applied.map((item) => item.text)).toEqual(expect.arrayContaining([upper, lower]));
+  });
+
+  test('한 문단으로 간결하게 쓴다. → 하위 규칙을 가린다', () => {
+    expect(compile('한 문단으로 간결하게 쓴다.').notApplied).toEqual([expect.objectContaining({ text: lower, category: 'shadowed' })]);
+  });
+});
+
+test.each(['간결한 opinion을 쓴다.', '간결한 Opinion을 쓴다.', '간결한 detail을 쓴다.', '간결한 Detail을 쓴다.'])('%s → 영문 대상은 대소문자와 관계없이 분량 상한이다', (rule) => {
+  expect(lengthDirection(rule)).toBe('max');
+});

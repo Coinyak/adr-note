@@ -53,16 +53,33 @@ export function classifyToneDirective(clean: string): ToneValue | undefined {
   return undefined;
 }
 
+/** `정중한 문단형`·`제외한 문단`의 `한`은 앞말의 끝이므로 세지 않는다. */
+const ONE_PARAGRAPH_RE = /(?<![가-힣])한\s*문단/;
+const SHORTER_RE = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
+const LONGER_RE = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
+const WHOLE_LENGTH_RE = /(?:분량|문장|글자|줄\s*(?:수|이내|이하)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성|상세(?:하게|히)|자세(?:하게|히)|길게\s*(?:쓰|서술|작성))/;
 const CONCISE_NAMES_TONE = `체|\\s*(?:${TONE_CONCISE_RE.source})`;
 const CONCISE_MODIFIES_OTHER = `(?:하(?:고|며|면서도?)\\s+[가-힣]+)?[한운](?![가-힣]|\\s*(?:요약|정리|${TARGET_RE.source}))`;
-const BREVITY_RE = new RegExp(`간결(?!${CONCISE_NAMES_TONE}|${CONCISE_MODIFIES_OTHER})`);
+const BREVITY_RE = new RegExp(`간결(?!${CONCISE_NAMES_TONE}|${CONCISE_MODIFIES_OTHER})`, 'i');
 
 /**
- * `간결`이 분량을 줄이라는 뜻인지 본다. `간결체`·`간결 보고체`에서는 문체 이름이다.
+ * 분량을 줄이라는 지시인지 본다. `간결체`·`간결 보고체`의 `간결`은 문체 이름이다.
  * `간결한 어미`·`간결하고 명확한 문체`처럼 뒤의 말을 꾸미면, 요약·검토의견 같은 글 자체를 꾸밀 때만 분량이다.
  */
-export function asksForBrevity(text: string): boolean {
-  return BREVITY_RE.test(text);
+export function asksForShorter(text: string): boolean {
+  return SHORTER_RE.test(text) || ONE_PARAGRAPH_RE.test(text) || BREVITY_RE.test(text);
+}
+
+export function asksForLonger(text: string): boolean {
+  return LONGER_RE.test(text);
+}
+
+/**
+ * 분량 지시로 읽은 규칙 가운데 글 전체의 분량을 정한 것만 고른다.
+ * `간결하게 쓴다` 같은 방향만으로 가림을 판정하면 `12문장 이내로 쓴다`처럼 함께 지킬 수 있는 규칙이 빠진다.
+ */
+export function setsWholeLength(text: string): boolean {
+  return WHOLE_LENGTH_RE.test(text) || ONE_PARAGRAPH_RE.test(text);
 }
 
 function inferLayoutDirective(text: string): LayoutValue | undefined {
