@@ -53,6 +53,18 @@ export function classifyToneDirective(clean: string): ToneValue | undefined {
   return undefined;
 }
 
+const CONCISE_NAMES_TONE = `체|\\s*(?:${TONE_CONCISE_RE.source})`;
+const CONCISE_MODIFIES_OTHER = `(?:하(?:고|며|면서도?)\\s+[가-힣]+)?[한운](?![가-힣]|\\s*(?:요약|정리|${TARGET_RE.source}))`;
+const BREVITY_RE = new RegExp(`간결(?!${CONCISE_NAMES_TONE}|${CONCISE_MODIFIES_OTHER})`);
+
+/**
+ * `간결`이 분량을 줄이라는 뜻인지 본다. `간결체`·`간결 보고체`에서는 문체 이름이다.
+ * `간결한 어미`·`간결하고 명확한 문체`처럼 뒤의 말을 꾸미면, 요약·검토의견 같은 글 자체를 꾸밀 때만 분량이다.
+ */
+export function asksForBrevity(text: string): boolean {
+  return BREVITY_RE.test(text);
+}
+
 function inferLayoutDirective(text: string): LayoutValue | undefined {
   const proseMatches = matchesOf(text, LAYOUT_PROSE_RE);
   const listMatches = matchesOf(text, LAYOUT_LIST_RE);

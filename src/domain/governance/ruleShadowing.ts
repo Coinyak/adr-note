@@ -5,6 +5,10 @@ import { SLOT_ORDER } from './ruleDefaults';
 type ScopedRule = { text: string; scope: GovernanceScope };
 export type SlotOwners = Map<GovernanceSlot, GovernanceScope>;
 
+/**
+ * 분량을 가리키는 말인지는 classifySlotValues가 정한다. 여기서는 그중 글 전체의 분량을 정한 규칙만 고른다.
+ * `간결하게 쓴다` 같은 방향만으로 가림을 판정하면 `12문장 이내로 쓴다`처럼 함께 지킬 수 있는 규칙이 빠진다.
+ */
 const EXPLICIT_LENGTH_CUE_RE = /(?:분량|문장|글자|줄\s*(?:수|이내|이하)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성|상세(?:하게|히)|자세(?:하게|히)|길게\s*(?:쓰|서술|작성)|한\s*문단)/;
 
 function slotsForShadowing(text: string): GovernanceSlot[] {
