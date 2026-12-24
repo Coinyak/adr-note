@@ -1,6 +1,5 @@
 import React from 'react';
 import { CTCAE_MEDDRA_VERSION, CTCAE_VERSION_LABEL } from '../../../constants/ctcaeGuideline';
-import { QUICK_RULE_CHIPS } from '../../../constants/kaers';
 import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../../../types/adr';
 import {
   getActiveEvaluationProfile,
@@ -8,10 +7,12 @@ import {
   POLICY_MODE_LABELS,
   PROFILE_SELECT_PREFIX,
 } from '../../../utils/reportConfig';
+import { excludedStyleRuleReasons } from '../../../domain/governance/ruleReplacement';
 import { LONG_TEXT_RULE_MIN_CHARS } from '../../../utils/ruleSuggestion';
 import { CtcaeGuidelinePanel } from '../../CtcaeGuidelinePanel';
 import { isImeComposing, type EvaluationProfileDraft } from './settingsUtils';
 import type { EvaluationSettingsState } from './useEvaluationSettingsState';
+import { CommonRulesBox } from './CommonRulesBox';
 import { RulePriorityBox } from './RulePriorityBox';
 
 const EVALUATION_TOOLS = [
@@ -62,9 +63,11 @@ function CriteriaPreview({ text, emptyText, style }: { text: string; emptyText?:
 
 function DraftStyleRulesBox({
   draftStyleRules,
+  excludedReasons,
   onDeleteRule,
 }: {
   draftStyleRules: string[];
+  excludedReasons: ReadonlyArray<string | undefined>;
   onDeleteRule: (index: number) => void;
 }) {
   return (
@@ -79,7 +82,10 @@ function DraftStyleRulesBox({
         <div role="list" aria-label="평가 방식 표현 규칙" style={{ display: 'grid', gap: 5 }}>
           {draftStyleRules.map((rule, index) => (
             <div key={`${index}-${rule.slice(0, 12)}`} role="listitem" className="custom-rule-row">
-              <span className="custom-rule-text">{rule}</span>
+              <span className="custom-rule-text">
+                {rule}
+                {excludedReasons[index] && <span className="rule-excluded-note">{excludedReasons[index]}</span>}
+              </span>
               <button
                 type="button"
                 className="btn-xs"
@@ -234,6 +240,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
   const profileOpinionParts = state.evaluationProfileDraft?.opinionParts ?? reportConfig.opinionParts;
   const profileEnding = state.evaluationProfileDraft?.ending ?? reportConfig.ending;
   const draftStyleRules = state.evaluationProfileDraft?.styleRules ?? [];
+  const draftExcluded = excludedStyleRuleReasons(reportConfig, draftStyleRules, profileCriteria);
 
   const updateProfileCriteria = (criteria: string) => {
     state.setEvaluationProfileDraft((current) => (current ? { ...current, criteria } : current));
@@ -468,7 +475,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
                 </select>
               </div>
             </div>
-            <DraftStyleRulesBox draftStyleRules={draftStyleRules} onDeleteRule={deleteDraftStyleRule} />
+            <DraftStyleRulesBox draftStyleRules={draftStyleRules} excludedReasons={draftExcluded} onDeleteRule={deleteDraftStyleRule} />
             <LongTextRuleSection state={state} />
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <button
@@ -649,7 +656,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
                 </label>
               </div>
             </div>
-            <DraftStyleRulesBox draftStyleRules={draftStyleRules} onDeleteRule={deleteDraftStyleRule} />
+            <DraftStyleRulesBox draftStyleRules={draftStyleRules} excludedReasons={draftExcluded} onDeleteRule={deleteDraftStyleRule} />
             <LongTextRuleSection state={state} />
             <div className="cfg-box" style={{ marginTop: 10 }}>
               <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
@@ -732,125 +739,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
         </div>
       </div>
 
-      <div className="cfg-box" style={{ background: 'var(--accent-soft)' }}>
-        <h4>공통 작성 규칙</h4>
-        <p style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.5, margin: '0 0 6px' }}>
-          평가 방식과 상관없이 모든 보고서에 적용됩니다.
-        </p>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
-            className="field-inp"
-            placeholder="예: 검토의견에 WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
-            value={state.ruleInput}
-            onChange={(e) => state.setRuleInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !isImeComposing(e)) {
-                e.preventDefault();
-                state.addCustomRule(state.ruleInput);
-              }
-            }}
-          />
-          <button type="button" className="btn-primary-sm" onClick={() => state.addCustomRule(state.ruleInput)}>
-            + 규칙 추가
-          </button>
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-          {QUICK_RULE_CHIPS.map((q) => (
-            <button key={q} type="button" className="custom-rule-chip" onClick={() => state.addCustomRule(q)}>
-              + {q}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {reportConfig.customRules.map((r) => (
-            <div key={r.id} className="custom-rule-row">
-              <input
-                type="checkbox"
-                checked={r.enabled}
-                onChange={(e) =>
-                  setReportConfig({
-                    ...reportConfig,
-                    customRules: reportConfig.customRules.map((x) =>
-                      (x.id === r.id ? { ...x, enabled: e.target.checked } : x),
-                    ),
-                  })
-                }
-              />
-              {state.editingRuleId === r.id ? (
-                <>
-                  <input
-                    ref={state.ruleEditInputRef}
-                    className="field-inp custom-rule-text"
-                    aria-label="작성 규칙 수정"
-                    value={state.editingRuleText}
-                    onChange={(e) => state.setEditingRuleText(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn-xs primary"
-                    aria-label="규칙 수정 저장"
-                    disabled={!state.editingRuleText.trim()}
-                    onClick={() => {
-                      setReportConfig({
-                        ...reportConfig,
-                        customRules: reportConfig.customRules.map((item) =>
-                          (item.id === r.id ? { ...item, text: state.editingRuleText.trim() } : item),
-                        ),
-                      });
-                      state.setEditingRuleId(null);
-                      state.setEditingRuleText('');
-                      onToast('작성 규칙을 수정했습니다.');
-                    }}
-                  >
-                    저장
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    aria-label="규칙 수정 취소"
-                    onClick={() => {
-                      state.setEditingRuleId(null);
-                      state.setEditingRuleText('');
-                    }}
-                  >
-                    취소
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="custom-rule-text">{r.text}</span>
-                  <button
-                    ref={(element) => { state.ruleEditButtonRefs.current.set(r.id, element); }}
-                    type="button"
-                    className="btn-xs"
-                    aria-label={`${r.text} 수정`}
-                    onClick={() => {
-                      state.ruleEditReturnFocusRef.current = r.id;
-                      state.setEditingRuleId(r.id);
-                      state.setEditingRuleText(r.text);
-                    }}
-                  >
-                    수정
-                  </button>
-                </>
-              )}
-              <span className={`lit-role-tag ${r.enabled ? '' : 'concom'}`}>{r.enabled ? '적용중' : '대기'}</span>
-              <button
-                type="button"
-                className="tbl-del-btn"
-                onClick={() =>
-                  setReportConfig({
-                    ...reportConfig,
-                    customRules: reportConfig.customRules.filter((x) => x.id !== r.id),
-                  })
-                }
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
+      <CommonRulesBox state={state} reportConfig={reportConfig} onToast={onToast} />
 
       <section className="card" aria-label="CTCAE v6.0 가이드라인" style={{ marginTop: 12 }}>
         <div className="card-head">

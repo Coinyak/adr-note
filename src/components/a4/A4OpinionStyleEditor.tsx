@@ -6,12 +6,14 @@ import {
   type OpinionStylePreviewResult,
   type StyleInvarianceCheck,
 } from '../../utils/opinionStyle';
+import { activeCustomRuleTexts, rulesReplacedByAdding } from '../../domain/governance/ruleReplacement';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
 import {
   extractDeterministicRuleSuggestions,
   type RuleSuggestionCandidate,
   type SuggestedRuleKind,
 } from '../../utils/ruleSuggestion';
+import { OpinionStylePreviewDiff } from './OpinionStylePreviewDiff';
 
 const OPINION_STYLE_SCOPE_DESCRIPTIONS: Record<StyleRuleScope, string> = {
   case: '앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.',
@@ -31,9 +33,11 @@ export interface ManualOpinionDiff {
 export function useOpinionStyleDrawer({
   curCase,
   reportConfig,
+  reportScopedRules,
 }: {
   curCase: AdrCase;
   reportConfig: ReportConfig;
+  reportScopedRules: readonly string[];
 }) {
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
   const [styleRuleText, setStyleRuleText] = useState('');
@@ -84,6 +88,15 @@ export function useOpinionStyleDrawer({
       : styleScope === 'profile' && !activeProfile
         ? 'case'
         : styleScope;
+
+  const rulesInScope: Record<StyleRuleScope, readonly string[]> = {
+    case: reportScopedRules,
+    profile: reportConfig.activeEvaluationStyleRules ?? activeProfile?.styleRules ?? [],
+    global: activeCustomRuleTexts(reportConfig.customRules),
+  };
+  const replacedRules = styleDrawerOpen && ruleKind === 'style' && styleRuleText.trim()
+    ? rulesReplacedByAdding(reportConfig, rulesInScope[effectiveStyleScope], styleRuleText)
+    : [];
 
   const togglePolishDrawer = () => {
     drawerGenRef.current += 1;
@@ -226,6 +239,7 @@ export function useOpinionStyleDrawer({
   return {
     activeProfile,
     effectiveStyleScope,
+    replacedRules,
     styleDrawerOpen,
     styleRuleText,
     setStyleRuleText,
@@ -298,6 +312,7 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
   const opinionStyleId = useId();
   const {
     effectiveStyleScope,
+    replacedRules,
     styleDrawerOpen,
     styleRuleText,
     setStyleRuleText,
@@ -474,6 +489,11 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
             <p className="opinion-style-note" id={`${opinionStyleId}-scope-help`}>
               {OPINION_STYLE_SCOPE_DESCRIPTIONS[effectiveStyleScope]}
             </p>
+            {replacedRules.length > 0 && (
+              <p className="opinion-style-note rule-question" role="status">
+                저장하면 기존 규칙 {replacedRules.map((rule) => `‘${rule}’`).join(', ')} 대신 이 규칙을 씁니다.
+              </p>
+            )}
           </fieldset>
           <div className="opinion-style-actions">
             <button
@@ -551,44 +571,7 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
               {stylePreview.check.violations?.[0] || '변경 후 문장이 안전성 검사를 통과하지 못해 적용할 수 없습니다.'}
             </p>
           )}
-          {stylePreview && (
-            <div className="opinion-style-diff">
-              <div className="opinion-style-diff-col">
-                <div className="opinion-style-diff-head">
-                  <strong>변경 전</strong>
-                  <span>
-                    {stylePreview.check.metrics.beforeSentences}문장 · {stylePreview.check.metrics.beforeChars}자
-                  </span>
-                </div>
-                <p>{stylePreview.beforeOpinion}</p>
-              </div>
-              <div className="opinion-style-diff-col">
-                <div className="opinion-style-diff-head">
-                  <strong>변경 후</strong>
-                  <span>
-                    {stylePreview.check.metrics.afterSentences}문장 · {stylePreview.check.metrics.afterChars}자
-                  </span>
-                </div>
-                <p>{stylePreview.afterOpinion}</p>
-              </div>
-              <div
-                role="status"
-                className={`opinion-style-status ${stylePreview.check.ok ? 'ok' : 'err'}`}
-              >
-                {stylePreview.check.ok ? (
-                  <>
-                    사실·약물별 등급·불확실성 유지 확인됨
-                    {stylePreview.check.warnings.length > 0 && (
-                      <span> ({stylePreview.check.warnings.join(' · ')})</span>
-                    )}
-                    {stylePreview.error && <span> · {stylePreview.error}</span>}
-                  </>
-                ) : (
-                  <>적용 차단: {stylePreview.check.violations.join(' / ')}</>
-                )}
-              </div>
-            </div>
-          )}
+          {stylePreview && <OpinionStylePreviewDiff preview={stylePreview} />}
         </section>
       )}
     </>

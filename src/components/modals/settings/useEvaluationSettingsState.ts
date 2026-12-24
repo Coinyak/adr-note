@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdrCase, EvaluationProfile, ReportConfig } from '../../../types/adr';
-import { addNewestCustomRule, addNewestRuleText } from '../../../domain/governance/ruleOrder';
+import { addNewestRuleText } from '../../../domain/governance/ruleOrder';
 import { collectPatientNames } from '../../../utils/phiMask';
 import {
   filterUnsafeRuleSuggestions,
@@ -8,6 +8,7 @@ import {
   type LongTextRuleExtractionResult,
   type RuleSuggestionCandidate,
 } from '../../../utils/ruleSuggestion';
+import { useCommonRuleEditor } from '../../rules/useCommonRuleEditor';
 import type { EvaluationProfileDraft } from './settingsUtils';
 
 interface UseEvaluationSettingsStateOptions {
@@ -47,6 +48,9 @@ export function useEvaluationSettingsState({
   const ruleEditReturnFocusRef = useRef<string | null>(null);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [editingRuleText, setEditingRuleText] = useState('');
+  const commonRules = useCommonRuleEditor({
+    reportConfig, setReportConfig, context: [activeModal, isReportPanelVisible, ruleInput, editingRuleId, editingRuleText],
+  });
 
   const [evaluationProfileName, setEvaluationProfileName] = useState('');
   const [showEvaluationProfileForm, setShowEvaluationProfileForm] = useState(false);
@@ -139,9 +143,10 @@ export function useEvaluationSettingsState({
   const addCustomRule = (txt: string) => {
     const clean = txt.trim();
     if (!clean) return;
-    setReportConfig({ ...reportConfig, customRules: addNewestCustomRule(reportConfig.customRules, clean) });
-    setRuleInput('');
-    onToast('작성 규칙을 반영했습니다.');
+    commonRules.add(clean, () => {
+      setRuleInput('');
+      onToast('작성 규칙을 반영했습니다.');
+    });
   };
 
   const updateLongTextCandidate = (id: string, patch: Partial<RuleSuggestionCandidate & { selected: boolean }>) => {
@@ -399,6 +404,7 @@ export function useEvaluationSettingsState({
   };
 
   return {
+    commonRules,
     ruleInput,
     setRuleInput,
     ruleEditInputRef,

@@ -39,6 +39,8 @@ export function writeCaseRules({ reportScopedRulesRef, setReportScopedRules }: C
 /** Applies report-scoped or global rule commands and returns the live same-turn rule state. */
 export function applyChatRuleCommand(args: {
   ruleCommand: ChatRuleCommand;
+  /** 확인 카드에서 이미 고른 규칙이면 취소 선택지를 다시 붙이지 않는다. */
+  confirmed?: boolean;
   sourceText: string;
   targetCaseSnap: AdrCase;
   activeReportConfig: ReportConfig;
@@ -66,13 +68,15 @@ export function applyChatRuleCommand(args: {
         sender: 'ai',
         text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
         meta: '이번 보고서 규칙',
-        choicePrompt: {
-          question: '규칙으로 쓰려던 말이 아니라면 취소할 수 있어요.',
-          originalRequest: '',
-          attachmentLabels: [],
-          options: [{ id: 'rule_answer', label: '규칙 취소하고 답변받기' }],
-        },
-        ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, addedRule, ...(addedRule ? {} : { previousRules }), status: 'applied' },
+        ...(args.confirmed ? {} : {
+          choicePrompt: {
+            question: '규칙으로 쓰려던 말이 아니라면 취소할 수 있어요.',
+            originalRequest: '',
+            attachmentLabels: [],
+            options: [{ id: 'rule_answer', label: '규칙 취소하고 답변받기' }],
+          },
+          ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, addedRule, ...(addedRule ? {} : { previousRules }), status: 'applied' },
+        }),
       });
       showToast('이 보고서에만 임시 규칙을 적용했습니다.');
       return { activeReportConfig, activeCaseReportRules, ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}) };

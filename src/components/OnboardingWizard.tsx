@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauri/settings';
-import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { addNewestCustomRule } from '../domain/governance/ruleOrder';
+import { CommonRuleInput } from './rules/CommonRuleInput';
+import { useCommonRuleEditor } from './rules/useCommonRuleEditor';
 
 import type {
   LlmConfig,
@@ -139,6 +139,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
+  const commonRules = useCommonRuleEditor({ reportConfig, setReportConfig, context: [tab, step, ruleInput] });
   const [loggingIn, setLoggingIn] = useState(false);
   const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 
@@ -182,9 +183,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const addQuickRule = (txt: string) => {
     const clean = txt.trim();
     if (!clean) return;
-    setReportConfig({ ...reportConfig, customRules: addNewestCustomRule(reportConfig.customRules, clean) });
-    setRuleInput('');
-    onToast('자유 규칙에 추가했습니다.');
+    commonRules.add(clean, () => {
+      setRuleInput('');
+      onToast('자유 규칙에 추가했습니다.');
+    });
   };
 
   return (
@@ -568,30 +570,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <p className="onb-card-desc">
                     원하는 문체나 작성 기준을 추가하세요.
                   </p>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      className="field-inp"
-                      placeholder="예: WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
-                      value={ruleInput}
-                      onChange={(e) => setRuleInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                          e.preventDefault();
-                          addQuickRule(ruleInput);
-                        }
-                      }}
-                    />
-                    <button type="button" className="btn-primary-sm" style={{ height: 34 }} onClick={() => addQuickRule(ruleInput)}>
-                      + 추가
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                    {QUICK_RULE_CHIPS.map((q) => (
-                      <button key={q} type="button" className="custom-rule-chip" onClick={() => addQuickRule(q)}>
-                        + {q}
-                      </button>
-                    ))}
-                  </div>
+                  <CommonRuleInput
+                    value={ruleInput}
+                    onChange={setRuleInput}
+                    onAdd={addQuickRule}
+                    placeholder="예: WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
+                    addLabel="+ 추가"
+                    question={commonRules.question}
+                  />
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                     <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
                       활성 자유 규칙 {reportConfig.customRules.filter((r) => r.enabled).length}개 · 학습 사례 {pathBCases.length}건

@@ -53,6 +53,8 @@ function addInSettings(reportConfig: ReportConfig): ReportConfig {
     reportConfig, setReportConfig, onApplyEvaluationConfig: vi.fn(), onToast: vi.fn(),
   }));
   act(() => result.current.addCustomRule(POLITE));
+  expect(setReportConfig).not.toHaveBeenCalled();
+  act(() => result.current.commonRules.question!.useNew());
   return setReportConfig.mock.calls[0][0];
 }
 
@@ -70,6 +72,8 @@ function addInOnboarding(reportConfig: ReportConfig): ReportConfig {
   const input = document.querySelector('#modalQuiz input.field-inp') as HTMLInputElement;
   fireEvent.change(input, { target: { value: POLITE } });
   fireEvent.keyDown(input, { key: 'Enter' });
+  expect(setReportConfig).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '새 규칙 사용' }));
   return setReportConfig.mock.calls[0][0];
 }
 

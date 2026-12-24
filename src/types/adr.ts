@@ -55,6 +55,10 @@ export interface ChatChoicePrompt {
 export interface ChatRuleConfirmPrompt {
   caseId: string;
   text: string;
+  /** 비어 있으면 공통 규칙이다. */
+  scope?: 'report';
+  /** 기존 규칙과 어긋나 어느 규칙을 쓸지 묻는 카드. 기존 규칙을 골라도 함께 부탁한 작업은 이어서 한다. */
+  conflict?: boolean;
   /** 규칙으로 읽은 원래 말. 오인이면 이 말을 AI에 보내 답을 받는다. */
   sourceText: string;
   /** 이 카드가 보고서 한정 규칙을 새로 넣었는지. 취소할 때 이 카드가 넣은 규칙만 뺀다. */
