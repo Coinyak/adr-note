@@ -111,7 +111,7 @@ export const areas = Object.fromEntries(Object.entries({
     '화면과 설정의 세부 동작',
     '모달 상태와 파일 구성',
     '저장과 업데이트',
-  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'pendingSettings', 'referencePersistence']],
+  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'ruleToneLength', 'opinionStyleRuleFile', 'settingsReload', 'pendingSettings', 'referencePersistence']],
   persistence: [[
     '저장과 업데이트',
     'AI 복원 지점과 평가 이력',
