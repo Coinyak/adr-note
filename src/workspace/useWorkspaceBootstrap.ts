@@ -171,10 +171,8 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
             current.setSettingsMode('card');
             current.setActiveModal((prev) => prev ?? 'settings');
           }
-        } else if (failures.includes('settings')) {
-          applyReferencePart(current, bundle, failures, current.latestSettingsRef.current.reportConfig || current.reportConfig);
         } else {
-          current.applyLoadedReferences(bundle, failures);
+          applyReferencePart(current, bundle, failures, current.latestSettingsRef.current.reportConfig || current.reportConfig);
         }
       }
       if (casesResult.status === 'fulfilled') {
