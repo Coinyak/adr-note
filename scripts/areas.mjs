@@ -68,7 +68,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['workspace.review', 'noHarm', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'realAnswerReplay', 'evidencePreservation']],
+  ], ['workspace.review', 'noHarm', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'realAnswerReplay', 'evidencePreservation']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',

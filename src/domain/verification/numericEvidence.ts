@@ -1,3 +1,6 @@
+import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
+import type { SpanLike } from './types';
+
 export type EvidenceComparator = '' | '<' | '<=' | '>' | '>=';
 
 export function normalizeNumberToken(raw: string): string {
@@ -236,28 +239,51 @@ function analyteRegex(prefix: string): RegExp {
   return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
 }
 
-const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
-  { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
-  { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
-  { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
+const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: boolean }> = [
+  { analyte: 'BP', prefix: String.raw`(?:\bBP\b|혈압)`, compound: true },
+  { analyte: 'HR', prefix: String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)` },
+  { analyte: 'RR', prefix: String.raw`(?:\bRR\b|호흡수)` },
   // '발열 38.9도'도 체온이다. '발열 30분'과 구분하려고 온도 단위가 붙은 것만 읽는다.
-  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))`) },
-  { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
-  { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
-  { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
-  { analyte: 'ALP', re: analyteRegex(String.raw`\bALP\b`) },
-  { analyte: 'GGT', re: analyteRegex(String.raw`\bGGT\b`) },
-  { analyte: 'CK', re: analyteRegex(String.raw`\b(?:CK|CPK)\b`) },
-  { analyte: 'ANC', re: analyteRegex(String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)`) },
-  { analyte: 'WBC', re: analyteRegex(String.raw`\bWBC\b`) },
-  { analyte: 'PLT', re: analyteRegex(String.raw`\bPLT\b`) },
-  { analyte: 'Hb', re: analyteRegex(String.raw`\b(?:Hb|Hgb)\b`) },
-  { analyte: 'Cr', re: analyteRegex(String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)`) },
-  { analyte: 'T.Bil', re: analyteRegex(String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)`) },
-  { analyte: 'CRP', re: analyteRegex(String.raw`\b(?:CRP|hs-CRP)\b`) },
-  { analyte: 'LDL', re: analyteRegex(String.raw`\bLDL(?:[-\s]?C)?\b`) },
-  { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
+  { analyte: 'BT', prefix: String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))` },
+  { analyte: 'SpO2', prefix: String.raw`(?:\bSpO2\b|산소포화도)` },
+  { analyte: 'AST', prefix: String.raw`\b(?:AST|GOT)\b` },
+  { analyte: 'ALT', prefix: String.raw`\b(?:ALT|GPT)\b` },
+  { analyte: 'ALP', prefix: String.raw`\bALP\b` },
+  { analyte: 'GGT', prefix: String.raw`\bGGT\b` },
+  { analyte: 'CK', prefix: String.raw`\b(?:CK|CPK)\b` },
+  { analyte: 'ANC', prefix: String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)` },
+  { analyte: 'WBC', prefix: String.raw`\bWBC\b` },
+  { analyte: 'PLT', prefix: String.raw`\bPLT\b` },
+  { analyte: 'Hb', prefix: String.raw`\b(?:Hb|Hgb)\b` },
+  { analyte: 'Cr', prefix: String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)` },
+  { analyte: 'T.Bil', prefix: String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)` },
+  { analyte: 'CRP', prefix: String.raw`\b(?:CRP|hs-CRP)\b` },
+  { analyte: 'LDL', prefix: String.raw`\bLDL(?:[-\s]?C)?\b` },
+  { analyte: 'INR', prefix: String.raw`\bINR\b` },
 ];
+
+const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = ANALYTE_DEFS.map(
+  ({ analyte, prefix, compound }) => ({
+    analyte,
+    re: compound
+      ? /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi
+      : analyteRegex(prefix),
+    ...(compound ? { compound: true } : {}),
+  }),
+);
+
+const LAB_TABLE_DEPS = {
+  specs: ANALYTE_DEFS.map(({ analyte, prefix, compound }): AnalyteLabelSpec => ({
+    analyte,
+    labelRe: new RegExp(`^(?:${prefix})$`, 'i'),
+    ...(compound ? { compound: true } : {}),
+  })),
+  scalarCellRe: new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}$`, 'i'),
+  compoundCellRe: /^(\d{2,3})\s*\/\s*(\d{2,3})(?:\s*mmHg)?$/i,
+  normalizeNumberToken,
+  normalizeComparator,
+  normalizeAnalyteUnit,
+};
 
 // 원문은 '발진, 38.6도'처럼 이름 없이 체온을 적기도 한다.
 const UNNAMED_TEMPERATURE = { analyte: 'BT', re: analyteRegex(String.raw`(?<![\d.])(?=(?:3[4-9]|4[0-3])(?:\.\d+)?\s*(?:도|℃|°C))`), compound: false };
@@ -273,29 +299,38 @@ export interface AnalyteEntry {
 
 export function extractAnalyteEntries(text: string, isSource = false): Map<string, AnalyteEntry[]> {
   const out = new Map<string, AnalyteEntry[]>();
+  const push = (analyte: string, entry: AnalyteEntry) => {
+    if (!out.has(analyte)) out.set(analyte, []);
+    out.get(analyte)!.push(entry);
+  };
+  let suppressedRanges: Array<{ start: number; end: number }> = [];
+  if (isSource) {
+    const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
+    suppressedRanges = table.suppressedRanges;
+    for (const item of table.entries) push(item.analyte, item.entry);
+  }
+  const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
   for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
     for (const match of text.matchAll(regex)) {
       const start = match.index ?? 0;
+      if (isSuppressed(start)) continue;
       const end = start + match[0].trimEnd().length;
-      let entry: AnalyteEntry;
       if (compound) {
-        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end };
+        push(analyte, { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end });
       } else {
         const comparator = normalizeComparator(match[1] ?? '')
           || normalizeComparator(match[3] ?? '')
           || normalizeComparator(match[5] ?? '');
-        entry = {
+        push(analyte, {
           raw: match[0].trim(),
           value: normalizeNumberToken(match[2]),
           comparator,
           unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
           start,
           end,
-        };
+        });
       }
-      if (!out.has(analyte)) out.set(analyte, []);
-      out.get(analyte)!.push(entry);
     }
   }
   return out;
@@ -313,4 +348,84 @@ export function analyteEntriesMatch(
   if (output.comparator !== source.comparator) return false;
   // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
   return !output.unit || !source.unit || output.unit === source.unit;
+}
+
+export function buildAnalyteMap(text: string): Map<string, AnalyteEntry[]> {
+  const usable = new Map<string, AnalyteEntry[]>();
+  for (const [analyte, list] of extractAnalyteEntries(text, true)) {
+    const filtered = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
+    if (filtered.length > 0) usable.set(analyte, filtered);
+  }
+  return usable;
+}
+
+function addEntriesBySpanOffset(
+  fullText: string,
+  ranges: ReadonlyArray<{ id: string; start: number; end: number }>,
+  spanEntries: Map<string, Map<string, AnalyteEntry[]>>,
+): void {
+  for (const [analyte, list] of extractAnalyteEntries(fullText, true)) {
+    for (const entry of list) {
+      if (isReferenceNumericContext(fullText, entry.start, entry.end)) continue;
+      const owner = ranges.find((range) => entry.start >= range.start && entry.start < range.end);
+      if (!owner) continue;
+      const map = spanEntries.get(owner.id);
+      if (!map) continue;
+      if (!map.has(analyte)) map.set(analyte, []);
+      map.get(analyte)!.push(entry);
+    }
+  }
+}
+
+/** 표 머리글이 2,000자 스팬 경계에서 끊기지 않게 원문 전체에서 읽고 셀의 문자 위치로 스팬에 연결한다. */
+export function buildSourceSpanEntries(
+  original: string,
+  sourceSpans: readonly SpanLike[],
+): Map<string, Map<string, AnalyteEntry[]>> {
+  const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
+  const indexed = sourceSpans.map((span, idx) => ({
+    span,
+    id: String(span.spanId ?? span.span_id ?? '') || String(idx),
+    text: String(span.rawExcerpt ?? span.raw_excerpt ?? ''),
+  }));
+  for (const { id, text } of indexed) {
+    if (text.trim()) spanEntries.set(id, new Map());
+  }
+  if (original.trim()) {
+    const resolved: Array<{ id: string; start: number; end: number }> = [];
+    const unresolved: Array<{ id: string; text: string }> = [];
+    let cursor = 0;
+    for (const item of indexed) {
+      if (!item.text.trim()) continue;
+      const startOpt = item.span.charStart ?? item.span.char_start;
+      const endOpt = item.span.charEnd ?? item.span.char_end;
+      if (typeof startOpt === 'number' && typeof endOpt === 'number' && startOpt >= 0 && startOpt < endOpt && endOpt <= original.length) {
+        resolved.push({ id: item.id, start: startOpt, end: endOpt });
+        cursor = Math.max(cursor, endOpt);
+        continue;
+      }
+      const found = original.indexOf(item.text, cursor);
+      if (found >= 0) {
+        resolved.push({ id: item.id, start: found, end: found + item.text.length });
+        cursor = found + item.text.length;
+      } else {
+        unresolved.push({ id: item.id, text: item.text });
+      }
+    }
+    if (resolved.length > 0) addEntriesBySpanOffset(original, resolved, spanEntries);
+    for (const item of unresolved) spanEntries.set(item.id, buildAnalyteMap(item.text));
+    return spanEntries;
+  }
+  const nonEmpty = indexed.filter((item) => item.text.trim());
+  if (nonEmpty.length === 0) return spanEntries;
+  const ranges: Array<{ id: string; start: number; end: number }> = [];
+  let joined = '';
+  for (let i = 0; i < nonEmpty.length; i += 1) {
+    if (i > 0 && !nonEmpty[i - 1].text.endsWith('\n')) joined += '\n\n';
+    const start = joined.length;
+    joined += nonEmpty[i].text;
+    ranges.push({ id: nonEmpty[i].id, start, end: joined.length });
+  }
+  addEntriesBySpanOffset(joined, ranges, spanEntries);
+  return spanEntries;
 }
