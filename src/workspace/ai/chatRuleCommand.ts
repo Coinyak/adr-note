@@ -1,5 +1,6 @@
 import type { AdrCase, ChatMessage, ChatScope, ReportConfig } from '../../types/adr';
 import type { ChatRuleCommand } from '../../domain/chatActions';
+import { addNewestCustomRule, addNewestRuleText } from '../../domain/governance/ruleOrder';
 
 export interface ChatRuleCommandResult {
   activeReportConfig: ReportConfig;
@@ -58,7 +59,7 @@ export function applyChatRuleCommand(args: {
   let activeCaseReportRules = args.activeCaseReportRules;
     if (ruleCommand?.scope === 'report') {
       const addedRule = !activeCaseReportRules.includes(ruleCommand.text);
-      if (addedRule) activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, [...activeCaseReportRules, ruleCommand.text]);
+      activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, addNewestRuleText(activeCaseReportRules, ruleCommand.text));
       appendReplyToThread(threadId, afterUser, {
         id: `a_${crypto.randomUUID()}`,
         sender: 'ai',
@@ -76,18 +77,14 @@ export function applyChatRuleCommand(args: {
       return { activeReportConfig, activeCaseReportRules, ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}) };
     }
     if (ruleCommand?.scope === 'global') {
-      const existingRule = activeReportConfig.customRules.find((r) => r.text.trim() === ruleCommand.text);
-      const nextCustomRules = existingRule
-        ? activeReportConfig.customRules.map((r) => (r.id === existingRule.id ? { ...r, enabled: true } : r))
-        : [{ id: `cr_${Date.now()}`, text: ruleCommand.text, enabled: true }, ...activeReportConfig.customRules];
       const nextCfg: ReportConfig = {
         ...activeReportConfig,
-        customRules: nextCustomRules,
+        customRules: addNewestCustomRule(activeReportConfig.customRules, ruleCommand.text),
       };
       activeReportConfig = nextCfg;
       updateReportConfig(nextCfg);
-      if (ruleCommand.reportText && !activeCaseReportRules.includes(ruleCommand.reportText)) {
-        activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, [...activeCaseReportRules, ruleCommand.reportText]);
+      if (ruleCommand.reportText) {
+        activeCaseReportRules = writeCaseRules(args, targetCaseSnap.id, addNewestRuleText(activeCaseReportRules, ruleCommand.reportText));
       }
       const compoundNote = ruleCommand.reportText
         ? `\n> 이번 보고서에만: ${ruleCommand.reportText}`

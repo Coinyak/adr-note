@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation']);
+const tsxTests = new Set(['chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -111,7 +111,7 @@ export const areas = Object.fromEntries(Object.entries({
     '화면과 설정의 세부 동작',
     '모달 상태와 파일 구성',
     '저장과 업데이트',
-  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery']],
+  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder']],
   persistence: [[
     '저장과 업데이트',
     'AI 복원 지점과 평가 이력',

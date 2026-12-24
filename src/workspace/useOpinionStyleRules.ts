@@ -10,6 +10,7 @@ import type {
 import type { UseOpinionStyleRulesOptions } from './opinionStyleRulesTypes';
 export type { UseOpinionStyleRulesOptions } from './opinionStyleRulesTypes';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
+import { addNewestCustomRule, addNewestRuleText, withdrawRule } from '../domain/governance/ruleOrder';
 import {
   applyDeterministicOpinionStyle,
   buildBlockedOpinionStylePreview,
@@ -69,6 +70,9 @@ export interface StyleRuleUndo {
   profileId?: string;
   prevProfileCriteria?: string;
   prevActiveCriteria?: string;
+  /** 규칙을 넣기 전 목록. 되돌릴 때 원래 있던 규칙의 자리를 되살린다. */
+  prevCaseRules: string[];
+  prevConfig: ReportConfig;
 }
 
 /**
@@ -539,6 +543,7 @@ export function useOpinionStyleRules({
     let prevActiveCriteria: string | undefined;
     let savedRuleTextForUndo = cleanRule || undefined;
     const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+    const prevCaseRules = reportScopedRulesRef.current[snap.id] ?? [];
 
     if (cleanRule) {
       if (ruleKind === 'criteria' && params.scope === 'profile') {
@@ -578,14 +583,8 @@ export function useOpinionStyleRules({
           showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 평가 질문을 저장할 수 없습니다.');
         }
       } else if (params.scope === 'case' && ruleKind === 'style') {
-        const existing = reportScopedRulesRef.current[snap.id] ?? [];
-        if (!existing.includes(cleanRule)) {
-          const nextScoped = [...existing, cleanRule];
-          const nextMap = { ...reportScopedRulesRef.current, [snap.id]: nextScoped };
-          reportScopedRulesRef.current = nextMap;
-          setReportScopedRulesByCase(nextMap);
-          addedToScope = true;
-        }
+        setReportScopedRules(snap.id, addNewestRuleText(prevCaseRules, cleanRule));
+        addedToScope = true;
       } else if (params.scope === 'profile') {
         const activeId = latestConfig.activeEvaluationProfileId;
         const targetProfile = activeId
@@ -594,12 +593,9 @@ export function useOpinionStyleRules({
         if (targetProfile) {
           savedProfileId = targetProfile.id;
           const prevRules = targetProfile.styleRules ?? [];
-          const nextProfileRules = prevRules.includes(cleanRule) ? prevRules : [...prevRules, cleanRule];
-          const prevAppliedRules = latestConfig.activeEvaluationStyleRules ?? prevRules;
-          const nextAppliedRules = prevAppliedRules.includes(cleanRule)
-            ? prevAppliedRules
-            : [...prevAppliedRules, cleanRule];
-          addedToScope = !prevRules.includes(cleanRule) || !prevAppliedRules.includes(cleanRule);
+          const nextProfileRules = addNewestRuleText(prevRules, cleanRule);
+          const nextAppliedRules = addNewestRuleText(latestConfig.activeEvaluationStyleRules ?? prevRules, cleanRule);
+          addedToScope = true;
           const nextConfig: ReportConfig = {
             ...latestConfig,
             evaluationProfiles: latestConfig.evaluationProfiles.map((p) =>
@@ -615,19 +611,13 @@ export function useOpinionStyleRules({
       } else if (params.scope === 'global' || ruleKind === 'criteria') {
         const storedText = ruleKind === 'criteria' ? `[평가 확인] ${cleanRule}` : cleanRule;
         savedRuleTextForUndo = storedText;
-        const already = latestConfig.customRules.some((r) => r.text.trim() === storedText && r.enabled);
-        if (!already) {
-          const nextConfig: ReportConfig = {
-            ...latestConfig,
-            customRules: [
-              ...latestConfig.customRules,
-              { id: `cr_${Date.now()}`, text: storedText, enabled: true },
-            ],
-          };
-          setReportConfig(nextConfig);
-          persistSettings({ reportConfig: nextConfig });
-          addedToScope = true;
-        }
+        const nextConfig: ReportConfig = {
+          ...latestConfig,
+          customRules: addNewestCustomRule(latestConfig.customRules, storedText),
+        };
+        setReportConfig(nextConfig);
+        persistSettings({ reportConfig: nextConfig });
+        addedToScope = true;
       }
     }
 
@@ -642,6 +632,8 @@ export function useOpinionStyleRules({
       profileId: savedProfileId,
       prevProfileCriteria,
       prevActiveCriteria,
+      prevCaseRules,
+      prevConfig: latestConfig,
     });
     showToast(
       ruleKind === 'criteria'
@@ -676,20 +668,20 @@ export function useOpinionStyleRules({
         setReportConfig(nextConfig);
         persistSettings({ reportConfig: nextConfig });
       } else if (undo.scope === 'case') {
-        const existing = reportScopedRulesRef.current[undo.caseId] ?? [];
-        const nextScoped = existing.filter((item) => item !== ruleText);
-        const nextMap = { ...reportScopedRulesRef.current, [undo.caseId]: nextScoped };
-        reportScopedRulesRef.current = nextMap;
-        setReportScopedRulesByCase(nextMap);
+        const current = reportScopedRulesRef.current[undo.caseId] ?? [];
+        setReportScopedRules(undo.caseId, withdrawRule(current, undo.prevCaseRules, (item) => item === ruleText));
       } else if (undo.scope === 'profile' && undo.profileId) {
+        const prevRules = undo.prevConfig.evaluationProfiles.find((p) => p.id === undo.profileId)?.styleRules ?? [];
+        const withdraw = (current: string[] = [], previous = prevRules) =>
+          withdrawRule(current, previous, (item) => item === ruleText);
         const nextProfiles = latestConfig.evaluationProfiles.map((p) => {
           if (p.id !== undo.profileId) return p;
-          const filtered = (p.styleRules ?? []).filter((item) => item !== ruleText);
-          return { ...p, ...(filtered.length > 0 ? { styleRules: filtered } : { styleRules: undefined }) };
+          const restored = withdraw(p.styleRules);
+          return { ...p, styleRules: restored.length > 0 ? restored : undefined };
         });
         const nextApplied =
           latestConfig.activeEvaluationProfileId === undo.profileId
-            ? (latestConfig.activeEvaluationStyleRules ?? []).filter((item) => item !== ruleText)
+            ? withdraw(latestConfig.activeEvaluationStyleRules, undo.prevConfig.activeEvaluationStyleRules)
             : latestConfig.activeEvaluationStyleRules;
         const nextConfig: ReportConfig = {
           ...latestConfig,
@@ -701,7 +693,7 @@ export function useOpinionStyleRules({
       } else if (undo.scope === 'global' || undo.ruleKind === 'criteria') {
         const nextConfig: ReportConfig = {
           ...latestConfig,
-          customRules: latestConfig.customRules.filter((r) => r.text.trim() !== ruleText),
+          customRules: withdrawRule(latestConfig.customRules, undo.prevConfig.customRules, (r) => r.text.trim() === ruleText),
         };
         setReportConfig(nextConfig);
         persistSettings({ reportConfig: nextConfig });

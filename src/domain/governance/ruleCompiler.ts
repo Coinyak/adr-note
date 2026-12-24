@@ -14,7 +14,9 @@ import {
   type UnmeetableRuleCombination,
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
+import { newestRulesFirst } from './ruleOrder';
 import { outOfScopeReason } from './ruleScope';
+import { claimSlots, findShadow, type SlotOwners } from './ruleShadowing';
 import {
   EXTRACTION_SCOPE_TEXT,
   OPINION_PART_DEFS,
@@ -125,6 +127,13 @@ function summarizeSlotValue(
     default:
       return values.join(' ');
   }
+}
+
+/** 같은 목록에서 빠진 규칙에 붙이는 사유. 무엇이 대신 남았는지 화면에서 바로 알 수 있게 한다. */
+function sameListReason(winner: { id: string; text: string; scope: string }): string {
+  if (winner.id === 'profile-criteria') return '평가 방식의 기준과 어긋나 제외함';
+  const excerpt = winner.text.length > 40 ? `${winner.text.slice(0, 40)}…` : winner.text;
+  return `${winner.scope === 'writing_settings' ? '' : '나중에 추가한 '}‘${excerpt}’ 규칙과 어긋나 제외함`;
 }
 
 /** 사용자 규칙·프로필·쓰기 설정을 단일 우선순위로 컴파일한다. */
@@ -298,8 +307,9 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     addUserRule('global', text, index, rule.id || ruleId('global', index));
   });
 
-  // 7축 충돌 탐지: 상위 Tier가 먼저 같은 목록 내부 모순을 정리한 뒤 하위 Tier의 반대 규칙을 제거한다.
+  // 7축 충돌 탐지: 상위 Tier가 먼저 같은 목록에서 하나를 남긴 뒤 하위 Tier의 반대 규칙을 제거한다.
   const conflictingLower = new Set<string>();
+  const slotOwners: SlotOwners = new Map();
   const allScopeRules = (scope: GovernanceScope) =>
     applied
       .filter((item) => item.scope === scope)
@@ -310,9 +320,10 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     const highScope = GOVERNANCE_PRIORITY[hi];
     if (highScope === 'tier1_safety' || highScope === 'tier1_guideline' || highScope === 'fallback') continue;
     const highAll = allScopeRules(highScope);
-    const highRules = activeScopeRules(highScope);
+    // 상위 목록에 이미 가려진 규칙은 같은 목록의 다른 규칙을 밀어내지 않는다.
+    const highRules = activeScopeRules(highScope).filter((rule) => !findShadow(slotOwners, rule));
     if (highRules.length >= 2) {
-      const detected = detectRuleConflictsWithin(highRules, GOVERNANCE_SCOPE_LABELS[highScope]);
+      const detected = detectRuleConflictsWithin(newestRulesFirst(highScope, highRules), GOVERNANCE_SCOPE_LABELS[highScope]);
       for (const conflict of detected) {
         conflicts.push({
           id: `same-${highScope}:${conflict.higherId}:${conflict.lowerId}`,
@@ -324,22 +335,22 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
             : [conflict.lowerId, conflict.higherId],
           reason: conflict.reason,
         });
-        for (const id of [conflict.higherId, conflict.lowerId]) {
-          conflictingLower.add(id);
-          const rule = highRules.find((item) => item.id === id);
-          if (rule && !notApplied.some((item) => item.id === id)) {
-            notApplied.push({
-              id,
-              text: rule.text,
-              scope: highScope,
-              reason: '같은 목록의 다른 규칙과 상충함',
-              category: 'same_scope_conflict',
-            });
-          }
+        conflictingLower.add(conflict.lowerId);
+        const winner = highRules.find((item) => item.id === conflict.higherId);
+        const loser = highRules.find((item) => item.id === conflict.lowerId);
+        if (winner && loser) {
+          notApplied.push({
+            id: loser.id,
+            text: loser.text,
+            scope: highScope,
+            reason: sameListReason(winner),
+            category: 'same_scope_conflict',
+          });
         }
       }
     }
     const survivingHigh = activeScopeRules(highScope);
+    claimSlots(slotOwners, survivingHigh);
     if (survivingHigh.length === 0) continue;
     for (let li = hi + 1; li < GOVERNANCE_PRIORITY.length; li += 1) {
       const lowScope = GOVERNANCE_PRIORITY[li];
@@ -383,73 +394,18 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
   const conflictFreeRules = applied.filter((item) => !conflictingLower.has(item.id));
 
   // 죽은 규칙 탐지: 모든 슬롯이 상위 계층에 의해 가려져 실제로 적용될 슬롯이 없는 하위 규칙을 찾는다.
-  const EXPLICIT_LENGTH_CUE_RE = /(?:분량|문장|글자|줄\s*(?:수|이내|이하)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성|상세(?:하게|히)|자세(?:하게|히)|길게\s*(?:쓰|서술|작성)|한\s*문단)/;
-  const slotsForShadowing = (text: string): GovernanceSlot[] => {
-    const classified = classifySlotValues(text);
-    return SLOT_ORDER.filter((slot) => {
-      if (classified[slot] === undefined) return false;
-      if (slot === 'length') return EXPLICIT_LENGTH_CUE_RE.test(text);
-      return true;
-    });
-  };
-  const ruleSlots = new Map<string, GovernanceSlot[]>();
-  for (const rule of conflictFreeRules) {
-    if (rule.source === 'system' || rule.scope === 'fallback') continue;
-    const slotsForRule = slotsForShadowing(rule.text);
-    if (slotsForRule.length > 0) ruleSlots.set(rule.id, slotsForRule);
-  }
-  const slotOwners = new Map<GovernanceSlot, GovernanceScope>();
-  for (const slot of SLOT_ORDER) {
-    for (const scope of GOVERNANCE_PRIORITY) {
-      if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
-      if (conflictFreeRules.some((rule) => rule.scope === scope && ruleSlots.get(rule.id)?.includes(slot))) {
-        slotOwners.set(slot, scope);
-        break;
-      }
-    }
-  }
-  const hasExtraInstruction = (text: string, slots: GovernanceSlot[]): boolean => {
-    if (slots.length === 0) return false;
-    const clauses = text
-      .split(/(?:\r?\n|[.;]+|\s+(?:쓰고|작성하고|하고|쓰며|작성하며|하며|이며|이고|되고|두고|유지하고|포함하고|제외하고|빼고|넣고)\s+)/)
-      .map(clean)
-      .filter(Boolean);
-    if (clauses.length <= 1) return false;
-    return clauses.some((clause) => Object.keys(classifySlotValues(clause)).length === 0);
-  };
   const shadowedIds = new Set<string>();
   for (const rule of conflictFreeRules) {
-    if (rule.source === 'system' || rule.scope === 'fallback') continue;
-    const slotsForRule = ruleSlots.get(rule.id);
-    if (!slotsForRule?.length || hasExtraInstruction(rule.text, slotsForRule)) continue;
-    const rulePriority = GOVERNANCE_PRIORITY.indexOf(rule.scope);
-    let shadowedBy: GovernanceScope | null = null;
-    let fullyShadowed = true;
-    for (const slot of slotsForRule) {
-      const owner = slotOwners.get(slot);
-      if (!owner || GOVERNANCE_PRIORITY.indexOf(owner) >= rulePriority) {
-        fullyShadowed = false;
-        break;
-      }
-      if (!shadowedBy || GOVERNANCE_PRIORITY.indexOf(owner) < GOVERNANCE_PRIORITY.indexOf(shadowedBy)) {
-        shadowedBy = owner;
-      }
-    }
-    if (!fullyShadowed || !shadowedBy) continue;
+    const shadow = rule.source === 'system' ? null : findShadow(slotOwners, rule);
+    if (!shadow) continue;
     shadowedIds.add(rule.id);
-    shadowedRules.push({
-      id: rule.id,
-      text: rule.text,
-      scope: rule.scope,
-      shadowedBy,
-      slots: [...slotsForRule],
-    });
+    shadowedRules.push({ id: rule.id, text: rule.text, scope: rule.scope, ...shadow });
     if (!notApplied.some((item) => item.id === rule.id)) {
       notApplied.push({
         id: rule.id,
         text: rule.text,
         scope: rule.scope,
-        reason: `상위 '${GOVERNANCE_SCOPE_LABELS[shadowedBy]}'에 가려 미적용됨`,
+        reason: `상위 '${GOVERNANCE_SCOPE_LABELS[shadow.shadowedBy]}'에 가려 미적용됨`,
         category: 'shadowed',
       });
     }

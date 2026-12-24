@@ -32,9 +32,10 @@ function mergeDictionary(saved: string[], pending: string[]): string[] {
   return [...new Set([...saved, ...pending])];
 }
 
+/** 파일을 읽기 전에 넣은 규칙이 더 최근 규칙이므로 저장된 규칙보다 위에 둔다. */
 function mergeRules(saved: CustomRule[], pending: CustomRule[]): CustomRule[] {
   const pendingTexts = new Set(pending.map((rule) => rule.text.trim()));
-  return [...saved.filter((rule) => !pendingTexts.has(rule.text.trim())), ...pending];
+  return [...pending, ...saved.filter((rule) => !pendingTexts.has(rule.text.trim()))];
 }
 
 export function parseStyleRulesMd(md: string): CustomRule[] {

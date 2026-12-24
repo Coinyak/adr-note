@@ -506,27 +506,31 @@ export function detectRuleConflicts(
   return conflicts;
 }
 
-/** 같은 계층 안의 두 규칙이 7개 축에서 서로 모순되는지 판별한다. */
+/**
+ * 같은 목록의 규칙을 우선하는 순서로 받아, 먼저 남긴 규칙과 어긋나는 규칙을 찾는다.
+ * 빠진 규칙은 다른 규칙과 비교하지 않으므로 또 다른 규칙을 밀어내지 못한다.
+ */
 export function detectRuleConflictsWithin(
-  rules: readonly ConflictCandidate[],
+  rulesByPrecedence: readonly ConflictCandidate[],
   scopeLabel: string,
 ): DetectedConflict[] {
   const conflicts: DetectedConflict[] = [];
-  for (let i = 0; i < rules.length; i += 1) {
-    for (let j = i + 1; j < rules.length; j += 1) {
-      const first = rules[i];
-      const second = rules[j];
-      const axis = conflictAxes(first.text, second.text);
-      if (!axis) continue;
-      conflicts.push({
-        axis,
-        higherId: first.id,
-        lowerId: second.id,
-        higherScope: first.scope,
-        lowerScope: second.scope,
-        reason: `${scopeLabel}의 같은 목록 규칙끼리 충돌(${axis})하여 두 규칙 모두 적용하지 않습니다.`,
-      });
+  const kept: ConflictCandidate[] = [];
+  for (const rule of rulesByPrecedence) {
+    const winner = kept.find((item) => conflictAxes(item.text, rule.text));
+    const axis = winner && conflictAxes(winner.text, rule.text);
+    if (!winner || !axis) {
+      kept.push(rule);
+      continue;
     }
+    conflicts.push({
+      axis,
+      higherId: winner.id,
+      lowerId: rule.id,
+      higherScope: winner.scope,
+      lowerScope: rule.scope,
+      reason: `${scopeLabel}의 같은 목록에서 서로 어긋난 규칙은 하나만 남기고 나머지는 적용하지 않습니다(${axis}).`,
+    });
   }
   return conflicts;
 }

@@ -211,7 +211,7 @@ describe('useOpinionStyleRules', () => {
     const patch = persistSettings.mock.calls[0][0] as Partial<PersistedSettings>;
     expect(patch.reportConfig).toBeDefined();
     expect(patch.reportConfig?.ending).toBe('polite');
-    expect(patch.reportConfig?.customRules.map((rule) => rule.text)).toEqual(['기존 규칙', '새 규칙']);
+    expect(patch.reportConfig?.customRules.map((rule) => rule.text)).toEqual(['새 규칙', '기존 규칙']);
     expect(setReportConfig).toHaveBeenCalledWith(patch.reportConfig);
   });
 
@@ -235,7 +235,7 @@ describe('useOpinionStyleRules', () => {
     expect(
       (persistSettings.mock.calls[0][0] as Partial<PersistedSettings>).reportConfig?.customRules
         .map((rule) => rule.text),
-    ).toEqual(['기존 규칙', '새 규칙']);
+    ).toEqual(['새 규칙', '기존 규칙']);
 
     act(() => {
       result.current.handleUndoOpinionStyle();
@@ -245,6 +245,47 @@ describe('useOpinionStyleRules', () => {
       (persistSettings.mock.calls[1][0] as Partial<PersistedSettings>).reportConfig?.customRules
         .map((rule) => rule.text),
     ).toEqual(['기존 규칙']);
+  });
+
+  test.each(['case', 'profile', 'global'] as const)('이미 있던 규칙을 %s 범위에 다시 저장하면 가장 최근 규칙이 되고, 되돌리면 원래 자리와 상태로 돌아간다', (scope) => {
+    const again = '검토의견은 존댓말로 쓴다.';
+    const newer = '검토의견은 간결 보고체로 쓴다.';
+    const profile = {
+      id: 'p1', name: '합성 방식', policy: 'clinical' as const, criteria: '', ending: 'concise' as const,
+      evalTools: DEFAULT_REPORT_CONFIG.evalTools, opinionParts: DEFAULT_REPORT_CONFIG.opinionParts, styleRules: [again, newer],
+    };
+    const latest = makeConfig({
+      customRules: [{ id: 'newer', text: newer, enabled: true }, { id: 'again', text: again, enabled: false }],
+      evaluationProfiles: [profile], activeEvaluationProfileId: 'p1', activeEvaluationStyleRules: [again, newer],
+    });
+    const { result, currentCase, settingsRef } = setup({ latestSettingsRef: { current: makeSettings(latest) } });
+    const settings = settingsRef.current;
+    act(() => result.current.setReportScopedRules(currentCase.id, [again, newer]));
+    const lists = () => {
+      const config = settingsRef.current.reportConfig!;
+      return {
+        case: result.current.reportScopedRulesByCase[currentCase.id],
+        profile: [config.evaluationProfiles[0].styleRules, config.activeEvaluationStyleRules],
+        global: config.customRules,
+      };
+    };
+    const before = lists();
+
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '원래 검토의견입니다.', prevOpinion: '원래 검토의견입니다.', ruleText: again, scope, check: passingCheck,
+      });
+    });
+    expect(lists()).toEqual({
+      ...before,
+      ...(scope === 'case' ? { case: [newer, again] } : {}),
+      ...(scope === 'profile' ? { profile: [[newer, again], [newer, again]] } : {}),
+      ...(scope === 'global' ? { global: [{ id: 'again', text: again, enabled: true }, { id: 'newer', text: newer, enabled: true }] } : {}),
+    });
+
+    act(() => result.current.handleUndoOpinionStyle());
+    expect(lists()).toEqual(before);
+    expect(settings.reportConfig).toEqual(latest);
   });
 
   test('the latest configured rule set replaces a removed global rule on the next evaluation', () => {
