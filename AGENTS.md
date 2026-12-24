@@ -4,7 +4,7 @@ Windows에서는 이 폴더를 ADR Note 작업 저장소로 사용하고, 변경
 
 이 파일은 Claude·Codex·Antigravity 등 모든 에이전트가 함께 쓰는 유일한 지침이다. `CLAUDE.md`와 각 도구의 전역 설정에는 규칙을 적지 않고 이 파일을 읽으라는 안내만 둔다. 규칙을 바꿀 때는 이 파일이나 여기서 연결한 스킬·위키를 고친다. 뒤처진 브랜치에서는 예전 규칙을 읽게 되므로, 시작할 때 `git fetch origin`과 `git diff HEAD...origin/main -- AGENTS.md .agents/skills`로 `main`에 더 새 지침이 있는지 확인하고, 있으면 `main`의 지침을 따른다.
 
-작업을 시작할 때 [개발 위키](docs/development-wiki/index.md)에서 관련 페이지를 찾는다. UI, 첨삭, 리뷰, 저장 흐름을 건드릴 때는 [현재 동작과 유지할 조건](docs/development-wiki/workspace.md)을 읽고 해당 구현과 테스트를 먼저 확인한다.
+작업을 시작할 때 [개발 위키](docs/development-wiki/index.md)에서 관련 페이지를 찾는다. UI, 첨삭, 리뷰, 저장 흐름을 건드릴 때는 `npm run verify -- context <영역> [키워드...]`로 [현재 동작과 유지할 조건](docs/development-wiki/workspace.md)에서 관련 행만 읽고 해당 구현과 테스트를 먼저 확인한다. 문서 전체를 한 번에 읽지 않는다. 키워드로 좁혔으면 제목만 나온 행 가운데 관련된 것도 확인한다.
 
 - 검증·가드 로직을 바꾸기 전에 [중립 가이드라인·추론/검증 분리 설계](docs/superpowers/specs/2026-12-16-neutral-guideline-long-emr-architecture.md) 1~3절을 읽는다. 규칙은 AI 추론을 덮어쓰지 않는 사후 검증기이며, 명확한 모순만 차단하고 애매하면 삭제·강제 덮어쓰기 대신 눈에 띄는 확인 표시로 남긴다.
 - 기능이나 규칙을 추가하기 전에 기존 경로를 재사용하거나 통합해 같은 목표를 달성할 수 있는지 살핀다. 더 나은 대안은 근거와 함께 제안한다. 프로젝트 전체 점검이나 기능 설계 단순화를 요청받으면 [adr-audit](.agents/skills/adr-audit/SKILL.md)로 대안과 반례를 비교한다.

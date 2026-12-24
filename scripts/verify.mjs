@@ -61,14 +61,14 @@ function rust() {
   run('cargo', ['clippy', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings']);
 }
 function ui() { nodeScript('node_modules/@playwright/test/cli.js', ['test']); }
-const usage = 'Usage: npm run verify -- context <area> | quick <area> | frontend | rust | ui | all';
+const usage = 'Usage: npm run verify -- context <area> [keyword...] | quick <area> | frontend | rust | ui | all';
 try {
   const [scope, area, ...extra] = process.argv.slice(2);
-  if (extra.length || !scope || (!['quick', 'context'].includes(scope) && area)) throw new Error(usage);
+  if ((extra.length && scope !== 'context') || !scope || (!['quick', 'context'].includes(scope) && area)) throw new Error(usage);
   if (scope === 'help') {
-    console.log(`${usage}\ncontext prints the behavior to keep and the tests for an area; quick runs them.\nAreas: ${Object.keys(areas).join(', ')}`);
+    console.log(`${usage}\ncontext prints the behavior to keep and the tests for an area; quick runs them.\nWith keywords, context prints the rows containing any of them and only the titles of the rest.\nAreas: ${Object.keys(areas).join(', ')}`);
   } else if (scope === 'context') {
-    console.log(areaContext(area));
+    console.log(areaContext(area, extra));
   } else if (scope === 'quick') {
     const selected = validateArea(area);
     console.log(`Area: ${area}\nEvidence: ${wikiPath} rows "${evidenceTitles(selected).join('", "')}"\nTests: ${selected.tests.join(', ')}`);

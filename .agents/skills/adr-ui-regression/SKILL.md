@@ -12,7 +12,7 @@ Use synthetic data only — never enter real patient information, real EMR recor
 
 ## Workflow
 
-1. **Confirm baseline before editing** (or verify after editing) by reading the relevant row in [docs/development-wiki/workspace.md](../../../docs/development-wiki/workspace.md) and [docs/development-wiki/handoff.md](../../../docs/development-wiki/handoff.md).
+1. **Confirm baseline before editing** (or verify after editing) by reading the relevant rows of [docs/development-wiki/workspace.md](../../../docs/development-wiki/workspace.md) with `npm run verify -- context <area> [keyword...]`, and [docs/development-wiki/handoff.md](../../../docs/development-wiki/handoff.md).
 2. **Run the standard browser check** from the repository root:
    ```bash
    npm run verify -- ui
