@@ -8,6 +8,7 @@ import {
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
 import { comparePartialDates, isDatePlaceholderValue, parseKoreanDateValue } from '../utils/dateValidation';
+import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 
 function isExplicitNonStopAction(action?: string): boolean {
   const clean = (action || '').trim();
@@ -415,6 +416,12 @@ function drugLabelMatches(a?: string, b?: string): boolean {
   return Boolean(left && right && left === right);
 }
 
+/** 이 약의 문헌 본문을 실제로 가져왔는지 본다. 링크만 연결된 항목은 읽은 내용이 없으므로 근거로 세지 않는다. */
+function labelStatusFor(c: AdrCase, drugs: readonly (string | undefined)[]): 'labeled' | 'unknown' {
+  const read = c.evidence.filter((item) => !isLinkOnlyLiteratureItem(item) && Boolean((item.quote ?? '').trim()));
+  return read.some((item) => drugs.some((drug) => drugLabelMatches(item.drug, drug))) ? 'labeled' : 'unknown';
+}
+
 function hasDelayedAfterStop(detail: string): boolean {
   const clauses = (detail || '')
     .split(CLAUSE_SPLIT_RE)
@@ -471,7 +478,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
     nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
-    labelStatus: c.evidence.some((e) => realSuspects.some((s) => drugLabelMatches(e.drug, s.drug))) ? 'labeled' : 'unknown',
+    labelStatus: labelStatusFor(c, realSuspects.map((s) => s.drug)),
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
@@ -514,7 +521,6 @@ export function deriveClinicalFactsForPair(
     observationDates,
   );
   const objectiveEvidence = hasObjectiveClinicalEvidence(scopedCase, hearsayOnly);
-  const labelHit = Boolean(suspect?.drug) && c.evidence.some((e) => drugLabelMatches(e.drug, suspect?.drug));
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
   const saeMedImp =
@@ -527,7 +533,7 @@ export function deriveClinicalFactsForPair(
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
     nonDrugExplain: deriveNonDrugExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
-    labelStatus: labelHit ? 'labeled' : 'unknown',
+    labelStatus: labelStatusFor(c, [suspect?.drug]),
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,

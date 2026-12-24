@@ -1,5 +1,5 @@
 import type { AdrCase } from '../../types/adr';
-import { sanitizeAndScoreAiChecklist } from '../../domain/causalityScoring';
+import { OFF_SCALE_MARK, sanitizeAndScoreAiChecklist } from '../../domain/causalityScoring';
 import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { severityRecordNotices } from '../../domain/severityInference';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
@@ -20,6 +20,14 @@ export function applyReviewCausalityGuardrails(
 ): ReviewCausalityGuardResult {
       severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       for (const pair of working.evalSummary.pairEvals || []) {
+        for (const [scale, items] of [['한국형', pair.korItems], ['Naranjo', pair.naranjoItems]] as const) {
+          const changed = items?.filter((item) => !item.locked && item.note?.includes(OFF_SCALE_MARK)) ?? [];
+          if (changed.length > 0) {
+            guardrailWarnings.add(
+              `${pair.drug} — ${pair.term}의 ${scale} ${changed.map((item) => item.label).join(', ')}: AI가 ${OFF_SCALE_MARK}를 주어 더 높지 않은 공식 점수로 바꿨습니다. 평가표에서 확인하세요.`,
+            );
+          }
+        }
         // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
         const candidates = aiPairsBeforeRules.filter(
           (item) =>
