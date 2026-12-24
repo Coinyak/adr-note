@@ -1,6 +1,6 @@
 # 개발 중 검증
 
-코드를 고치기 전에 [현재 동작과 유지할 조건](workspace.md)에서 영향받는 사용자 조작과 기대 결과를 찾는다. `workspace.md` 전체를 읽는 대신 `npm run verify -- context <area>`로 해당 영역의 유지 조건과 대상 테스트를 먼저 확인한다. 표에 행을 추가하면 `scripts/areas.mjs`의 영역에도 연결한다. 연결하지 않으면 `scripts/quality-check.mjs`가 실패한다. 같은 입력으로 변경 전후를 확인하고, 결함을 수정할 때는 기존 코드에서 실패하는 테스트를 먼저 확보한다.
+코드를 고치기 전에 [현재 동작과 유지할 조건](workspace.md)에서 영향받는 사용자 조작과 기대 결과를 찾는다. `workspace.md` 전체를 읽는 대신 `npm run verify -- context <area> [keyword...]`로 해당 영역의 유지 조건과 대상 테스트를 먼저 확인한다. 표에 행을 추가하면 `scripts/areas.mjs`의 영역에도 연결한다. 연결하지 않으면 `scripts/quality-check.mjs`가 실패한다. 같은 입력으로 변경 전후를 확인하고, 결함을 수정할 때는 기존 코드에서 실패하는 테스트를 먼저 확보한다.
 
 ## 로컬에서 실행
 
@@ -9,6 +9,7 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | 명령 | 확인 범위 |
 | --- | --- |
 | `npm run verify -- context writing` | 쓰기 영역에서 지켜야 할 동작과 대상 테스트 목록을 출력한다. 검사는 실행하지 않는다. |
+| `npm run verify -- context review KAERS` | 리뷰 영역에서 키워드가 하나라도 들어간 행만 원문으로 출력하고, 나머지 행은 제목만 알린다. `review`처럼 출력이 큰 영역에서 쓰고, 흔한 낱말보다 기능 이름이나 화면 문구를 고른다. 관련 있는 제목이 보이면 그 제목을 따옴표로 묶어 키워드로 다시 실행한다. |
 | `npm run verify -- quick writing` | 쓰기 관련 테스트, 타입, 린트 및 코드 경계. 다른 기능은 `npm run verify -- help`에서 찾는다. |
 | `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·파일 크기 가드레일·미사용 코드·Tauri 커맨드 대조·전체 테스트·빌드 |
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
@@ -18,6 +19,8 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석, 파일 크기, Windows 무콘솔, Tauri 커맨드 대조 정적 가드레일의 위반/허용 단위 테스트 |
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다. PowerShell과 Git Bash 모두 저장소 루트에서 `npm run verify`를 사용한다. Node/Cargo가 PATH에 없으면 `%LOCALAPPDATA%\Programs\nodejs`와 `%USERPROFILE%\.cargo\bin`을 PATH에 추가한다.
+
+`tsx`는 설치돼 있지 않고, 이 저장소의 import에는 확장자가 없어 Node로 `.ts` 파일을 바로 실행하면 실패한다. TypeScript 함수를 잠깐 확인할 때는 임시 테스트를 만들어 `npx vitest run <파일>`로 실행한다. 출력이 긴 테스트나 CI 로그는 파일로 저장하고 전체 건수와 실패한 부분만 출력한다. 검색 결과를 앞부분만 볼 때도 전체 건수를 함께 확인한다.
 
 문서 수정·삭제·저장은 문서 작업 공간의 액션을 사용한다. 프런트엔드 경계 검사에서 다른 모듈의 저장 브리지 직접 접근과, 별칭·네임스페이스·재수출을 거친 범용 `tauriInvoke('save_case_cmd'|'delete_case_cmd'|'load_cases_cmd')` 우회를 막는다. 브리지 안의 `const call = tauriInvoke` 같은 별칭 변수와 상수로 분리한 문서 명령, 코어 모듈의 `export * as`·동적 import도 위반으로 잡고, 타입 전용 재수출과 기본 import는 오류 없이 허용한다. `src/services/tauri/save.ts` 밖의 문서 명령 호출은 위반으로 보고, 환경 확인·타입 전용 import·다른 서비스 호출은 허용한다.
 작업 공간 모듈에는 화면 컴포넌트나 앱 진입점을 가져오지 않는다. 계산과 데이터 모듈에서 작업 공간과 서비스로의 실행 의존성도 검사한다.
