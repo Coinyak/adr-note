@@ -320,7 +320,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     const highScope = GOVERNANCE_PRIORITY[hi];
     if (highScope === 'tier1_safety' || highScope === 'tier1_guideline' || highScope === 'fallback') continue;
     const highAll = allScopeRules(highScope);
-    // 상위 목록에 이미 가려진 규칙은 같은 목록의 다른 규칙을 밀어내지 않는다.
+    // 상위 목록에 이미 가려진 규칙은 어차피 전달하지 않으므로, 같은 목록과 하위 목록의 규칙을 밀어내지 않는다.
     const highRules = activeScopeRules(highScope).filter((rule) => !findShadow(slotOwners, rule));
     if (highRules.length >= 2) {
       const detected = detectRuleConflictsWithin(newestRulesFirst(highScope, highRules), GOVERNANCE_SCOPE_LABELS[highScope]);
@@ -349,7 +349,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         }
       }
     }
-    const survivingHigh = activeScopeRules(highScope);
+    const survivingHigh = highRules.filter((rule) => !conflictingLower.has(rule.id));
     claimSlots(slotOwners, survivingHigh);
     if (survivingHigh.length === 0) continue;
     for (let li = hi + 1; li < GOVERNANCE_PRIORITY.length; li += 1) {

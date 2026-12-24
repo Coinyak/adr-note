@@ -12,15 +12,17 @@ export function newestRulesFirst<T>(scope: GovernanceScope, rules: readonly T[])
 
 /** 이미 있는 규칙을 다시 넣으면 켜고 가장 최근 자리로 옮긴다. */
 export function addNewestCustomRule(rules: readonly CustomRule[], text: string): CustomRule[] {
-  const existing = rules.find((rule) => rule.text.trim() === text);
+  const clean = text.trim();
+  const existing = rules.find((rule) => rule.text.trim() === clean);
   return [
-    existing ? { ...existing, enabled: true } : { id: `cr_${Date.now()}`, text, enabled: true },
-    ...rules.filter((rule) => rule.text.trim() !== text),
+    existing ? { ...existing, enabled: true } : { id: `cr_${Date.now()}`, text: clean, enabled: true },
+    ...rules.filter((rule) => rule.text.trim() !== clean),
   ];
 }
 
 export function addNewestRuleText(rules: readonly string[], text: string): string[] {
-  return [...rules.filter((rule) => rule !== text), text];
+  const clean = text.trim();
+  return [...rules.filter((rule) => rule.trim() !== clean), clean];
 }
 
 /** 방금 넣은 규칙만 넣기 전 상태로 돌린다. 원래 있던 규칙이면 자리와 켜짐 여부를 되살린다. */

@@ -2,6 +2,7 @@ import type { AdrCase, ChatChoiceId, ChatMessage, ChatRuleConfirmPrompt, ChatSco
 import { parseChatRuleCommand, type ChatRuleCommand } from '../../domain/chatActions';
 import { activeCustomRuleTexts, rulesReplacedByAdding } from '../../domain/governance/ruleReplacement';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../../domain/chatRuleIntentGuards';
+import { withdrawRule } from '../../domain/governance/ruleOrder';
 import { applyChatRuleCommand, resolveRuleRemainingScope, writeCaseRules } from './chatRuleCommand';
 
 type GlobalRuleCommand = Extract<ChatRuleCommand, { scope: 'global' }>;
@@ -315,9 +316,10 @@ function answerInsteadOfRule(args: RuleConfirmChoiceArgs, prompt: ChatRuleConfir
     return;
   }
   args.resolvedIds.add(id);
-  if (prompt.addedRule) {
-    const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
-    writeCaseRules(args, prompt.caseId, rules.filter((rule) => rule !== prompt.text));
+  const isRule = (rule: string) => rule === prompt.text;
+  const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
+  if ((prompt.addedRule || prompt.previousRules) && rules.some(isRule)) {
+    writeCaseRules(args, prompt.caseId, withdrawRule(rules, prompt.previousRules ?? [], isRule));
   }
   args.commitMessagesToThread(args.owner.id, settleRuleCard(args.owner.messages, id, 'cancelled', args.optionId, args.request));
   args.continueChat(prompt.sourceText, { choiceMessageId: id, choiceId: 'rule_answer' });

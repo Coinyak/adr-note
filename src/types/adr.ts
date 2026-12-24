@@ -63,6 +63,8 @@ export interface ChatRuleConfirmPrompt {
   sourceText: string;
   /** 이 카드가 보고서 한정 규칙을 새로 넣었는지. 취소할 때 이 카드가 넣은 규칙만 뺀다. */
   addedRule?: boolean;
+  /** 이미 있던 규칙을 다시 말해 자리만 옮겼을 때, 옮기기 전 목록. 취소할 때 원래 자리로 돌린다. */
+  previousRules?: string[];
   reportText?: string;
   promotedFromReport?: boolean;
   remainingRequest?: string;
