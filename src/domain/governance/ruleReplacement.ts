@@ -1,9 +1,6 @@
 import type { CustomRule, ReportConfig } from '../../types/adr';
 import { compileRules } from './ruleCompiler';
-import { addNewestRuleText, newestRulesFirst } from './ruleOrder';
-
-/** compileRules가 문장을 정리하는 방식과 같다. 결과를 원래 규칙과 맞춰 볼 때 쓴다. */
-const cleanText = (text: string) => text.replace(/\s+/g, ' ').trim();
+import { addNewestRuleText, cleanRuleText, newestRulesFirst } from './ruleOrder';
 
 /**
  * 목록 하나만 놓고 어떤 규칙이 남고 빠지는지 본다. 어긋나는지는 따로 판단하지 않고 compileRules의 결과를 읽는다.
@@ -40,7 +37,7 @@ export function rulesReplacedByAdding(
 export function excludedCustomRuleIds(reportConfig: ReportConfig): Set<string> {
   const excluded = new Set(resolveList(reportConfig, activeCustomRuleTexts(reportConfig.customRules)).excluded);
   return new Set(reportConfig.customRules
-    .filter((rule) => rule.enabled && excluded.has(cleanText(rule.text)))
+    .filter((rule) => rule.enabled && excluded.has(cleanRuleText(rule.text)))
     .map((rule) => rule.id));
 }
 
@@ -52,5 +49,5 @@ export function excludedStyleRuleReasons(reportConfig: ReportConfig, styleRules:
   const reasons = new Map(notApplied
     .filter((item) => item.category === 'same_scope_conflict')
     .map((item) => [item.text, item.reason]));
-  return styleRules.map((rule) => reasons.get(cleanText(rule)));
+  return styleRules.map((rule) => reasons.get(cleanRuleText(rule)));
 }

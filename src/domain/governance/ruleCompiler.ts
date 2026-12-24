@@ -14,7 +14,7 @@ import {
   type UnmeetableRuleCombination,
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
-import { newestRulesFirst } from './ruleOrder';
+import { cleanRuleText as clean, newestRulesFirst } from './ruleOrder';
 import { outOfScopeReason } from './ruleScope';
 import { claimSlots, findShadow, type SlotOwners } from './ruleShadowing';
 import {
@@ -40,10 +40,6 @@ import {
   lengthDirection,
   type SlotRuleMatch,
 } from './ruleConflicts';
-
-function clean(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
 
 function uniqueRules(texts: readonly string[]): string[] {
   const seen = new Set<string>();
