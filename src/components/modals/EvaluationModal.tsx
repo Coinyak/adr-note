@@ -200,6 +200,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                   className="btn-xs"
                   onClick={() => {
                     onUpdateEvalSummary?.({
+                      whoLockedFor: undefined,
                       whoChecks: undefined,
                       korItems: undefined,
                       naranjoItems: undefined,

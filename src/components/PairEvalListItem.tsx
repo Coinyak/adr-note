@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PairEval } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
+import { gradeStatusLabel, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
 
@@ -18,7 +19,8 @@ export const PairEvalListItem: React.FC<{
   isOpen: boolean;
   tools: EvalToolSelection;
   onToggle: (index: number) => void;
-}> = ({ pe, origIdx, isOpen, tools, onToggle }) => {
+  onSelectWho?: (pairId: string, who: string | null) => void;
+}> = ({ pe, origIdx, isOpen, tools, onToggle, onSelectWho }) => {
   const isSerious = /중대|serious|입원|사망|생명/i.test(pe.sae) && !/비중대/i.test(pe.sae);
   return (
     <div className={`pair-eval-item ${isOpen ? 'open' : ''}`}>
@@ -36,8 +38,8 @@ export const PairEvalListItem: React.FC<{
             {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
             {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
-            {pe.gradeConflict && (
-              <span className="pair-grade-chip warn" title={pe.gradeConflict}>AI 상향 불일치</span>
+            {gradeStatusLabel(pe) && (
+              <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
             )}
           </span>
         </span>
@@ -45,7 +47,7 @@ export const PairEvalListItem: React.FC<{
       </button>
       {isOpen && (
         <div className="pair-eval-body">
-          <PairEvalGrid pe={pe} tools={tools} />
+          <PairEvalGrid pe={pe} tools={tools} onSelectWho={onSelectWho} />
           <PairChecklistLists pe={pe} tools={tools} />
         </div>
       )}

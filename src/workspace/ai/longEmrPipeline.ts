@@ -40,7 +40,6 @@ import {
   buildStepAPrompt,
   buildStepBContext,
   buildStepCPrompt,
-  buildStepCComparisonContext,
   choosePipelineMode,
   needsChunkMap,
   splitEmrIntoChunks,
@@ -54,7 +53,6 @@ import {
   applySinglePairSpecificTestLock, buildFactsFromRows,
   dropV1BlockedRows,
   extractJsonFromReply,
-  hasRowOrSpanRecoveryEvidence,
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
@@ -282,9 +280,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
   const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
-  const hasRecoveryEvidence = hasRowOrSpanRecoveryEvidence({
-    adrRows: rows.adrRows, spans, annotations, curation: doc.curation,
-  });
   const [evidence, ruleEval] = await Promise.all([
     (async (): Promise<LiteratureItem[]> => {
       if (input.evidence?.length) return [...input.evidence];
@@ -336,23 +331,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
   const repullContext = repullBlocks.join('\n\n');
 
-  const officialContext = buildStepBContext({
-    evidence,
-    ruleEval: {
-      who: ruleEval.who,
-      kor: ruleEval.kor,
-      naranjo: ruleEval.naranjo,
-      ctcae: ruleEval.ctcae,
-      emrBox: ruleEval.emrBox,
-      dataSufficiency: ruleEval.dataSufficiency,
-    },
-  });
-  const preCards = verifyTier1GuidelineAudit({
-    facts,
-    ruleWho: ruleEval.who,
-    opinion: '',
-    hasRecoveryEvidence,
-  });
+  // 규칙 등급을 미리 알려 주면 AI가 따라간다. 짧은 원문처럼 답을 받은 뒤에만 대조한다.
+  const officialContext = buildStepBContext({ evidence });
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
     pairEvals: rows.pairEvals, officialContext,
@@ -360,7 +340,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     writingSettings: input.writingSettings,
     caseRules: input.caseRules,
     policy: input.policy,
-    comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
@@ -411,7 +390,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       aiWho: candidateAiWho || undefined,
       opinion: candidateOpinion,
       policy: input.policy,
-      hasRecoveryEvidence,
     });
     const v6 = verifyLiteratureCitationAudit({
       opinion: candidateOpinion,

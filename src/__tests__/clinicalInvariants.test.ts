@@ -389,13 +389,13 @@ describe('clinicalInvariants P0 guardrails', () => {
     expect(facts.length).toBe(10);
   });
 
-  it('blocks AI Probable/Certain upgrades when local evidence supports only Possible', () => {
+  it('keeps AI Probable when a criterion is only unknown and blocks it when a confirmed fact contradicts it', () => {
     const unknownRecovery = assessAiCausalityUpgrade(
       'Possible (가능함)',
       'Probable (상당히 확실함)',
       { temporalOk: true, dechallengeImproved: null, concomCanExplain: null, nonDrugExplain: false },
     );
-    expect(unknownRecovery.blocked).toBe(true);
+    expect(unknownRecovery.blocked).toBe(false);
     expect(unknownRecovery.message).toContain('중단 후 호전 여부 미상');
 
     const concomitantCause = assessAiCausalityUpgrade(

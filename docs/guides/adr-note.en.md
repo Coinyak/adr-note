@@ -132,7 +132,7 @@ Clinical-fact preservation and safety rules always take precedence over style ru
 switch between the chrome-style `[ 리뷰 ]`/`[ 교정 ]`/`[ KAERS ]` tabs in the right analysis panel header.
 Opening the `교정` tab never calls AI: it immediately shows banned abbreviations, standard medical terms, MedDRA terms, and exception words, and only `교정 실행` (`다시 교정`) runs AI correction.
 Confirmation questions no longer block review with a popup; unanswered questions, evaluation-perspective differences, and missing detail elements appear as quiet `가정 · 예외` chips at the top of the verification summary with a one-click `답변 반영 · 다시 리뷰` action.
-The `KAERS` tab shows report completeness and the items to fix, and copies the content in the order of the eight KAERS entry tabs. The number of missing required items appears beside the tab name, and a one-line pre-copy warning appears when suspect-drug attribution is unresolved, SAE is unconfirmed, or V5 fatal errors remain.
+The `KAERS` tab shows report completeness and the items to fix, and copies the content in the order of the eight KAERS entry tabs. The number of missing required items appears beside the tab name, and a one-line pre-copy warning appears when suspect-drug attribution is unresolved, SAE is unconfirmed, a WHO-UMC grade still needs checking, or V5 fatal errors remain.
 
 ### Detail H.1 distillation
 
@@ -174,6 +174,7 @@ Pair evaluations snap AI-filled Korean v2.0 and Naranjo item checklists to the o
 Re-pull results appear as `원문에서 추가로 확인한 내용 N건` links that flip the A4 sheet to the matching origin span.
 Settings show quiet inline notices for same-list conflicts, rules shadowed by higher slots, and unmeetable extreme length plus mandatory-section combinations; V6 matches licensing-document mentions against the target adverse event or drug in pre-fetched literature quotes and verifies MedDRA LLT `currency=Y` only when a local dictionary is loaded.
 WHO-UMC `Conditional`/`Unassessable`, official zero-point Korean/Naranjo sums, and `dataSufficiency` are reported separately; manual item locks are respected, and free LLM reasoning is compared after the fact against rule calculations through comparison cards and What-If sensitivity.
+Open a pair evaluation to compare the WHO-UMC grades from `AI 판단` (AI judgment) and `규칙 계산` (rule calculation) side by side and choose one. When the app cannot confirm a criterion, it keeps the AI grade and marks it `등급 확인` (check grade). Your choice stays through later reviews until you press `자동 판정으로` (back to automatic). If it differs from the grade in the assessment text, the app tells you but does not edit the text. When pairs have different grades, the highest pair is used as the representative grade and the app names that pair.
 
 ### Local storage and work rules
 

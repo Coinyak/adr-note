@@ -61,7 +61,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       facts: narrativeFacts,
       ruleWho: narrativeRuleWho,
       aiWho: 'Probable (상당히 확실함)',
-      hasRecoveryEvidence: true,
     });
     expect(v5NarrativeProbable.ok).toBe(true);
     expect(v5NarrativeProbable.cards).toHaveLength(1);
@@ -86,7 +85,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       facts: windowFacts,
       ruleWho: windowRuleWho,
       aiWho: 'Possible (가능함)',
-      hasRecoveryEvidence: true,
     });
     expect(v5WindowPossible.ok).toBe(true);
     expect(v5WindowPossible.cards).toHaveLength(1);
@@ -97,14 +95,16 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       ...windowFacts,
       hasRecoveryEvidence: true,
     });
-    expect(guardWindowProbable.blocked).toBe(true);
+    // 발현일을 찾지 못한 것(미상)은 AI가 틀렸다는 근거가 아니다. 막지 않고 알린다.
+    expect(guardWindowProbable.blocked).toBe(false);
+    expect(guardWindowProbable.unconfirmed).toContain('시간적 선후관계 미확인');
     const v5WindowProbable = verifyTier1GuidelineAudit({
       facts: windowFacts,
       ruleWho: windowRuleWho,
       aiWho: 'Probable (상당히 확실함)',
-      hasRecoveryEvidence: true,
     });
-    expect(v5WindowProbable.ok).toBe(false);
+    expect(v5WindowProbable.ok).toBe(true);
+    expect(v5WindowProbable.cards[0].missingCriteria).toContain('시간적 선후관계');
   });
 
   test('2. 정규 오더 유지(용량변경없음)와 환자 자가중단·호전이 충돌하면 규칙은 보수적 Possible·AI 유연 Probable은 비교카드로 허용한다', () => {
@@ -133,7 +133,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       facts,
       ruleWho,
       aiWho: 'Probable (상당히 확실함)',
-      hasRecoveryEvidence: true,
     });
     expect(v5Probable.ok).toBe(true);
     expect(v5Probable.cards).toHaveLength(1);
@@ -159,7 +158,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       hasRecoveryEvidence: false,
     });
     expect(guardProbable.blocked).toBe(true);
-    expect(guardProbable.reason).toContain('중단 후 호전 없음');
+    expect(guardProbable.message).toContain('중단 후 호전 없음');
   });
 
   test('4. 약물 중단 없이 동일 용량 유지 중 자연 호전(적응)이면 dechallengeImproved=null과 객관 근거를 유지한다', () => {
@@ -236,7 +235,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       facts,
       ruleWho,
       aiWho: 'Probable (상당히 확실함)',
-      hasRecoveryEvidence: true,
     });
     expect(v5Probable.ok).toBe(true);
     expect(v5Probable.cards).toHaveLength(1);
@@ -251,7 +249,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       aiKorItems: selfContradictKor.aiAuthoredItems,
     });
     expect(guardSelfContradict.blocked).toBe(true);
-    expect(guardSelfContradict.reason).toContain('AI 자기모순');
+    expect(guardSelfContradict.message).toContain('AI 자기모순');
   });
 
   test('8. PK 상호작용에서 한국형 4번(+2)과 Naranjo Q5(-1)를 분리 채점하고 비공식 점수 스냅 및 무근거 Certain을 이중 차단한다', () => {
@@ -295,7 +293,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       facts: baseFacts,
       ruleWho,
       aiWho: 'Certain (확실함)',
-      hasRecoveryEvidence: true,
     });
     expect(guardCertain.blocked).toBe(true);
     expect(v5Certain.ok).toBe(false);

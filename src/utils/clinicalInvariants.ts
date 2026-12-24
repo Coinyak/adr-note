@@ -118,6 +118,8 @@ export interface CausalityGuardFacts {
   rechallengeRecurred?: boolean | null;
   specificTestPositive?: boolean | null;
   hasRecoveryEvidence?: boolean;
+  /** 약을 줄이거나 끊지 않고 계속 썼다. 회복했어도 중단 후 호전은 아니다. */
+  continued?: boolean;
   aiKorItems?: CausalityChecklistItem[];
 }
 
@@ -137,16 +139,17 @@ function temporalGuardReason(facts: CausalityGuardFacts): string {
 }
 
 export interface AiCausalityUpgradeDecision {
+  /** 확인된 사실과 어긋나 규칙 등급을 쓴다. */
   blocked: boolean;
-  localGrade?: string;
-  aiGrade?: string;
-  reason?: string;
+  /** 막지는 않지만 앱이 확인하지 못한 기준. */
+  unconfirmed?: string;
   message?: string;
 }
 
 /**
- * AI가 제시한 인과성 등급이 객관적 모순·자기모순 5종에 해당하면 확정하지 않는다.
- * 주관 해석 차이(병용약·비약물 원인 미상 등)는 차단하지 않고 비교 카드에 맡긴다.
+ * AI가 제시한 WHO 등급을 공식 기준과 대조한다.
+ * 확인된 사실(시간 역전, 호전 없음, 대체 원인, AI 자신의 문항)과 어긋날 때만 막는다.
+ * 앱이 찾지 못한 것(미상)은 틀렸다는 근거가 아니다. AI 등급을 남기고 확인하지 못한 기준을 알린다.
  */
 export function assessAiCausalityUpgrade(
   localWho: string,
@@ -159,12 +162,9 @@ export function assessAiCausalityUpgrade(
   const aiRank = WHO_GRADE_RANK[aiGrade];
   const blockWith = (reason: string): AiCausalityUpgradeDecision => ({
     blocked: true,
-    localGrade,
-    aiGrade,
-    reason,
     message: localGrade === aiGrade
-      ? `AI가 제시한 ${aiGrade} 등급은 체크리스트 근거와 모순됩니다(${reason}). 규칙 평가표로 대체했습니다.`
-      : `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(${reason}). 규칙 등급을 유지했습니다.`,
+      ? `AI 등급(${aiGrade})과 AI의 문항 판단이 서로 맞지 않습니다(${reason}). 문항별 근거를 확인해 주세요.`
+      : `AI 등급(${aiGrade})이 확인된 사실이나 공식 기준과 맞지 않아(${reason}) 규칙 등급(${localGrade})을 표시합니다.`,
   });
 
   if (aiGrade === 'Certain' && facts.rechallengeRecurred !== true && facts.specificTestPositive !== true) {
@@ -177,19 +177,24 @@ export function assessAiCausalityUpgrade(
   }
   if (aiRank < WHO_GRADE_RANK.Probable) return { blocked: false };
 
-  const reasons: string[] = [];
-  if (facts.temporalOk !== true) reasons.push(temporalGuardReason(facts));
-  if (facts.dechallengeImproved === false) reasons.push('중단 후 호전 없음');
-  else if (facts.dechallengeImproved !== true && !facts.hasRecoveryEvidence) {
-    reasons.push('중단 후 호전 여부 미상');
-  }
-  if (facts.concomCanExplain === true) reasons.push('병용약으로 설명 가능');
-  if (facts.nonDrugExplain === true) reasons.push('비약물 대체 원인 존재');
+  const conflicts: string[] = [];
+  if (facts.dechallengeImproved === false) conflicts.push('중단 후 호전 없음');
+  if (facts.concomCanExplain === true) conflicts.push('병용약으로 설명 가능');
+  if (facts.nonDrugExplain === true) conflicts.push('비약물 대체 원인 존재');
   const selfContradiction = hasChecklistSelfContradiction(aiWho, facts.aiKorItems);
-  if (selfContradiction) reasons.push(selfContradiction);
-  if (reasons.length === 0) return { blocked: false };
-
-  return blockWith(reasons.join(' · '));
+  if (selfContradiction) conflicts.push(selfContradiction);
+  const unknowns: string[] = [];
+  if (facts.temporalOk !== true) unknowns.push(temporalGuardReason(facts));
+  if (facts.dechallengeImproved == null && facts.continued) unknowns.push('중단 후 호전(계속 투여함)');
+  else if (facts.dechallengeImproved == null && !facts.hasRecoveryEvidence) unknowns.push('중단 후 호전 여부 미상');
+  if (conflicts.length > 0) return blockWith([...unknowns, ...conflicts].join(' · '));
+  if (unknowns.length === 0) return { blocked: false };
+  const unconfirmed = unknowns.join(' · ');
+  return {
+    blocked: false,
+    unconfirmed,
+    message: `AI 등급(${aiGrade})을 유지했습니다. 앱이 확인하지 못한 기준: ${unconfirmed}. 규칙 계산: ${localGrade}.`,
+  };
 }
 
 const STOP_IMPROVEMENT_RE =

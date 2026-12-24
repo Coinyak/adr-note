@@ -4,6 +4,7 @@ import { applyScopedAnswers } from './clarificationApply';
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { continuedActionState } from '../utils/continuedAction';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
   filterAiChecklistAgainstFacts,
@@ -132,57 +133,13 @@ export function replaceAiPairEvals(
     return {
       ...pair,
       id: `ai_pair_${index}_${pair.term}`,
+      aiWho: pair.who,
+      ...(old?.whoLocked ? { who: old.who, whoLocked: true } : {}),
       korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
       naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
     };
   });
   return dedupePairEvals(pairs);
-}
-
-const WHO_RANK: Record<string, number> = {
-  Certain: 5,
-  Probable: 4,
-  Possible: 3,
-  Conditional: 2,
-  Unlikely: 1,
-  Unassessable: 0,
-};
-
-/** 상단 판정 카드가 쌍별 표와 어긋나지 않도록 사례 대표 쌍 하나를 고른다. */
-export function representativePairEval(pairs: PairEval[]): PairEval | null {
-  if (pairs.length === 0) return null;
-  const rank = (pair: PairEval): number => {
-    const key = Object.keys(WHO_RANK).find((candidate) => pair.who.includes(candidate));
-    return key ? WHO_RANK[key] : -1;
-  };
-  return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
-}
-
-function koreanGradeKey(kor: string): string {
-  const match = (kor || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
-  return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
-}
-
-function naranjoGradeKey(naranjo: string): string {
-  const match = (naranjo || '').match(/(Definite|Probable|Possible|Doubtful|Unassessable|평가불가)/i);
-  return match ? match[1].toLowerCase() : (naranjo || '').trim().toLowerCase();
-}
-
-/**
- * 상단 판정 카드는 대표값 하나만 보여 준다.
- * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
- * - 여러 쌍이어도 WHO-UMC·한국형·Naranjo 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
- * - 등급이 섞여 있으면 null을 돌려 호출부가 선택한 기준 계산값을 유지하게 한다.
- */
-export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
-  if (pairs.length === 0) return null;
-  if (pairs.length === 1) return representativePairEval(pairs);
-  const whoKeys = pairs.map((pair) => extractWhoKey(pair.who));
-  if (whoKeys.some((key) => key === null)) return null;
-  const uniformWho = new Set(whoKeys).size === 1;
-  const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
-  const uniformNaranjo = new Set(pairs.map((pair) => naranjoGradeKey(pair.naranjo))).size === 1;
-  return uniformWho && uniformKor && uniformNaranjo ? representativePairEval(pairs) : null;
 }
 
 export { drugNameMatches } from '../utils/drugNameMatch';
@@ -211,6 +168,7 @@ export async function buildPairEvalsForCase(
       // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
+      const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
       const recoveryAnswered = applyScopedAnswers(
         c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
@@ -246,7 +204,9 @@ export async function buildPairEvalsForCase(
       // 이전 저장된 일반 등급을 재사용하지 않는다. 다만 AI가 Possible 이상으로 올린 경우에는
       // 등급을 채택하지 않더라도 상향 불일치(gradeConflict)는 표시해야 한다.
       const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
-      const rawAiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
+      const lockedWho = matchedSuspect && candidate?.whoLocked ? candidate.who : '';
+      const givenWho = aiPair?.aiWho || (lockedWho ? '' : aiPair?.who);
+      const rawAiWho = givenWho && givenWho !== '미평가' ? givenWho : '';
       // 확정된 공통 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다.
       const validKorItems = aiPair?.korItems?.length
         ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems, recoveryAnswered)
@@ -273,12 +233,13 @@ export async function buildPairEvalsForCase(
       const specificTestPositive = facts.specificTestPositive === true
         || hasLockedKorSpecificTestPositive(existingLocked.korItems)
         || (singlePairCase && hasLockedKorSpecificTestPositive(c.evalSummary.korItems));
-      // AI가 제시한 등급·체크리스트가 객관적 모순·자기모순에 해당하면 확정하지 않고 규칙 등급을 유지한다.
+      // 확인된 사실과 어긋나는 AI 등급만 규칙 등급으로 바꾸고, 확인하지 못한 기준은 알리기만 한다.
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
             ...facts,
             specificTestPositive,
             hasRecoveryEvidence,
+            continued,
             aiKorItems: aiPair?.korItems?.length
               ? (sanitizedKor?.aiAuthoredItems ?? [])
               : aiPair?.korItems?.filter((item) => !item.locked),
@@ -311,7 +272,11 @@ export async function buildPairEvalsForCase(
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (acceptedAiWho || computed.who) : '미평가',
+        who: suspect ? (lockedWho || acceptedAiWho || computed.who) : '미평가',
+        ...(rawAiWho ? { aiWho: rawAiWho } : {}),
+        ...(suspect ? { ruleWho: computed.who } : {}),
+        ...(blockedUpgrade ? { whoBlocked: true } : {}),
+        ...(lockedWho ? { whoLocked: true } : {}),
         kor: suspect ? (useAiKorItems ? sanitizedKor!.summary : acceptedAiKor || computed.kor) : '미평가',
         naranjo: suspect
           ? (useAiNaranjoItems ? sanitizedNaranjo!.summary : acceptedAiNaranjo || computed.naranjo)
@@ -321,7 +286,7 @@ export async function buildPairEvalsForCase(
         outcome: adr.outcome,
         source: acceptedAiWho || aiKorAccepted || aiNaranjoAccepted
           || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
-        ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
+        ...(upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
         korItems: suspect
           ? (useAiKorItems ? sanitizedKor!.items : !acceptedAiKor ? computed.korItems : undefined)
           : undefined,

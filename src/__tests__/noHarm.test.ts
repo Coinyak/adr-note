@@ -21,8 +21,9 @@ describe.each(['short', 'long'] as const)('%s', (path) => {
     const tables = path === 'long' ? longExtract : short;
     const result = await runReview({ ...createBlankCase(), id: `no_harm_${path}_${chart.id}`, isBlank: false, detail: source, rawEmr: source },
       async ({ systemPrompt, userPrompt }) => (`${systemPrompt}${userPrompt}`.includes('검토의견 합성기') ? longOpinion : tables));
-    const before = scoreTables(chart, extractJsonFromReply<Tables>(tables)!);
-    const after = scoreTables(chart, result!.final);
+    const answered = extractJsonFromReply<{ causality?: { who?: string } }>(path === 'long' ? longOpinion : short)?.causality?.who;
+    const before = scoreTables(chart, extractJsonFromReply<Tables>(tables)!, answered);
+    const after = scoreTables(chart, result!.final, result!.final.evalSummary.who);
     expect(Object.keys(before).filter((cell) => before[cell] && !after[cell])).toEqual([]);
     expect(result!.final.opinion.trim()).not.toBe('');
     expect(result!.violations.filter((item) => item.details?.reason === 'date').map((item) => item.message)).toEqual([]);

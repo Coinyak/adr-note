@@ -35,7 +35,7 @@ import { reasoningEffortHint } from './effortHint';
 import { runLongEmrPipeline, type LongEmrPipelineOutput } from './longEmrPipeline';
 import {
   buildFactsFromRows,
-  dropV1BlockedRows, hasRowOrSpanRecoveryEvidence, applySinglePairSpecificTestLock,
+  dropV1BlockedRows, applySinglePairSpecificTestLock,
   type PipelineRuleEval,
   type StepAExtraction,
 } from './longEmrPipelineSupport';
@@ -285,8 +285,6 @@ async function verifySingleReview(
     ruleEval: { who: ruleEval.who },
     aiEval: parsed.data.causality?.who ? { who: parsed.data.causality.who } : undefined,
     policy: opts.policy,
-    hasRecoveryEvidence: hasRowOrSpanRecoveryEvidence({
-      adrRows: rows.adrRows, spans: doc?.spans, annotations: doc?.annotations, curation: doc?.curation, fallbackText: rawText }),
   });
   // 보류된 필드의 위반은 행을 정리한 뒤에도 검증 요약에 남겨 사용자가 확인할 수 있게 한다.
   const verificationViolations = verification.violations.filter((item) =>

@@ -1,14 +1,13 @@
 import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
-import type { EmrCurationState, EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
+import type { EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
 import { createBlankCase } from '../../data/seedCases';
 import {
   hasLockedKorSpecificTestPositive,
-  isPositiveRecoveryOutcome,
   isSinglePairCase,
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
-import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
+import { deriveClinicalFacts } from '../../domain/temporalFacts';
 import { readRowCells, parseChecklistItems } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -402,75 +401,6 @@ export function applySinglePairSpecificTestLock(
     return { ...facts, specificTestPositive: true };
   }
   return facts;
-}
-
-/** 현재 이상반응 outcome과 연결/활성 스팬에서만 회복 근거를 계산한다(과거력·부정·예정·미투약 제외). */
-export function hasRowOrSpanRecoveryEvidence(input: {
-  adrRows: readonly AdrRow[];
-  spans?: readonly EmrSpan[];
-  annotations?: readonly EmrSpanAnnotation[];
-  curation?: readonly EmrCurationState[];
-  fallbackText?: string;
-}): boolean {
-  if (input.adrRows.some((row) => isPositiveRecoveryOutcome(String(row.outcome ?? '')))) return true;
-  if (input.spans?.length) {
-    const annotationBySpan = new Map((input.annotations ?? []).map((item) => [item.spanId, item]));
-    const poolBySpan = new Map((input.curation ?? []).map((item) => [item.spanId, item.pool]));
-    const terms = Array.from(new Set(
-      input.adrRows.map((row) => String(row.term ?? '').trim()).filter(Boolean),
-    ));
-    const excludedByAnnotation = (span: EmrSpan): boolean => {
-      const annotation = annotationBySpan.get(span.spanId);
-      if (!annotation) return false;
-      return annotation.polarity === 'negated'
-        || annotation.temporality === 'historical'
-        || annotation.temporality === 'scheduled_future'
-        || annotation.adminStatus === 'not_administered';
-    };
-    const mentionsTerm = (text: string): boolean => {
-      const lowered = text.toLowerCase();
-      return terms.some((term) => lowered.includes(term.toLowerCase()));
-    };
-    const genericSubject = /^(?:환자|보호자|증상|상태|경과|이상반응|투약|복용|약물|중단|감량|이후|현재|patient|symptom|symptoms|condition|reaction)$/i;
-    // 단일 이상반응의 주어 없는 경과 문장은 허용하되 다른 증상 주어(한·영문)가 붙은 절은 제외한다.
-    const hasOtherTopicSubject = (clause: string): boolean => {
-      const match = clause.match(
-        /(?:^|[\s,;])([가-힣A-Za-z][가-힣A-Za-z0-9]{0,12})\s*[은는이가]\s*[^.;\n]{0,30}(?:호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized)/i,
-      ) || clause.match(
-        /^([A-Za-z][A-Za-z0-9-]{1,20})\s+(?:was\s+|has\s+)?(?:subsided|resolved|improved|normalized)\b/i,
-      );
-      if (!match || genericSubject.test(match[1]) || mentionsTerm(match[1])) return false;
-      return true;
-    };
-    const showsTermRecovery = (span: EmrSpan): boolean => {
-      if (excludedByAnnotation(span)) return false;
-      return span.rawExcerpt
-        .split(/[\n\r,;，。；]+|\.(?!\d)/)
-        .map((clause) => clause.trim())
-        .filter(Boolean)
-        .some((clause) => {
-          if (!hasExplicitRecoveryEvidence(clause)) return false;
-          if (terms.length === 0 || mentionsTerm(clause)) return true;
-          return terms.length === 1 && !hasOtherTopicSubject(clause);
-        });
-    };
-    const linkedIds = new Set<string>();
-    for (const row of input.adrRows) {
-      for (const ref of row.evidenceSpans ?? []) {
-        const spanId = ref.spanId || (ref as { span_id?: string }).span_id;
-        if (spanId) linkedIds.add(spanId);
-      }
-    }
-    if (linkedIds.size > 0 && input.spans.some((span) => linkedIds.has(span.spanId) && showsTermRecovery(span))) {
-      return true;
-    }
-    const activeSpans = input.spans.filter((span) => {
-      const pool = poolBySpan.get(span.spanId);
-      return !pool || pool === 'active' || pool === 'flagged';
-    });
-    return activeSpans.some(showsTermRecovery);
-  }
-  return input.fallbackText ? hasExplicitRecoveryEvidence(input.fallbackText) : false;
 }
 
 /**

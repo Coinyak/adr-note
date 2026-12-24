@@ -141,7 +141,14 @@ export interface PairEval {
   sae: string;
   outcome: string;
   source?: 'ai' | 'rule';
-  /** AI 상향 등급을 규칙 근거와 맞지 않아 보수적으로 유지했을 때의 안내. */
+  /** AI가 낸 WHO 등급과 앱이 공식 규칙으로 계산한 WHO 등급. 평가자가 비교해 고를 수 있게 둘 다 남긴다. */
+  aiWho?: string;
+  ruleWho?: string;
+  /** AI 등급이 확인된 사실과 어긋나 규칙 등급을 표시했다. */
+  whoBlocked?: boolean;
+  /** 평가자가 고른 WHO 등급. 다시 리뷰하거나 계산해도 바꾸지 않는다. */
+  whoLocked?: boolean;
+  /** AI 등급을 막은 이유나 앱이 확인하지 못한 기준. */
   gradeConflict?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
@@ -149,6 +156,8 @@ export interface PairEval {
 
 export interface EvalSummary {
   who: string;
+  /** 평가자가 대표 등급을 고른 때의 쌍 구성. 구성이 달라지면 고른 등급을 이어 쓰지 않는다. */
+  whoLockedFor?: string;
   kor: string;
   naranjo: string;
   ctcae: string;

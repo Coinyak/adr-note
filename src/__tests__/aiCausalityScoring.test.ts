@@ -197,7 +197,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
         ...facts, rechallengeRecurred: rechallenge, specificTestPositive: specific,
       });
       expect(blocked.blocked).toBe(true);
-      expect(blocked.reason).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+      expect(blocked.message).toContain('재투여 양성 또는 결정적 특이검사 미확인');
     }
 
     const c: AdrCase = {
@@ -229,7 +229,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       nonDrugExplain: null,
     });
     expect(contradictory.blocked).toBe(true);
-    expect(contradictory.reason).toContain('시간적 선후관계 모순');
+    expect(contradictory.message).toContain('시간적 선후관계 모순');
     expect(assessAiCausalityUpgrade('Unlikely (가능성 적음)', 'Unlikely (가능성 적음)', {
       temporalOk: false, temporalState: 'contradictory',
     }).blocked).toBe(false);
@@ -242,7 +242,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       nonDrugExplain: null,
     });
     expect(missing.blocked).toBe(true);
-    expect(missing.reason).toContain('시간적 선후관계 미확인');
+    expect(missing.message).toContain('시간적 선후관계 미확인');
     expect(assessAiCausalityUpgrade('Unassessable (평가불가)', 'Unassessable (평가불가)', {
       temporalOk: null, temporalState: 'missing_unverifiable',
     }).blocked).toBe(false);
