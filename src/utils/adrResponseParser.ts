@@ -110,7 +110,7 @@ export type ParseAdrUpdateResult =
 /** 문자열 안의 줄바꿈·탭과, `$\mu$g`처럼 JSON에 없는 역슬래시 때문에 답 전체를 버리지 않게 바로잡는다. 글자는 바꾸지 않는다. */
 export function repairJsonStrings(raw: string): string {
   // 수식 안의 `\nu`·`\text`는 줄바꿈·탭이 아니라 명령이다. 이미 `\\`로 적은 것은 그대로 둔다.
-  const input = raw.replace(/\$[^$"\n]+\$/g, (math) => math.replace(/\\\\|\\(?=[a-z]{2})/gi, '\\\\'));
+  const input = raw.replace(/\$(?:\\.|[^$"\\\n])+\$/g, (math) => math.replace(/\\\\|\\(?=[a-z]{2})/gi, '\\\\'));
   let out = '';
   let inString = false;
   let escaped = false;

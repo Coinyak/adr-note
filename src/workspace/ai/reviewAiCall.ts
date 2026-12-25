@@ -575,7 +575,7 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
     }
     let decomposed = await decomposedReviewCall(opts, session, limit.chars());
     const retrySmall = !decomposed && limit.refused() && !opts.signal.aborted;
-    limit.useSmall();
+    limit.useSmall(); // 마지막 단일 요청은 나눌 수 없으므로 전환을 막지 않는다.
     if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit.chars());
     if (decomposed) return decomposed;
     if (opts.signal.aborted) {

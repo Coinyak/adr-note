@@ -193,6 +193,15 @@ test.each([['{"adrRows":[]}'], ['```json\n{"adrRows":[]}\n```'], ['{"opinion":"�
   expect(output.error).toContain('검토의견이 없습니다');
 });
 
+test('수식 안에 따옴표가 있어도 두 읽기 경로 모두 명령을 보존한다', () => {
+  const broken = '{"opinion":"$\\mu$ $\\text{\\"단위\\"}$","detail":"5$\\n둘째 줄"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  const expected = { opinion: '$\\mu$ $\\text{"단위"}$', detail: '5$\n둘째 줄' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${broken}\n\`\`\``);
+  expect(parsed.ok && [parsed.data.opinion, parsed.data.detail]).toEqual([expected.opinion, expected.detail]);
+});
+
 describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
   const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
   const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };
