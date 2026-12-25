@@ -243,3 +243,9 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
     expect(v3Errors({ rawText: flaggedPipe, opinion: 'BP 72/41, HR 128회/분, RR 9회/분, BT 36.6℃, SpO2 87%였다.' })).toEqual([]);
   });
 });
+
+test.each(['회/min', '회/분', '/min', 'bpm'])('활력징후 머리글의 분당 횟수(%s)를 단위로 남겨 다른 단위의 의견을 막는다', (unit) => {
+  const rawText = `시간\tHR(PR)(${unit})\tRR(${unit})\n09:00\t120\t28`;
+  for (const opinion of ['HR 120회/분, RR 28회/분이었다.', 'HR 120 bpm이었다.', 'HR 120, RR 28이었다.']) expect(v3Errors({ rawText, opinion }), opinion).toEqual([]);
+  for (const opinion of ['HR 120 mg/dL였다.', 'RR 28%였다.', 'HR 121 bpm이었다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
+});

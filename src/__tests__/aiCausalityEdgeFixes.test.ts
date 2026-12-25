@@ -280,7 +280,7 @@ describe('PR #130 신규 소견 — 4. 축약 약명 AI 쌍 1:1 매칭', () => {
     expect(b?.who).not.toBe('Probable (상당히 확실함)');
   });
 
-  test('병합되지 않은 유효 AI 쌍은 별도 쌍으로 보존하고 모호한 축약 쌍은 추가하지 않는다', () => {
+  test('이름을 다르게 적은 AI 쌍은 같은 약의 쌍에 채우고, 빈 쌍을 따로 남기지 않는다', () => {
     const parsed = buildParsedReview(outputWith(
       ['합성약 A', '합성약 B'],
       [
@@ -291,8 +291,9 @@ describe('PR #130 신규 소견 — 4. 축약 약명 AI 쌍 1:1 매칭', () => {
     expect(parsed?.ok).toBe(true);
     if (!parsed?.ok) return;
     const pairs = parsed.data.causality?.pairs ?? [];
-    expect(pairs).toHaveLength(3);
-    const preserved = pairs.find((pair) => pair.drug === '합성약 A (성분명)');
+    // 빈 쌍이 함께 남으면 뒤에서 중복으로 합쳐질 때 AI 평가가 버려진다.
+    expect(pairs).toHaveLength(2);
+    const preserved = pairs.find((pair) => pair.drug === '합성약 A');
     expect(preserved?.who).toBe('Probable (상당히 확실함)');
     expect(preserved?.korItems).toHaveLength(1);
     expect(pairs.find((pair) => pair.drug === '합성약 B')?.korItems).toHaveLength(1);

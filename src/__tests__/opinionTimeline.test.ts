@@ -5,9 +5,10 @@ import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
-import { formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
+import { collectEventTimeline, formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
+import { extractJsonFromReply, normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
+import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { excludeSpan } from './support/excludeSpan';
 
 /** 같은 날 안에서 증상이 약보다 먼저였는지 의견 단계가 볼 수 있어야 한다. 원문은 모두 합성이다. */
@@ -183,4 +184,39 @@ test('32,000자를 넘는 원문에서도 검증된 환자 진단·진료과를 
   expect(opinionPrompt).toContain('"dept":"정형외과"');
   expect(opinionPrompt).toContain('"dx":"합성 진단명"');
   expect(opinionPrompt).not.toContain('99kg');
+});
+
+test('사건 하나를 잘못 적어 JSON이 깨져도 나머지 사건은 남긴다', async () => {
+  const source = `${NURSING}\n\n${ORDERS}`;
+  const broken = '```json\n{"timeline":[{"time":"2026-12-03 14:25","event":"오심","quote":"메스꺼워 식사를 남겼다고 함"},{"time":"2026-12-03","event":"검사","quote":"TTE", "Carotid US"},{"time":"2026-12-03 16:00","event":"첫 투여","quote":"합성약 A 50mg inj"}]}\n```';
+  const events = await collectEventTimeline({ sentText: source, wholeSource: true, callMap: async () => broken, extractJson: extractJsonFromReply });
+  expect(events.map((item) => item.event)).toEqual(['오심', '첫 투여']);
+});
+
+describe('표와 의견에서 약 이름을 다르게 적은 평가', () => {
+  const raw = [NURSING, ORDERS, '(2) 합성약 B 75mg tab 1 tab\tD0\t09:00/Y', filler(9_000)].join('\n\n');
+  const doc = indexEmrLocal(raw, 'pair_names');
+  const cite = (quote: string) => [{ spanId: doc.spans.find((span) => span.rawExcerpt.includes(quote))!.spanId, quote }];
+  const evaluate = async (links: string[], aiPairs: Array<[string, string]>) => {
+    const output = await runLongEmrPipeline({
+      rawEmr: raw, caseId: 'pair_names', reportConfig: DEFAULT_REPORT_CONFIG, doc, skipLiterature: true, enableChunkMap: false,
+      callAi: async (_prompt, { stage }) => JSON.stringify(stage === 'opinion'
+        ? { opinion: '합성 의견이다.', causality: { who: 'Possible', pairs: aiPairs.map(([drug, who]) => ({ term: '오심', drug, who })) } }
+        : {
+          concomRows: [], questions: [], pairEvals: links.map((drug) => ({ term: '오심', drug })),
+          adrRows: [{ term: '오심', startDate: '2026-12-03', evidenceSpans: cite('메스꺼워 식사를 남겼다고 함.') }],
+          suspectRows: [{ drug: '합성약 A 50mg inj (성분가)', evidenceSpans: cite('합성약 A 50mg inj') }, { drug: '합성약 B 75mg tab (성분나)', evidenceSpans: cite('합성약 B 75mg tab') }],
+        }),
+    });
+    return buildParsedReview(output)?.data.causality?.pairs?.map((pair) => [pair.drug, pair.who]);
+  };
+
+  test('의심약이 둘이어도 짧은 이름의 연결에 AI 평가를 채우고 빈 평가를 남기지 않는다', async () => {
+    expect(await evaluate(['합성약 A', '합성약 B'], [['합성약 A 50mg inj (성분가)', 'Unlikely'], ['합성약 B 75mg tab (성분나)', 'Possible']])).toEqual([['합성약 A', 'Unlikely'], ['합성약 B', 'Possible']]);
+  });
+
+  test('이름이나 함량이 다른 약의 평가를 가져오지 않는다', async () => {
+    const pairs = await evaluate(['합성약 A 50mg', '합성약 B'], [['합성약 A 100mg', 'Unlikely'], ['합성약 C', 'Certain']]);
+    expect(pairs?.filter(([drug]) => ['합성약 A 50mg', '합성약 B'].includes(String(drug))).every(([, who]) => who !== 'Unlikely' && who !== 'Certain')).toBe(true);
+  });
 });

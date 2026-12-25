@@ -24,8 +24,8 @@ const ALLOWED_PARENS: Record<Column, ReadonlySet<string>> = {
   BP: new Set(['mmhg']),
   systolic: new Set(['mmhg']),
   diastolic: new Set(['mmhg']),
-  HR: new Set(['pr', 'hr', 'bpm', '/min', '회/min', '회/분']),
-  RR: new Set(['/min', '회/min', '회/분', 'bpm']),
+  HR: new Set(['pr', 'hr', 'bpm']),
+  RR: new Set(['bpm']),
   BT: new Set(['°c', '°f']),
   SpO2: new Set(['%']),
 };
@@ -35,6 +35,8 @@ const PLACEHOLDER_RE = /^[-–—/]+$/;
 function normalizeHeaderToken(raw: string, deps: LabTableDeps): string {
   const token = raw.trim().toLowerCase().replace(/\s+/g, '');
   if (token === '℉' || token === '°f') return '°f';
+  // 맥박과 호흡의 분당 횟수는 표기가 달라도 같은 단위다.
+  if (/^회?\/(?:min|분)$/.test(token)) return 'bpm';
   return deps.normalizeAnalyteUnit(token);
 }
 

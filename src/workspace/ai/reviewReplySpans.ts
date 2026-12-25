@@ -59,15 +59,17 @@ function findAiPair(
   const exact = aiPairs.find((pair) => reviewPairKey(pair.term, pair.drug) === key);
   if (exact) return exact;
   const termKey = normalizePairPart(base.term);
-  const sameTerm = aiPairs.filter((pair) => normalizePairPart(pair.term) === termKey);
-  if (sameTerm.length !== 1) return undefined;
-  const candidate = sameTerm[0];
+  // 표 단계는 '합성약 A', 의견 단계는 '합성약 A 50mg (성분)'처럼 적을 때가 있다. 의심약이 여럿이어도 이름으로 짝을 찾는다.
+  const sameDrug = aiPairs.filter((pair) => normalizePairPart(pair.term) === termKey
+    && strengthsCompatible(base.drug, pair.drug)
+    && (drugNameMatches(pair.drug, base.drug) || drugNameMatches(base.drug, pair.drug)));
+  if (sameDrug.length !== 1) return undefined;
+  const candidate = sameDrug[0];
   const matchingBase = basePairs.filter((pair) =>
     normalizePairPart(pair.term) === termKey
     && (drugNameMatches(pair.drug, candidate.drug) || drugNameMatches(candidate.drug, pair.drug)));
   if (matchingBase.length !== 1) return undefined;
   if (reviewPairKey(matchingBase[0].term, matchingBase[0].drug) !== key) return undefined;
-  if (!strengthsCompatible(base.drug, candidate.drug)) return undefined;
   return candidate;
 }
 

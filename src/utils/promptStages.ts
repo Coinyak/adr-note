@@ -213,6 +213,6 @@ export function buildStepCPrompt(params: {
     CAUSALITY_CHECKLIST_RULE,
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
-    `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"WHO-UMC 등급: 위 정의의 영문 (한글) 이름","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
+    `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로","pairs":[{"term":"이상반응","drug":"의심약","who":"위와 같은 형식의 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
   ].filter(Boolean).join('\n\n');
 }

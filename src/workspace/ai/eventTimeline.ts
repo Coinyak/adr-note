@@ -41,6 +41,19 @@ export function normalizeTimeline(raw: unknown, source: string): TimelineEvent[]
     .sort((a, b) => timeBucket(a.time) - timeBucket(b.time) || a.time.localeCompare(b.time));
 }
 
+/** 사건 하나를 잘못 적어 JSON이 깨져도 나머지 사건은 살린다. */
+function eventsIn(reply: string, extractJson: (reply: string) => Record<string, unknown> | null): unknown[] {
+  const events = extractJson(reply)?.timeline;
+  if (Array.isArray(events)) return events;
+  return Array.from(reply.matchAll(/\{[^{}]*\}/g)).flatMap(([text]) => {
+    try {
+      return [JSON.parse(text) as unknown];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** 청크별로 사건표 응답을 모아 인용 확인·중복 제거·정렬을 수행한다. */
 export async function collectEventTimeline(params: {
   sentText: string;
@@ -54,8 +67,7 @@ export async function collectEventTimeline(params: {
   for (const chunk of chunks) {
     params.onCall?.();
     const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)));
-    const events = params.extractJson(reply)?.timeline;
-    if (Array.isArray(events)) found.push(...events);
+    found.push(...eventsIn(reply, params.extractJson));
   }
   return normalizeTimeline(found, params.sentText);
 }
