@@ -1,3 +1,6 @@
+#[path = "custom_models.rs"]
+mod custom_models;
+
 use super::{
     legacy_plaintext_exists, load_secret, validate_provider_url, LlmConfig, ProviderKind,
     ProviderStatus,
@@ -545,33 +548,7 @@ async fn fetch_live_api_models(
             }
         }
         "customOpenAi" => {
-            if validate_provider_url(&ProviderKind::CustomOpenAi, cfg).is_err() {
-                return Vec::new();
-            }
-            let base = cfg.custom_base_url.trim_end_matches('/');
-            if base.is_empty() {
-                return Vec::new();
-            }
-            let url = format!("{base}/models");
-            let mut req = client.get(&url);
-            if let Some(k) = key {
-                req = req.bearer_auth(k);
-            }
-            if let Ok(resp) = req.send().await {
-                if resp.status().is_success() {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        return json["data"]
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|m| m["id"].as_str().map(String::from))
-                                    .take(40)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                    }
-                }
-            }
+            return custom_models::probe_custom_openai_models(client, cfg, key).await.models;
         }
         _ => {}
     }
@@ -777,9 +754,16 @@ pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bo
                 None => None,
             }
         } else { None };
+        let custom_probe = if id == "customOpenAi" && available {
+            Some(custom_models::probe_custom_openai_models(&client, cfg, saved_key.as_deref()).await)
+        } else {
+            None
+        };
         let fallback_models = id == "openAiApi" && has_key && openai_models.is_none();
         let models = if id == "openAiApi" {
             openai_models.unwrap_or_default()
+        } else if let Some(probe) = &custom_probe {
+            probe.models.clone()
         } else if available {
             fetch_live_api_models(&client, id, cfg, saved_key.as_deref()).await
         } else {
@@ -799,6 +783,16 @@ pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bo
             available,
             detail: if let Some(err) = secret_error {
                 format!("API 키 보관 오류: {err}")
+            } else if let Some(probe) = custom_probe {
+                if probe.ok && !probe.models.is_empty() {
+                    format!("연결됨 (모델 {}개)", probe.models.len())
+                } else if probe.ok {
+                    "연결됨 (모델 목록 비어 있음 · 직접 입력 가능)".into()
+                } else if has_key {
+                    "URL·키 설정됨 (모델 목록 미응답 · 직접 입력 가능)".into()
+                } else {
+                    "URL 설정됨 (모델 목록 미응답 · 직접 입력 가능)".into()
+                }
             } else if has_key && legacy_plaintext_exists() {
                 let fallback = if fallback_models { " 모델 목록 조회 실패 · 기본 목록 사용." } else { "" };
                 format!("API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다. 안전한 키체인 이전이 필요합니다.{fallback}")
