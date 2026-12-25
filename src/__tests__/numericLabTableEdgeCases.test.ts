@@ -110,10 +110,14 @@ describe('CodeRabbit PR #192 엣지 케이스 회귀 방지', () => {
     expect(v3Errors({ rawText: mixedTabHeader, opinion: 'ANC 1500' }).length).toBeGreaterThan(0);
 
     const mrnOnlyTab = '검사명\tMRN\t20261201\nANC\t-\t8000';
-    expect(v3Errors({ rawText: mrnOnlyTab, opinion: 'ANC 8000' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: mrnOnlyTab, opinion: 'ANC 8000' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const mrnOnlyPipe = '| 검사명 | MRN | 20261201 |\n| --- | --- | --- |\n| ANC | - | 8000 |';
-    expect(v3Errors({ rawText: mrnOnlyPipe, opinion: 'ANC 8000' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: mrnOnlyPipe, opinion: 'ANC 8000' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const mixedPipeHeader = '| 등록번호 | 20261201 | 2026-12-05 |\n| --- | --- | --- |\n| ANC | 1500 | 420 |';
     expect(v3Errors({ rawText: mixedPipeHeader, opinion: 'ANC 420' })).toEqual([]);
@@ -121,11 +125,15 @@ describe('CodeRabbit PR #192 엣지 케이스 회귀 방지', () => {
 
     const verticalIdAnalyte = 'MRN\tANC\tWBC\n20261201\t1500\t8000';
     expect(extractAnalyteEntries(verticalIdAnalyte, true).get('ANC') ?? []).toEqual([]);
-    expect(v3Errors({ rawText: verticalIdAnalyte, opinion: 'ANC 1500' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: verticalIdAnalyte, opinion: 'ANC 1500' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const verticalIdLong = 'MRN\t검사명\t단위\t값\n20261201\tANC\t/µL\t1500';
     expect(extractAnalyteEntries(verticalIdLong, true).get('ANC') ?? []).toEqual([]);
-    expect(v3Errors({ rawText: verticalIdLong, opinion: 'ANC 1500/µL' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: verticalIdLong, opinion: 'ANC 1500/µL' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     for (const sample of ['검체번호: 20261201', '처방번호[20261201]', '약품코드: 20261201', 'PID: 20261201']) {
       expect(dateMarkersIn(sample)).toEqual([]);
@@ -204,12 +212,20 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
 
   test('활력징후 표는 비활력징후 열·빈 줄 없는 후속 검사표로 새지 않고 1자리 RR·이상치 표기·합쳐진 BP를 읽는다', () => {
     const ecg = '시간\tPR interval\tRR interval\n09:00\t160\t800';
-    expect(v3Errors({ rawText: ecg, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
-    expect(v3Errors({ rawText: ecg, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: ecg, opinion: 'HR 160회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
+    expect(verifyNumericFormulationGuard({ rawText: ecg, opinion: 'RR 800회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const ecgParen = '시간\tPR(ms)\tRR(ms)\n09:00\t160\t800';
-    expect(v3Errors({ rawText: ecgParen, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
-    expect(v3Errors({ rawText: ecgParen, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: ecgParen, opinion: 'HR 160회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
+    expect(verifyNumericFormulationGuard({ rawText: ecgParen, opinion: 'RR 800회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const withRefRow = '시간\tSBP\tDBP\tHR\n정상범위\t120\t80\t100\n09:00\t72\t41\t128';
     expect(v3Errors({ rawText: withRefRow, opinion: 'BP 72/41, HR 128회/분이었다.' })).toEqual([]);
@@ -222,8 +238,12 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
     expect(v3Errors({ rawText: celsius, opinion: 'BT 36.6℃였다.' })).toEqual([]);
 
     const nonVital = '시간\tPRN\t호흡기내과\n09:00\t120\t24';
-    expect(v3Errors({ rawText: nonVital, opinion: 'HR 120회/분이었다.' }).length).toBeGreaterThan(0);
-    expect(v3Errors({ rawText: nonVital, opinion: 'RR 24회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(verifyNumericFormulationGuard({ rawText: nonVital, opinion: 'HR 120회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
+    expect(verifyNumericFormulationGuard({ rawText: nonVital, opinion: 'RR 24회/분이었다.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
 
     const glued = [
       '시간\tSBP\tDBP\tHR\tRR',

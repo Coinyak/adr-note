@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase } from '../types/adr';
 import { holdUngroundedNumbers } from './support/reviewPath';
 import { applyParsedReview } from '../workspace/reviewResult';
@@ -92,8 +93,11 @@ describe('R01 — 원문 관측값의 비교 방향·단위 보존과 참고 기
   test('원문에 인용된 참고 기준은 환자 관측값으로 승격되지 않고 참고 기준 언급은 정상 의견을 유지한다', () => {
     const referenceOnly = sourceCase('정상 참고 ANC <500/µL. 합성약 A 10mg 투여 후 발진.');
     for (const opinion of ['ANC 500/µL 확인.', 'ANC <500/µL 확인.', '환자 ANC 500/mm³ 미만으로 확인됨.']) {
+      expect(verifyNumericFormulationGuard({ rawText: referenceOnly.rawEmr, opinion }).violations, opinion).toEqual([
+        expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+      ]);
       const guarded = holdUngroundedNumbers(referenceOnly, { opinion } as never);
-      expect(guarded.data.opinion, opinion).toBeUndefined();
+      expect(guarded.data.opinion, opinion).toBe(opinion);
     }
     const row = holdUngroundedNumbers(referenceOnly, {
       adrRows: [{ ...referenceOnly.adrRows[0], timeNote: 'ANC <500/µL' }],
