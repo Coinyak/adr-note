@@ -1,4 +1,5 @@
 import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
+import { dateMarkersIn } from './numericDates';
 import { drugKeyForRow, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
 
 /**
@@ -54,6 +55,66 @@ export interface DoseGrounding {
   drugs: string[];
 }
 
+const CONCENTRATION_UNIT_CELL_RE = /^(?:ug|mcg|µg|μg|mg|iu)\s*\/\s*ml$/i;
+const TABLE_CELL_SPLIT_RE = /\t+|\s*\|\s*|\s{2,}/;
+const STANDALONE_NUMBER_CELL_RE = /^\d+(?:,\d{3})*(?:\.\d+)?$/;
+const REF_COL_HEADER_RE = /^(?:참고치|참고\s*범위|정상\s*범위|기준치|ref(?:erence)?(?:\s*range)?)$/i;
+const RESULT_COL_HEADER_RE = /^(?:결과|측정치?|측정\s*결과|수치|농도|result|value|level|conc(?:entration)?)$/i;
+
+/** 격자형 검사표에서 약물 농도 단위 열(ug/mL 등)과 같은 줄의 단독 수치 셀을 근거로 읽는다(범위·날짜·참고치 열 제외). */
+function tabularConcentrationFacts(text: string, drugs: readonly string[]): Array<DoseFact & { drug: string }> {
+  const facts: Array<DoseFact & { drug: string }> = [];
+  let refCols = new Set<number>();
+  let resultCols = new Set<number>();
+  let offset = 0;
+  for (const match of text.matchAll(/([^\r\n]*)(\r?\n|$)/g)) {
+    if (!match[0]) break;
+    const line = match[1];
+    const rawCells = line.split(TABLE_CELL_SPLIT_RE).map((cell) => cell.trim());
+    if (rawCells.filter(Boolean).length < 2) {
+      refCols = new Set();
+      resultCols = new Set();
+      offset += match[0].length;
+      continue;
+    }
+    const nextRef = new Set<number>();
+    const nextResult = new Set<number>();
+    rawCells.forEach((cell, col) => {
+      if (REF_COL_HEADER_RE.test(cell)) nextRef.add(col);
+      else if (RESULT_COL_HEADER_RE.test(cell)) nextResult.add(col);
+    });
+    if (nextRef.size > 0 || nextResult.size > 0) {
+      refCols = nextRef;
+      resultCols = nextResult;
+      offset += match[0].length;
+      continue;
+    }
+    const unitCell = rawCells.find((cell) => CONCENTRATION_UNIT_CELL_RE.test(cell));
+    if (unitCell) {
+      const unitNorm = normalizeDosageToken(`1${unitCell}`).replace(/^1/, '');
+      const rowDrug = rawCells
+        .filter((cell) => cell && !STANDALONE_NUMBER_CELL_RE.test(cell) && !CONCENTRATION_UNIT_CELL_RE.test(cell))
+        .map((cell) => normalizeDrugName(cell))
+        .flatMap((compact) => drugs.filter((name) => compact.includes(normalizeDrugName(name))))[0] ?? '';
+      let cursor = 0;
+      for (let col = 0; col < rawCells.length; col += 1) {
+        const cell = rawCells[col];
+        if (!cell) continue;
+        const at = line.indexOf(cell, cursor);
+        if (at >= 0) cursor = at + cell.length;
+        if (refCols.has(col) || (resultCols.size > 0 && !resultCols.has(col))) continue;
+        if (!STANDALONE_NUMBER_CELL_RE.test(cell) || dateMarkersIn(cell).length > 0) continue;
+        const normalized = normalizeDosageToken(`${cell}${unitCell}`);
+        const amount = tidy(Number(cell.replace(/,/g, '')));
+        const start = offset + (at >= 0 ? at : 0);
+        facts.push({ normalized, raw: `${cell} ${unitCell}`, start, end: start + cell.length, amounts: [amount], unit: unitNorm, drug: rowDrug });
+      }
+    }
+    offset += match[0].length;
+  }
+  return facts;
+}
+
 /** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
 export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = [], tableRows: readonly unknown[] = []): DoseGrounding {
   const compact = normalizeDrugName(text);
@@ -63,7 +124,10 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   });
   // '합성약 AB'를 '합성약 A'로 읽지 않도록 긴 이름부터 찾는다.
   const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
-  const factsOf = (source: string, owner = '') => doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
+  const factsOf = (source: string, owner = '') => [
+    ...doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner })),
+    ...tabularConcentrationFacts(source, drugs).map((fact) => ({ ...fact, drug: fact.drug || drugAt(source, fact, drugs) || owner })),
+  ];
   return { drugs, facts: [...factsOf(text), ...rows.flatMap(({ key, values }) => {
     // 칸마다 따로 읽어, 옆 칸에 적힌 다른 약 이름을 이 칸 용량의 주인으로 보지 않는다.
     const owner = drugs.find((name) => normalizeDrugName(name) === key);
