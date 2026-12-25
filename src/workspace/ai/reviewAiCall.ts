@@ -22,7 +22,7 @@ import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiM
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveOriginText } from '../../utils/a4Origin';
 import { choosePipelineMode, WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
-import { createWholeSourceLimit } from './wholeSourceLimit';
+import { createWholeSourceLimit, linkAbortSignal } from './wholeSourceLimit';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -388,10 +388,11 @@ async function decomposedReviewCall(
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ): Promise<string> => {
     limit.sending(meta.wholeSourceChars ?? 0);
     const leaveMap = limit.trackMap(meta.stage === 'map');
+    const linked = linkAbortSignal(opts.signal, meta.signal);
     const systemPrompt = meta.systemPrompt ?? '당신은 ADR Note의 임상약물감시 분해 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
     const reasoningEffort = stageReasoningEffort(opts.llmConfig.reasoningEffort, 'review');
     const effortHint = reasoningEffortNote(opts.llmConfig.reasoningEffort);
@@ -413,14 +414,15 @@ async function decomposedReviewCall(
             patientNames,
             imagesBase64: [],
             structuredMaskTerms,
-            signal: opts.signal,
+            signal: linked.signal,
             onProgress: opts.reportProgress,
             reasoningEffort,
             injectStreamReviewBrief: false,
             effortHint,
             onAttempt: opts.onAttempt,
           });
-    } finally { leaveMap(); }
+    } finally { linked.cleanup(); leaveMap(); }
+    if (meta.signal?.aborted) throw new Error('병렬 사건표 요청이 중단되었습니다.');
     if (!result) {
       cancelled = true;
       lastError = '사용자가 외부 전송을 취소했습니다.';

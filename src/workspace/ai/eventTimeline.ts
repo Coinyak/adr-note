@@ -58,7 +58,7 @@ function eventsIn(reply: string, extractJson: (reply: string) => Record<string, 
 export async function collectEventTimeline(params: {
   sentText: string;
   wholeSource: boolean;
-  callMap: (prompt: string) => Promise<string>;
+  callMap: (prompt: string, signal?: AbortSignal) => Promise<string>;
   extractJson: (reply: string) => Record<string, unknown> | null;
   onCall?: () => void;
   concurrency?: number;
@@ -66,6 +66,7 @@ export async function collectEventTimeline(params: {
   const chunks = splitEmrIntoChunks(params.sentText, params.wholeSource ? params.sentText.length : undefined);
   const limit = Math.max(1, Math.min(Math.floor(params.concurrency ?? 1) || 1, chunks.length || 1));
   const perChunk: unknown[][] = new Array(chunks.length);
+  const abort = new AbortController();
   let nextIndex = 0;
   let hasError = false;
   let firstError: unknown = null;
@@ -79,12 +80,13 @@ export async function collectEventTimeline(params: {
       const chunk = chunks[index];
       try {
         params.onCall?.();
-        const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)));
+        const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)), abort.signal);
         perChunk[index] = eventsIn(reply, params.extractJson);
       } catch (error) {
         if (!hasError) {
           hasError = true;
           firstError = error;
+          abort.abort();
           rejectFirst(error);
         }
         return;

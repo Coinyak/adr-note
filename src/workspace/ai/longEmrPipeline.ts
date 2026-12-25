@@ -98,7 +98,7 @@ export interface LongEmrPipelineInput {
   detailDistill?: boolean;
   callAi: (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ) => Promise<string>;
   fetchEvidence?: (rows: StepAExtraction) => Promise<LiteratureItem[]> | LiteratureItem[];
   evaluateRules?: (rows: StepAExtraction) => Promise<PipelineRuleEval> | PipelineRuleEval;
@@ -176,7 +176,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const sentText = concatEmrSpans(spans);
   const wholeSource = sentText.length <= (input.wholeSourceMaxChars ?? WHOLE_SOURCE_MAX_CHARS);
   const wholeSourceChars = wholeSource ? sentText.length : 0;
-  const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map', wholeSourceChars });
+  const sendMap = (prompt: string, signal?: AbortSignal) => input.callAi(prompt, { stage: 'map', wholeSourceChars, signal });
   if (mode === 'decomposed' && input.enableChunkMap !== false) {
     try {
       timeline = await collectEventTimeline({
