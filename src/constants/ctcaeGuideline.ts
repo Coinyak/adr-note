@@ -145,7 +145,7 @@ export const SAE_STATUTORY_CRITERIA: ReadonlyArray<{ label: string; detail: stri
 
 /** AI에게 알려 주는 중대성 기준(ICH E2A). 위 표와 같은 다섯 기준이며, 특정 이상반응의 예를 늘리지 않는다. */
 export const SERIOUSNESS_CRITERIA_RULE =
-  '- 중대성(sae)은 CTCAE 등급과 따로, 입원 여부만이 아니라 ICH E2A 기준으로 판단한다: 사망 또는 발생 당시 생명 위협, 입원·입원기간 연장, 지속적이거나 중대한 장애·기능저하, 선천적 기형, 이런 결과를 막기 위해 의학적·외과적 처치가 필요한 의학적으로 중요한 상태. 하나라도 원문 사실로 확인되면 입원 기록이 없어도 그 기준의 중대로 적는다.';
+  '- 중대성(sae)은 CTCAE 등급과 따로, 입원 여부만이 아니라 ICH E2A 기준으로 판단한다: 사망 또는 발생 당시 생명 위협, 입원·입원기간 연장, 지속적이거나 중대한 장애·기능저하, 선천적 기형, 또는 의학적으로 중요한 사건(당장 생명을 위협하거나 입원에 이르지 않더라도, 의학적 판단으로 환자를 위태롭게 할 수 있거나 위 결과를 막기 위해 처치가 필요할 수 있는 경우). 하나라도 원문 사실로 확인되면 입원 기록이 없어도 그 기준의 중대로 적는다.';
 
 /** Extracts numeric CTCAE grade (1-5) from strings like "CTCAE G3 · 중대성(SAE) 검토" or "Grade 2". */
 export function extractCtcaeGradeNumber(text?: string): number {
