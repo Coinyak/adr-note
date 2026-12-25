@@ -7,6 +7,7 @@ const numberOf = (id: string) => Number(id.replace(/\D/g, ''));
 /** 원문의 탭·줄바꿈·겹친 빈칸을 다르게 옮긴 인용을 원문에 적힌 글자로 돌려준다. 글자가 하나라도 다르면 null이다. */
 function sourceQuote(text: string, quote: string): string | null {
   if (text.includes(quote)) return quote;
+  if (!quote || !/\s/.test(quote)) return null;
   const words = quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return text.match(new RegExp(words.join('\\s+')))?.[0] ?? null;
 }
@@ -19,14 +20,13 @@ export function alignEvidenceRefs<T extends object>(rows: readonly T[], spans: r
   const byId = new Map(spans.map((span) => [spanIdOf(span), spanText(span)]));
   const align = (ref: SpanRefLike): SpanRefLike | null => {
     const quote = quoteOf(ref);
-    const own = sourceQuote(byId.get(refId(ref)) ?? '', quote);
-    if (own !== null && byId.has(refId(ref))) return own === quote ? ref : { ...ref, quote: own };
+    if (byId.get(refId(ref))?.includes(quote)) return ref;
     const cited = numberOf(refId(ref));
-    const [nearest] = (quote ? [...byId] : []).flatMap(([spanId, text]) => {
+    const [best] = (quote ? [...byId] : []).flatMap(([spanId, text]) => {
       const found = sourceQuote(text, quote);
-      return found === null ? [] : [{ quote: found, spanId }];
-    }).sort((a, b) => Math.abs(numberOf(a.spanId) - cited) - Math.abs(numberOf(b.spanId) - cited));
-    return nearest ?? null;
+      return found === null ? [] : [{ quote: found, spanId, exact: found === quote }];
+    }).sort((a, b) => Number(!a.exact) - Number(!b.exact) || Math.abs(numberOf(a.spanId) - cited) - Math.abs(numberOf(b.spanId) - cited));
+    return best ? { quote: best.quote, spanId: best.spanId } : null;
   };
   return rows.map((row) => {
     const raw = (row as { evidenceSpans?: unknown }).evidenceSpans;

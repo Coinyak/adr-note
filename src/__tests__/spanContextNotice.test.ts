@@ -90,6 +90,12 @@ describe('인용 바로잡기', () => {
     expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok).toBe(true);
   });
 
+  test('공백만 유사한 구간보다 정확히 일치하는 구간을 우선 고른다', () => {
+    const spans = [{ spanId: 'S0001', rawExcerpt: '합성약 A\t투여함' }, { spanId: 'S0002', rawExcerpt: '합성약 A 투여함' }];
+    const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A 투여함' }] }], spans);
+    expect(row.evidenceSpans).toEqual([{ spanId: 'S0002', quote: '합성약 A 투여함' }]);
+  });
+
   test('글자나 숫자가 다르거나 붙어 있던 글자를 나눈 인용은 되돌리지 않는다', () => {
     const order = [{ spanId: 'S0001', rawExcerpt: '합성약 A 25mg\t투약함. 합성약 B 80mg' }];
     for (const quote of ['합성약 A 2 5mg 투약함', '합성약 A 50mg 투약함', '합성약 A 80mg', '합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {

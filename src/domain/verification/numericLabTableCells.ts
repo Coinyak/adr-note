@@ -234,8 +234,13 @@ export function alignCellToHeader(row: TableRow, header: TableRow, targetCol: nu
   return bestCell;
 }
 
-function stripAbnormalFlags(raw: string): string {
+export function stripAbnormalFlags(raw: string): string {
   return raw.trim().replace(LEADING_FLAG_RE, '').replace(TRAILING_FLAG_RE, '').trim();
+}
+
+export function isRangeCell(cell: TableCell): boolean {
+  const cleaned = stripAbnormalFlags(cell.text);
+  return Boolean(cleaned) && RANGE_VALUE_RE.test(cleaned);
 }
 
 export function isNumericOrPlaceholderCell(cell: TableCell, deps: LabTableDeps, spec?: AnalyteLabelSpec): boolean {

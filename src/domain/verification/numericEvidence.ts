@@ -1,4 +1,5 @@
 import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
+import { extractVitalReadings } from './numericVitalTable';
 import type { SpanLike } from './types';
 
 export type EvidenceComparator = '' | '<' | '<=' | '>' | '>=';
@@ -323,6 +324,7 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
     const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
     suppressedRanges = table.suppressedRanges;
     for (const item of table.entries) push(item.analyte, item.entry);
+    for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
   }
   const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
   for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {

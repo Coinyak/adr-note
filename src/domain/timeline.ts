@@ -142,7 +142,7 @@ function extractClockTimeFromCase(
       const padded = padClockTime(contextual[1]);
       if (padded) return { date, clockTime: padded };
     }
-    if (mode !== 'drugEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || (/^\d{1,2}:\d{2}$/.test(hint) && !isNonAdministeredOrUncertain(hint)))) {
+    if (mode !== 'drugEnd' && mode !== 'adrEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || (/^\d{1,2}:\d{2}$/.test(hint) && !isNonAdministeredOrUncertain(hint)))) {
       const anyTime = hint.match(/\b(\d{1,2}:\d{2})\b/);
       if (anyTime?.[1]) {
         const padded = padClockTime(anyTime[1]);
@@ -261,9 +261,11 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     const drugLabel = s.drug.split('(')[0].trim() || s.drug;
     const rawStart = s.startDate.trim();
     const rawEnd = s.endDate.trim();
+    const startWithClock = rawStart && s.startTime && !rawStart.includes(':') ? `${rawStart} ${s.startTime}` : rawStart;
+    const endWithClock = rawEnd && s.endTime && !rawEnd.includes(':') ? `${rawEnd} ${s.endTime}` : rawEnd;
     const drugMatchGroups = buildDrugMatchGroups(s.drug, s.kpicQuery);
     const endInfo = rawEnd
-      ? extractClockTimeFromCase(c, rawEnd, drugMatchGroups, s.action, 'drugEnd')
+      ? extractClockTimeFromCase(c, endWithClock, drugMatchGroups, s.action, 'drugEnd')
       : undefined;
     const endDisplay = endInfo
       ? endInfo.clockTime
@@ -273,7 +275,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     if (rawStart) {
       const startInfo = extractClockTimeFromCase(
         c,
-        rawStart,
+        startWithClock,
         drugMatchGroups,
         s.doseNote,
         'drugStart',
@@ -313,10 +315,12 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     const drugLabel = cm.drug.split('(')[0].trim() || cm.drug;
     const rawStart = cm.startDate.trim();
     const rawEnd = cm.endDate.trim();
+    const startWithClock = rawStart && cm.startTime && !rawStart.includes(':') ? `${rawStart} ${cm.startTime}` : rawStart;
+    const endWithClock = rawEnd && cm.endTime && !rawEnd.includes(':') ? `${rawEnd} ${cm.endTime}` : rawEnd;
     if (rawStart) {
       const startInfo = extractClockTimeFromCase(
         c,
-        rawStart,
+        startWithClock,
         buildDrugMatchGroups(cm.drug, cm.kpicQuery),
         cm.note,
         'drugStart',
@@ -328,7 +332,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         sortKey: `${startInfo.date}_${clockSort}_1_${drugLabel}`,
         role: 'concom',
         time: timeDisplay,
-        endTime: rawEnd && rawEnd !== rawStart ? rawEnd : undefined,
+        endTime: rawEnd && endWithClock !== timeDisplay ? endWithClock : undefined,
         label: drugLabel,
         tag: '병용',
         adr: false,
@@ -343,8 +347,9 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     if (isPlaceholderText(a.term)) continue;
     const rawStart = a.startDate.trim();
     const rawEnd = a.endDate.trim();
+    const endWithClock = rawEnd && a.endTime && !rawEnd.includes(':') ? `${rawEnd} ${a.endTime}` : rawEnd;
     const symptomKw = [buildSymptomKeywords(a.term)];
-    const endInfo = rawEnd ? extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd') : undefined;
+    const endInfo = rawEnd ? extractClockTimeFromCase(c, endWithClock, symptomKw, a.timeNote, 'adrEnd') : undefined;
     const endDisplay = endInfo
       ? endInfo.clockTime
         ? `${endInfo.date} ${endInfo.clockTime}`

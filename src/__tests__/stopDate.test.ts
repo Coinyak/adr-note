@@ -52,6 +52,7 @@ describe.each([['짧은 원문', false], ['긴 원문', true]])('%s', (_label, l
 
   test('약물 표 규칙을 AI에게 먼저 알려 준다', async () => {
     const { prompts } = await review(WARD, '합성약 A', '2026-12-04', long);
-    expect(prompts[0]).toContain(DRUG_TABLE_RULES);
+    // 긴 원문은 사건의 시각을 먼저 묻고, 그다음에 표를 쓰게 한다.
+    expect(prompts[long ? 1 : 0]).toContain(DRUG_TABLE_RULES);
   });
 });

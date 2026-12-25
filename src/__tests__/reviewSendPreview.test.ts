@@ -43,8 +43,8 @@ function expectPreviewCovers({ sent, preview }: { sent: string; preview: string 
 }
 
 test('분해 단계로 보내는 참고자료와 규칙이 전송 확인 화면에 있다', async () => {
-  const result = await review((prompt) => (prompt.includes('청크 분류기')
-    ? JSON.stringify({ summary: '요약', suspectedSignals: ['발진'] })
+  const result = await review((prompt) => (prompt.includes('사건의 시각을 찾는 정리자')
+    ? JSON.stringify({ timeline: [{ time: '2026-12-01', event: '외래경과', quote: '합성약 A 10mg 투여 후 발진 호전.' }] })
     : prompt.includes('임상약물감시 추출기')
       ? JSON.stringify({ adrRows: [], suspectRows: [], concomRows: [], clinicalReasoning: {}, questions: [] })
       : JSON.stringify({ opinion: '합성 의견입니다.' })));

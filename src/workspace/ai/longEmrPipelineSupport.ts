@@ -19,7 +19,8 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
-import type { ConfirmedCase } from '../../domain/verification/numericEvidence';
+import { splitClock } from './eventTimeline';
+import { buildPatientMeasureGrounding, validatePatientNumericFields, type ConfirmedCase } from '../../domain/verification/numericEvidence';
 
 export interface StepAClinicalReasoning {
   onset?: string;
@@ -162,9 +163,9 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   const source = parsed ?? {};
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
-    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => fillRow(row, ADR_BLANK)), spans),
-    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' })), spans),
-    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => fillRow(row, { ...DRUG_BLANK, note: '' })), spans),
+    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => splitClock(fillRow(row, ADR_BLANK), 'timeNote')), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' }), 'startTime')), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, note: '' }), 'startTime')), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning
@@ -401,6 +402,18 @@ export function applySinglePairSpecificTestLock(
     return { ...facts, specificTestPositive: true };
   }
   return facts;
+}
+
+/** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 제거한다. */
+export function sanitizePatientForStepC(
+  patient: Record<string, string> | undefined,
+  rawEmr: string,
+  meta?: ReadonlyArray<{ k: string; v: string }>,
+): Record<string, string> | undefined {
+  if (!patient) return undefined;
+  const copy = Object.fromEntries(Object.entries(patient).filter(([, value]) => typeof value === 'string' && value.trim()));
+  validatePatientNumericFields(copy, buildPatientMeasureGrounding(rawEmr, meta), rawEmr);
+  return Object.keys(copy).length > 0 ? copy : undefined;
 }
 
 /**

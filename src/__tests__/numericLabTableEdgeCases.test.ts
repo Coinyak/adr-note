@@ -162,3 +162,90 @@ describe('CodeRabbit PR #192 엣지 케이스 회귀 방지', () => {
     expect(v3Errors({ rawText: spaceTableWithProse, opinion: 'ANC 420, AST 310, BT 38.6℃' })).toEqual([]);
   });
 });
+
+describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
+  const LAB = '입원경과 (2026-12-04)\n\n검사명\t참고치\t12-03\t12-04\nWBC\t4.0~10.0 10^3/uL\t8.2\t13.5\nHb\t12.0~16.0 g/dL\t12.1\t7.9\nCreatinine\t0.5~1.2 mg/dL\t0.85\t2.31';
+  const VITAL = '임상관찰기록 (작성일 : 2026-12-04)\n\t활력징후\n시간\tSBP(mmHg)\tDBP(mmHg)\tHR(PR)(회/min)\tRR(회/min)\tBT(℃)\tSpO2(%)\n13:27\t72\t41\t128\t28\t36.6\t87\n13:40\t101\t58\t112\t24\t36.5\t95';
+
+  test.each([['탭', LAB], ['파이프', LAB.replace(/\t/g, ' | ')], ['여러 빈칸', LAB.replace(/\t/g, '   ')]])('머리글 날짜를 월-일로 적은 검사표(%s)에서 정상범위를 환자 값으로 읽지 않는다', (_label, rawText) => {
+    for (const opinion of ['Hb 12.1 g/dL에서 7.9 g/dL로 감소하였다.', 'WBC 13.5로 상승하였다.', 'Cr 2.31 mg/dL이었다.', 'Hb 7.9, Cr 0.85였다.']) expect(v3Errors({ rawText, opinion }), opinion).toEqual([]);
+    for (const opinion of ['Hb 12.0 g/dL이었다.', 'Hb 7.1 g/dL로 감소하였다.', 'Cr 0.5 mg/dL이었다.', 'WBC 4.0이었다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
+  });
+
+  test('값이 있는 줄의 12-16은 날짜가 아니라 정상범위다', () => {
+    const rawText = '검사명\t결과\t참고치\nHb\t7.9\t12-16\nPLT\t322\t150-400';
+    expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL였다.' })).toEqual(v3Errors({ rawText: rawText.replace('12-16', '12~16'), opinion: 'Hb 7.9 g/dL였다.' }));
+    expect(v3Errors({ rawText, opinion: 'Hb 9.9 g/dL였다.' }).length).toBeGreaterThan(0);
+  });
+
+  test('활력징후 표의 값은 제 칸의 이름으로만, 혈압은 같은 줄끼리만 근거가 된다', () => {
+    for (const rawText of [VITAL, VITAL.replace('SBP(mmHg)', '수축기').replace('DBP(mmHg)', '이완기')]) {
+      for (const opinion of ['BP 72/41로 저하되었다.', '혈압 101/58 mmHg로 회복되었다.']) expect(v3Errors({ rawText, opinion }), opinion).toEqual([]);
+      for (const opinion of ['HR 128회/분, RR 28회/분이었다.', 'BT 36.6℃, SpO2 87%였다.', '맥박 112, 산소포화도 95%로 회복되었다.']) expect(v3Errors({ rawText, opinion }), opinion).toEqual([]);
+      for (const opinion of ['HR 41회/분이었다.', 'RR 36회/분이었다.', 'BT 38.6℃였다.', 'SpO2 72%였다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
+      for (const opinion of ['BP 72/58로 저하되었다.', 'BP 41/72로 저하되었다.', 'BP 128/72였다.', 'BP 90/60이었다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
+    }
+  });
+
+  test('비대상 검사 본문 행의 MM-DD 모양 참고치를 날짜 머리글로 오인하지 않는다', () => {
+    for (const rawText of [
+      '검사명\t결과\t참고치\nUrine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+      '검사명\t결과\t참고치\nUrine RBC\t01-05\t03-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+      'Urine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+    ]) {
+      expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL, AST 120 U/L였다.' })).toEqual([]);
+      expect(v3Errors({ rawText, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+      expect(v3Errors({ rawText, opinion: 'AST 40 U/L 미만이었다.' }).length).toBeGreaterThan(0);
+    }
+    const singleDateHeader = '분류\t기준\t12-04\nHb\t12.0~16.0\t7.9';
+    expect(v3Errors({ rawText: singleDateHeader, opinion: 'Hb 7.9 g/dL였다.' })).toEqual([]);
+    expect(v3Errors({ rawText: singleDateHeader, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+  });
+
+  test('활력징후 표는 비활력징후 열·빈 줄 없는 후속 검사표로 새지 않고 1자리 RR·이상치 표기·합쳐진 BP를 읽는다', () => {
+    const ecg = '시간\tPR interval\tRR interval\n09:00\t160\t800';
+    expect(v3Errors({ rawText: ecg, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: ecg, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const ecgParen = '시간\tPR(ms)\tRR(ms)\n09:00\t160\t800';
+    expect(v3Errors({ rawText: ecgParen, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: ecgParen, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const withRefRow = '시간\tSBP\tDBP\tHR\n정상범위\t120\t80\t100\n09:00\t72\t41\t128';
+    expect(v3Errors({ rawText: withRefRow, opinion: 'BP 72/41, HR 128회/분이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: withRefRow, opinion: 'BP 120/80이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: withRefRow, opinion: 'HR 100회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const fahrenheit = '시간\tBT(°F)\tHR\n09:00\t100.4\t120';
+    expect(v3Errors({ rawText: fahrenheit, opinion: 'BT 100.4℃였다.' }).length).toBeGreaterThan(0);
+    const celsius = '시간\tBT(℃)\tHR\n09:00\t36.6\t120';
+    expect(v3Errors({ rawText: celsius, opinion: 'BT 36.6℃였다.' })).toEqual([]);
+
+    const nonVital = '시간\tPRN\t호흡기내과\n09:00\t120\t24';
+    expect(v3Errors({ rawText: nonVital, opinion: 'HR 120회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: nonVital, opinion: 'RR 24회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const glued = [
+      '시간\tSBP\tDBP\tHR\tRR',
+      '13:27\t72\t41\t128\t8',
+      '검사명\t참고치\t12-03\t12-04',
+      'PLT\t150~400\t180\t95',
+    ].join('\n');
+    expect(v3Errors({ rawText: glued, opinion: 'BP 72/41, RR 8회/분이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: glued, opinion: 'HR 95회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: glued, opinion: 'BP 150/180이었다.' }).length).toBeGreaterThan(0);
+
+    const flaggedPipe = [
+      '| 시간 | BP | HR | RR | BT | SpO2 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| 13:27 | 72/41(L) | 128▲ | 9 | 36.6℃ | 87% |',
+    ].join('\n');
+    expect(v3Errors({ rawText: flaggedPipe, opinion: 'BP 72/41, HR 128회/분, RR 9회/분, BT 36.6℃, SpO2 87%였다.' })).toEqual([]);
+  });
+});
+
+test.each(['회/min', '회/분', '/min', 'bpm'])('활력징후 머리글의 분당 횟수(%s)를 단위로 남겨 다른 단위의 의견을 막는다', (unit) => {
+  const rawText = `시간\tHR(PR)(${unit})\tRR(${unit})\n09:00\t120\t28`;
+  for (const opinion of ['HR 120회/분, RR 28회/분이었다.', 'HR 120 bpm이었다.', 'HR 120, RR 28이었다.']) expect(v3Errors({ rawText, opinion }), opinion).toEqual([]);
+  for (const opinion of ['HR 120 mg/dL였다.', 'RR 28%였다.', 'HR 121 bpm이었다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
+});

@@ -36,16 +36,15 @@ import {
   type NumericHoldRow,
 } from '../../domain/verification/numericQuarantine';
 import {
-  buildChunkMapPrompt,
   buildStepAPrompt,
   buildStepBContext,
   buildStepCPrompt,
   choosePipelineMode,
-  needsChunkMap,
-  splitEmrIntoChunks,
+  WHOLE_SOURCE_MAX_CHARS,
 } from '../../utils/promptStages';
 import { runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
+import { collectEventTimeline, formatTimeline, type TimelineEvent } from './eventTimeline';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { emptyFailure } from './longEmrPipelineFailure';
@@ -56,6 +55,7 @@ import {
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
+  sanitizePatientForStepC,
   spansForExtraction,
   verifyExtractionStage,
 } from './longEmrPipelineSupport';
@@ -109,7 +109,7 @@ export interface LongEmrPipelineOutput {
   detail?: string;
   aiWho?: string;
   aiPairs?: StepCAiPair[];
-  chunkSummaries: string[];
+  timeline: TimelineEvent[];
   mapCalls: number;
   extractCalls: number;
   repairCalls: number;
@@ -145,7 +145,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let extractCalls = 0;
   let repairCalls = 0;
   let opinionCalls = 0;
-  const chunkSummaries: string[] = [];
+  let timeline: TimelineEvent[] = [];
 
   const ensureDoc = async (): Promise<EmrIndexDocument> => {
     // 기존 인덱스가 현재 원문과 같으면 사용자 편입·접기 큐레이션을 그대로 보존한다.
@@ -169,20 +169,16 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const allAnnotations = input.annotations?.length ? [...input.annotations] : doc.annotations;
   const { spans, annotations } = spansForExtraction(doc, allSpans, allAnnotations);
 
-  const runMapIfNeeded = async () => {
-    const sentText = concatEmrSpans(spans);
-    if (!needsChunkMap(sentText) || input.enableChunkMap === false) return;
-    const chunks = splitEmrIntoChunks(sentText);
-    for (const chunk of chunks) {
-      mapCalls += 1;
-      const reply = await input.callAi(buildChunkMapPrompt(chunk, chunks.length), { stage: 'map' });
-      const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-      const summary = typeof parsed?.summary === 'string' ? parsed.summary.trim() : '';
-      const signals = Array.isArray(parsed?.suspectedSignals) ? parsed.suspectedSignals.slice(0, 6).join('; ') : '';
-      if (summary || signals) chunkSummaries.push(`${chunk.chunkId} ${summary}${signals ? ` [${signals}]` : ''}`.trim());
+  const sentText = concatEmrSpans(spans);
+  const wholeSource = sentText.length <= WHOLE_SOURCE_MAX_CHARS;
+  const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map' });
+  if (mode === 'decomposed' && input.enableChunkMap !== false) {
+    try {
+      timeline = await collectEventTimeline({ sentText, wholeSource, callMap: sendMap, extractJson: extractJsonFromReply, onCall: () => { mapCalls += 1; } });
+    } catch (error) {
+      return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, { timeline, mapCalls, extractCalls, repairCalls, opinionCalls });
     }
-  };
-  await runMapIfNeeded();
+  }
 
   const confirmedAnswers = input.confirmedAnswers?.trim() || undefined;
   const extractionSlot = compiledRules.slots.find((slot) => slot.slot === 'extractionScope');
@@ -193,7 +189,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     spans,
     extractionScope: input.writingSettings?.extractionScope,
     extractionScopeText,
-    chunkSummaries,
+    timeline: formatTimeline(timeline),
     pageIndexPaths: pageIndexPaths(doc.pageIndex, spans),
     confirmedAnswers,
     reviewInstruction: input.reviewInstruction,
@@ -210,12 +206,12 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     rows = await askStepA(buildExtractionPrompt());
   } catch (error) {
     return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
-      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+      timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
     });
   }
   if (!rows) {
     return emptyFailure('Step A 추출 응답을 JSON으로 해석하지 못했습니다.', mode, compiledRules, allSpans, allAnnotations, doc, {
-      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+      timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
     });
   }
 
@@ -333,14 +329,18 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   // 규칙 등급을 미리 알려 주면 AI가 따라간다. 짧은 원문처럼 답을 받은 뒤에만 대조한다.
   const officialContext = buildStepBContext({ evidence });
+  const validatedPatient = sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta);
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+    patient: validatedPatient,
     pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,
     caseRules: input.caseRules,
     policy: input.policy,
     repullContext,
+    sourceText: wholeSource ? sentText : undefined,
+    timeline: formatTimeline(timeline),
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,
@@ -359,7 +359,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     aiPairs = parsed.aiPairs;
   } catch (error) {
     return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
-      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+      timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
     });
   }
   const meddraDictionary = await collectMeddraDictionaryForRows([
@@ -475,7 +475,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     detail: aiDetail,
     aiWho,
     aiPairs,
-    chunkSummaries,
+    timeline,
     mapCalls,
     extractCalls,
     repairCalls,

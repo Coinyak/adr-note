@@ -182,7 +182,7 @@ describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
     expect(output.rows.suspectRows).toMatchObject([{ drug: '합성정 10mg', startDate: '' }]);
   });
 
-  test.each([['추출부터', 40], ['12,000자를 넘어 요약부터', 90]])('평가자가 제외한 문단은 %s 시작하는 리뷰의 어느 단계에서도 보내지 않는다', async (_label, visits) => {
+  test.each([['한 번에 읽고', 40], ['여러 번 나눠 읽고', 300]])('평가자가 제외한 문단은 %s 시작하는 리뷰의 어느 단계에서도 보내지 않는다', async (_label, visits) => {
     const long = [note, ...routine(2024, visits), note.replace('발진 발생함', '발진 지속됨'), ...routine(2023, visits)].join('\n\n');
     const id = `charted_excluded_${visits}`;
     const doc = indexEmrLocal(long, id);
@@ -192,7 +192,7 @@ describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
       sent.push(`${systemPrompt}${userPrompt}`);
       return `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``;
     });
-    expect(sent.some((prompt) => prompt.includes('청크 분류기'))).toBe(visits === 90);
+    expect(sent.filter((prompt) => prompt.includes('사건의 시각을 찾는 정리자')).length > 1).toBe(visits === 300);
     expect(sent.some((prompt) => prompt.includes('검토의견 합성기'))).toBe(true);
     for (const prompt of sent) expect(prompt).not.toMatch(/BP 120\/80 HR 80|호흡곤란 부인|2026-12-04 09:00/);
   });

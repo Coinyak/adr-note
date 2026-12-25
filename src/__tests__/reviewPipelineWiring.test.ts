@@ -112,7 +112,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     const safe = doc.spans[0];
     const calls: string[] = [];
     const sessionSend = vi.fn(async (stage: { userPrompt: string; systemPrompt: string }) => {
-      const isMap = stage.userPrompt.includes('청크 분류기');
+      const isMap = stage.userPrompt.includes('사건의 시각을 찾는 정리자');
       const isExtract = stage.userPrompt.includes('임상약물감시 추출기');
       const isOpinion = stage.userPrompt.includes('검토의견 합성기');
       calls.push(isMap ? 'map' : isExtract ? 'extract' : isOpinion ? 'opinion' : 'other');
