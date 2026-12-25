@@ -24,16 +24,23 @@ type Sent = { provider: string; prompt: string };
 beforeEach(() => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; const wait = globalThis.setTimeout; vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => wait(run, 0)) as typeof setTimeout); });
 afterEach(() => { mockInvoke.mockReset(); vi.restoreAllMocks(); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
 
-async function review(length: number, cloudFails: (prompt: string) => boolean, { excluded = 0, badDetail = false } = {}) {
+async function review(
+  length: number,
+  cloudFails: (prompt: string) => Error | boolean,
+  { excluded = 0, badDetail = false, availableProviders = providers } = {},
+) {
   const sent: Sent[] = [];
   const attempts: string[] = [];
   mockInvoke.mockImplementation(async (cmd: string, args: { request: { config: LlmConfig; userPrompt: string } }) => {
-    if (cmd === 'detect_providers_cmd') return providers;
+    if (cmd === 'detect_providers_cmd') return availableProviders;
     if (cmd === 'get_emr_index_cmd') return null;
     if (cmd.endsWith('_llm_work_cmd')) return undefined;
     if (cmd !== 'send_llm_chat_cmd') throw new Error('시험에서 쓰지 않는 명령');
     const { config: used, userPrompt: prompt } = args.request;
-    if (used.provider === 'ollamaCloud' && cloudFails(prompt)) throw new Error('503 합성 장애');
+    if (used.provider === 'ollamaCloud') {
+      const failure = cloudFails(prompt);
+      if (failure) throw failure instanceof Error ? failure : new Error('503 합성 장애');
+    }
     sent.push({ provider: used.provider, prompt });
     const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."' + (badDetail && !prompt.includes('[위반 항목') ? ',"detail":"합성약 A 75mg 투여 후 발진."' : '') + '}';
     return { reply, providerUsed: used.provider, phiMasked: false };
@@ -96,4 +103,16 @@ test('클라우드가 정상이면 로컬 상한을 넘어도 통째로 보낸�
   const { sent, to } = await review(WHOLE_SOURCE_MAX_CHARS + 8_000, () => false);
   expect(sent).toHaveLength(3);
   expect(to('ollamaCloud').some((prompt) => prompt.includes('[원문 전체]'))).toBe(true);
+});
+
+test('클라우드가 32,000자 초과 원문을 HTTP 400으로 거절하면 단일 요청 전에 32,000자로 다시 나눈다', async () => {
+  const { sent, result, legacy, to } = await review(
+    WHOLE_SOURCE_MAX_CHARS + 8_000,
+    (prompt) => (prompt.includes('[원문 전체]') ? new Error('HTTP 400: context length exceeded') : false),
+    { availableProviders: [] },
+  );
+  expect(result.live.ok).toBe(true);
+  expect(legacy).not.toHaveBeenCalled();
+  expect(sent.filter(({ prompt }) => prompt.includes('"timeline"')).length).toBeGreaterThan(2);
+  expect(to('ollamaCloud').some((prompt) => prompt.includes('[원문 전체]'))).toBe(false);
 });

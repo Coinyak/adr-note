@@ -375,6 +375,7 @@ async function decomposedReviewCall(
   opts: ReviewAiCallOptions,
   session: PreparedChatSession | null,
   limit: ReturnType<typeof createWholeSourceLimit>,
+  onError?: (error: string) => void,
 ): Promise<ReviewAiCallResult | null> {
   const send = opts.sendChatRequest;
   if (!session && !send) return null;
@@ -431,7 +432,7 @@ async function decomposedReviewCall(
       throw new Error(lastError);
     }
     if (result.offlinePreview) offline = true;
-    else lastError = result.error;
+    else { lastError = result.error; onError?.(lastError); }
     throw new Error(lastError || 'AI 분해 리뷰 호출 실패');
   };
   const fetchCase = opts.fetchEvidenceForCase;
@@ -489,6 +490,7 @@ async function decomposedReviewCall(
     }
     if (offline) return null;
     lastError = error instanceof Error ? error.message : String(error);
+    onError?.(lastError);
     return null;
   }
   if (opts.signal.aborted) {
@@ -497,7 +499,7 @@ async function decomposedReviewCall(
   if (cancelled) {
     return { live: { ok: false, offlinePreview: false, error: lastError, phiCancelled: true }, parsed: null };
   }
-  if (offline || output.error || !lastOk) return null;
+  if (offline || output.error || !lastOk) { if (output.error) onError?.(output.error); return null; }
   const parsed = buildParsedReview(output);
   if (!parsed) return null;
   const v2 = output.verification.find((item) => item.code === 'V2') as
@@ -574,8 +576,9 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
             };
       }
     }
-    let decomposed = await decomposedReviewCall(opts, session, limit);
-    const retrySmall = !decomposed && limit.refused() && !opts.signal.aborted;
+    let lastDecomposedError = '';
+    let decomposed = await decomposedReviewCall(opts, session, limit, (err) => { lastDecomposedError = err; });
+    const retrySmall = !decomposed && !opts.signal.aborted && limit.shouldRetrySmall(lastDecomposedError);
     limit.useSmall(); // 마지막 단일 요청은 나눌 수 없으므로 전환을 막지 않는다.
     if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit);
     if (decomposed) return decomposed;
