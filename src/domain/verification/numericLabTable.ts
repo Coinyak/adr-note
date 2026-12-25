@@ -1,8 +1,7 @@
-import { dateMarkersIn, isIdentifierLabel } from './numericDates';
+import { dateMarkersIn } from './numericDates';
 import type { AnalyteEntry } from './numericEvidence';
 import {
   alignCellToHeader,
-  collectExtraUnits,
   hasDateCell,
   headerCellFor,
   isNumericOrPlaceholderCell,
@@ -37,17 +36,12 @@ interface AnalyteColsSchema {
 
 type ActiveSchema = DateColsSchema | AnalyteColsSchema | null;
 
-function isPureUnitRow(row: TableRow, deps: LabTableDeps, extraUnits: readonly string[]): boolean {
+function isPureUnitRow(row: TableRow, deps: LabTableDeps): boolean {
   const nonEmpty = row.cells.filter((cell) => cell.text.trim());
-  return nonEmpty.length > 0 && nonEmpty.every((cell) => Boolean(unitFromCell(cell.text, deps, extraUnits)));
+  return nonEmpty.length > 0 && nonEmpty.every((cell) => Boolean(unitFromCell(cell.text, deps, deps.allExtraUnits)));
 }
 
-function matchDateColumnHeader(
-  rows: readonly TableRow[],
-  idx: number,
-  deps: LabTableDeps,
-  allExtraUnits: readonly string[],
-): DateColsSchema | null {
+function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps): DateColsSchema | null {
   const row = rows[idx];
   if (row.divider) return null;
   const dateCols = new Set(row.cells.flatMap((cell, c) => (hasDateCell(cell) ? [c] : [])));
@@ -58,16 +52,14 @@ function matchDateColumnHeader(
     const cell = row.cells[c];
     if (matchAnalyteLabel(cell.text, deps)) return null;
     if (cell.text.trim()) {
-      const isIdValue = c > 0 && isIdentifierLabel(row.cells[c - 1].text);
-      if (!isIdValue && isNumericOrPlaceholderCell(cell, deps, allExtraUnits)) return null;
+      if (!cell.isIdentifierValue && isNumericOrPlaceholderCell(cell, deps)) return null;
       hasHeaderText = true;
     }
   }
   if (dateCols.size < 2 && !hasHeaderText) return null;
   for (let r = idx + 1; r < rows.length; r += 1) {
     const next = rows[r];
-    if (next.divider) continue;
-    if (next.cells.some((cell, c) => dateCols.has(c) && hasDateCell(cell))) continue;
+    if (next.divider || next.cells.some((cell, c) => dateCols.has(c) && hasDateCell(cell))) continue;
     if (next.cells.some((cell, c) => !dateCols.has(c) && Boolean(matchAnalyteLabel(cell.text, deps)))) {
       return { kind: 'date_cols', header: row, dateCols };
     }
@@ -75,12 +67,7 @@ function matchDateColumnHeader(
   return null;
 }
 
-function matchAnalyteColumnHeader(
-  rows: readonly TableRow[],
-  idx: number,
-  deps: LabTableDeps,
-  allExtraUnits: readonly string[],
-): AnalyteColsSchema | null {
+function matchAnalyteColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps): AnalyteColsSchema | null {
   const row = rows[idx];
   if (row.divider || row.cells.some((cell) => hasDateCell(cell))) return null;
   const analyteCols = new Map<number, { spec: AnalyteLabelSpec; defaultUnit: string }>();
@@ -89,19 +76,17 @@ function matchAnalyteColumnHeader(
     if (matched) analyteCols.set(c, matched);
   });
   if (analyteCols.size === 0) return null;
-  const nonLabelOk = row.cells.every((cell, c) => (
-    !cell.text.trim() || analyteCols.has(c) || !isNumericOrPlaceholderCell(cell, deps, allExtraUnits)
-  ));
+  const nonLabelOk = row.cells.every((cell, c) => !cell.text.trim() || analyteCols.has(c) || !isNumericOrPlaceholderCell(cell, deps));
   if (!nonLabelOk) return null;
   let sawDatedRow = false;
   for (let r = idx + 1; r < rows.length; r += 1) {
     const next = rows[r];
-    if (next.divider || isPureUnitRow(next, deps, allExtraUnits)) continue;
+    if (next.divider || isPureUnitRow(next, deps)) continue;
     if (next.cells.some((cell, c) => !analyteCols.has(c) && hasDateCell(cell, headerCellFor(next, row, c)?.text))) {
       sawDatedRow = true;
       break;
     }
-    if (r > idx + 1 && matchDateColumnHeader(rows, r, deps, allExtraUnits)) break;
+    if (r > idx + 1 && matchDateColumnHeader(rows, r, deps)) break;
   }
   if (!sawDatedRow) return null;
   const colUnits = new Map<number, string>();
@@ -131,9 +116,7 @@ function extractLongFormatRow(
     const segEnd = k + 1 < labelCols.length ? labelCols[k + 1].col : row.cells.length;
     const extraUnits = label.spec.extraUnits;
     const after = Array.from({ length: segEnd - labelCol - 1 }, (_, i) => labelCol + 1 + i).filter((c) => !dateCols.has(c));
-    const before = labelCols.length === 1
-      ? Array.from({ length: labelCol }, (_, i) => i).filter((c) => !dateCols.has(c))
-      : [];
+    const before = labelCols.length === 1 ? Array.from({ length: labelCol }, (_, i) => i).filter((c) => !dateCols.has(c)) : [];
     const unitHint = label.defaultUnit
       || after.map((c) => unitFromCell(row.cells[c].text, deps, extraUnits)).find(Boolean)
       || before.map((c) => unitFromCell(row.cells[c].text, deps, extraUnits)).find(Boolean)
@@ -153,22 +136,16 @@ function extractLongFormatRow(
     const valueCell = row.cells[matchedCol];
     let suppressEnd = Math.max(labelCell.end, valueCell.end);
     for (let c = Math.max(labelCol, matchedCol) + 1; c < segEnd; c += 1) {
-      if (dateCols.has(c) || !isNumericOrPlaceholderCell(row.cells[c], deps, extraUnits)) break;
+      if (dateCols.has(c) || !isNumericOrPlaceholderCell(row.cells[c], deps, label.spec)) break;
       suppressEnd = Math.max(suppressEnd, row.cells[c].end);
     }
     suppressedRanges.push({ start: Math.min(labelCell.start, valueCell.start), end: suppressEnd });
   }
 }
 
-function extractCaptionDatedLayout(
-  rows: readonly TableRow[],
-  prevLine: TextLine | undefined,
-  deps: LabTableDeps,
-): LabTableExtractionResult | null {
+function extractCaptionDatedLayout(rows: readonly TableRow[], prevLine: TextLine | undefined, deps: LabTableDeps): LabTableExtractionResult | null {
   if (rows.filter((row) => !row.divider).length < 2) return null;
-  if (!prevLine || prevLine.text.trim().length === 0 || prevLine.text.trim().length > 100) return null;
-  if (dateMarkersIn(prevLine.text).length === 0) return null;
-
+  if (!prevLine || prevLine.text.trim().length === 0 || prevLine.text.trim().length > 100 || dateMarkersIn(prevLine.text).length === 0) return null;
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
   let sawAnalyteRow = false;
@@ -179,8 +156,7 @@ function extractCaptionDatedLayout(
     sawAnalyteRow = true;
     suppressedRanges.push({ start: row.line.start, end: row.line.end });
     const label = matchAnalyteLabel(row.cells[labelCol].text, deps)!;
-    const skip = new Set([labelCol]);
-    const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, skip, deps, label.spec.extraUnits);
+    const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, new Set([labelCol]), deps, label.spec.extraUnits);
     for (let c = 0; c < row.cells.length; c += 1) {
       if (c === labelCol || unitFromCell(row.cells[c].text, deps, label.spec.extraUnits)) continue;
       const entry = parseLabCellValue(row.cells[c], label.spec, defaultUnit, deps);
@@ -190,12 +166,7 @@ function extractCaptionDatedLayout(
   return sawAnalyteRow ? { entries, suppressedRanges } : null;
 }
 
-function extractBlockEntries(
-  rows: readonly TableRow[],
-  prevLine: TextLine | undefined,
-  deps: LabTableDeps,
-  allExtraUnits: readonly string[],
-): LabTableExtractionResult {
+function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | undefined, deps: LabTableDeps): LabTableExtractionResult {
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
   let activeSchema: ActiveSchema = null;
@@ -204,13 +175,13 @@ function extractBlockEntries(
   for (let r = 0; r < rows.length; r += 1) {
     const row = rows[r];
     if (row.divider) continue;
-    const dateHeader = matchDateColumnHeader(rows, r, deps, allExtraUnits);
+    const dateHeader = matchDateColumnHeader(rows, r, deps);
     if (dateHeader) {
       activeSchema = dateHeader;
       suppressedRanges.push({ start: row.line.start, end: row.line.end });
       continue;
     }
-    const analyteHeader = matchAnalyteColumnHeader(rows, r, deps, allExtraUnits);
+    const analyteHeader = matchAnalyteColumnHeader(rows, r, deps);
     if (analyteHeader) {
       activeSchema = analyteHeader;
       suppressedRanges.push({ start: row.line.start, end: row.line.end });
@@ -221,16 +192,14 @@ function extractBlockEntries(
       if (row.cells.some((cell, c) => schema.dateCols.has(c) && hasDateCell(cell))) {
         activeSchema = null;
       } else {
-        const dateCols = schema.dateCols;
-        const labelCol = row.cells.findIndex((cell, c) => !dateCols.has(c) && Boolean(matchAnalyteLabel(cell.text, deps)));
+        const labelCol = row.cells.findIndex((cell, c) => !schema.dateCols.has(c) && Boolean(matchAnalyteLabel(cell.text, deps)));
         if (labelCol >= 0) {
           const label = matchAnalyteLabel(row.cells[labelCol].text, deps)!;
           suppressedRanges.push({ start: row.line.start, end: row.line.end });
-          const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, new Set([...dateCols, labelCol]), deps, label.spec.extraUnits);
-          for (const dateCol of dateCols) {
+          const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, new Set([...schema.dateCols, labelCol]), deps, label.spec.extraUnits);
+          for (const dateCol of schema.dateCols) {
             const cell = alignCellToHeader(row, schema.header, dateCol);
-            if (!cell) continue;
-            const entry = parseLabCellValue(cell, label.spec, defaultUnit, deps);
+            const entry = cell ? parseLabCellValue(cell, label.spec, defaultUnit, deps) : null;
             if (entry) entries.push({ analyte: label.spec.analyte, entry });
           }
         }
@@ -239,7 +208,7 @@ function extractBlockEntries(
     }
     if (activeSchema?.kind === 'analyte_cols') {
       const schema = activeSchema;
-      if (!schema.sawData && isPureUnitRow(row, deps, allExtraUnits)) {
+      if (!schema.sawData && isPureUnitRow(row, deps)) {
         for (const col of schema.analyteCols.keys()) {
           const cell = alignCellToHeader(row, schema.header, col);
           const unit = cell ? unitFromCell(cell.text, deps, schema.analyteCols.get(col)!.spec.extraUnits) : '';
@@ -247,10 +216,7 @@ function extractBlockEntries(
         }
         continue;
       }
-      const dated = row.cells.some((cell, c) => (
-        !schema.analyteCols.has(c) && hasDateCell(cell, headerCellFor(row, schema.header, c)?.text)
-      ));
-      if (dated) {
+      if (row.cells.some((cell, c) => !schema.analyteCols.has(c) && hasDateCell(cell, headerCellFor(row, schema.header, c)?.text))) {
         let sawStructuredCell = false;
         for (const [col, info] of schema.analyteCols) {
           const cell = alignCellToHeader(row, schema.header, col);
@@ -259,7 +225,7 @@ function extractBlockEntries(
           if (entry) {
             entries.push({ analyte: info.spec.analyte, entry });
             sawStructuredCell = true;
-          } else if (isNumericOrPlaceholderCell(cell, deps, info.spec.extraUnits)) {
+          } else if (isNumericOrPlaceholderCell(cell, deps, info.spec)) {
             sawStructuredCell = true;
           }
         }
@@ -286,7 +252,6 @@ function extractBlockEntries(
 /** 원문 전체에서 날짜가 걸린 격자형 검사표(탭·파이프·다중 공백) 셀만 추출한다. */
 export function extractLabTableEntries(text: string, deps: LabTableDeps): LabTableExtractionResult {
   const lines = splitLinesWithOffsets(text);
-  const allExtraUnits = collectExtraUnits(deps);
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
   let i = 0;
@@ -305,8 +270,7 @@ export function extractLabTableEntries(text: string, deps: LabTableDeps): LabTab
       rows.push(next);
       i += 1;
     }
-    const prevLine = blockStartLine > 0 ? lines[blockStartLine - 1] : undefined;
-    const result = extractBlockEntries(rows, prevLine, deps, allExtraUnits);
+    const result = extractBlockEntries(rows, blockStartLine > 0 ? lines[blockStartLine - 1] : undefined, deps);
     entries.push(...result.entries);
     suppressedRanges.push(...result.suppressedRanges);
   }

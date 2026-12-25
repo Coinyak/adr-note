@@ -240,16 +240,9 @@ const unitPatternFor = (extraUnits?: readonly string[]) => {
 };
 const UNIT = unitPatternFor();
 const CMP_UNIT_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
-const SCALAR_CELL_RE_CACHE = new Map<string, RegExp>();
-
-function buildScalarCellRe(extraUnits?: readonly string[]): RegExp {
-  const key = extraUnits?.length ? extraUnits.join('\0') : '';
-  const cached = SCALAR_CELL_RE_CACHE.get(key);
-  if (cached) return cached;
-  const compiled = new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER}$`, 'i');
-  SCALAR_CELL_RE_CACHE.set(key, compiled);
-  return compiled;
-}
+const makeScalarCellRe = (extraUnits?: readonly string[]) =>
+  new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER}$`, 'i');
+const BASE_SCALAR_CELL_RE = makeScalarCellRe();
 
 function analyteRegex(prefix: string): RegExp {
   return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
@@ -288,15 +281,19 @@ const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean 
   }),
 );
 
+const ALL_EXTRA_UNITS = [...new Set(ANALYTE_DEFS.flatMap((def) => def.extraUnits ?? []))];
 const LAB_TABLE_DEPS = {
   specs: ANALYTE_DEFS.map(({ analyte, prefix, compound, extraUnits }): AnalyteLabelSpec => ({
     analyte,
     labelRe: new RegExp(`^(?:${prefix})$`, 'i'),
+    scalarCellRe: extraUnits?.length ? makeScalarCellRe(extraUnits) : BASE_SCALAR_CELL_RE,
     ...(compound ? { compound: true } : {}),
     ...(extraUnits ? { extraUnits } : {}),
   })),
   unitTokenSource: UNIT_TOKEN_SOURCE,
-  buildScalarCellRe,
+  allExtraUnits: ALL_EXTRA_UNITS,
+  allScalarCellRe: ALL_EXTRA_UNITS.length ? makeScalarCellRe(ALL_EXTRA_UNITS) : BASE_SCALAR_CELL_RE,
+  isFormulationAbbr: (token: string) => /^[A-Z]+$/.test(token) && formulationMentionsIn(token).has(token.toLowerCase()),
   compoundCellRe: /^(\d{2,3})\s*\/\s*(\d{2,3})(?:\s*mmHg)?$/i,
   normalizeNumberToken,
   normalizeComparator,
