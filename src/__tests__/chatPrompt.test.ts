@@ -413,3 +413,15 @@ test('characterizes four past-case example fields in write, edit, review, and re
  const readOnlyPrompt = build('review', true);
  for (const marker of markers) expect(readOnlyPrompt).not.toContain(marker);
 });
+
+test('review and write JSON examples contain no realistic fake patient values or ellipsis placeholders', () => {
+ const review = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: createBlankCase() });
+ for (const fake of ['여/68세', '154cm', '박소연', '39.4°C', '9점 (Probable)', '"opinion": "..."', '"title": "..."', '저혈당', '횡문근융해']) {
+  expect(review, fake).not.toContain(fake);
+ }
+ expect(review.split('"meddraTerms"').length - 1).toBe(1);
+ const write = buildReportSystemPrompt({ history: '', scope: 'write', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: createBlankCase() });
+ expect(write).toContain('"detail": ""');
+ expect(write).not.toContain('"causality"');
+ expect(write).not.toContain('"reportSplit"');
+});

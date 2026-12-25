@@ -1,3 +1,4 @@
+import { normalizeModelText } from '../../utils/modelText';
 import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
 import { extractVitalReadings } from './numericVitalTable';
 import type { SpanLike } from './types';
@@ -71,7 +72,7 @@ export function comparatorAround(text: string, start: number, end: number): Evid
 }
 
 export function normalizeDrugName(raw: string): string {
-  return String(raw || '').toLowerCase().replace(/\s+/g, '').trim();
+  return normalizeModelText(String(raw || '')).toLowerCase().replace(/\s+/g, '').trim();
 }
 
 function stripStrengthFromDrug(raw: string): string {

@@ -22,11 +22,12 @@ export function applyClarificationPreview(c: AdrCase, p: ClarificationPreview): 
 }
 
 import { continuedActionState } from '../utils/continuedAction';
+import { normalizeModelText } from '../utils/modelText';
 export { continuedActionState } from '../utils/continuedAction';
 
 /** Apply only explicit user answers whose target and typed option are unambiguous. */
 export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
-  const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const clean = (value: string) => normalizeModelText(value).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   const drugRowCount = c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length
     + c.concomRows.filter(r => clean(r.drug) === clean(drug)).length;
   if (!drug || !adr || drugRowCount !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
