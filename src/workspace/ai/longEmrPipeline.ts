@@ -49,7 +49,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { emptyFailure } from './longEmrPipelineFailure';
 import {
-  applySinglePairSpecificTestLock, buildFactsFromRows,
+  applySinglePairSpecificTestLock, buildFactsFromRows, collectStepACitedContext,
   dropV1BlockedRows,
   extractJsonFromReply,
   normalizeStepAExtraction,
@@ -325,14 +325,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       repullHits.push(hit);
     }
   }
-  const repullContext = repullBlocks.join('\n\n');
+  const citedFallback = wholeSource ? '' : collectStepACitedContext(rows, spans, new Set(repullHits.map((hit) => hit.span.spanId)));
+  const repullContext = [...repullBlocks, ...(citedFallback ? [citedFallback] : [])].join('\n\n');
 
   // 규칙 등급을 미리 알려 주면 AI가 따라간다. 짧은 원문처럼 답을 받은 뒤에만 대조한다.
   const officialContext = buildStepBContext({ evidence });
-  const validatedPatient = sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta);
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
-    patient: validatedPatient,
+    patient: sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta),
     pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,
@@ -341,6 +341,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     repullContext,
     sourceText: wholeSource ? sentText : undefined,
     timeline: formatTimeline(timeline),
+    clinicalReasoning: wholeSource ? undefined : rows.clinicalReasoning,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,

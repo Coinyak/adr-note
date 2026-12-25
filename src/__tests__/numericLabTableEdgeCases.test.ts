@@ -242,4 +242,20 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
     ].join('\n');
     expect(v3Errors({ rawText: flaggedPipe, opinion: 'BP 72/41, HR 128회/분, RR 9회/분, BT 36.6℃, SpO2 87%였다.' })).toEqual([]);
   });
+
+  test('원문에 명시된 정상범위를 범위 형태로 인용하면 허용하되, 단일 값·미근거 범위·다른 항목 범위·표 행 값은 막는다', () => {
+    expect(v3Errors({ rawText: LAB, opinion: 'Hb 7.9 g/dL (Hb 12.0~16.0 g/dL), WBC 4.0~10.0이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: LAB, detail: '기저 혈색소 12.1 g/dL, 정상범위 Hb 12.0~16.0 g/dL이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: LAB, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: LAB, opinion: 'Hb 10.0~14.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: LAB, opinion: 'Hb 4.0~10.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({
+      rawText: LAB,
+      adrRows: [{ term: 'Hb 감소', action: 'Hb 12.0~16.0 g/dL' }] as unknown as Parameters<typeof v3Errors>[0]['adrRows'],
+    }).length).toBeGreaterThan(0);
+
+    const undated = '검사명\t결과\t참고치\nHb\t7.9\t12-16';
+    expect(v3Errors({ rawText: undated, opinion: 'Hb 7.9 g/dL, Hb 12-16이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: undated, opinion: 'Hb 12 g/dL이었다.' }).length).toBeGreaterThan(0);
+  });
 });

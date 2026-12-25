@@ -14,10 +14,12 @@ import {
   deriveKnownDrugs,
   drugKeyForRow,
   extractAnalyteEntries,
+  extractSourceReferenceRanges,
   formatAnalyteEntry,
   formulationClaimsIn,
   formulationMentionsIn,
   isReferenceNumericContext,
+  outputRangeKey,
   type AnalyteEntry,
   type ConfirmedCase,
 } from './numericEvidence';
@@ -225,12 +227,18 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
 
   // 1) 분석물 수치: 같은 스팬을 근거로 삼은 값만 허용하고 부재와 모순을 구분한다.
   if (spanEntries.size > 0) {
+    const sourceRefRanges = extractSourceReferenceRanges(source);
     for (const item of sources) {
       const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
       const outputEntries = new Map<string, AnalyteEntry[]>();
       for (const [analyte, list] of extractAnalyteEntries(item.text)) {
+        const refRanges = sourceRefRanges.get(analyte);
         const filtered = skipReference
-          ? list.filter((entry) => !isReferenceNumericContext(item.text, entry.start, entry.end))
+          ? list.filter((entry) => {
+              if (isReferenceNumericContext(item.text, entry.start, entry.end)) return false;
+              const rangeKey = outputRangeKey(item.text, entry);
+              return !(rangeKey && refRanges?.has(rangeKey));
+            })
           : list;
         if (filtered.length > 0) outputEntries.set(analyte, filtered);
       }

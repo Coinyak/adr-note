@@ -50,10 +50,12 @@ export interface TableRow {
 export interface LabTableExtractionResult {
   entries: Array<{ analyte: string; entry: AnalyteEntry }>;
   suppressedRanges: Array<{ start: number; end: number }>;
+  referenceRanges?: Array<{ analyte: string; rangeKey: string }>;
 }
 
 const MARKDOWN_DIVIDER_RE = /^\|?[\s:|-]+\|?$/;
 const RANGE_VALUE_RE = /(?<=\d)\s*(?:~|–|—|-)\s*(?=\d)/;
+const RANGE_PAIR_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:~|–|—|-)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d.])/;
 const LEADING_FLAG_RE = /^(?:critical|high|low|\((?:H|L|HH|LL|Critical)\)|[▲▼↑↓*])\s*/i;
 const TRAILING_FLAG_RE = /\s*(?:\((?:H|L|HH|LL|Critical)\)|(?<=\s)(?:HH|LL|H|L|Critical)|[▲▼↑↓*])+$/i;
 const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp }>();
@@ -241,6 +243,12 @@ export function stripAbnormalFlags(raw: string): string {
 export function isRangeCell(cell: TableCell): boolean {
   const cleaned = stripAbnormalFlags(cell.text);
   return Boolean(cleaned) && RANGE_VALUE_RE.test(cleaned);
+}
+
+/** 셀 안의 범위 표기(`12.0~16.0`, `12-16` 등)를 `하한~상한` 정규화 키로 추출한다. */
+export function rangeKeyFromCell(cell: TableCell, normalizeNumberToken: (raw: string) => string): string | null {
+  const match = stripAbnormalFlags(cell.text).match(RANGE_PAIR_RE);
+  return match ? `${normalizeNumberToken(match[1])}~${normalizeNumberToken(match[2])}` : null;
 }
 
 export function isNumericOrPlaceholderCell(cell: TableCell, deps: LabTableDeps, spec?: AnalyteLabelSpec): boolean {

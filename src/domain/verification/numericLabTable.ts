@@ -9,6 +9,7 @@ import {
   matchAnalyteLabel,
   parseLabCellValue,
   parseTableRow,
+  rangeKeyFromCell,
   rowUnitHint,
   splitLinesWithOffsets,
   unitFromCell,
@@ -170,6 +171,7 @@ function extractCaptionDatedLayout(rows: readonly TableRow[], prevLine: TextLine
   if (!prevLine || prevLine.text.trim().length === 0 || prevLine.text.trim().length > 100 || dateMarkersIn(prevLine.text).length === 0) return null;
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
+  const referenceRanges: Array<{ analyte: string; rangeKey: string }> = [];
   let sawAnalyteRow = false;
   for (const row of rows) {
     if (row.divider) continue;
@@ -181,16 +183,29 @@ function extractCaptionDatedLayout(rows: readonly TableRow[], prevLine: TextLine
     const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, new Set([labelCol]), deps, label.spec.extraUnits);
     for (let c = 0; c < row.cells.length; c += 1) {
       if (c === labelCol || unitFromCell(row.cells[c].text, deps, label.spec.extraUnits)) continue;
+      const rangeKey = rangeKeyFromCell(row.cells[c], deps.normalizeNumberToken);
+      if (rangeKey) {
+        referenceRanges.push({ analyte: label.spec.analyte, rangeKey });
+        continue;
+      }
       const entry = parseLabCellValue(row.cells[c], label.spec, defaultUnit, deps);
       if (entry) entries.push({ analyte: label.spec.analyte, entry });
     }
   }
-  return sawAnalyteRow ? { entries, suppressedRanges } : null;
+  return sawAnalyteRow ? { entries, suppressedRanges, referenceRanges } : null;
 }
 
 function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | undefined, deps: LabTableDeps): LabTableExtractionResult {
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
+  const referenceRanges: Array<{ analyte: string; rangeKey: string }> = [];
+  const pushRangesForRow = (row: TableRow, analyte: string, skipCols: ReadonlySet<number>) => {
+    for (let c = 0; c < row.cells.length; c += 1) {
+      if (skipCols.has(c) || hasDateCell(row.cells[c])) continue;
+      const rangeKey = rangeKeyFromCell(row.cells[c], deps.normalizeNumberToken);
+      if (rangeKey) referenceRanges.push({ analyte, rangeKey });
+    }
+  };
   let activeSchema: ActiveSchema = null;
   let longHeaderRow: TableRow | undefined;
 
@@ -218,6 +233,7 @@ function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | und
         if (labelCol >= 0) {
           const label = matchAnalyteLabel(row.cells[labelCol].text, deps)!;
           suppressedRanges.push({ start: row.line.start, end: row.line.end });
+          pushRangesForRow(row, label.spec.analyte, new Set([...schema.dateCols, labelCol]));
           const defaultUnit = label.defaultUnit || rowUnitHint(row.cells, new Set([...schema.dateCols, labelCol]), deps, label.spec.extraUnits);
           for (const dateCol of schema.dateCols) {
             const cell = alignCellToHeader(row, schema.header, dateCol);
@@ -255,9 +271,17 @@ function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | und
           suppressedRanges.push({ start: row.line.start, end: row.line.end });
           schema.sawData = true;
         }
+      } else {
+        for (const [col, info] of schema.analyteCols) {
+          const cell = alignCellToHeader(row, schema.header, col);
+          const rangeKey = cell ? rangeKeyFromCell(cell, deps.normalizeNumberToken) : null;
+          if (rangeKey) referenceRanges.push({ analyte: info.spec.analyte, rangeKey });
+        }
       }
       continue;
     }
+    const labelCol = row.cells.findIndex((cell) => Boolean(matchAnalyteLabel(cell.text, deps)));
+    if (labelCol >= 0) pushRangesForRow(row, matchAnalyteLabel(row.cells[labelCol].text, deps)!.spec.analyte, new Set([labelCol]));
     if (!longHeaderRow && !row.cells.some((cell) => hasDateCell(cell))) {
       longHeaderRow = row;
       continue;
@@ -266,9 +290,9 @@ function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | und
   }
 
   if (suppressedRanges.length === 0 && rows.every((row) => row.divider || !row.cells.some((cell) => hasDateCell(cell)))) {
-    return extractCaptionDatedLayout(rows, prevLine, deps) ?? { entries, suppressedRanges };
+    return extractCaptionDatedLayout(rows, prevLine, deps) ?? { entries, suppressedRanges, referenceRanges };
   }
-  return { entries, suppressedRanges };
+  return { entries, suppressedRanges, referenceRanges };
 }
 
 /** 원문 전체에서 날짜가 걸린 격자형 검사표(탭·파이프·다중 공백) 셀만 추출한다. */
@@ -276,6 +300,7 @@ export function extractLabTableEntries(text: string, deps: LabTableDeps): LabTab
   const lines = splitLinesWithOffsets(text);
   const entries: Array<{ analyte: string; entry: AnalyteEntry }> = [];
   const suppressedRanges: Array<{ start: number; end: number }> = [];
+  const referenceRanges: Array<{ analyte: string; rangeKey: string }> = [];
   let i = 0;
   while (i < lines.length) {
     const first = parseTableRow(lines[i]);
@@ -295,6 +320,7 @@ export function extractLabTableEntries(text: string, deps: LabTableDeps): LabTab
     const result = extractBlockEntries(rows, blockStartLine > 0 ? lines[blockStartLine - 1] : undefined, deps);
     entries.push(...result.entries);
     suppressedRanges.push(...result.suppressedRanges);
+    if (result.referenceRanges?.length) referenceRanges.push(...result.referenceRanges);
   }
-  return { entries, suppressedRanges };
+  return { entries, suppressedRanges, referenceRanges };
 }

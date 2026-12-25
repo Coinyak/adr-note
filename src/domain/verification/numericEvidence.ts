@@ -353,6 +353,37 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
   return out;
 }
 
+const RANGE_TAIL_RE = /^\s*(?:~|–|—|-)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/;
+
+/** 출력에서 추출된 수치 바로 뒤가 범위(`12.0~16.0`)로 이어지면 `하한~상한` 정규화 키를 반환한다. */
+export function outputRangeKey(text: string, entry: AnalyteEntry): string | null {
+  if (entry.comparator) return null;
+  const match = text.slice(entry.end).match(RANGE_TAIL_RE);
+  return match ? `${entry.value}~${normalizeNumberToken(match[1])}` : null;
+}
+
+/** 원문 검사표와 서술문에 명시된 정상범위(`하한~상한`)를 항목별로 수집한다. */
+export function extractSourceReferenceRanges(text: string): Map<string, Set<string>> {
+  const ranges = new Map<string, Set<string>>();
+  const add = (analyte: string, key: string) => {
+    if (!ranges.has(analyte)) ranges.set(analyte, new Set());
+    ranges.get(analyte)!.add(key);
+  };
+  const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
+  for (const item of table.referenceRanges ?? []) add(item.analyte, item.rangeKey);
+  const isSuppressed = (start: number) => table.suppressedRanges.some((range) => start >= range.start && start < range.end);
+  for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
+    if (compound) continue;
+    for (const match of text.matchAll(new RegExp(re.source, re.flags))) {
+      const start = match.index ?? 0;
+      if (isSuppressed(start) || normalizeComparator(match[1] ?? '') || normalizeComparator(match[3] ?? '') || normalizeComparator(match[5] ?? '')) continue;
+      const tail = text.slice(start + match[0].trimEnd().length).match(RANGE_TAIL_RE);
+      if (tail) add(analyte, `${normalizeNumberToken(match[2])}~${normalizeNumberToken(tail[1])}`);
+    }
+  }
+  return ranges;
+}
+
 export function formatAnalyteEntry(entry: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>): string {
   return `${entry.comparator}${entry.value}${entry.unit}`;
 }

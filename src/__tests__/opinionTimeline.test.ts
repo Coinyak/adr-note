@@ -4,6 +4,8 @@ import { indexEmrLocal } from '../domain/emrIndex';
 import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
+import { DETAIL_H1_RULES } from '../utils/detailDistill';
 import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
 import { formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
@@ -183,4 +185,71 @@ test('32,000자를 넘는 원문에서도 검증된 환자 진단·진료과를 
   expect(opinionPrompt).toContain('"dept":"정형외과"');
   expect(opinionPrompt).toContain('"dx":"합성 진단명"');
   expect(opinionPrompt).not.toContain('99kg');
+});
+
+test('32,000자 초과 원문은 Step A 임상 근거 메모와 인용 스팬을 의견 단계에 보강하고, 32,000자 이하에서는 중복하지 않는다', async () => {
+  const extraSpanText = '수술기록 EBL 950 cc 출혈 확인됨.';
+  const runCase = async (fillerLen: number) => {
+    const raw = [NURSING, ORDERS, extraSpanText, filler(fillerLen)].join('\n\n');
+    const doc = indexEmrLocal(raw, `opinion_timeline_ctx_${fillerLen}`);
+    const id = (text: string) => doc.spans.find((span) => span.rawExcerpt.includes(text))!.spanId;
+    let opinionPrompt = '';
+    const output = await runLongEmrPipeline({
+      rawEmr: raw, caseId: `opinion_timeline_ctx_${fillerLen}`, reportConfig: DEFAULT_REPORT_CONFIG, doc, skipLiterature: true,
+      callAi: async (prompt, { stage }) => {
+        if (stage === 'map') return JSON.stringify({ timeline: [] });
+        if (stage === 'extract') {
+          return JSON.stringify({
+            concomRows: [], questions: [],
+            clinicalReasoning: { alternatives: '수술 중 EBL 950 cc 실혈 가능성' },
+            adrRows: [{ term: '오심', startDate: '2026-12-03', sae: '비중대', evidenceSpans: [{ spanId: id('메스꺼워'), quote: '메스꺼워 식사를 남겼다고 함.' }, { spanId: id('EBL 950 cc'), quote: extraSpanText }] }],
+            suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03', evidenceSpans: [{ spanId: id('합성약 A'), quote: '합성약 A 50mg inj' }] }],
+          });
+        }
+        opinionPrompt = prompt;
+        return '{"opinion":"합성 의견입니다.","causality":{"who":"Possible","pairs":[]}}';
+      },
+    });
+    expect(output.ok).toBe(true);
+    return opinionPrompt;
+  };
+  const overPrompt = await runCase(WHOLE_SOURCE_MAX_CHARS + 4_000);
+  expect(overPrompt).toContain('[Step A 임상 근거 메모');
+  expect(overPrompt).toContain('수술 중 EBL 950 cc 실혈 가능성');
+  expect(overPrompt).toContain('[Step A 인용 원문 스팬]');
+  expect(overPrompt).toContain(extraSpanText);
+  const shortPrompt = await runCase(12_500);
+  expect(shortPrompt).not.toContain('[Step A 임상 근거 메모');
+  expect(shortPrompt).not.toContain('[Step A 인용 원문 스팬]');
+});
+
+test('상세내용·장문 리뷰·단문 리뷰 지침은 의료진 실명 비노출과 내부 검수 문구 금지를 포함한다', async () => {
+  expect(DETAIL_H1_RULES).toContain('의료진 실명은 쓰지 않고');
+  const raw = [NURSING, ORDERS, filler(12_500)].join('\n\n');
+  let stepCPrompt = '';
+  await runLongEmrPipeline({
+    rawEmr: raw, caseId: 'opinion_timeline_style', reportConfig: DEFAULT_REPORT_CONFIG, skipLiterature: true,
+    callAi: async (prompt, { stage }) => {
+      if (stage === 'map') return '{"timeline":[]}';
+      if (stage === 'extract') return '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[]}';
+      stepCPrompt = prompt;
+      return '{"opinion":"합성 의견입니다.","causality":{"who":"Unassessable","pairs":[]}}';
+    },
+  });
+  expect(stepCPrompt).toContain('내부 검수 문구');
+  expect(stepCPrompt).toContain('실명은 쓰지 않는다');
+  const chatPrompt = buildReportSystemPrompt({
+    history: '',
+    scope: 'review',
+    curCase: { ...createBlankCase(), isBlank: false, rawEmr: raw.slice(0, 500) },
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    reportRules: [],
+    policy: 'clinical',
+    userRefs: [],
+    pathBCases: [],
+    evidence: [],
+    confirmedAnswers: [],
+  });
+  expect(chatPrompt).toContain('내부 검수 문구');
+  expect(chatPrompt).toContain('실명은 쓰지 않는다');
 });
