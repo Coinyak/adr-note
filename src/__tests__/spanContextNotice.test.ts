@@ -83,6 +83,22 @@ describe('인용 바로잡기', () => {
     expect(align([{ spanId: 'S0001', quote: '발진 발생함' }])).toEqual([{ spanId: 'S0001', quote: '발진 발생함' }]);
   });
 
+  test('탭이나 줄바꿈을 빈칸으로 바꿔 옮긴 인용은 원문에 적힌 글자로 되돌린다', () => {
+    const order = [{ spanId: 'S0001', rawExcerpt: '(1) 합성약 A 50mg 1 amp\tD1\t16:00/Y\n(2) 합성약 B 25mg' }, { spanId: 'S0002', rawExcerpt: '경과 안정적임' }];
+    const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0002', quote: '합성약 A 50mg 1 amp D1 16:00/Y (2)' }] }], order);
+    expect(row.evidenceSpans).toEqual([{ spanId: 'S0001', quote: '합성약 A 50mg 1 amp\tD1\t16:00/Y\n(2)' }]);
+    expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok).toBe(true);
+  });
+
+  test('글자나 숫자가 다르거나 붙어 있던 글자를 나눈 인용은 되돌리지 않는다', () => {
+    const order = [{ spanId: 'S0001', rawExcerpt: '합성약 A 25mg\t투약함. 합성약 B 80mg' }];
+    for (const quote of ['합성약 A 2 5mg 투약함', '합성약 A 50mg 투약함', '합성약 A 80mg', '합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {
+      const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote }] }], order);
+      expect(row.evidenceSpans, quote).toEqual([{ spanId: 'S0001', quote }]);
+      expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok, quote).toBe(false);
+    }
+  });
+
   test('AI가 null이나 숫자를 섞어 보내도 오류 없이 맞는 인용만 남긴다', () => {
     expect(align([null, 3, { spanId: 'S0001', quote: 420 }, { spanId: 'S0002', quote: '발진 발생함' }])).toContainEqual({ spanId: 'S0002', quote: '발진 발생함' });
   });
