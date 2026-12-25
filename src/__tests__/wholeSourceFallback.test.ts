@@ -107,6 +107,7 @@ test('클라우드가 정상이면 로컬 상한을 넘어도 통째로 보낸�
 
 test.each([
   'HTTP 400: context length exceeded',
+  'HTTP 400: context length exceeded (403 in the completion)',
   'HTTP 413 Payload Too Large',
 ])('클라우드가 32,000자 초과 원문을 크기 초과(%s)로 거절하면 단일 요청 전에 32,000자로 다시 나눈다', async (message) => {
   const { sent, result, legacy, to } = await review(

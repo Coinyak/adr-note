@@ -104,4 +104,14 @@ test('격자형 검사표의 약물 농도 단위 열과 같은 줄의 단독 �
     });
     expect(result.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity), bad).toEqual(['error']);
   }
+
+  // 숫자만 적힌 날짜(YYYYMMDD)와 단일 숫자 참고치 열은 근거에서 제외하고, 행 약물 소유자를 유지한다(CRLF 포함).
+  const dateRow = '검사일\t검사항목\t단위\t참고치\t결과\n20260615\t합성약 A\tug/mL\t20\t11.8';
+  for (const bad of ['20260615 ug/mL', '20 ug/mL']) {
+    const res = verifyNumericFormulationGuard({ rawText: dateRow, opinion: `합성약 A 농도 ${bad}`, knownDrugs: ['합성약 A'] });
+    expect(res.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity), bad).toEqual(['error']);
+  }
+  const crlfTable = '항목\t결과\t단위\r\n합성약 A\t11.8\tug/mL\r\n합성약 B2\t2\tug/mL';
+  const crossDrug = verifyNumericFormulationGuard({ rawText: crlfTable, opinion: '합성약 A 2 ug/mL가 확인되었다.', knownDrugs: ['합성약 A', '합성약 B2'] });
+  expect(crossDrug.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity)).toEqual(['error']);
 });

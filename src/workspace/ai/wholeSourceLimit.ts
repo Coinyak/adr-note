@@ -2,7 +2,7 @@ import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import type { LlmConfig, ProviderStatus } from '../../types/adr';
 import { WHOLE_SOURCE_MAX_CHARS, wholeSourceMaxCharsFor } from '../../utils/promptStages';
 
-const AUTH_ERROR_RE = /\b(?:401|403)\b|unauthori[sz]ed|forbidden|invalid[\s_-]*(?:api[\s_-]*)?(?:key|token)|expired[\s_-]*(?:access[\s_-]*)?token|authentication/i;
+const AUTH_ERROR_RE = /(?:(?:^|[\s([:])(?:http(?:\/\d\.\d)?\s*|status(?:\s*code)?\s*[:=]?\s*)(?:401|403)\b|^\s*(?:401|403)\b|unauthori[sz]ed|forbidden|invalid[\s_-]*(?:api[\s_-]*)?(?:key|token)|expired[\s_-]*(?:access[\s_-]*)?token|authentication)/i;
 const SIZE_LIMIT_ERROR_RE = /\b413\b|context[\s_-]*(?:length|window|limit|size)|max(?:imum)?[\s_-]*(?:context|token|input|prompt)|(?:prompt|input|request|message|content|payload)[\s_-]*(?:is\s+)?(?:too\s+(?:long|large)|exceeds?)|token[\s_-]*limit|too\s+many\s+tokens|\b400\b[^\n]*(?:context|too\s+(?:long|large)|token|length|limit|size|payload)/i;
 
 /**
