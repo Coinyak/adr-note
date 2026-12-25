@@ -8,7 +8,7 @@ import {
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts } from '../../domain/temporalFacts';
-import { readRowCells, parseChecklistItems } from '../../utils/adrResponseParser';
+import { readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
@@ -86,7 +86,7 @@ export function extractJsonFromReply<T = Record<string, unknown>>(reply: string)
   const text = (reply || '').trim();
   if (!text) return null;
   const fenced = text.match(/```(?:json|adr-update)?\s*([\s\S]*?)```/i);
-  const candidates = [fenced?.[1], text].filter((value): value is string => Boolean(value));
+  const candidates = [fenced?.[1], text].filter((value): value is string => Boolean(value)).flatMap((value) => [value, repairJsonStrings(value)]);
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
     try {

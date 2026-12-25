@@ -168,6 +168,16 @@ test('보완 답에 의견이 빠져도 앞에서 받은 정상 의견과 등급
   expect(parsed?.ok && parsed.data.opinion).toBe(opinion);
 });
 
+test('단위를 $\\mu$g처럼 적어 JSON의 역슬래시가 깨져도 답을 읽는다', () => {
+  const broken = '```adr-update\n{"detail":"농도 34.6 $\\mu$g/mL, 0.88 $\\underline{x}$","opinion":"첫 줄\\n둘째 줄 \\u00b5g C:\\\\a"}\n```';
+  expect(() => JSON.parse(broken.slice(13, -4)) as unknown).toThrow();
+  const expected = { detail: '농도 34.6 $\\mu$g/mL, 0.88 $\\underline{x}$', opinion: '첫 줄\n둘째 줄 µg C:\\a' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(broken);
+  expect(parsed.ok && parsed.data.detail).toBe(expected.detail);
+  expect(parsed.ok && parsed.data.opinion).toBe(expected.opinion);
+});
+
 describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
   const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
   const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };

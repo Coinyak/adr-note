@@ -107,14 +107,16 @@ export type ParseAdrUpdateResult =
       cleanReply: string;
     };
 
-function escapeRawNewlinesInJsonStrings(input: string): string {
+/** 문자열 안의 줄바꿈·탭과, `$\mu$g`처럼 JSON에 없는 역슬래시 때문에 답 전체를 버리지 않게 바로잡는다. 글자는 바꾸지 않는다. */
+export function repairJsonStrings(input: string): string {
   let out = '';
   let inString = false;
   let escaped = false;
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     if (escaped) {
-      out += ch;
+      const known = ch === 'u' ? /^[\da-f]{4}/i.test(input.slice(i + 1, i + 5)) : '"\\/bfnrt'.includes(ch);
+      out += known ? ch : `\\${ch}`;
       escaped = false;
       continue;
     }
@@ -269,7 +271,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     obj = JSON.parse(rawJson) as Record<string, unknown>;
   } catch {
     try {
-      obj = JSON.parse(escapeRawNewlinesInJsonStrings(rawJson)) as Record<string, unknown>;
+      obj = JSON.parse(repairJsonStrings(rawJson)) as Record<string, unknown>;
     } catch {
       return {
         ok: false,
