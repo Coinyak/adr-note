@@ -326,7 +326,7 @@ function parseStepCPairs(raw: unknown): StepCAiPair[] {
 
 export function stripInternalSpanMarkers(text: string): string {
   return text
-    .replace(/\s*[\(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[\)\]]/g, '')
+    .replace(/\s*[(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[)\]]/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .trim();

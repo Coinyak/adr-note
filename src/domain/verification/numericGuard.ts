@@ -171,6 +171,17 @@ export function fieldContainsNumericViolation(
   return normalize(text).includes(normalize(bad));
 }
 
+function outputTargetOf(item: OutputSource) {
+  return {
+    kind: item.kind,
+    ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+    ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+    ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
+    ...(item.field ? { field: item.field } : {}),
+    citedSpanIds: item.citedSpanIds,
+  };
+}
+
 /** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량을 차단하고, 찾지 못한 날짜·기간을 알린다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {
   const violations: VerificationViolation[] = [];
@@ -331,14 +342,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ? item.citedSpanIds.map((id) => spanTexts.get(id) ?? '').filter(Boolean).join('\n')
         : sourceCorpus;
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
-      const detailsBase = {
-        kind: item.kind,
-        ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-        ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-        ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
-        ...(item.field ? { field: item.field } : {}),
-        citedSpanIds: item.citedSpanIds,
-      };
+      const detailsBase = outputTargetOf(item);
       const rowDrug = item.kind === 'suspect' || item.kind === 'concom'
         ? drugKeyForRow(item.rowKey ?? '')
         : undefined;
@@ -390,14 +394,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     const sourceDates = readSourceDates(dateCorpus);
     for (const item of sources) {
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
-      const target = {
-        kind: item.kind,
-        ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-        ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-        ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
-        ...(item.field ? { field: item.field } : {}),
-        citedSpanIds: item.citedSpanIds,
-      };
+      const target = outputTargetOf(item);
       const written = (item.candidates ?? []).some((row) => normalizedDatesIn(String(row[item.field ?? ''] ?? '')).length > 0);
       for (const date of normalizedDatesIn(item.text)) {
         if (isWrittenDate(date, dateCorpus) || isReachableDate(date, sourceDates)) continue;

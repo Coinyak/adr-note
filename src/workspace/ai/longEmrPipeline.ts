@@ -13,7 +13,7 @@ import type {
   EmrSpanAnnotation,
   EmrSpanSearchHit,
 } from '../../types/emrIndex';
-import { concatEmrSpans } from '../../domain/emrIndex/index';
+import { concatEmrSpans } from '../../domain/emrIndex';
 import { indexEmrSafe } from '../../services/tauri/emr';
 import {
   verifyLiteratureCitationAudit,

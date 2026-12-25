@@ -202,6 +202,15 @@ test('수식 안에 따옴표가 있어도 두 읽기 경로 모두 명령을 �
   expect(parsed.ok && [parsed.data.opinion, parsed.data.detail]).toEqual([expected.opinion, expected.detail]);
 });
 
+test('화폐 금액 사이의 줄바꿈은 보존하고 수식 명령만 이스케이프한다', () => {
+  const broken = '{"opinion":"가격 $100\\nnext $200\\n$2\\times 10^3$ $\\mu$g"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  const expected = { opinion: '가격 $100\nnext $200\n$2\\times 10^3$ $\\mu$g' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${broken}\n\`\`\``);
+  expect(parsed.ok && parsed.data.opinion).toBe(expected.opinion);
+});
+
 describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
   const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
   const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };
