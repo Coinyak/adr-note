@@ -62,6 +62,9 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
       reversed = clock === 1;
     }
     if (!reversed) return;
+    // 같은 날이면 날짜만으로는 무엇이 늦은지 알 수 없어 시각까지 적는다.
+    const at = (date: string, clock: string) => (cmp === 0 && !date.includes(':') ? `${date} ${clock}` : date);
+    const [startAt, onsetAt] = [at(start, drugTime), at(onset, onsetTime)];
     const label = rowLabel(drugRow);
     const term = String(adrRow.term ?? '');
     isolated.add(`${kind}:${label}`);
@@ -71,15 +74,15 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
       severity: 'warning',
       message:
         kind === 'concom'
-          ? `병용약 '${label}'의 시작일(${start})이 ${term} 발현일(${onset})보다 늦어 발현 당시 병용약으로 볼 수 없습니다.`
-          : `의심약 '${label}'의 시작일(${start})이 ${term} 발현일(${onset})보다 늦어 시간 역전입니다.`,
+          ? `병용약 '${label}'의 시작일(${startAt})이 ${term} 발현일(${onsetAt})보다 늦어 발현 당시 병용약으로 볼 수 없습니다.`
+          : `의심약 '${label}'의 시작일(${startAt})이 ${term} 발현일(${onsetAt})보다 늦어 시간 역전입니다.`,
       rowKey: label,
       pairKey: `${label}::${term}`,
       details: { kind, term, start, onset },
     });
     questions.push({
       id: '',
-      question: `${label}의 투여 시작일(${start})과 ${term} 발현일(${onset})의 선후관계를 원문 기록으로 확인해 주세요.`,
+      question: `${label}의 투여 시작일(${startAt})과 ${term} 발현일(${onsetAt})의 선후관계를 원문 기록으로 확인해 주세요.`,
       reason: '시간 역전이 확인되어 시간관계 평가를 보류했습니다.',
       options: [
         { label: '투여 시작일 수정', value: '투여 시작일 수정' },

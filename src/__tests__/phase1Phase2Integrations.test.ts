@@ -140,7 +140,7 @@ describe('Phase 2 production review wiring', () => {
     }) ?? doc.spans[0];
     const calls: Array<{ stage: string; caseId?: string }> = [];
     const sendChatRequest = vi.fn(async (opts: { caseId?: string; userPrompt: string }) => {
-      const stage = opts.userPrompt.includes('청크 분류기')
+      const stage = opts.userPrompt.includes('사건의 시각을 찾는 정리자')
         ? 'map'
         : opts.userPrompt.includes('임상약물감시 추출기')
           ? 'extract'

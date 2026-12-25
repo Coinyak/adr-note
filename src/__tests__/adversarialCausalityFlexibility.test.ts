@@ -328,6 +328,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
   });
 
   test('10. CAUSALITY_SCALE_GUIDANCE_RULE은 공식 가이드라인(선후 명시 존중·Naranjo Q3 길항제·대증처치/비약물 요인 분리)을 반영한다', () => {
+    for (const grade of ['Certain', 'Probable', 'Possible', 'Unlikely', 'Conditional', 'Unassessable']) expect(CAUSALITY_SCALE_GUIDANCE_RULE).toMatch(new RegExp(`· ${grade} \\([가-힣 ]+\\): \\S`));
     expect(CAUSALITY_SCALE_GUIDANCE_RULE).toContain('정규 오더와 간호일지·환자 진술이 충돌');
     expect(CAUSALITY_SCALE_GUIDANCE_RULE).toContain('정확한 달력 날짜가 없더라도 시간적 선후관계');
     expect(CAUSALITY_SCALE_GUIDANCE_RULE).toContain('Naranjo Q3는 특이 길항제');

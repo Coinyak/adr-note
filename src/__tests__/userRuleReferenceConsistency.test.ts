@@ -80,7 +80,7 @@ function decomposedTransport(raw: string, caseId: string, prompts: Array<{ stage
   const span = doc.spans[0];
   const quote = span.rawExcerpt.trim().slice(0, 8);
   return vi.fn(async (opts: { userPrompt: string; systemPrompt?: string }) => {
-    const stage = opts.userPrompt.includes('청크 분류기')
+    const stage = opts.userPrompt.includes('사건의 시각을 찾는 정리자')
       ? 'map'
       : opts.userPrompt.includes('임상약물감시 추출기')
         ? 'extract'
@@ -142,9 +142,9 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
 
   test.each([
     [8001, false],
-    [12_000, false],
-    [12_001, true],
-  ])('%i자 분해 경로는 참고자료를 검토의견 단계에만 한 번 전달하고 경계에서 누락하지 않는다', async (length, expectChunkMap) => {
+    [32_000, false],
+    [32_001, true],
+  ])('%i자 분해 경로는 참고자료를 검토의견 단계에만 한 번 전달하고 경계에서 누락하지 않는다', async (length, expectChunks) => {
     const raw = syntheticEmrOfLength(length);
     expect(raw.length).toBe(length);
     const prompts: Array<{ stage: string; prompt: string; systemPrompt: string }> = [];
@@ -163,7 +163,7 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
     const stages = prompts.map((item) => item.stage);
     expect(stages).toContain('extract');
     expect(stages).toContain('opinion');
-    expect(stages.includes('map')).toBe(expectChunkMap);
+    expect(stages.filter((stage) => stage === 'map').length > 1).toBe(expectChunks);
 
     // 참고자료는 검토의견 합성(Step C) 한 곳에만, 요청 시점 사본 그대로 전달한다.
     const refDeliveries = prompts.flatMap((item) => [

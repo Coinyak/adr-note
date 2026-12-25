@@ -4,7 +4,7 @@ import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import type { StepAExtraction } from './longEmrPipelineSupport';
 
 interface PipelineCallCounts {
-  chunkSummaries?: string[];
+  timeline?: LongEmrPipelineOutput['timeline'];
   mapCalls?: number;
   extractCalls?: number;
   repairCalls?: number;
@@ -34,7 +34,7 @@ export function emptyFailure(
     detail: '',
     aiWho: '',
     aiPairs: [],
-    chunkSummaries: counts.chunkSummaries ?? [],
+    timeline: counts.timeline ?? [],
     mapCalls,
     extractCalls,
     repairCalls,

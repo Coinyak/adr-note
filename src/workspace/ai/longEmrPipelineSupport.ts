@@ -19,6 +19,7 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
+import { splitClock } from './eventTimeline';
 import type { ConfirmedCase } from '../../domain/verification/numericEvidence';
 
 export interface StepAClinicalReasoning {
@@ -162,9 +163,9 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   const source = parsed ?? {};
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
-    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => fillRow(row, ADR_BLANK)), spans),
-    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' })), spans),
-    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => fillRow(row, { ...DRUG_BLANK, note: '' })), spans),
+    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => splitClock(fillRow(row, ADR_BLANK), 'timeNote')), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' }), 'startTime')), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, note: '' }), 'startTime')), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning

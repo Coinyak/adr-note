@@ -13,7 +13,8 @@ import { CLEARED_CELLS_RULE } from './clearedCells';
 import { DETAIL_H1_RULES } from './detailDistill';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
-export const CHUNK_MAP_THRESHOLD = 12_000;
+/** 의견 단계에 원문을 통째로 보여 줄 길이. 로컬 AI의 문맥 상한(32K 토큰)에 의견 단계 지시문까지 들어가도록 잡는다. */
+export const WHOLE_SOURCE_MAX_CHARS = 32_000;
 export const CHUNK_TARGET_CHARS = 12_000;
 
 export interface EmrChunk {
@@ -57,10 +58,6 @@ export function choosePipelineMode(rawText: string): 'fast' | 'decomposed' {
   return rawText.length <= FAST_PATH_MAX_CHARS ? 'fast' : 'decomposed';
 }
 
-export function needsChunkMap(rawText: string): boolean {
-  return rawText.length > CHUNK_MAP_THRESHOLD;
-}
-
 export function formatSpanBlock(
   spans: readonly EmrSpan[],
   maxCharsPerSpan = 900,
@@ -75,17 +72,20 @@ export function formatSpanBlock(
     .join('\n\n');
 }
 
-/** Pass 1 청크 Map: 원문을 버리지 않고 청크별 핵심 임상 단서와 스팬 후보만 요약한다. */
-export function buildChunkMapPrompt(chunk: EmrChunk, totalChunks: number): string {
+/** 표를 쓰기 전에 사건의 시각만 따로 찾게 한다. 표와 한 번에 시키면 사건표를 건너뛰는 모델이 있다. */
+export function buildTimelinePrompt(chunk: EmrChunk, totalChunks: number, sourceHead = ''): string {
   return [
-    '당신은 초장문 EMR의 청크 분류기다. 원문에 없는 내용을 만들지 말고 이 청크에서만 판단한다.',
-    `청크 ${chunk.chunkId} (${chunk.index + 1}/${totalChunks}, offset ${chunk.charStart}-${chunk.charEnd})`,
-    '- 다음 JSON만 반환: {"summary":"2문장 이내","activeFacts":["..."],"suspectedSignals":["..."],"evidenceSpans":[{"spanId":"S0001","quote":"..."}]}',
-    '- 부정·과거력·예정 오더·MAR 미투약은 활성 이상반응/실제 투약 후보로 승격하지 말고 suspectedSignals에만 표시한다.',
-    '- 가명 토큰([PATIENT_n], [MASK_n] 등)은 그대로 유지한다.',
-    '--- 청크 원문 ---',
+    '당신은 환자 기록에서 사건의 시각을 찾는 정리자다. 판단이나 해석은 쓰지 않는다.',
+    totalChunks > 1 ? `전체 기록의 ${chunk.index + 1}/${totalChunks} 부분이다. 이 부분에 적힌 사건만 적는다.` : '',
+    chunk.index > 0 && sourceHead ? `[전체 기록의 맨 앞 — 참고용]\n${sourceHead}` : '',
+    '- 보고된 이상반응과 관련될 수 있는 사건을 빠짐없이 적는다: 증상의 첫 기록과 변화, 보고된 약과 다른 약의 첫 투여와 중단, 수술·마취·검사·수혈·처치.',
+    '- time은 "YYYY-MM-DD HH:MM"으로 적는다. 시각이 없으면 날짜만 적고, 둘 다 모르면 비운다.',
+    '- 없다고 적힌 증상, 과거 일, 예정이거나 실제로 쓰지 않은 약은 event에 그렇다고 밝혀 적는다.',
+    '- quote는 기록에 있는 글자를 그대로 짧게 옮긴다. 가명 토큰([PATIENT_n], [MASK_n] 등)도 그대로 둔다.',
+    '- 다음 JSON만 반환: {"timeline":[{"time":"","event":"짧은 사실","quote":"원문 인용"}]}',
+    '--- 기록 ---',
     chunk.text,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 /** Step A: 순수 임상 추출·추론. 스타일·표현 지시 없이 원문 스팬 근거만 요구한다. */
@@ -93,7 +93,7 @@ export function buildStepAPrompt(params: {
   spans: readonly EmrSpan[];
   extractionScope?: 'core_adr_focused' | 'balanced' | 'comprehensive_raw';
   extractionScopeText?: string;
-  chunkSummaries?: string[];
+  timeline?: string;
   pageIndexPaths?: string[];
   confirmedAnswers?: string;
   reviewInstruction?: string;
@@ -104,9 +104,7 @@ export function buildStepAPrompt(params: {
     `추출 범위: ${scope}. 원문에 없는 사실·날짜·수치·용량·약물 역할을 창작하지 않는다.`,
     '[원문 스팬 — 대괄호는 스팬 ID]',
     formatSpanBlock(params.spans, Infinity),
-    ...(params.chunkSummaries?.length
-      ? ['[청크 Map 요약 — 참고용, 원문 스팬 대조 필수]', ...params.chunkSummaries.map((line) => `- ${line}`)]
-      : []),
+    params.timeline ? `[시각순 사건표 — 참고용, 원문 스팬 대조 필수]\n${params.timeline}` : '',
     ...(params.pageIndexPaths?.length
       ? ['[PageIndex 목차 경로]', ...params.pageIndexPaths.map((line) => `- ${line}`)]
       : []),
@@ -149,7 +147,7 @@ export function buildStepBContext(params: {
   return lines.join('\n');
 }
 
-/** Step C: 검증 완료 표·공식 문헌·RuleCompiler 출력으로 검토의견만 합성한다. 원문 전체 재전송 금지. */
+/** Step C: 검증 완료 표·시각순 사건표·공식 문헌·RuleCompiler 출력으로 검토의견만 합성한다. 한 번에 들어가는 원문은 함께 보여 주고, 더 길면 재조회한 구간만 준다. */
 export function buildStepCPrompt(params: {
   rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
   pairEvals?: readonly { term?: string; drug?: string }[];
@@ -159,6 +157,9 @@ export function buildStepCPrompt(params: {
   caseRules?: readonly string[];
   policy?: PolicyMode;
   repullContext?: string;
+  /** 표를 만들 때 보낸 원문. 한 번에 보여 줄 길이를 넘으면 넣지 않는다. */
+  sourceText?: string;
+  timeline?: string;
   opinionPartsOverride?: string;
   reviewInstruction?: string;
   detailDistill?: boolean;
@@ -182,12 +183,14 @@ export function buildStepCPrompt(params: {
     .join('\n');
   return [
     '당신은 ADR 보고서 검토의견 합성기다. 아래 검증된 자료만으로 검토의견을 작성한다.',
+    params.timeline ? `[시각순 사건표 — AI가 원문에서 찾은 인용. 빠진 사건이 있을 수 있음]\n${params.timeline}` : '',
+    params.sourceText ? `[원문 전체]\n${params.sourceText}` : '',
     `[검증된 표]\n${JSON.stringify(params.rows)}`,
     params.pairEvals?.length
       ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
       : '',
     params.officialContext,
-    params.repullContext ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
+    params.repullContext && !params.sourceText ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
     compiled.promptBlock,
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
@@ -195,7 +198,9 @@ export function buildStepCPrompt(params: {
     refs ? `[참고자료]\n${refs}` : '',
     params.detailDistill ? DETAIL_H1_RULES : '',
     '[작성 규칙]',
-    '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
+    params.sourceText
+      ? '- 제공된 원문·검증 표·공식 문헌만 사용한다. 사건표가 원문과 다르면 원문을 따른다.'
+      : '- 원문 전체를 다시 받지 않고 제공된 검증 표·사건표·공식 문헌·스팬 근거만 사용한다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
@@ -204,6 +209,6 @@ export function buildStepCPrompt(params: {
     CAUSALITY_CHECKLIST_RULE,
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
-    `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"WHO-UMC 등급(예: Possible (가능함))","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
+    `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"WHO-UMC 등급: 위 정의의 영문 (한글) 이름","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
   ].filter(Boolean).join('\n\n');
 }

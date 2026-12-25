@@ -111,7 +111,7 @@ describe('Live-audit deterministic fixes (100% synthetic)', () => {
         concomRows: [makeConcom({ drug: '보조약D' })],
       },
       opinion: '검토 의견입니다.',
-      chunkSummaries: [],
+      timeline: [],
       mapCalls: 0,
       extractCalls: 1,
       repairCalls: 0,
