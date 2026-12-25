@@ -109,15 +109,27 @@ export type ParseAdrUpdateResult =
       cleanReply: string;
     };
 
-function asTrimmedString(val: unknown): string {
+/** 모델 출력의 유니코드 특수 공백·비정규 하이픈을 일반 공백·하이픈으로 맞춘다(원문 인용 quote·치환 원문 orig에는 쓰지 않는다). */
+export function normalizeModelText(text: string): string {
+  return text
+    .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
+    .replace(/[\u2010\u2011\u2012\u2013\u2212]/g, '-');
+}
+
+function asRawTrimmedString(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
+}
+
+function asTrimmedString(val: unknown): string {
+  return typeof val === 'string' ? normalizeModelText(val.trim()) : '';
 }
 
 /** AI가 `dose: 10`이나 `startDate: 20261204`처럼 보낸 칸을 글자로 읽는다. JSON에서 이미 반올림된 큰 숫자는 읽지 않는다. */
 export function readRowCells(row: object): Record<string, unknown> {
   return Object.fromEntries(Object.entries(row).map(([key, value]) => {
     const text = typeof value === 'number' && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? String(value) : value;
-    return [key, typeof text === 'string' && /^(?:start|end)Date$/.test(key) ? hyphenateCompactDate(text) : text];
+    const normalized = typeof text === 'string' ? normalizeModelText(text) : text;
+    return [key, typeof normalized === 'string' && /^(?:start|end)Date$/.test(key) ? hyphenateCompactDate(normalized) : normalized];
   }));
 }
 
@@ -303,7 +315,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         const value = asTrimmedString(optObj.value) || label;
         if (!label || !value) continue;
         if (isDirectEntryOption({ label, value })) { directEntryCount++; continue; }
-        const replaceOrig = asTrimmedString(optObj.replaceOrig) || undefined;
+        const replaceOrig = asRawTrimmedString(optObj.replaceOrig) || undefined;
         const rawTarget = asTrimmedString(optObj.target) as EditQuestionOption['target'];
         const target = rawTarget && normalizedTargets.has(rawTarget) ? rawTarget : undefined;
         const candidate = parseClarificationValue(optObj.structuredValue);
@@ -341,19 +353,19 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     }
   }
 
-  if (typeof obj.title === 'string' && obj.title.trim()) data.title = obj.title.trim();
-  if (typeof obj.detail === 'string' && obj.detail.trim()) data.detail = obj.detail.trim();
+  if (typeof obj.title === 'string' && obj.title.trim()) data.title = normalizeModelText(obj.title.trim());
+  if (typeof obj.detail === 'string' && obj.detail.trim()) data.detail = normalizeModelText(obj.detail.trim());
   if (typeof obj.revisedDetail === 'string' && obj.revisedDetail.trim()) {
-    data.revisedDetail = obj.revisedDetail.trim();
+    data.revisedDetail = normalizeModelText(obj.revisedDetail.trim());
   }
-  if (typeof obj.opinion === 'string' && obj.opinion.trim()) data.opinion = obj.opinion.trim();
+  if (typeof obj.opinion === 'string' && obj.opinion.trim()) data.opinion = normalizeModelText(obj.opinion.trim());
 
   if (Array.isArray(obj.edits)) {
     const edits: ParsedAdrEdit[] = [];
     for (const item of obj.edits) {
       if (!item || typeof item !== 'object') continue;
       const e = item as Record<string, unknown>;
-      const orig = asTrimmedString(e.orig);
+      const orig = asRawTrimmedString(e.orig);
       const sugg = asTrimmedString(e.sugg);
       if (!orig || !sugg || orig === sugg) continue;
       edits.push({

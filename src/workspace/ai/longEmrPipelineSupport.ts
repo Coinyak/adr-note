@@ -8,7 +8,7 @@ import {
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts } from '../../domain/temporalFacts';
-import { readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
+import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
@@ -294,7 +294,7 @@ export function buildFactsFromRows(
 }
 
 function trimmedText(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
+  return typeof value === 'string' ? normalizeModelText(value.trim()) : '';
 }
 
 function parseStepCPairs(raw: unknown): StepCAiPair[] {
@@ -377,7 +377,7 @@ export function parseStepCReply(
   previous: { opinion: string; aiWho: string } = { opinion: '', aiWho: '' },
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-  const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
+  const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? normalizeModelText(parsed.opinion.trim()) : '';
   const parsedDetail = trimmedText(parsed?.detail);
   const causality = parsed?.causality;
   const record = causality && typeof causality === 'object' && !Array.isArray(causality)
@@ -387,7 +387,7 @@ export function parseStepCReply(
   const aiPairs = record ? parseStepCPairs(record.pairs) : [];
   // 보완 답이 표만 고쳐 보내면 의견이 빠진다. JSON 답 자체를 의견으로 쓰지 않고 앞의 의견을 남긴다. 앞의 의견도 없으면 비운다.
   const isJsonReply = Boolean(parsed) || /```|^\s*\{/.test(reply);
-  const opinionWithoutField = isJsonReply ? previous.opinion : reply.trim();
+  const opinionWithoutField = isJsonReply ? previous.opinion : normalizeModelText(reply.trim());
   return {
     opinion: stripInternalSpanMarkers(parsedOpinion || opinionWithoutField),
     detail: parsedDetail || previousDetail,

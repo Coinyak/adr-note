@@ -752,3 +752,23 @@ test('본문 앞부분 편집 후 fix 오프셋을 재계산하고 되돌리기 
   const missingUndo = undoFixAtOffsetResult('[추가] 전혀 다른 본문', { ...rebased[1], applied: true, appliedTo: rebased[1].sugg });
   expect(missingUndo).toEqual({ nextDetail: '[추가] 전혀 다른 본문', undone: false });
 });
+
+test('유니코드 특수 공백·비정규 하이픈을 일반 공백·하이픈으로 정규화하되 edits.orig 원문은 보존한다', () => {
+  const raw = '```adr-update\n' + JSON.stringify({
+    opinion: '합성약\u202fT 관련 WHO\u2011UMC 평가 결과임.',
+    edits: [{ orig: '원문\u00a0구절', sugg: '수정\u202f구절', type: 'spell', desc: '교정' }],
+    adrRows: [{ term: '발진\u00a0(전신)', startDate: '2026\u201112\u201101', endDate: '', outcome: '회복됨', sae: '비중대', action: '' }],
+    suspectRows: [{ drug: '합성약\u202fT 300\u202fmg', dose: '300\u202fmg', freq: '', interval: '', startDate: '2026\u201111\u201125', endDate: '', indication: '', action: '투여중지', rechallenge: '모름' }],
+    causality: { pairs: [{ term: '발진\u00a0(전신)', drug: '합성약\u202fT 300\u202fmg', who: 'Probable (상당히 확실함)', kor: '', naranjo: '', ctcae: '', sae: '비중대', outcome: '회복됨' }] },
+  }) + '\n```';
+  const parsed = parseAdrUpdateResponse(raw);
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.data.opinion).toBe('합성약 T 관련 WHO-UMC 평가 결과임.');
+  expect(parsed.data.suspectRows?.[0].drug).toBe('합성약 T 300 mg');
+  expect(parsed.data.suspectRows?.[0].startDate).toBe('2026-11-25');
+  expect(parsed.data.adrRows?.[0].term).toBe('발진 (전신)');
+  expect(parsed.data.causality?.pairs?.[0].drug).toBe('합성약 T 300 mg');
+  expect(parsed.data.edits?.[0].orig).toBe('원문\u00a0구절');
+  expect(parsed.data.edits?.[0].sugg).toBe('수정 구절');
+});
