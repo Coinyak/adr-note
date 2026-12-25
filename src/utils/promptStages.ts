@@ -16,8 +16,8 @@ import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort'
 export const FAST_PATH_MAX_CHARS = 8_000;
 /** 의견 단계에 원문을 통째로 보여 줄 길이. 로컬 AI의 문맥 상한(32K 토큰)에 의견 단계 지시문까지 들어가도록 잡는다. */
 export const WHOLE_SOURCE_MAX_CHARS = 32_000;
-/** 문맥이 긴 외부 AI에 쓰는 상한. 표 추출 단계에는 이미 원문 전체가 들어가므로 새로 필요한 문맥은 없다. */
-export const WHOLE_SOURCE_MAX_CHARS_REMOTE = 50_000;
+/** 문맥이 긴 클라우드 AI에 쓰는 상한. 합성 차트로 확인한 길이까지만 둔다. 표 추출 단계에는 이미 원문 전체가 들어간다. */
+export const WHOLE_SOURCE_MAX_CHARS_REMOTE = 60_000;
 export const CHUNK_TARGET_CHARS = 12_000;
 
 /** 실제로 부를 AI에 맞는 원문 상한. 로컬 모델, 문맥 길이를 모르는 사용자 지정 서버, 아직 정해지지 않은 자동 선택은 작은 값을 쓴다. */
