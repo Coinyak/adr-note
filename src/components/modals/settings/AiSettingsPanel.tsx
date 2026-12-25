@@ -7,6 +7,7 @@ import {
 } from '../../../utils/llmModels';
 import { createModelVisibilityLookup, resolveModelVisibilityItem, selectAllVisibleModels, toggleVisibleModel } from '../../../utils/modelVisibilityUi';
 import { isImeComposing } from './settingsUtils';
+import { CustomApiSection } from './CustomApiSection';
 import type { AiConnectionState } from './useAiConnectionState';
 
 interface AiSettingsPanelProps {
@@ -445,48 +446,13 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
               )}
             </div>
           ))}
-          <input
-            className="field-inp"
-            placeholder="사내/커스텀 Base URL (예: https://llm.hospital.local/v1)"
-            value={llmConfig.customBaseUrl}
-            onChange={(e) => setLlmConfig({ ...llmConfig, customBaseUrl: e.target.value })}
+          <CustomApiSection
+            state={state}
+            llmConfig={llmConfig}
+            setLlmConfig={setLlmConfig}
+            customStatus={providerStatuses.find((p) => p.id === 'customOpenAi')}
+            onRefreshProviders={onRefreshProviders}
           />
-          <div className="key-row">
-            <input
-              aria-label="사내 API 키"
-              type="password"
-              className="field-inp"
-              placeholder="사내 API Key (선택)"
-              value={state.customApiKey}
-              onChange={(e) => state.setCustomApiKey(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-xs"
-              onClick={() =>
-                void state.saveKeyWithToast(
-                  'custom_api_key',
-                  state.customApiKey,
-                  () => state.setCustomApiKey(''),
-                  '커스텀 키 저장 완료',
-                  () => onRefreshProviders(),
-                )
-              }
-            >
-              저장
-            </button>
-            {providerStatuses.find((p) => p.id === 'customOpenAi')?.available && (
-              <button
-                type="button"
-                className="btn-xs"
-                onClick={() =>
-                  void state.removeKeyWithToast('custom_api_key', '커스텀 키 연결 해제', () => onRefreshProviders())
-                }
-              >
-                해제
-              </button>
-            )}
-          </div>
         </div>
         <details style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-soft)' }}>
           <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--accent)' }}>

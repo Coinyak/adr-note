@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
+const tsxTests = new Set(['chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -107,11 +107,12 @@ export const areas = Object.fromEntries(Object.entries({
     '채팅 맥락과 규칙 우선순위',
     '채팅에서 규칙으로 다루는 말',
     'AI 제공자 연결',
+    '사내 OpenAI 호환 API 모델 목록',
     '단계별 추론 강도와 프롬프트 구성',
     '화면과 설정의 세부 동작',
     '모달 상태와 파일 구성',
     '저장과 업데이트',
-  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'ruleToneLength', 'opinionStyleRuleFile', 'settingsReload', 'pendingSettings', 'referencePersistence', 'askOnRuleConflict']],
+  ], ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'customApiSection', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'ruleGradeGate', 'userRuleFactGuardReview', 'userRuleSettingsIsolation', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'ruleToneLength', 'opinionStyleRuleFile', 'settingsReload', 'pendingSettings', 'referencePersistence', 'askOnRuleConflict']],
   persistence: [[
     '저장과 업데이트',
     'AI 복원 지점과 평가 이력',
