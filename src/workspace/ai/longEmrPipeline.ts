@@ -36,17 +36,15 @@ import {
   type NumericHoldRow,
 } from '../../domain/verification/numericQuarantine';
 import {
-  buildTimelinePrompt,
   buildStepAPrompt,
   buildStepBContext,
   buildStepCPrompt,
   choosePipelineMode,
-  splitEmrIntoChunks,
   WHOLE_SOURCE_MAX_CHARS,
 } from '../../utils/promptStages';
 import { runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
-import { formatTimeline, normalizeTimeline, type TimelineEvent } from './eventTimeline';
+import { collectEventTimeline, formatTimeline, type TimelineEvent } from './eventTimeline';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { emptyFailure } from './longEmrPipelineFailure';
@@ -57,6 +55,7 @@ import {
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
+  sanitizePatientForStepC,
   spansForExtraction,
   verifyExtractionStage,
 } from './longEmrPipelineSupport';
@@ -172,16 +171,13 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   const sentText = concatEmrSpans(spans);
   const wholeSource = sentText.length <= WHOLE_SOURCE_MAX_CHARS;
+  const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map' });
   if (mode === 'decomposed' && input.enableChunkMap !== false) {
-    const chunks = splitEmrIntoChunks(sentText, wholeSource ? WHOLE_SOURCE_MAX_CHARS : undefined);
-    const found: unknown[] = [];
-    for (const chunk of chunks) {
-      mapCalls += 1;
-      const reply = await input.callAi(buildTimelinePrompt(chunk, chunks.length, sentText.slice(0, 300)), { stage: 'map' });
-      const events = extractJsonFromReply<Record<string, unknown>>(reply)?.timeline;
-      if (Array.isArray(events)) found.push(...events);
+    try {
+      timeline = await collectEventTimeline({ sentText, wholeSource, callMap: sendMap, extractJson: extractJsonFromReply, onCall: () => { mapCalls += 1; } });
+    } catch (error) {
+      return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, { timeline, mapCalls, extractCalls, repairCalls, opinionCalls });
     }
-    timeline = normalizeTimeline(found, sentText);
   }
 
   const confirmedAnswers = input.confirmedAnswers?.trim() || undefined;
@@ -333,8 +329,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   // 규칙 등급을 미리 알려 주면 AI가 따라간다. 짧은 원문처럼 답을 받은 뒤에만 대조한다.
   const officialContext = buildStepBContext({ evidence });
+  const validatedPatient = sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta);
   const stepCPrompt = buildStepCPrompt({
-    rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+    rows: { ...(validatedPatient ? { patient: validatedPatient } : {}), adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
     pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,

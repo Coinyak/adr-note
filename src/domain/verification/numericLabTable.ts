@@ -43,12 +43,23 @@ function isPureUnitRow(row: TableRow, deps: LabTableDeps): boolean {
 
 // '12-16' 같은 정상범위와 모양이 같아, 검사 이름과 값이 없는 머리글 줄에서만 월-일로 읽는다.
 const HEADER_MONTH_DAY_RE = /^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const HEADER_LABEL_RE = /(?:검사|항목|참고|정상|단위|결과|test|lab|item|ref|unit)/i;
 
-function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps): DateColsSchema | null {
+function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps, allowSingleMonthDay = true): DateColsSchema | null {
   const row = rows[idx];
   if (row.divider) return null;
-  const dateCols = new Set(row.cells.flatMap((cell, c) => (hasDateCell(cell) || HEADER_MONTH_DAY_RE.test(cell.text.trim()) ? [c] : [])));
+  const fullDateCols: number[] = [];
+  const monthDayCols: number[] = [];
+  row.cells.forEach((cell, c) => {
+    if (hasDateCell(cell)) fullDateCols.push(c);
+    else if (HEADER_MONTH_DAY_RE.test(cell.text.trim())) monthDayCols.push(c);
+  });
+  const dateCols = new Set([...fullDateCols, ...monthDayCols]);
   if (dateCols.size === 0 || dateCols.size === row.cells.length) return null;
+  if (fullDateCols.length === 0 && monthDayCols.length === 1) {
+    if (!allowSingleMonthDay) return null;
+    if (!row.cells.some((cell, c) => !dateCols.has(c) && HEADER_LABEL_RE.test(cell.text))) return null;
+  }
   let hasHeaderText = false;
   for (let c = 0; c < row.cells.length; c += 1) {
     if (dateCols.has(c)) continue;
@@ -178,7 +189,7 @@ function extractBlockEntries(rows: readonly TableRow[], prevLine: TextLine | und
   for (let r = 0; r < rows.length; r += 1) {
     const row = rows[r];
     if (row.divider) continue;
-    const dateHeader = matchDateColumnHeader(rows, r, deps);
+    const dateHeader = matchDateColumnHeader(rows, r, deps, !longHeaderRow);
     if (dateHeader) {
       activeSchema = dateHeader;
       suppressedRanges.push({ start: row.line.start, end: row.line.end });

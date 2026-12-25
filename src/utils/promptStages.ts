@@ -149,7 +149,7 @@ export function buildStepBContext(params: {
 
 /** Step C: 검증 완료 표·시각순 사건표·공식 문헌·RuleCompiler 출력으로 검토의견만 합성한다. 한 번에 들어가는 원문은 함께 보여 주고, 더 길면 재조회한 구간만 준다. */
 export function buildStepCPrompt(params: {
-  rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
+  rows: { patient?: Record<string, string>; adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
   pairEvals?: readonly { term?: string; drug?: string }[];
   officialContext: string;
   reportConfig: ReportConfig;

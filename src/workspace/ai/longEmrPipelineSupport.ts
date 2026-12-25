@@ -20,7 +20,7 @@ import {
 } from '../../domain/verification/crossVerify';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { splitClock } from './eventTimeline';
-import type { ConfirmedCase } from '../../domain/verification/numericEvidence';
+import { buildPatientMeasureGrounding, validatePatientNumericFields, type ConfirmedCase } from '../../domain/verification/numericEvidence';
 
 export interface StepAClinicalReasoning {
   onset?: string;
@@ -402,6 +402,18 @@ export function applySinglePairSpecificTestLock(
     return { ...facts, specificTestPositive: true };
   }
   return facts;
+}
+
+/** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 제거한다. */
+export function sanitizePatientForStepC(
+  patient: Record<string, string> | undefined,
+  rawEmr: string,
+  meta?: ReadonlyArray<{ k: string; v: string }>,
+): Record<string, string> | undefined {
+  if (!patient) return undefined;
+  const copy = Object.fromEntries(Object.entries(patient).filter(([, value]) => typeof value === 'string' && value.trim()));
+  validatePatientNumericFields(copy, buildPatientMeasureGrounding(rawEmr, meta), rawEmr);
+  return Object.keys(copy).length > 0 ? copy : undefined;
 }
 
 /**

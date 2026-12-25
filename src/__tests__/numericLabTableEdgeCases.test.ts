@@ -186,4 +186,38 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
       for (const opinion of ['BP 72/58로 저하되었다.', 'BP 41/72로 저하되었다.', 'BP 128/72였다.', 'BP 90/60이었다.']) expect(v3Errors({ rawText, opinion }).length, opinion).toBeGreaterThan(0);
     }
   });
+
+  test('비대상 검사 본문 행의 MM-DD 모양 참고치를 날짜 머리글로 오인하지 않는다', () => {
+    const rawText = '검사명\t결과\t참고치\nUrine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40';
+    expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL, AST 120 U/L였다.' })).toEqual([]);
+    expect(v3Errors({ rawText, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText, opinion: 'AST 40 U/L 미만이었다.' }).length).toBeGreaterThan(0);
+  });
+
+  test('활력징후 표는 비활력징후 열·빈 줄 없는 후속 검사표로 새지 않고 1자리 RR·이상치 표기·합쳐진 BP를 읽는다', () => {
+    const ecg = '시간\tPR interval\tRR interval\n09:00\t160\t800';
+    expect(v3Errors({ rawText: ecg, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: ecg, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const nonVital = '시간\tPRN\t호흡기내과\n09:00\t120\t24';
+    expect(v3Errors({ rawText: nonVital, opinion: 'HR 120회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: nonVital, opinion: 'RR 24회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const glued = [
+      '시간\tSBP\tDBP\tHR\tRR',
+      '13:27\t72\t41\t128\t8',
+      '검사명\t참고치\t12-03\t12-04',
+      'PLT\t150~400\t180\t95',
+    ].join('\n');
+    expect(v3Errors({ rawText: glued, opinion: 'BP 72/41, RR 8회/분이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: glued, opinion: 'HR 95회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: glued, opinion: 'BP 150/180이었다.' }).length).toBeGreaterThan(0);
+
+    const flaggedPipe = [
+      '| 시간 | BP | HR | RR | BT | SpO2 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      '| 13:27 | 72/41(L) | 128▲ | 9 | 36.6℃ | 87% |',
+    ].join('\n');
+    expect(v3Errors({ rawText: flaggedPipe, opinion: 'BP 72/41, HR 128회/분, RR 9회/분, BT 36.6℃, SpO2 87%였다.' })).toEqual([]);
+  });
 });

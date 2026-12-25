@@ -7,6 +7,7 @@ const numberOf = (id: string) => Number(id.replace(/\D/g, ''));
 /** 원문의 탭·줄바꿈·겹친 빈칸을 다르게 옮긴 인용을 원문에 적힌 글자로 돌려준다. 글자가 하나라도 다르면 null이다. */
 function sourceQuote(text: string, quote: string): string | null {
   if (text.includes(quote)) return quote;
+  if (!quote || !/\s/.test(quote)) return null;
   const words = quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return text.match(new RegExp(words.join('\\s+')))?.[0] ?? null;
 }
