@@ -366,8 +366,8 @@ describe('클라우드 사건표 제한 병렬 수집과 Step A 스키마 생략
       callMap: async () => {
         errorCalls += 1;
         if (errorCalls === 1) throw new Error('청크 오류');
-        await new Promise((resolve) => { setTimeout(resolve, 10); });
-        return '{"timeline":[]}';
+        // 두 번째 청크가 끝나지 않아도 첫 오류는 즉시 반환해야 한다.
+        return new Promise<string>(() => {});
       },
     })).rejects.toThrow('청크 오류');
     expect(errorCalls).toBe(2);

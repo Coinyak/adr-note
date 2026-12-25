@@ -69,6 +69,8 @@ export async function collectEventTimeline(params: {
   let nextIndex = 0;
   let hasError = false;
   let firstError: unknown = null;
+  let rejectFirst: (error: unknown) => void = () => {};
+  const firstFailure = new Promise<never>((_, reject) => { rejectFirst = reject; });
   const worker = async () => {
     while (!hasError) {
       const index = nextIndex;
@@ -83,12 +85,13 @@ export async function collectEventTimeline(params: {
         if (!hasError) {
           hasError = true;
           firstError = error;
+          rejectFirst(error);
         }
         return;
       }
     }
   };
-  await Promise.all(Array.from({ length: limit }, () => worker()));
+  await Promise.race([Promise.all(Array.from({ length: limit }, () => worker())), firstFailure]);
   if (hasError) throw firstError;
   const found = perChunk.flatMap((items) => items ?? []);
   return normalizeTimeline(found, params.sentText);

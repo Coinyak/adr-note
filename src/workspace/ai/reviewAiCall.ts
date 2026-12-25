@@ -391,32 +391,36 @@ async function decomposedReviewCall(
     meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number },
   ): Promise<string> => {
     limit.sending(meta.wholeSourceChars ?? 0);
+    const leaveMap = limit.trackMap(meta.stage === 'map');
     const systemPrompt = meta.systemPrompt ?? '당신은 ADR Note의 임상약물감시 분해 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
     const reasoningEffort = stageReasoningEffort(opts.llmConfig.reasoningEffort, 'review');
     const effortHint = reasoningEffortNote(opts.llmConfig.reasoningEffort);
-    const result = session
-      ? await session.send({
-          systemPrompt,
-          userPrompt: prompt,
-          reasoningEffort,
-          injectStreamReviewBrief: false,
-          effortHint,
-        })
-      : await send!({
-          actionLabel: `AI 리뷰 · ${meta.stage}`,
-          caseId: opts.working.id,
-          systemPrompt,
-          userPrompt: prompt,
-          patientNames,
-          imagesBase64: [],
-          structuredMaskTerms,
-          signal: opts.signal,
-          onProgress: opts.reportProgress,
-          reasoningEffort,
-          injectStreamReviewBrief: false,
-          effortHint,
-          onAttempt: opts.onAttempt,
-        });
+    let result: LiveChatResult | null;
+    try {
+      result = session
+        ? await session.send({
+            systemPrompt,
+            userPrompt: prompt,
+            reasoningEffort,
+            injectStreamReviewBrief: false,
+            effortHint,
+          })
+        : await send!({
+            actionLabel: `AI 리뷰 · ${meta.stage}`,
+            caseId: opts.working.id,
+            systemPrompt,
+            userPrompt: prompt,
+            patientNames,
+            imagesBase64: [],
+            structuredMaskTerms,
+            signal: opts.signal,
+            onProgress: opts.reportProgress,
+            reasoningEffort,
+            injectStreamReviewBrief: false,
+            effortHint,
+            onAttempt: opts.onAttempt,
+          });
+    } finally { leaveMap(); }
     if (!result) {
       cancelled = true;
       lastError = '사용자가 외부 전송을 취소했습니다.';

@@ -135,4 +135,19 @@ test('이상반응 처치(action) 용량·제형은 증상 스팬이 아닌 다�
   expect(checkAction('에피네프린 0.3mg IM, 로프민 2mg cap 투여').violations.filter((item) => item.severity === 'error')).toEqual([]);
   expect(checkAction('에피네프린 99mg IM 투여').violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity)).toEqual(['error']);
   expect(checkAction('로프민 서방정 2mg 투여').violations.filter((item) => item.details?.reason === 'formulation').map((item) => item.severity)).toEqual(['error']);
+
+  // 다른 확정 행의 action 값은 근거로 섞지 않는다.
+  const crossConfirmed = verifyNumericFormulationGuard({
+    rawText,
+    spans,
+    confirmed: { adrRows: [{ term: '발진', action: '합성약 A 서방정 99mg 투여' }] },
+    adrRows: [{
+      term: '호흡곤란',
+      action: '합성약 A 서방정 99mg 투여',
+      evidenceSpans: [{ spanId: 'S0001', quote: '전신 두드러기와 호흡곤란 발생함.' }],
+    }] as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
+    knownDrugs: ['합성약 A'],
+  });
+  expect(crossConfirmed.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity)).toEqual(['error']);
+  expect(crossConfirmed.violations.filter((item) => item.details?.reason === 'formulation').map((item) => item.severity)).toEqual(['error']);
 });
