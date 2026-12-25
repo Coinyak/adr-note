@@ -21,11 +21,11 @@ describe('원문에서 계산되는 날짜·기간·수치를 올바르게 쓴 �
   });
 
   test.each([
-    ['검사값', 'ANC 967/mm³이 확인되었다.', 'contradiction'],
-    ['없는 검사', 'ALT 512가 확인되었다.', 'missing_evidence'],
-  ])('원문에 없는 %s은 계속 보류한다', (_label, opinion, reason) => {
+    ['검사값', 'ANC 967/mm³이 확인되었다.', 'error', 'contradiction'],
+    ['없는 검사', 'ALT 512가 확인되었다.', 'warning', 'missing_evidence'],
+  ])('원문에 없는 %s은 모순만 보류하고 미발견 수치는 확인 안내로 남긴다', (_label, opinion, severity, reason) => {
     const { violations } = verifyNumericFormulationGuard({ rawText: '2026-12-01 합성약 A 복용 시작. 2026-12-15 ANC 320/mm3 확인. 3일 후 호전.', opinion });
-    expect(violations.map((item) => [item.severity, item.details?.reason])).toEqual([['error', reason]]);
+    expect(violations.map((item) => [item.severity, item.details?.reason])).toEqual([[severity, reason]]);
   });
 });
 

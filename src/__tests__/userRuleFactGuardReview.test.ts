@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { AdrCase, ReportConfig } from '../types/adr';
 import type { EvaluationProfile } from '../types/settings';
 import { getTier1SafetyReason } from '../domain/governance/ruleConflicts';
@@ -60,7 +61,10 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     const thresholdAsPatient = holdUngroundedNumbers(referenceSource, {
       opinion: 'ANC 500/µL 확인.',
     } as never);
-    expect(thresholdAsPatient.data.opinion).toBeUndefined();
+    expect(verifyNumericFormulationGuard({ rawText: referenceSource.rawEmr, opinion: 'ANC 500/µL 확인.' }).violations).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
+    expect(thresholdAsPatient.data.opinion).toBe('ANC 500/µL 확인.');
 
     // 원문에서 나올 수 없는 용량과 비교기호로 위장한 환자 관측값은 차단한다.
     const forgedTotal = holdUngroundedNumbers(working, {

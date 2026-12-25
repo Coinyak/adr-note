@@ -88,7 +88,7 @@ export function buildTimelinePrompt(chunk: EmrChunk, totalChunks: number, source
     '당신은 환자 기록에서 사건의 시각을 찾는 정리자다. 판단이나 해석은 쓰지 않는다.',
     totalChunks > 1 ? `전체 기록의 ${chunk.index + 1}/${totalChunks} 부분이다. 이 부분에 적힌 사건만 적는다.` : '',
     chunk.index > 0 && sourceHead ? `[전체 기록의 맨 앞 — 참고용]\n${sourceHead}` : '',
-    '- 보고된 이상반응과 관련될 수 있는 사건을 빠짐없이 적는다: 증상의 첫 기록과 변화, 보고된 약과 다른 약의 첫 투여와 중단, 수술·마취·검사·수혈·처치.',
+    '- 보고된 이상반응과 관련될 수 있는 사건을 빠짐없이 적는다: 증상의 첫 기록과 변화, 보고된 약과 다른 약의 첫 투여와 중단, 수술·마취·실혈·검사·활력징후·수혈·처치의 핵심 수치와 변화.',
     '- time은 "YYYY-MM-DD HH:MM"으로 적는다. 시각이 없으면 날짜만 적고, 둘 다 모르면 비운다.',
     '- 없다고 적힌 증상, 과거 일, 예정이거나 실제로 쓰지 않은 약은 event에 그렇다고 밝혀 적는다.',
     '- quote는 기록에 있는 글자를 그대로 짧게 옮긴다. 가명 토큰([PATIENT_n], [MASK_n] 등)도 그대로 둔다.',
@@ -171,6 +171,7 @@ export function buildStepCPrompt(params: {
   /** 표를 만들 때 보낸 원문. 한 번에 보여 줄 길이를 넘으면 넣지 않는다. */
   sourceText?: string;
   timeline?: string;
+  clinicalReasoning?: Record<string, unknown>;
   opinionPartsOverride?: string;
   reviewInstruction?: string;
   detailDistill?: boolean;
@@ -192,6 +193,11 @@ export function buildStepCPrompt(params: {
     .filter((item) => item.summary.trim())
     .map((item) => `- [${item.role}] ${item.name}: ${item.summary}`)
     .join('\n');
+  const reasoningLines = !params.sourceText && params.clinicalReasoning
+    ? Object.entries(params.clinicalReasoning)
+        .filter(([, value]) => typeof value === 'string' && value.trim())
+        .map(([key, value]) => `- ${key}: ${String(value).trim()}`)
+    : [];
   return [
     '당신은 ADR 보고서 검토의견 합성기다. 아래 검증된 자료만으로 검토의견을 작성한다.',
     params.timeline ? `[시각순 사건표 — AI가 원문에서 찾은 인용. 빠진 사건이 있을 수 있음]\n${params.timeline}` : '',
@@ -203,6 +209,7 @@ export function buildStepCPrompt(params: {
     params.pairEvals?.length
       ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
       : '',
+    reasoningLines.length ? `[Step A 임상 근거 메모 — 참고용, 원문·사건표와 다르면 원문 우선]\n${reasoningLines.join('\n')}` : '',
     params.officialContext,
     params.repullContext && !params.sourceText ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
     compiled.promptBlock,
@@ -218,6 +225,7 @@ export function buildStepCPrompt(params: {
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
+    '- 검토의견은 보고서에 그대로 실리는 최종 임상 서술로 쓴다. "표를 유지한다" 같은 내부 검수 문구나 의료진·작성자 실명은 쓰지 않는다(필요하면 "담당의", "의료진"으로 적는다).',
     '- 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 판단해 causality.who에 적는다.',
     '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
     CAUSALITY_CHECKLIST_RULE,

@@ -420,6 +420,38 @@ export function sanitizePatientForStepC(
   return Object.keys(copy).length > 0 ? copy : undefined;
 }
 
+/** 재조회에 잡히지 않았지만 Step A가 직접 인용한 원문 스팬을 Step C에 보강한다. */
+export function collectStepACitedContext(
+  rows: StepAExtraction,
+  spans: readonly EmrSpan[],
+  seenSpanIds: ReadonlySet<string>,
+): string {
+  const byId = new Map(spans.map((span) => [span.spanId, span]));
+  const picked: EmrSpan[] = [];
+  const added = new Set<string>(seenSpanIds);
+  for (const row of [...rows.adrRows, ...rows.suspectRows, ...rows.concomRows]) {
+    const refs = (row as { evidenceSpans?: Array<{ spanId?: string; span_id?: string }> }).evidenceSpans ?? [];
+    for (const ref of refs) {
+      const id = String(ref.spanId ?? ref.span_id ?? '');
+      if (!id || added.has(id)) continue;
+      const span = byId.get(id);
+      if (!span) continue;
+      added.add(id);
+      picked.push(span);
+      if (picked.length >= 6) break;
+    }
+    if (picked.length >= 6) break;
+  }
+  if (picked.length === 0) return '';
+  return [
+    '[Step A 인용 원문 스팬]',
+    ...picked.map((span, idx) => {
+      const excerpt = span.rawExcerpt.trim();
+      return `${idx + 1}. ${span.spanId}\n${excerpt.length > 700 ? `${excerpt.slice(0, 700)}…` : excerpt}`;
+    }),
+  ].join('\n\n');
+}
+
 /**
  * 10× 초장문 EMR 분해 리뷰 파이프라인:
  * (Pass1 청크 Map) → Step A 추출·추론 → V1~V3 → Targeted Repair(최대 1회) →
