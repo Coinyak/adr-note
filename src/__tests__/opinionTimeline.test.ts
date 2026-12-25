@@ -4,10 +4,11 @@ import { indexEmrLocal } from '../domain/emrIndex';
 import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
-import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
+import { WHOLE_SOURCE_MAX_CHARS, WHOLE_SOURCE_MAX_CHARS_REMOTE } from '../utils/promptStages';
 import { collectEventTimeline, formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { extractJsonFromReply, normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
+import { callReviewAi, type ReviewAiCallOptions } from '../workspace/ai/reviewAiCall';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { excludeSpan } from './support/excludeSpan';
 
@@ -138,6 +139,37 @@ describe.each([['한 번에 들어가는 원문', 12_500, true], ['더 긴 원�
       expect(output.ok).toBe(true);
       expect(opinion).not.toContain('[시각순 사건표');
     }
+  });
+});
+
+describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
+  const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
+  const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };
+  test.each([
+    ['외부 API', { provider: 'openAiApi', model: 'synthetic' }, [], middle, true],
+    ['외부 API의 상한을 넘는 원문', { provider: 'openAiApi', model: 'synthetic' }, [], WHOLE_SOURCE_MAX_CHARS_REMOTE + 4_000, false],
+    ['로컬 Ollama', { provider: 'ollamaLocal', model: 'synthetic:8b' }, [], middle, false],
+    ['로컬 Ollama로 부르는 클라우드 모델', { provider: 'ollamaLocal', model: 'synthetic:31b-cloud' }, [], middle, true],
+    ['자동 선택이 로컬로 정해질 때', { provider: 'auto', model: '' }, [local], middle, false],
+    ['자동 선택을 아직 모를 때', { provider: 'auto', model: '' }, [], middle, false],
+  ])('%s', async (label, llmConfig, providerStatuses, length, whole) => {
+    // filler는 요청한 길이보다 조금 길거나 짧아, 필요한 길이로 자른다.
+    const raw = [NURSING, ORDERS, filler(length * 2)].join('\n\n').slice(0, length);
+    const sent: string[] = [];
+    await callReviewAi({
+      working: { ...createBlankCase(), id: `whole_source_${label}`, isBlank: false, rawEmr: raw, detail: raw },
+      userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
+      userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], llmConfig: { ...llmConfig, reasoningEffort: 'auto' }, providerStatuses,
+      signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
+      sendChatRequest: async ({ userPrompt }: { userPrompt: string }) => {
+        sent.push(userPrompt);
+        const reply = sent.length === 1 || userPrompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
+        return { ok: true, data: { reply, providerUsed: 'test', phiMasked: false } };
+      },
+      callAiWithAdrJsonRetry: async () => ({ live: { ok: false, offlinePreview: false, error: '대체 경로' }, parsed: null }),
+    } as unknown as ReviewAiCallOptions);
+    expect(sent.some((prompt) => prompt.includes('[원문 전체]'))).toBe(whole);
+    expect(sent.filter((prompt) => prompt.includes('"timeline"')).length === 1).toBe(whole);
   });
 });
 

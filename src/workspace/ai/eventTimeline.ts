@@ -1,5 +1,5 @@
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
-import { buildTimelinePrompt, splitEmrIntoChunks, WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
+import { buildTimelinePrompt, splitEmrIntoChunks } from '../../utils/promptStages';
 
 /** AI가 원문에서 찾은 사건 하나. 시각을 모르면 time이 날짜뿐이거나 비어 있다. */
 export interface TimelineEvent { time: string; event: string; quote: string }
@@ -62,7 +62,7 @@ export async function collectEventTimeline(params: {
   extractJson: (reply: string) => Record<string, unknown> | null;
   onCall?: () => void;
 }): Promise<TimelineEvent[]> {
-  const chunks = splitEmrIntoChunks(params.sentText, params.wholeSource ? WHOLE_SOURCE_MAX_CHARS : undefined);
+  const chunks = splitEmrIntoChunks(params.sentText, params.wholeSource ? params.sentText.length : undefined);
   const found: unknown[] = [];
   for (const chunk of chunks) {
     params.onCall?.();

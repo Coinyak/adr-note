@@ -91,6 +91,8 @@ export interface LongEmrPipelineInput {
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
   enableChunkMap?: boolean;
+  /** 의견 단계에 원문을 통째로 보여 줄 상한. 부를 AI에 따라 `wholeSourceMaxCharsFor`로 정한다. */
+  wholeSourceMaxChars?: number;
   detailDistill?: boolean;
   callAi: (
     prompt: string,
@@ -170,7 +172,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const { spans, annotations } = spansForExtraction(doc, allSpans, allAnnotations);
 
   const sentText = concatEmrSpans(spans);
-  const wholeSource = sentText.length <= WHOLE_SOURCE_MAX_CHARS;
+  const wholeSource = sentText.length <= (input.wholeSourceMaxChars ?? WHOLE_SOURCE_MAX_CHARS);
   const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map' });
   if (mode === 'decomposed' && input.enableChunkMap !== false) {
     try {

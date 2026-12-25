@@ -21,7 +21,7 @@ import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveOriginText } from '../../utils/a4Origin';
-import { choosePipelineMode } from '../../utils/promptStages';
+import { choosePipelineMode, wholeSourceMaxCharsFor } from '../../utils/promptStages';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -456,6 +456,7 @@ async function decomposedReviewCall(
       caseRules: opts.caseRules,
       policy: opts.policy, lockedKorItems: opts.working.evalSummary.korItems,
       detailDistill: needsDetailDistill(opts.working),
+      wholeSourceMaxChars: wholeSourceMaxCharsFor(opts.llmConfig, opts.providerStatuses),
       doc: existingDoc,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,
