@@ -979,7 +979,7 @@
         앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.40">v0.1.40</a> · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
+        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.40">v0.1.40</a> · <span>다음 릴리스 예정(main 개발 중)</span> · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
         <span><strong>예시</strong> 합성·비식별 데이터 전용</span>
@@ -1568,8 +1568,8 @@
             <span class="v-tag crimson">하드 차단 · Repair</span>
           </div>
           <div class="module-ref">numericGuard.ts · numericEvidence.ts · numericLabTable.ts · numericLabTableCells.ts · numericDosing.ts · numericDates.ts</div>
-          <p><strong>19종 임상 지표</strong>(BP~INR)와 용량·제형을 원문과 대조하고, 어긋난 칸만 보류해 사유와 함께 확인 카드에 남깁니다. 탭·파이프·다중 공백으로 붙여 넣은 격자형 검사표는 참고치 단어 목록 없이 원문 전체에서 날짜가 걸린 셀만 읽어 스팬 위치에 연결합니다. <code>500 mg</code>과 <code>500mg</code>, <code>1,200</code>과 <code>1200</code>은 같은 값으로 봅니다. <code>26/12/01</code>·<code>20261201</code> 같은 단축·8자리 날짜도 읽되, 등록번호·MRN·PMID 라벨이 붙거나 달력·경계에 맞지 않는 8자리 숫자는 제외합니다. 용량은 원문 용량이나 그 배수로 나오는지 산술로 확인합니다. 찾지 못한 날짜와 맞지 않는 기간은 지우지 않고 알립니다.</p>
-          <div class="example-line">합성 예: 원문 "ANC 420" → "ANC 240"은 보류 / "650mg 2정씩 하루 3번" → 3,900mg은 계산식과 함께 유지</div>
+          <p><strong>19종 임상 지표</strong>(BP~INR)와 용량·제형을 원문과 대조하고, 어긋난 칸만 보류해 사유와 함께 확인 카드에 남깁니다. 탭·파이프·다중 공백으로 붙여 넣은 격자형 검사표는 참고치 단어 목록 없이 원문 전체에서 날짜가 걸린 셀만 읽어 스팬 위치에 연결하며, 월-일(<code>03-05</code>) 검사표 머리글과 시각별 활력징후 표도 근거로 읽습니다. <code>500 mg</code>과 <code>500mg</code>, <code>1,200</code>과 <code>1200</code>은 같은 값으로 봅니다. <code>26/12/01</code>·<code>20261201</code> 같은 단축·8자리 날짜도 읽되, 등록번호·MRN·PMID 라벨이 붙거나 달력·경계에 맞지 않는 8자리 숫자는 제외합니다. 용량은 원문 용량이나 그 배수로 나오는지 산술로 확인합니다. 검토의견에서 원문과 같은 항목의 실제 수치가 분명히 다른 모순만 보류하고, 원문에서 찾지 못한 수치·날짜와 맞지 않는 기간은 의견을 숨기거나 재호출하지 않고 확인 안내 및 KAERS 복사 전 경고로만 남깁니다.</p>
+          <div class="example-line">합성 예: 원문 "ANC 420" → "ANC 240"(모순)은 보류 / 원문에 없는 "ALT 512"는 의견 유지 + 확인 안내 / "650mg 2정씩 하루 3번" → 3,900mg은 계산식과 함께 유지</div>
         </article>
 
         <article class="v-card" data-vc="temporal">
@@ -1629,9 +1629,9 @@
       <div class="sub-card">
         <h3>앱이 막는 것과 알리기만 하는 것</h3>
         <div class="kv-list">
-          <div class="kv-row"><span class="kv-key">미리 알려 줌</span><span class="kv-val">표의 선택지, ICH E2A 중대성 기준, 제형·교체약·과거력·종료일 구분, 기록에서 의심한 약은 인과성이 낮아도 표에 남기기</span></div>
-          <div class="kv-row"><span class="kv-key">막거나 보류</span><span class="kv-val">원문에 있는 인용이 하나도 없는 행, 인용과 다른 검사 수치, 원문에서 나올 수 없는 용량, 바로 옆에 이름이 적힌 다른 약의 용량</span></div>
-          <div class="kv-row"><span class="kv-key">남기고 알림</span><span class="kv-val">찾지 못한 날짜, 시간 역전, 불확실한 투약·발생 여부, 확인하지 못한 등급 기준, 선택지에 없는 문장</span></div>
+          <div class="kv-row"><span class="kv-key">미리 알려 줌</span><span class="kv-val">표의 선택지, ICH E2A 중대성 기준, WHO-UMC 여섯 등급 공식 정의, 제형·교체약·과거력·종료일 구분, 기록에서 의심한 약은 인과성이 낮아도 표에 남기기, 의료진 실명·내부 검수 말투 제외</span></div>
+          <div class="kv-row"><span class="kv-key">막거나 보류</span><span class="kv-val">원문에 있는 인용이 하나도 없는 행, 인용과 다른 검사 수치(모순), 원문에서 나올 수 없는 용량, 바로 옆에 이름이 적힌 다른 약의 용량</span></div>
+          <div class="kv-row"><span class="kv-key">남기고 알림</span><span class="kv-val">검토의견에서 원문에서 찾지 못한 수치(KAERS 복사 전 확인 안내), 찾지 못한 날짜, 시간 역전, 불확실한 투약·발생 여부, 확인하지 못한 등급 기준, 선택지에 없는 문장</span></div>
           <div class="kv-row"><span class="kv-key">의료진 우선</span><span class="kv-val">직접 적은 표 값, 고른 등급, 확인 질문의 답. AI가 빈칸으로 돌려줘도 지우지 않고, 채팅으로 지우라고 한 칸만 비웁니다.</span></div>
         </div>
       </div>
@@ -2022,12 +2022,12 @@
         d2: {
           step: '◇',
           role: '적응형 라우터',
-          title: '원문 길이 기반 3단 분기 (Fast / Decomposed / Map)',
-          module: 'src/utils/promptStages.ts',
-          summary: '원문 문자 수에 따라 단일 빠른 경로와 무손실 분해 파이프라인을 자동 선택합니다.',
-          how: '≤8,000자 Fast Path · 8,001~12,000자 Decomposed(Step A 직행) · >12,000자 12K 무손실 Chunk Map 선행.',
-          guard: 'splitEmrIntoChunks는 concat(chunks) === rawText를 보장해 100K+ 다중 문서에서도 손실을 막습니다.',
-          example: '합성 예: 45,000자 EMR → 12K 청크 4개 Map → Step A/B/C'
+          title: '원문 길이 기반 분기 (Fast / 사건표 / 초장문 근거 보강)',
+          module: 'src/utils/promptStages.ts · eventTimeline.ts',
+          summary: '원문 문자 수에 따라 단일 빠른 경로와 시각순 사건표 기반 분해 파이프라인을 자동 선택합니다.',
+          how: '≤8,000자 Fast Path · >8,000자 시각순 사건표 작성(실혈·검사·활력징후 핵심 수치 포함) → Step A/B/C. 32,000자 이하이면 의견 단계(Step C)에 원문 전체를 함께 주고, 더 긴 초장문에서는 Step A 임상 근거 메모와 인용 스팬(최대 6개)을 보강합니다.',
+          guard: '사건표는 인용이 원문에 있는지 확인해 시각순으로 정렬만 하며 등급을 바꾸지 않습니다. splitEmrIntoChunks는 concat(chunks) === rawText를 보장합니다.',
+          example: '합성 예: 18,000자 EMR → 사건표 작성 → Step A/B/C(원문 함께 전달)'
         },
         n4: {
           step: '04',
@@ -2056,8 +2056,8 @@
           module: 'crossVerify.ts · lit/audit.rs',
           summary: 'AI 결과를 원문 스팬·시간·수치·정합성·공식 기준·문헌 인용과 0-LLM으로 독립 대조합니다.',
           how: 'V1 원문과 문맥 → V2 시간 → V3 수치·제형 → V4 표와 서술의 일치 → V5 인과성 규칙 → V6 문헌 인용과 사전 대조.',
-          guard: '명확한 모순은 AI에게 한 번 교정을 요청하거나 해당 칸만 보류합니다. 찾지 못한 날짜, 시간 역전, 불확실한 투약·발생 여부는 지우지 않고 알립니다. AI가 빈칸으로 돌려준 칸에는 평가자가 적은 값을 남깁니다. 보류한 후보는 사유와 함께 확인 카드에 두고 일괄 적용에서 뺍니다.',
-          example: '합성 예: 원문 "ANC 420" vs "ANC 240" → V3 오류'
+          guard: '명확한 모순은 AI에게 한 번 교정을 요청하거나 해당 칸만 보류합니다. 검토의견에서 원문에서 찾지 못한 수치, 찾지 못한 날짜, 시간 역전, 불확실한 투약·발생 여부는 의견을 숨기지 않고 확인 안내로 남깁니다. AI가 빈칸으로 돌려준 칸에는 평가자가 적은 값을 남깁니다. 보류한 후보는 사유와 함께 확인 카드에 두고 일괄 적용에서 뺍니다.',
+          example: '합성 예: 원문 "ANC 420" vs "ANC 240" → V3 오류(보류) / 미발견 "ALT 512" → V3 경고(의견 유지)'
         },
         d3: {
           step: '◇',
@@ -2065,7 +2065,7 @@
           title: '검증 오류 검출 & Targeted Repair (최대 1회)',
           module: 'src/workspace/ai/targetedRepair.ts',
           summary: 'Stage A(V1~V3) 또는 Stage C(V4~V6) 오류 시 문제 스팬(상위 12건)만 1회 지정 교정합니다.',
-          how: '교정 결과를 같은 검증기로 다시 확인합니다. 경고(시간 역전, 찾지 못한 날짜 등)는 교정을 요청하지 않으므로, 기록대로 적은 약이나 날짜를 AI가 지우지 않습니다.',
+          how: '교정 결과를 같은 검증기로 다시 확인합니다. 경고(검토의견의 미발견 수치, 시간 역전, 찾지 못한 날짜 등)는 교정을 요청하지 않으므로, 맞는 의견이나 기록대로 적은 약·날짜를 AI가 지우거나 덮어쓰지 않습니다.',
           guard: '호출에 실패하거나, 새 오류가 생기거나, 오류 수가 늘거나, 같은 이름의 행을 구분할 수 없으면 원본을 씁니다. 해결하지 못한 후보는 사유와 함께 확인 카드에 남깁니다.',
           example: '합성 예: 오류 2건 → 3건(악화) → 즉시 원본 롤백'
         },
@@ -2076,7 +2076,7 @@
           module: 'clarification.ts · detailDistill.ts · KaersTabPanel.tsx',
           summary: '불명확한 임상 사실을 의료진과 확정하고, 비파괴 복원망과 제출 전 점검을 거쳐 완성합니다.',
           how: '첫 리뷰에서 한 번만 상세내용을 H.1 형식으로 정리합니다. AI가 보고에 영향을 줄 질문을 제안하고, 답변 저장과 보고서 적용은 따로 합니다. 보고 완성도와 8탭 복사는 오른쪽 패널의 KAERS 탭에 모여 있고, 필수 누락 수를 탭 이름 옆에 표시합니다.',
-          guard: '존재 부정과 인과 배제를 구분하고, 근거 없는 AI 사실은 버립니다. 동시 편집 충돌을 막습니다. 확인할 등급이나 누락이 있으면 복사 전에 알리며, 앱의 안내 문구는 복사하는 글에 섞이지 않습니다.',
+          guard: '존재 부정과 인과 배제를 구분하고, 근거 없는 AI 사실은 버립니다. 동시 편집 충돌을 막습니다. 확인할 등급, 원문 대조가 필요한 검토의견 수치, 누락이 있으면 복사 전에 알리며, 앱의 안내 문구는 복사하는 글에 섞이지 않습니다.',
           example: '합성 예: "복용했으나 원인 아님" → 무관 약물 추가 시 유지'
         }
       };
