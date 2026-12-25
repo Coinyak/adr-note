@@ -20,10 +20,10 @@ export const WHOLE_SOURCE_MAX_CHARS = 32_000;
 export const WHOLE_SOURCE_MAX_CHARS_REMOTE = 50_000;
 export const CHUNK_TARGET_CHARS = 12_000;
 
-/** 실제로 부를 AI에 맞는 원문 상한. 로컬 모델이거나 아직 정해지지 않았으면 작은 값을 쓴다. */
+/** 실제로 부를 AI에 맞는 원문 상한. 로컬 모델, 문맥 길이를 모르는 사용자 지정 서버, 아직 정해지지 않은 자동 선택은 작은 값을 쓴다. */
 export function wholeSourceMaxCharsFor(llmConfig: LlmConfig, providerStatuses: ProviderStatus[] = []): number {
   const { provider, model } = resolveEffectiveProviderConfig(llmConfig, providerStatuses);
-  const small = provider === 'auto' || (provider === 'ollamaLocal' && !isOllamaCloudTag(model ?? ''));
+  const small = provider === 'auto' || provider === 'customOpenAi' || (provider === 'ollamaLocal' && !isOllamaCloudTag(model ?? ''));
   return small ? WHOLE_SOURCE_MAX_CHARS : WHOLE_SOURCE_MAX_CHARS_REMOTE;
 }
 

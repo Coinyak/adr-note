@@ -374,6 +374,7 @@ export function parseStepCReply(
   reply: string,
   previousPairs: readonly StepCAiPair[] = [],
   previousDetail = '',
+  previous: { opinion: string; aiWho: string } = { opinion: '', aiWho: '' },
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
   const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
@@ -384,10 +385,13 @@ export function parseStepCReply(
     : null;
   const aiWho = record ? trimmedText(record.who) : '';
   const aiPairs = record ? parseStepCPairs(record.pairs) : [];
+  // 보완 답이 표만 고쳐 보내면 의견이 빠진다. JSON 답 자체를 의견으로 쓰지 않고 앞의 의견을 남긴다.
+  const isJsonReply = Boolean(parsed) || /```|^\s*\{/.test(reply);
+  const opinionWithoutField = (isJsonReply && previous.opinion) || reply.trim();
   return {
-    opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()),
+    opinion: stripInternalSpanMarkers(parsedOpinion || opinionWithoutField),
     detail: parsedDetail || previousDetail,
-    aiWho,
+    aiWho: aiWho || previous.aiWho,
     aiPairs: mergeStepCPairs(previousPairs, aiPairs),
   };
 }

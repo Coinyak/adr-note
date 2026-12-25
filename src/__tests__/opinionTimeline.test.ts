@@ -142,6 +142,32 @@ describe.each([['한 번에 들어가는 원문', 12_500, true], ['더 긴 원�
   });
 });
 
+test('보완 답에 의견이 빠져도 앞에서 받은 정상 의견과 등급을 남긴다', async () => {
+  const raw = [NURSING, ORDERS, filler(9_000)].join('\n\n');
+  const doc = indexEmrLocal(raw, 'repair_without_opinion');
+  const cite = (quote: string) => [{ spanId: doc.spans.find((span) => span.rawExcerpt.includes(quote))!.spanId, quote }];
+  const rows = {
+    concomRows: [], questions: [],
+    adrRows: [{ term: '오심', startDate: '2026-12-03', sae: '비중대', evidenceSpans: cite('메스꺼워 식사를 남겼다고 함.') }],
+    suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03', evidenceSpans: cite('합성약 A 50mg inj') }],
+  };
+  const opinion = '오심은 합성약 A 첫 투여보다 먼저 기록되었다.';
+  const output = await runLongEmrPipeline({
+    rawEmr: raw, caseId: 'repair_without_opinion', reportConfig: DEFAULT_REPORT_CONFIG, doc, skipLiterature: true, detailDistill: true,
+    callAi: async (_prompt, { stage }) => {
+      if (stage === 'map') return '{"timeline":[]}';
+      if (stage === 'opinion') return JSON.stringify({ opinion, detail: '합성약 A 75mg 투여 후 오심이 발생하였다.', causality: { who: 'Unlikely', pairs: [] } });
+      return `\`\`\`json\n${JSON.stringify(rows)}\n\`\`\``;
+    },
+  });
+  expect(output.repairCalls).toBe(1);
+  expect(output.opinion).toBe(opinion);
+  expect(output.aiWho).toBe('Unlikely');
+  expect(output.detail).toBe('');
+  const parsed = buildParsedReview(output);
+  expect(parsed?.ok && parsed.data.opinion).toBe(opinion);
+});
+
 describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
   const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
   const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };
@@ -150,6 +176,7 @@ describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘
     ['외부 API의 상한을 넘는 원문', { provider: 'openAiApi', model: 'synthetic' }, [], WHOLE_SOURCE_MAX_CHARS_REMOTE + 4_000, false],
     ['로컬 Ollama', { provider: 'ollamaLocal', model: 'synthetic:8b' }, [], middle, false],
     ['로컬 Ollama로 부르는 클라우드 모델', { provider: 'ollamaLocal', model: 'synthetic:31b-cloud' }, [], middle, true],
+    ['사용자 지정 서버', { provider: 'customOpenAi', model: 'synthetic' }, [], middle, false],
     ['자동 선택이 로컬로 정해질 때', { provider: 'auto', model: '' }, [local], middle, false],
     ['자동 선택을 아직 모를 때', { provider: 'auto', model: '' }, [], middle, false],
   ])('%s', async (label, llmConfig, providerStatuses, length, whole) => {

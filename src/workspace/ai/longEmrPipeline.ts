@@ -422,7 +422,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
-        return parseStepCReply(reply, aiPairs, aiDetail);
+        return parseStepCReply(reply, aiPairs, aiDetail, { opinion, aiWho });
       },
       verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho, candidate.detail).violations,
     });
