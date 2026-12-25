@@ -105,14 +105,32 @@ test('클라우드가 정상이면 로컬 상한을 넘어도 통째로 보낸�
   expect(to('ollamaCloud').some((prompt) => prompt.includes('[원문 전체]'))).toBe(true);
 });
 
-test('클라우드가 32,000자 초과 원문을 HTTP 400으로 거절하면 단일 요청 전에 32,000자로 다시 나눈다', async () => {
+test.each([
+  'HTTP 400: context length exceeded',
+  'HTTP 413 Payload Too Large',
+])('클라우드가 32,000자 초과 원문을 크기 초과(%s)로 거절하면 단일 요청 전에 32,000자로 다시 나눈다', async (message) => {
   const { sent, result, legacy, to } = await review(
     WHOLE_SOURCE_MAX_CHARS + 8_000,
-    (prompt) => (prompt.includes('[원문 전체]') ? new Error('HTTP 400: context length exceeded') : false),
+    (prompt) => (prompt.includes('[원문 전체]') ? new Error(message) : false),
     { availableProviders: [] },
   );
   expect(result.live.ok).toBe(true);
   expect(legacy).not.toHaveBeenCalled();
   expect(sent.filter(({ prompt }) => prompt.includes('"timeline"')).length).toBeGreaterThan(2);
   expect(to('ollamaCloud').some((prompt) => prompt.includes('[원문 전체]'))).toBe(false);
+});
+
+test.each([
+  '401 Unauthorized: invalid API token',
+  'Expired access token',
+])('인증·토큰 오류(%s)는 32,000자 재분할을 시도하지 않는다', async (message) => {
+  const { sent, result, legacy } = await review(
+    WHOLE_SOURCE_MAX_CHARS + 8_000,
+    (prompt) => (prompt.includes('[원문 전체]') ? new Error(message) : false),
+    { availableProviders: [] },
+  );
+  expect(result.live.ok).toBe(false);
+  expect(legacy).toHaveBeenCalledTimes(1);
+  // 최초 사건표 1회와 표 추출 1회만 보내고 재분할 사건표를 추가 호출하지 않는다.
+  expect(sent.filter(({ prompt }) => prompt.includes('"timeline"'))).toHaveLength(1);
 });

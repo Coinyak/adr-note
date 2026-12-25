@@ -85,3 +85,23 @@ test('날짜 뒤에 오는 낱말이나 표기 때문에 원문의 날짜를 놓
     expect(verifyNumericFormulationGuard({ rawText: source, opinion: `${date} 어지러움이 발생하였다.` }).violations, source).toEqual([]);
   }
 });
+
+test('격자형 검사표의 약물 농도 단위 열과 같은 줄의 단독 수치는 근거로 인정하고 범위·미기재 값은 차단한다', () => {
+  const rawText = '검사항목\t단위\t참고치\t결과\n합성약 A\tug/mL\t10~20\t11.8';
+  const okOpinion = verifyNumericFormulationGuard({
+    rawText,
+    opinion: '합성약 A 혈중 농도 11.8 ug/mL가 확인되었다.',
+    detail: '합성약 A 농도 11.8 ug/mL 측정됨.',
+    knownDrugs: ['합성약 A'],
+  });
+  expect(okOpinion.violations.filter((item) => item.details?.reason === 'dosage')).toEqual([]);
+
+  for (const bad of ['99.9 ug/mL', '10 ug/mL', '20 ug/mL']) {
+    const result = verifyNumericFormulationGuard({
+      rawText,
+      opinion: `합성약 A 농도 ${bad}가 확인되었다.`,
+      knownDrugs: ['합성약 A'],
+    });
+    expect(result.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity), bad).toEqual(['error']);
+  }
+});

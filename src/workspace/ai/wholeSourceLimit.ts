@@ -2,7 +2,8 @@ import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import type { LlmConfig, ProviderStatus } from '../../types/adr';
 import { WHOLE_SOURCE_MAX_CHARS, wholeSourceMaxCharsFor } from '../../utils/promptStages';
 
-const SIZE_LIMIT_ERROR_RE = /\b400\b|context|token|too long|too large|length/i;
+const AUTH_ERROR_RE = /\b(?:401|403)\b|unauthori[sz]ed|forbidden|invalid[\s_-]*(?:api[\s_-]*)?(?:key|token)|expired[\s_-]*(?:access[\s_-]*)?token|authentication/i;
+const SIZE_LIMIT_ERROR_RE = /\b413\b|context[\s_-]*(?:length|window|limit|size)|max(?:imum)?[\s_-]*(?:context|token|input|prompt)|(?:prompt|input|request|message|content|payload)[\s_-]*(?:is\s+)?(?:too\s+(?:long|large)|exceeds?)|token[\s_-]*limit|too\s+many\s+tokens|\b400\b[^\n]*(?:context|too\s+(?:long|large)|token|length|limit|size|payload)/i;
 
 /**
  * 원문을 통째로 담는 사건표·의견 요청이 실제로 받는 AI의 상한에도 맞는지 보내기 직전에 확인한다.
@@ -19,9 +20,11 @@ export function createWholeSourceLimit(llmConfig: LlmConfig, providerStatuses: P
     sending: (sourceChars: number) => { sending = sourceChars; },
     /** 상한이 작은 AI로 넘어가려다 멈췄는지. */
     refused: () => refused,
-    /** 작은 AI 전환 거부 또는 클라우드의 크기 초과(HTTP 400) 거절이면 32,000자 상한으로 다시 나눈다. */
+    /** 작은 AI 전환 거부 또는 클라우드의 크기 초과(HTTP 400·413) 거절이면 32,000자 상한으로 다시 나눈다. 인증·토큰 오류는 재시도하지 않는다. */
     shouldRetrySmall: (lastError?: string) => refused
-      || (chars > WHOLE_SOURCE_MAX_CHARS && sending > WHOLE_SOURCE_MAX_CHARS && Boolean(lastError && SIZE_LIMIT_ERROR_RE.test(lastError))),
+      || (chars > WHOLE_SOURCE_MAX_CHARS
+        && sending > WHOLE_SOURCE_MAX_CHARS
+        && Boolean(lastError && !AUTH_ERROR_RE.test(lastError) && SIZE_LIMIT_ERROR_RE.test(lastError))),
     useSmall: () => { chars = WHOLE_SOURCE_MAX_CHARS; sending = 0; refused = false; },
     guard: (onAttempt: (attempt: LlmAttemptInfo) => void) => (attempt: LlmAttemptInfo) => {
       if (sending > wholeSourceMaxCharsFor({ ...llmConfig, provider: attempt.provider, model: attempt.model })) {

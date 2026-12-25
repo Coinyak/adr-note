@@ -54,6 +54,32 @@ export interface DoseGrounding {
   drugs: string[];
 }
 
+const CONCENTRATION_UNIT_CELL_RE = /^(?:ug|mcg|µg|μg|mg|iu)\s*\/\s*ml$/i;
+const TABLE_CELL_SPLIT_RE = /\t+|\s*\|\s*|\s{2,}/;
+const STANDALONE_NUMBER_CELL_RE = /^\d+(?:,\d{3})*(?:\.\d+)?$/;
+
+/** 격자형 검사표에서 약물 농도 단위 열(ug/mL 등)과 같은 줄의 단독 수치 셀을 근거로 읽는다(범위·날짜 셀 제외). */
+function tabularConcentrationFacts(text: string): DoseFact[] {
+  const facts: DoseFact[] = [];
+  let offset = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const cells = line.split(TABLE_CELL_SPLIT_RE).map((cell) => cell.trim()).filter(Boolean);
+    const unitCell = cells.find((cell) => CONCENTRATION_UNIT_CELL_RE.test(cell));
+    if (cells.length >= 2 && unitCell) {
+      const unitNorm = normalizeDosageToken(`1${unitCell}`).replace(/^1/, '');
+      for (const cell of cells) {
+        if (!STANDALONE_NUMBER_CELL_RE.test(cell)) continue;
+        const normalized = normalizeDosageToken(`${cell}${unitCell}`);
+        const amount = tidy(Number(cell.replace(/,/g, '')));
+        const start = offset + line.indexOf(cell);
+        facts.push({ normalized, raw: `${cell} ${unitCell}`, start, end: start + cell.length, amounts: [amount], unit: unitNorm });
+      }
+    }
+    offset += line.length + 1;
+  }
+  return facts;
+}
+
 /** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
 export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = [], tableRows: readonly unknown[] = []): DoseGrounding {
   const compact = normalizeDrugName(text);
@@ -63,7 +89,10 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   });
   // '합성약 AB'를 '합성약 A'로 읽지 않도록 긴 이름부터 찾는다.
   const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
-  const factsOf = (source: string, owner = '') => doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
+  const factsOf = (source: string, owner = '') => [
+    ...doseFactsIn(source, true),
+    ...tabularConcentrationFacts(source),
+  ].map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
   return { drugs, facts: [...factsOf(text), ...rows.flatMap(({ key, values }) => {
     // 칸마다 따로 읽어, 옆 칸에 적힌 다른 약 이름을 이 칸 용량의 주인으로 보지 않는다.
     const owner = drugs.find((name) => normalizeDrugName(name) === key);
