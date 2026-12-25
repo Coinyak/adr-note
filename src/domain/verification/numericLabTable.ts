@@ -41,10 +41,13 @@ function isPureUnitRow(row: TableRow, deps: LabTableDeps): boolean {
   return nonEmpty.length > 0 && nonEmpty.every((cell) => Boolean(unitFromCell(cell.text, deps, deps.allExtraUnits)));
 }
 
+// '12-16' 같은 정상범위와 모양이 같아, 검사 이름과 값이 없는 머리글 줄에서만 월-일로 읽는다.
+const HEADER_MONTH_DAY_RE = /^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+
 function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps): DateColsSchema | null {
   const row = rows[idx];
   if (row.divider) return null;
-  const dateCols = new Set(row.cells.flatMap((cell, c) => (hasDateCell(cell) ? [c] : [])));
+  const dateCols = new Set(row.cells.flatMap((cell, c) => (hasDateCell(cell) || HEADER_MONTH_DAY_RE.test(cell.text.trim()) ? [c] : [])));
   if (dateCols.size === 0 || dateCols.size === row.cells.length) return null;
   let hasHeaderText = false;
   for (let c = 0; c < row.cells.length; c += 1) {
