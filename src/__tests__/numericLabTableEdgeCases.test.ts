@@ -188,10 +188,17 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
   });
 
   test('비대상 검사 본문 행의 MM-DD 모양 참고치를 날짜 머리글로 오인하지 않는다', () => {
-    const rawText = '검사명\t결과\t참고치\nUrine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40';
-    expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL, AST 120 U/L였다.' })).toEqual([]);
-    expect(v3Errors({ rawText, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
-    expect(v3Errors({ rawText, opinion: 'AST 40 U/L 미만이었다.' }).length).toBeGreaterThan(0);
+    for (const rawText of [
+      '검사명\t결과\t참고치\nUrine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+      'Urine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+    ]) {
+      expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL, AST 120 U/L였다.' })).toEqual([]);
+      expect(v3Errors({ rawText, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
+      expect(v3Errors({ rawText, opinion: 'AST 40 U/L 미만이었다.' }).length).toBeGreaterThan(0);
+    }
+    const singleDateHeader = '분류\t기준\t12-04\nHb\t12.0~16.0\t7.9';
+    expect(v3Errors({ rawText: singleDateHeader, opinion: 'Hb 7.9 g/dL였다.' })).toEqual([]);
+    expect(v3Errors({ rawText: singleDateHeader, opinion: 'Hb 12.0 g/dL이었다.' }).length).toBeGreaterThan(0);
   });
 
   test('활력징후 표는 비활력징후 열·빈 줄 없는 후속 검사표로 새지 않고 1자리 RR·이상치 표기·합쳐진 BP를 읽는다', () => {
