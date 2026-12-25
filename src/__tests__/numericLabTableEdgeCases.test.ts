@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { dateMarkersIn } from '../domain/verification/numericDates';
+import { dateMarkersIn, isWrittenDate } from '../domain/verification/numericDates';
 import { extractAnalyteEntries } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 
@@ -126,5 +126,39 @@ describe('CodeRabbit PR #192 엣지 케이스 회귀 방지', () => {
     const verticalIdLong = 'MRN\t검사명\t단위\t값\n20261201\tANC\t/µL\t1500';
     expect(extractAnalyteEntries(verticalIdLong, true).get('ANC') ?? []).toEqual([]);
     expect(v3Errors({ rawText: verticalIdLong, opinion: 'ANC 1500/µL' }).length).toBeGreaterThan(0);
+
+    for (const sample of ['검체번호: 20261201', '처방번호[20261201]', '약품코드: 20261201', 'PID: 20261201']) {
+      expect(dateMarkersIn(sample)).toEqual([]);
+    }
+    expect(dateMarkersIn('A]\n# 20261201 발진').map((m) => m.date)).toEqual(['2026-12-01']);
+
+    const explicitDateUnderMrn = 'MRN\tANC\n2026-12-05\t1500';
+    expect(extractAnalyteEntries(explicitDateUnderMrn, true).get('ANC')?.map((e) => e.value)).toEqual(['1500']);
+  });
+
+  test('2자리 연도 세기 일치, 스키마 주도 BT 단위, 단일 패스 표 전환과 다중 공백 산문을 보존한다', () => {
+    expect(isWrittenDate('2099-12-01', '99/12/01 시작')).toBe(false);
+    expect(isWrittenDate('1999-12-01', '99/12/01 시작')).toBe(true);
+
+    expect(v3Errors({ rawText: '검사명\t단위\t2026-12-05\nBT\t도\t38.6', opinion: 'BT 38.6℃' })).toEqual([]);
+    expect(v3Errors({ rawText: '검사명\t2026-12-05\nBT (도)\t38.6', opinion: 'BT 38.6℃' })).toEqual([]);
+    expect(extractAnalyteEntries('검사명\t2026-12-05\nANC\t420도', true).get('ANC') ?? []).toEqual([]);
+
+    const mixedLayouts = [
+      '검사명\t참고치\t2026-12-01',
+      'ANC\t1500-8000\t3900',
+      '날짜\tAST\tALT',
+      '참고치\t0-40\t0-40',
+      '2026-12-05\t240\t310',
+    ].join('\n');
+    expect(v3Errors({ rawText: mixedLayouts, opinion: 'ANC 3900/µL, AST 240, ALT 310' })).toEqual([]);
+    expect(v3Errors({ rawText: mixedLayouts, opinion: 'ANC 8000/µL' }).length).toBeGreaterThan(0);
+
+    const spaceTableWithProse = [
+      '날짜         ANC    AST',
+      '2026-12-05   420    310',
+      '2026-12-05  발열 38.6도 확인됨.',
+    ].join('\n');
+    expect(v3Errors({ rawText: spaceTableWithProse, opinion: 'ANC 420, AST 310, BT 38.6℃' })).toEqual([]);
   });
 });

@@ -27,7 +27,7 @@ export function normalizeAnalyteUnit(raw: string): string {
   if (unit === '/mm3' || unit === 'mm3') return '/ul';
   if (unit === 'iu/l') return 'u/l';
   if (unit === 'ug/l') return 'mcg/l';
-  if (unit === '℃' || unit === '°c') return '°c';
+  if (unit === '℃' || unit === '°c' || unit === '도') return '°c';
   return unit;
 }
 
@@ -232,19 +232,35 @@ const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|
 // '1000 U/L을 초과할 때'처럼 조사가 끼어도 기준값이다.
 const CMP_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과)?`;
 const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
-const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
+const UNIT_TOKEN_SOURCE = String.raw`\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C`;
+const escapeUnitRegex = (unit: string) => unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const unitPatternFor = (extraUnits?: readonly string[]) => {
+  const source = extraUnits?.length ? `${UNIT_TOKEN_SOURCE}|${extraUnits.map(escapeUnitRegex).join('|')}` : UNIT_TOKEN_SOURCE;
+  return String.raw`(?:\s*(${source}))?`;
+};
+const UNIT = unitPatternFor();
 const CMP_UNIT_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
+const SCALAR_CELL_RE_CACHE = new Map<string, RegExp>();
+
+function buildScalarCellRe(extraUnits?: readonly string[]): RegExp {
+  const key = extraUnits?.length ? extraUnits.join('\0') : '';
+  const cached = SCALAR_CELL_RE_CACHE.get(key);
+  if (cached) return cached;
+  const compiled = new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER}$`, 'i');
+  SCALAR_CELL_RE_CACHE.set(key, compiled);
+  return compiled;
+}
 
 function analyteRegex(prefix: string): RegExp {
   return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
 }
 
-const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: boolean }> = [
+const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: boolean; extraUnits?: readonly string[] }> = [
   { analyte: 'BP', prefix: String.raw`(?:\bBP\b|혈압)`, compound: true },
   { analyte: 'HR', prefix: String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)` },
   { analyte: 'RR', prefix: String.raw`(?:\bRR\b|호흡수)` },
   // '발열 38.9도'도 체온이다. '발열 30분'과 구분하려고 온도 단위가 붙은 것만 읽는다.
-  { analyte: 'BT', prefix: String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))` },
+  { analyte: 'BT', prefix: String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))`, extraUnits: ['도'] },
   { analyte: 'SpO2', prefix: String.raw`(?:\bSpO2\b|산소포화도)` },
   { analyte: 'AST', prefix: String.raw`\b(?:AST|GOT)\b` },
   { analyte: 'ALT', prefix: String.raw`\b(?:ALT|GPT)\b` },
@@ -273,12 +289,14 @@ const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean 
 );
 
 const LAB_TABLE_DEPS = {
-  specs: ANALYTE_DEFS.map(({ analyte, prefix, compound }): AnalyteLabelSpec => ({
+  specs: ANALYTE_DEFS.map(({ analyte, prefix, compound, extraUnits }): AnalyteLabelSpec => ({
     analyte,
     labelRe: new RegExp(`^(?:${prefix})$`, 'i'),
     ...(compound ? { compound: true } : {}),
+    ...(extraUnits ? { extraUnits } : {}),
   })),
-  scalarCellRe: new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}$`, 'i'),
+  unitTokenSource: UNIT_TOKEN_SOURCE,
+  buildScalarCellRe,
   compoundCellRe: /^(\d{2,3})\s*\/\s*(\d{2,3})(?:\s*mmHg)?$/i,
   normalizeNumberToken,
   normalizeComparator,
