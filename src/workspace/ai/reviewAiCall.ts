@@ -374,7 +374,7 @@ async function legacyReviewCall(
 async function decomposedReviewCall(
   opts: ReviewAiCallOptions,
   session: PreparedChatSession | null,
-  wholeSourceMaxChars: number,
+  limit: ReturnType<typeof createWholeSourceLimit>,
 ): Promise<ReviewAiCallResult | null> {
   const send = opts.sendChatRequest;
   if (!session && !send) return null;
@@ -387,8 +387,9 @@ async function decomposedReviewCall(
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number },
   ): Promise<string> => {
+    limit.sending(meta.wholeSourceChars ?? 0);
     const systemPrompt = meta.systemPrompt ?? '당신은 ADR Note의 임상약물감시 분해 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
     const reasoningEffort = stageReasoningEffort(opts.llmConfig.reasoningEffort, 'review');
     const effortHint = reasoningEffortNote(opts.llmConfig.reasoningEffort);
@@ -458,7 +459,7 @@ async function decomposedReviewCall(
       caseRules: opts.caseRules,
       policy: opts.policy, lockedKorItems: opts.working.evalSummary.korItems,
       detailDistill: needsDetailDistill(opts.working),
-      wholeSourceMaxChars,
+      wholeSourceMaxChars: limit.chars(),
       doc: existingDoc,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,
@@ -529,7 +530,7 @@ async function decomposedReviewCall(
  */
 export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
   // 요청 시점 사본을 고정해 단문·분해·분해 실패 대체 경로가 같은 참고자료·문헌·규칙을 쓰게 한다.
-  const limit = createWholeSourceLimit(requestOpts.llmConfig, requestOpts.providerStatuses, resolveOriginText(requestOpts.working, 2).length);
+  const limit = createWholeSourceLimit(requestOpts.llmConfig, requestOpts.providerStatuses);
   const opts: ReviewAiCallOptions = {
     ...requestOpts,
     onAttempt: limit.guard(requestOpts.onAttempt),
@@ -573,10 +574,10 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
             };
       }
     }
-    let decomposed = await decomposedReviewCall(opts, session, limit.chars());
+    let decomposed = await decomposedReviewCall(opts, session, limit);
     const retrySmall = !decomposed && limit.refused() && !opts.signal.aborted;
     limit.useSmall(); // 마지막 단일 요청은 나눌 수 없으므로 전환을 막지 않는다.
-    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit.chars());
+    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit);
     if (decomposed) return decomposed;
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };

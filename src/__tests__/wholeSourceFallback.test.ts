@@ -4,12 +4,15 @@ const mockInvoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke, Channel: class { constructor(readonly onmessage: (message: string) => void) {} } }));
 
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex';
 import { sendLlmChatSafe } from '../services/tauri/ai';
 import type { LlmConfig } from '../types/adr';
 import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
 import { callReviewAi, type ReviewAiCallOptions } from '../workspace/ai/reviewAiCall';
+import { excludeSpan } from './support/excludeSpan';
 
 /** 클라우드 AI가 실패해 로컬 AI로 넘어갈 때도 로컬의 원문 상한을 지킨다. 전송과 전환은 앱의 실제 코드를 쓰고 원문은 합성이다. */
+const HIDDEN = '평가자가 뺀 문단 기록임. 특별한 불편 없음.\n';
 const LINE = '외래경과 (2026-01-10) 특별한 불편 없음. 식사와 수면 양호함.\n';
 const config = { provider: 'ollamaCloud', model: 'synthetic:31b-cloud', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '', maskPhiForCloud: false, reasoningEffort: 'auto', fallbackOrder: ['ollamaLocal', 'openAiApi'] } as LlmConfig;
 const providers = [
@@ -21,7 +24,7 @@ type Sent = { provider: string; prompt: string };
 beforeEach(() => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; const wait = globalThis.setTimeout; vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => wait(run, 0)) as typeof setTimeout); });
 afterEach(() => { mockInvoke.mockReset(); vi.restoreAllMocks(); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
 
-async function review(length: number, cloudFails: (prompt: string) => boolean) {
+async function review(length: number, cloudFails: (prompt: string) => boolean, { excluded = 0, badDetail = false } = {}) {
   const sent: Sent[] = [];
   const attempts: string[] = [];
   mockInvoke.mockImplementation(async (cmd: string, args: { request: { config: LlmConfig; userPrompt: string } }) => {
@@ -32,13 +35,18 @@ async function review(length: number, cloudFails: (prompt: string) => boolean) {
     const { config: used, userPrompt: prompt } = args.request;
     if (used.provider === 'ollamaCloud' && cloudFails(prompt)) throw new Error('503 합성 장애');
     sent.push({ provider: used.provider, prompt });
-    const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
+    const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."' + (badDetail && !prompt.includes('[위반 항목') ? ',"detail":"합성약 A 75mg 투여 후 발진."' : '') + '}';
     return { reply, providerUsed: used.provider, phiMasked: false };
   });
-  const raw = LINE.repeat(Math.ceil(length / LINE.length)).slice(0, length);
+  const raw = LINE.repeat(Math.ceil(length / LINE.length)).slice(0, length) + (excluded ? `\n\n간호일지 (2026-01-11)\n${HIDDEN.repeat(Math.ceil(excluded / HIDDEN.length))}` : '');
+  const id = `fallback_${length}_${excluded}_${badDetail}`;
+  if (excluded) {
+    const indexed = indexEmrLocal(raw, id);
+    saveEmrIndexLocal(indexed.spans.filter((span) => span.rawExcerpt.includes('뺀 문단')).reduce((doc, span) => excludeSpan(doc, span.spanId), indexed));
+  }
   const legacy = vi.fn(async () => ({ live: { ok: false as const, offlinePreview: false as const, error: '대체 경로' }, parsed: null }));
   const result = await callReviewAi({
-    working: { ...createBlankCase(), id: `fallback_${length}`, isBlank: false, rawEmr: raw, detail: raw },
+    working: { ...createBlankCase(), id, isBlank: false, rawEmr: raw, detail: raw },
     userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
     userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], llmConfig: config, providerStatuses: [],
     signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: ({ provider }) => attempts.push(provider),
@@ -59,6 +67,22 @@ test.each([
   expect(sent.filter(({ prompt }) => prompt.includes('"timeline"')).length).toBeGreaterThan(1);
   // 평가자가 정한 전환 순서에서 로컬 다음인 외부 AI로 건너뛰지 않는다.
   expect(to('openAiApi')).toEqual([]);
+});
+
+test('보완 단계에서만 클라우드가 실패하면 앞 단계를 버리지 않고 로컬에서 보완을 끝낸다', async () => {
+  const { sent, result, to } = await review(WHOLE_SOURCE_MAX_CHARS + 8_000, (prompt) => prompt.includes('[위반 항목'), { badDetail: true });
+  expect(result.live.ok).toBe(true);
+  expect(to('ollamaLocal')).toHaveLength(1);
+  expect(to('ollamaLocal')[0]).toContain('[위반 항목');
+  expect(sent).toHaveLength(4);
+});
+
+test('제외한 문단을 빼면 로컬 상한 안인 원문은 처음부터 다시 보내지 않는다', async () => {
+  const { sent, result, to } = await review(WHOLE_SOURCE_MAX_CHARS - 4_000, (prompt) => prompt.includes('[원문 전체]'), { excluded: 8_000 });
+  expect(result.live.ok).toBe(true);
+  expect(sent).toHaveLength(3);
+  expect(to('ollamaLocal')).toHaveLength(1);
+  expect(sent.map(({ prompt }) => prompt).join('')).not.toContain('뺀 문단');
 });
 
 test('로컬 상한 안의 원문은 멈추지 않고 그대로 로컬로 넘어간다', async () => {

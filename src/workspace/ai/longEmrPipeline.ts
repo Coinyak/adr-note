@@ -96,7 +96,7 @@ export interface LongEmrPipelineInput {
   detailDistill?: boolean;
   callAi: (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number },
   ) => Promise<string>;
   fetchEvidence?: (rows: StepAExtraction) => Promise<LiteratureItem[]> | LiteratureItem[];
   evaluateRules?: (rows: StepAExtraction) => Promise<PipelineRuleEval> | PipelineRuleEval;
@@ -173,7 +173,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   const sentText = concatEmrSpans(spans);
   const wholeSource = sentText.length <= (input.wholeSourceMaxChars ?? WHOLE_SOURCE_MAX_CHARS);
-  const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map' });
+  const wholeSourceChars = wholeSource ? sentText.length : 0;
+  const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map', wholeSourceChars });
   if (mode === 'decomposed' && input.enableChunkMap !== false) {
     try {
       timeline = await collectEventTimeline({ sentText, wholeSource, callMap: sendMap, extractJson: extractJsonFromReply, onCall: () => { mapCalls += 1; } });
@@ -355,7 +356,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let aiPairs: StepCAiPair[] = [];
   try {
     opinionCalls += 1;
-    const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });
+    const reply = await input.callAi(stepCPrompt, { stage: 'opinion', wholeSourceChars });
     const parsed = parseStepCReply(reply);
     // 의견이 없는 답은 결과로 쓰지 않고 호출부의 대체 경로로 넘긴다.
     if (!parsed.opinion) throw new Error('AI 답에 검토의견이 없습니다.');
