@@ -91,6 +91,8 @@ export interface LongEmrPipelineInput {
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
   enableChunkMap?: boolean;
+  /** 초장문 청크 사건표 호출의 최대 동시성(기본 1). */
+  mapConcurrency?: number;
   /** 의견 단계에 원문을 통째로 보여 줄 상한. 부를 AI에 따라 `wholeSourceMaxCharsFor`로 정한다. */
   wholeSourceMaxChars?: number;
   detailDistill?: boolean;
@@ -177,7 +179,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const sendMap = (prompt: string) => input.callAi(prompt, { stage: 'map', wholeSourceChars });
   if (mode === 'decomposed' && input.enableChunkMap !== false) {
     try {
-      timeline = await collectEventTimeline({ sentText, wholeSource, callMap: sendMap, extractJson: extractJsonFromReply, onCall: () => { mapCalls += 1; } });
+      timeline = await collectEventTimeline({
+        sentText,
+        wholeSource,
+        callMap: sendMap,
+        extractJson: extractJsonFromReply,
+        onCall: () => { mapCalls += 1; },
+        concurrency: input.mapConcurrency,
+      });
     } catch (error) {
       return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, { timeline, mapCalls, extractCalls, repairCalls, opinionCalls });
     }
@@ -196,6 +205,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     pageIndexPaths: pageIndexPaths(doc.pageIndex, spans),
     confirmedAnswers,
     reviewInstruction: input.reviewInstruction,
+    includeClinicalReasoning: !wholeSource,
   });
 
   const askStepA = async (prompt: string): Promise<StepAExtraction | null> => {

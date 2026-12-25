@@ -61,14 +61,36 @@ export async function collectEventTimeline(params: {
   callMap: (prompt: string) => Promise<string>;
   extractJson: (reply: string) => Record<string, unknown> | null;
   onCall?: () => void;
+  concurrency?: number;
 }): Promise<TimelineEvent[]> {
   const chunks = splitEmrIntoChunks(params.sentText, params.wholeSource ? params.sentText.length : undefined);
-  const found: unknown[] = [];
-  for (const chunk of chunks) {
-    params.onCall?.();
-    const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)));
-    found.push(...eventsIn(reply, params.extractJson));
-  }
+  const limit = Math.max(1, Math.min(Math.floor(params.concurrency ?? 1) || 1, chunks.length || 1));
+  const perChunk: unknown[][] = new Array(chunks.length);
+  let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown = null;
+  const worker = async () => {
+    while (!hasError) {
+      const index = nextIndex;
+      if (index >= chunks.length) return;
+      nextIndex += 1;
+      const chunk = chunks[index];
+      try {
+        params.onCall?.();
+        const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)));
+        perChunk[index] = eventsIn(reply, params.extractJson);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  if (hasError) throw firstError;
+  const found = perChunk.flatMap((items) => items ?? []);
   return normalizeTimeline(found, params.sentText);
 }
 

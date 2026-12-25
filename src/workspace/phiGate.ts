@@ -84,6 +84,11 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
   // True once a confirmation returned redacted images for this request. Later
   // approvals must not replace them with an older recipient's image snapshot.
   let imagesApprovedInThisRequest = false;
+  let cancelled = false;
+  // Serialize concurrent chunk calls so fallback confirmation dialogs never overlap
+  // and the second call reuses the first call's approval or cancellation.
+  // Start immediately when uncontended so synchronous confirmation UI callers stay immediate.
+  let gateChain: Promise<void> | null = null;
   if (options.seed?.provider) {
     approvals.set(
       approvalKey(options.seed.provider, options.seed.model ?? ''),
@@ -91,7 +96,8 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
     );
   }
 
-  return async (attempt) => {
+  const runAttempt = async (attempt: Parameters<LlmAttemptGate>[0]): ReturnType<LlmAttemptGate> => {
+    if (cancelled || options.signal?.aborted) return { proceed: false };
     const needsConfirmation = isCloudRecipientNeedingConfirmation(
       options.llmConfig,
       attempt.provider,
@@ -163,7 +169,10 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
       // configured provider, which can still say local after a fallback.
       force: true,
     });
-    if (!decision.proceed) return { proceed: false };
+    if (!decision.proceed) {
+      cancelled = true;
+      return { proceed: false };
+    }
 
     extraMaskTerms = mergeTerms(extraMaskTerms, decision.extraMaskTerms);
     if (decision.imagesBase64?.length) {
@@ -181,5 +190,18 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
       approvals.set(approvalKey(attempt.provider, attempt.model), approval);
     }
     return approval;
+  };
+
+  return (attempt) => {
+    const previous = gateChain;
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => { release = resolve; });
+    gateChain = current;
+    const done = () => {
+      if (gateChain === current) gateChain = null;
+      release();
+    };
+    const next = previous ? previous.then(() => runAttempt(attempt)) : runAttempt(attempt);
+    return next.finally(done);
   };
 }

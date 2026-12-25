@@ -4,7 +4,7 @@ import { indexEmrLocal } from '../domain/emrIndex';
 import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
-import { WHOLE_SOURCE_MAX_CHARS, WHOLE_SOURCE_MAX_CHARS_REMOTE } from '../utils/promptStages';
+import { buildStepAPrompt, buildTimelinePrompt, WHOLE_SOURCE_MAX_CHARS, WHOLE_SOURCE_MAX_CHARS_REMOTE } from '../utils/promptStages';
 import { collectEventTimeline, formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { extractJsonFromReply, normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
@@ -320,5 +320,87 @@ describe('표와 의견에서 약 이름을 다르게 적은 평가', () => {
   test('이름이나 함량이 다른 약의 평가를 가져오지 않는다', async () => {
     const pairs = await evaluate(['합성약 A 50mg', '합성약 B'], [['합성약 A 100mg', 'Unlikely'], ['합성약 C', 'Certain']]);
     expect(pairs?.filter(([drug]) => ['합성약 A 50mg', '합성약 B'].includes(String(drug))).every(([, who]) => who !== 'Unlikely' && who !== 'Certain')).toBe(true);
+  });
+});
+
+describe('클라우드 사건표 제한 병렬 수집과 Step A 스키마 생략', () => {
+  test('concurrency: 2로 최대 2개까지 동시 실행하고 오류 시 새 청크 시작을 멈춘다', async () => {
+    const raw = Array.from({ length: 3 }, (_, idx) => `기록 ${idx + 1}\n2026-12-0${idx + 1} 10:00 사건${idx + 1} 발생.\n${filler(10_000)}`).join('\n\n');
+    let active = 0;
+    let maxActive = 0;
+    const seen: string[] = [];
+    const resolvers: Array<(value: string) => void> = [];
+    const promise = collectEventTimeline({
+      sentText: raw,
+      wholeSource: false,
+      concurrency: 2,
+      extractJson: extractJsonFromReply,
+      callMap: (prompt) => new Promise<string>((resolve) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        seen.push(prompt.slice(0, 60));
+        resolvers.push((value) => {
+          active -= 1;
+          resolve(value);
+        });
+      }),
+    });
+    expect(maxActive).toBe(2);
+    expect(resolvers).toHaveLength(2);
+    resolvers[1]('{"timeline":[{"time":"2026-12-02 10:00","event":"사건2","quote":"사건2 발생."}]}');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolvers).toHaveLength(3);
+    resolvers[0]('{"timeline":[{"time":"2026-12-01 10:00","event":"사건1","quote":"사건1 발생."}]}');
+    resolvers[2]('{"timeline":[{"time":"2026-12-03 10:00","event":"사건3","quote":"사건3 발생."}]}');
+    const events = await promise;
+    expect(events.map((item) => item.event)).toEqual(['사건1', '사건2', '사건3']);
+    expect(seen).toHaveLength(3);
+
+    let errorCalls = 0;
+    await expect(collectEventTimeline({
+      sentText: raw,
+      wholeSource: false,
+      concurrency: 2,
+      extractJson: extractJsonFromReply,
+      callMap: async () => {
+        errorCalls += 1;
+        if (errorCalls === 1) throw new Error('청크 오류');
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+        return '{"timeline":[]}';
+      },
+    })).rejects.toThrow('청크 오류');
+    expect(errorCalls).toBe(2);
+  });
+
+  test('buildStepAPrompt와 runLongEmrPipeline은 wholeSource일 때 미사용 clinicalReasoning을 생략한다', async () => {
+    expect(buildTimelinePrompt({ chunkId: 'C001', index: 0, charStart: 0, charEnd: 4, text: '합성기록' }, 1)).toContain('중간 생략(..., …) 없이');
+    expect(buildStepAPrompt({ spans: [] })).toContain('"clinicalReasoning"');
+    expect(buildStepAPrompt({ spans: [], includeClinicalReasoning: false })).not.toContain('"clinicalReasoning"');
+    expect(buildStepAPrompt({ spans: [], includeClinicalReasoning: false })).not.toContain('clinicalReasoning과');
+
+    const askStepAPrompt = async (raw: string) => {
+      let captured = '';
+      await runLongEmrPipeline({
+        rawEmr: raw,
+        caseId: 'step_a_reasoning_toggle',
+        reportConfig: DEFAULT_REPORT_CONFIG,
+        skipLiterature: true,
+        enableChunkMap: false,
+        callAi: async (prompt, { stage }) => {
+          if (stage === 'extract') {
+            captured = prompt;
+            return '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[]}';
+          }
+          return '{"opinion":"합성 의견입니다.","causality":{"who":"Possible","pairs":[]}}';
+        },
+      });
+      return captured;
+    };
+
+    const shortWhole = await askStepAPrompt([NURSING, ORDERS, filler(9_000)].join('\n\n'));
+    const ultraLong = await askStepAPrompt([NURSING, ORDERS, filler(WHOLE_SOURCE_MAX_CHARS + 4_000)].join('\n\n'));
+    expect(shortWhole).not.toContain('"clinicalReasoning"');
+    expect(ultraLong).toContain('"clinicalReasoning"');
   });
 });

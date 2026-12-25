@@ -337,7 +337,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     const doseText = [original, ...(input.spans ?? []).map(spanText), confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
     const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs);
     for (const item of sources) {
-      const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
+      // 이상반응 처치(adrRows.action)는 증상 발생 스팬이 아닌 뒤이은 처방·응급 처치 스팬에 적히는 경우가 많아 원문 전체에서 대조한다.
+      const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length)
+        && !(item.kind === 'adr' && item.field === 'action');
       const allowedText = scoped
         ? item.citedSpanIds.map((id) => spanTexts.get(id) ?? '').filter(Boolean).join('\n')
         : sourceCorpus;

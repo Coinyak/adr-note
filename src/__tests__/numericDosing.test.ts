@@ -115,3 +115,24 @@ test('격자형 검사표의 약물 농도 단위 열과 같은 줄의 단독 �
   const crossDrug = verifyNumericFormulationGuard({ rawText: crlfTable, opinion: '합성약 A 2 ug/mL가 확인되었다.', knownDrugs: ['합성약 A', '합성약 B2'] });
   expect(crossDrug.violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity)).toEqual(['error']);
 });
+
+test('이상반응 처치(action) 용량·제형은 증상 스팬이 아닌 다른 스팬의 기록과도 대조하고 없는 값은 차단한다', () => {
+  const spans = [
+    { spanId: 'S0001', rawExcerpt: '2026-12-03 14:10 전신 두드러기와 호흡곤란 발생함.' },
+    { spanId: 'S0002', rawExcerpt: '2026-12-03 14:15 응급처치로 에피네프린 0.3mg IM, 로프민 2mg cap 투여함.' },
+  ];
+  const rawText = spans.map((s) => s.rawExcerpt).join('\n');
+  const checkAction = (action: string) => verifyNumericFormulationGuard({
+    rawText,
+    spans,
+    adrRows: [{
+      term: '아나필락시스',
+      action,
+      evidenceSpans: [{ spanId: 'S0001', quote: '전신 두드러기와 호흡곤란 발생함.' }],
+    }] as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
+    knownDrugs: ['에피네프린', '로프민'],
+  });
+  expect(checkAction('에피네프린 0.3mg IM, 로프민 2mg cap 투여').violations.filter((item) => item.severity === 'error')).toEqual([]);
+  expect(checkAction('에피네프린 99mg IM 투여').violations.filter((item) => item.details?.reason === 'dosage').map((item) => item.severity)).toEqual(['error']);
+  expect(checkAction('로프민 서방정 2mg 투여').violations.filter((item) => item.details?.reason === 'formulation').map((item) => item.severity)).toEqual(['error']);
+});
