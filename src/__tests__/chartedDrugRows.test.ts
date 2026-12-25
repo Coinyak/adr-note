@@ -104,6 +104,17 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(v1).toEqual([]);
     });
 
+    test('줄바꿈을 빈칸으로 바꿔 옮긴 인용만 있어도 약을 지우지 않는다', async () => {
+      const copied = '합성약 E 5mg 환자가 복용 거부함.';
+      const { suspects, concoms, v1 } = await review({
+        suspectRows: [drug('합성약 A 40mg', { spanId: wrongSpan, quote: '아침 식전에 복용하세요 (1) 합성약 A 40mg' }, { spanId: wrongSpan, quote: '합성약 K 100mg hold d/t 시술 (1) 합성약 A 40mg inj' })],
+        concomRows: [drug('합성약 E 5mg', { spanId: wrongSpan, quote: `합성약 A 중단함.  ${copied}` })],
+      });
+      expect(suspects).toEqual(['합성약 A 40mg']);
+      expect(concoms).toEqual(['합성약 E 5mg']);
+      expect(v1.every((item) => item.severity === 'warning')).toBe(true);
+    });
+
     test('인용 하나가 원문에 없어도 다른 인용이 맞으면 그 인용만 뺀다', async () => {
       const { suspects, refs } = await review({ suspectRows: [drug('합성약 A', cite(quote), { spanId: wrongSpan, quote: '합성약 A 매일 복용함' })] });
       expect(suspects).toEqual(['합성약 A']);
