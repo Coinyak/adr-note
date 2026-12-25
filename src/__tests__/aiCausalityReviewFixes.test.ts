@@ -266,7 +266,7 @@ describe('PR #130 후속 수정 — 1. 장문 분해 Step C 체크리스트·AI 
           });
         }
         return JSON.stringify({
-          opinion: '발진은 회복됨으로 판단합니다.',
+          opinion: '[중대한 이상사례] 발진은 회복중으로 판단합니다.',
           causality: { who: 'Possible (가능함)', pairs: initialPairs },
         });
       },
