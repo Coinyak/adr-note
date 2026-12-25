@@ -1,12 +1,13 @@
 import { isUnknownText } from '../../utils/casePlaceholder';
 import { cellLabel, type ClearedCell } from '../../utils/clearedCells';
+import { normalizeModelText } from '../../utils/modelText';
 import { drugKeyForRow } from './numericEvidence';
 
 export type RowRecord = Record<string, unknown>;
 
 const textOf = (row: RowRecord, field: string) => (typeof row[field] === 'string' ? String(row[field]).trim() : '');
 /** 함량·제형 표기를 뺀 약 이름이나 이상반응명. */
-const keyOf = (row: RowRecord) => (typeof row.drug === 'string' ? drugKeyForRow(row.drug) : textOf(row, 'term'));
+const keyOf = (row: RowRecord) => (typeof row.drug === 'string' ? drugKeyForRow(row.drug) : normalizeModelText(textOf(row, 'term')));
 
 export function citedSpanIdsOf(row: RowRecord): string[] {
   const refs = [row.evidenceSpans, row.spanRefs].flatMap((list) => (Array.isArray(list) ? list as RowRecord[] : []));

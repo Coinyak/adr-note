@@ -17,7 +17,8 @@ import { parseClearedCells, type ClearedCell } from './clearedCells';
 import { hyphenateCompactDate } from './dateValidation';
 import { drugKeyForRow } from '../domain/verification/numericEvidence';
 import { repairJsonStrings } from './jsonStringRepair';
-export { repairJsonStrings };
+import { normalizeModelText } from './modelText';
+export { normalizeModelText, repairJsonStrings };
 
 export interface ParsedAdrEdit {
   orig: string;
@@ -108,13 +109,6 @@ export type ParseAdrUpdateResult =
       rawReply: string;
       cleanReply: string;
     };
-
-/** 모델 출력의 유니코드 특수 공백·비정규 하이픈을 일반 공백·하이픈으로 맞춘다(원문 인용 quote·치환 원문 orig에는 쓰지 않는다). */
-export function normalizeModelText(text: string): string {
-  return text
-    .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
-    .replace(/[\u2010\u2011\u2012\u2013\u2212]/g, '-');
-}
 
 function asRawTrimmedString(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
@@ -265,7 +259,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     data.facts = obj.facts.flatMap((raw): ClarificationFact[] => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
       const f = raw as Record<string, unknown>;
-      const slot = asTrimmedString(f.slot), value = asTrimmedString(f.value), evidence = asTrimmedString(f.evidence);
+      const slot = asTrimmedString(f.slot), value = asTrimmedString(f.value), evidence = asRawTrimmedString(f.evidence);
       const source = f.source;
       if (!slot || !value || (source !== 'recorded' && source !== 'inferred') || !evidence) return [];
       return [{ slot, value, source, ...(evidence ? { evidence } : {}), ...(asTrimmedString(f.drug) ? { drug: asTrimmedString(f.drug) } : {}), ...(asTrimmedString(f.adr) ? { adr: asTrimmedString(f.adr) } : {}), ...(Array.isArray(f.tags) ? { tags: f.tags.filter((tag): tag is string => typeof tag === 'string' && !!tag.trim()).map(tag => tag.trim()) } : {}) }];
@@ -341,7 +335,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         question,
         ...(reason ? { reason } : {}),
         ...(candidates.length || exactTarget ? { allowMultiple: true } : {}),
-        ...Object.fromEntries(['slot', 'purpose', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap(key => asTrimmedString(itemObj[key]) ? [[key, asTrimmedString(itemObj[key])]] : [])),
+        ...Object.fromEntries(['slot', 'purpose', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap((key) => {
+          const val = key === 'evidenceQuote' ? asRawTrimmedString(itemObj[key]) : asTrimmedString(itemObj[key]);
+          return val ? [[key, val]] : [];
+        })),
         ...(typeof itemObj.supplemental === 'boolean' ? { supplemental: itemObj.supplemental } : {}),
         options,
       });
@@ -398,7 +395,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   /** 선택지 밖의 문장이라 읽지 못한 칸. AI가 비웠다고 표시했어도 비운 칸으로 보지 않는다. */
   const unread: string[] = [];
-  const cellKey = ({ table, row, field }: ClearedCell) => [table, table === 'adrRows' ? row.trim() : drugKeyForRow(row), field].join('|');
+  const cellKey = ({ table, row, field }: ClearedCell) => [table, table === 'adrRows' ? normalizeModelText(row.trim()) : drugKeyForRow(row), field].join('|');
   const readOption = (normalize: typeof normalizeOutcome, raw: unknown, label: string, cell: ClearedCell): string => {
     const before = warnings.length;
     const value = normalize(raw, warnings, `${label} "${cell.row}"`);

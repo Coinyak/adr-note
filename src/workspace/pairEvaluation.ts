@@ -1,4 +1,5 @@
 import { drugNameMatches } from '../utils/drugNameMatch';
+import { normalizeModelText } from '../utils/modelText';
 import { applyScopedAnswers } from './clarificationApply';
 
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
@@ -34,7 +35,7 @@ import {
  */
 /** 표·AI 응답·기존 쌍 평가가 같은 (이상반응, 의심약) 쌍을 가리키도록 하나의 키로 정규화한다. */
 export function normalizePairPart(value: string): string {
-  return (value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  return normalizeModelText(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 export function stripParentheticalModifiers(value: string): string {

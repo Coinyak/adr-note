@@ -1,3 +1,5 @@
+import { normalizeModelText } from './modelText';
+
 /**
  * 사용자가 지우거나 모름으로 바꾸라고 한 표의 칸. AI가 말없이 비운 칸과 겉모습이 같으므로 AI가 답변에 따로 적는다.
  * 앱은 문장을 읽어 의도를 추측하지 않고 이 목록에 있는 칸만 비운다.
@@ -24,7 +26,9 @@ const TABLES = ['adrRows', 'suspectRows', 'concomRows'];
 
 export function parseClearedCells(raw: unknown): ClearedCell[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((cell): cell is ClearedCell => TABLES.includes(cell?.table) && typeof cell.row === 'string' && typeof cell.field === 'string');
+  return raw
+    .filter((cell): cell is ClearedCell => TABLES.includes(cell?.table) && typeof cell.row === 'string' && typeof cell.field === 'string')
+    .map((cell) => ({ ...cell, row: normalizeModelText(cell.row.trim()) }));
 }
 
 const FIELD_LABELS: Record<string, string> = {

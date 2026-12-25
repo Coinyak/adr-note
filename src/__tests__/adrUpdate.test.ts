@@ -771,4 +771,17 @@ test('유니코드 특수 공백·비정규 하이픈을 일반 공백·하이�
   expect(parsed.data.causality?.pairs?.[0].drug).toBe('합성약 T 300 mg');
   expect(parsed.data.edits?.[0].orig).toBe('원문\u00a0구절');
   expect(parsed.data.edits?.[0].sugg).toBe('수정 구절');
+  // 근거 인용과 clearedCells 일치 검증
+  const rawCite = '```adr-update\n' + JSON.stringify({
+    facts: [{ slot: 'dechallenge', value: '호전', source: 'recorded', evidence: '약\u00a0A 중단 후 호전' }],
+    questions: [{ question: '확인?', evidenceQuote: '발진\u00a0(전신)', options: ['예'] }],
+    adrRows: [{ term: '발진\u00a0(전신)', startDate: '2026-12-01', endDate: '', outcome: '', sae: '비중대', action: '' }],
+    clearedCells: [{ table: 'adrRows', row: '발진\u00a0(전신)', field: 'outcome' }],
+  }) + '\n```';
+  const citeParsed = parseAdrUpdateResponse(rawCite);
+  expect(citeParsed.ok).toBe(true);
+  if (!citeParsed.ok) return;
+  expect(citeParsed.data.facts?.[0].evidence).toBe('약\u00a0A 중단 후 호전');
+  expect(citeParsed.data.questionItems?.[0].evidenceQuote).toBe('발진\u00a0(전신)');
+  expect(citeParsed.data.clearedCells?.[0].row).toBe('발진 (전신)');
 });
