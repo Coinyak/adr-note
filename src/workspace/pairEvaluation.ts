@@ -91,16 +91,21 @@ export function pairKey(term: string, drug: string): string {
  * 같은 (의심약, 이상반응) 쌍이 교차곱이나 중복 AI 응답으로 여러 번 생기면
  * 표·검토의견이 같은 사건을 여러 건으로 오인하므로 하나만 남긴다.
  */
+/** 평가자가 잠근 쌍, AI가 평가한 쌍, 빈 쌍 순서다. */
+function evaluationWeight(pair: PairEval): number {
+  if (pair.whoLocked || [...(pair.korItems ?? []), ...(pair.naranjoItems ?? [])].some((item) => item.locked)) return 2;
+  return pair.source === 'ai' || Boolean(pair.aiWho && pair.aiWho !== '미평가') ? 1 : 0;
+}
+
+/** 같은 이상반응과 표의 같은 약을 가리키는 쌍은 하나만 남긴다. 빈 쌍이 먼저 와도 평가가 있는 쌍을 남긴다. */
 export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
-  const seen = new Set<string>();
-  const out: PairEval[] = [];
+  const kept = new Map<string, PairEval>();
   for (const pair of pairs) {
     const key = pairKey(pair.term, pair.drug);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(pair);
+    const previous = kept.get(key);
+    if (!previous || evaluationWeight(pair) > evaluationWeight(previous)) kept.set(key, pair);
   }
-  return out;
+  return [...kept.values()];
 }
 
 function mergeIncomingChecklist(

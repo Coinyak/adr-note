@@ -4,7 +4,7 @@ import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { applyReviewResponse } from '../workspace/reviewResult';
 import { useAiWorkflow } from '../workspace/useAiWorkflow';
-import { buildPairEvalsForCase, drugNameMatches } from '../workspace/pairEvaluation';
+import { buildPairEvalsForCase, dedupePairEvals, drugNameMatches } from '../workspace/pairEvaluation';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, AdrRow, ChatThread, ConcomRow, LlmConfig, PairEval, SuspectRow } from '../types/adr';
 
@@ -594,5 +594,25 @@ describe('pair drug identity comparison', () => {
     expect(drugNameMatches('합성약 A (SyntheticA)', '합성약 A') || drugNameMatches('합성약 A', '합성약 A (SyntheticA)')).toBe(true);
     expect(drugNameMatches('합성약 AB', '합성약 A')).toBe(false);
     expect(drugNameMatches('합성약 A 20mg', '합성약 A')).toBe(true);
+  });
+});
+
+describe('표의 같은 약을 다른 이름으로 적은 쌍', () => {
+  const rowName = '합성약 A 20U inj (성분가)';
+  const reordered = '합성약 A (성분가) 20U inj';
+  const chart: AdrCase = { ...createBlankCase(), id: 'same_row', isBlank: false, detail: '합성약 A 투여 후 오심 발생함.', adrRows: [adrRow({ term: '오심', startDate: '2026-12-03' })], suspectRows: [suspectRow({ drug: rowName, startDate: '2026-12-02' })] };
+  const blank: PairEval = { id: 'blank', term: '오심', drug: reordered, who: '미평가' } as PairEval;
+  const rated: PairEval = { id: 'rated', term: '오심', drug: rowName, who: 'Unlikely (가능성 적음)', aiWho: 'Unlikely (가능성 적음)' } as PairEval;
+
+  test.each([['빈 쌍이 먼저', [blank, rated]], ['AI 쌍이 먼저', [rated, blank]]])('%s 와도 AI가 평가한 쌍 하나만 남긴다', async (_label, pairs) => {
+    const result = await buildPairEvalsForCase(chart, 'clinical', pairs);
+    expect(result.map(({ drug, who, source }) => ({ drug, who, source }))).toEqual([{ drug: rowName, who: 'Unlikely (가능성 적음)', source: 'ai' }]);
+  });
+
+  test('평가자가 잠근 쌍은 나중에 온 AI 쌍으로 바꾸지 않는다', () => {
+    const locked = { ...rated, id: 'locked', who: 'Probable (상당히 확실함)', whoLocked: true } as PairEval;
+    expect(dedupePairEvals([locked, rated]).map((pair) => pair.id)).toEqual(['locked']);
+    expect(dedupePairEvals([rated, locked]).map((pair) => pair.id)).toEqual(['locked']);
+    expect(dedupePairEvals([rated, { ...rated, id: 'later' } as PairEval]).map((pair) => pair.id)).toEqual(['rated']);
   });
 });
