@@ -178,6 +178,21 @@ test('단위를 $\\mu$g처럼 적어 JSON의 역슬래시가 깨져도 답을 �
   expect(parsed.ok && parsed.data.opinion).toBe(expected.opinion);
 });
 
+test('깨진 답을 바로잡을 때 수식 명령을 줄바꿈이나 탭으로 바꾸지 않는다', () => {
+  const broken = '{"opinion":"$\\mu$g, $\\nu$, $\\text{단위}$, $\\beta$, $\\\\alpha$\\n둘째 줄"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  expect(extractJsonFromReply(broken)).toEqual({ opinion: '$\\mu$g, $\\nu$, $\\text{단위}$, $\\beta$, $\\alpha$\n둘째 줄' });
+});
+
+test.each([['{"adrRows":[]}'], ['```json\n{"adrRows":[]}\n```'], ['{"opinion":"깨진 답']])('첫 의견 답에 의견이 없으면 JSON을 의견으로 저장하지 않고 대체 경로로 넘긴다: %s', async (reply) => {
+  const output = await runLongEmrPipeline({
+    rawEmr: [NURSING, ORDERS, filler(9_000)].join('\n\n'), caseId: 'opinion_missing', reportConfig: DEFAULT_REPORT_CONFIG, skipLiterature: true,
+    callAi: async (_prompt, { stage }) => (stage === 'map' ? '{"timeline":[]}' : stage === 'extract' ? '{"adrRows":[],"suspectRows":[],"concomRows":[]}' : reply),
+  });
+  expect(output.opinion).toBe('');
+  expect(output.error).toContain('검토의견이 없습니다');
+});
+
 describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
   const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
   const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };

@@ -21,7 +21,8 @@ import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveOriginText } from '../../utils/a4Origin';
-import { choosePipelineMode, wholeSourceMaxCharsFor } from '../../utils/promptStages';
+import { choosePipelineMode } from '../../utils/promptStages';
+import { createWholeSourceLimit } from './wholeSourceLimit';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -372,7 +373,8 @@ async function legacyReviewCall(
 
 async function decomposedReviewCall(
   opts: ReviewAiCallOptions,
-  session?: PreparedChatSession | null,
+  session: PreparedChatSession | null,
+  wholeSourceMaxChars: number,
 ): Promise<ReviewAiCallResult | null> {
   const send = opts.sendChatRequest;
   if (!session && !send) return null;
@@ -456,7 +458,7 @@ async function decomposedReviewCall(
       caseRules: opts.caseRules,
       policy: opts.policy, lockedKorItems: opts.working.evalSummary.korItems,
       detailDistill: needsDetailDistill(opts.working),
-      wholeSourceMaxChars: wholeSourceMaxCharsFor(opts.llmConfig, opts.providerStatuses),
+      wholeSourceMaxChars,
       doc: existingDoc,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,
@@ -527,8 +529,10 @@ async function decomposedReviewCall(
  */
 export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
   // 요청 시점 사본을 고정해 단문·분해·분해 실패 대체 경로가 같은 참고자료·문헌·규칙을 쓰게 한다.
+  const limit = createWholeSourceLimit(requestOpts.llmConfig, requestOpts.providerStatuses, resolveOriginText(requestOpts.working, 2).length);
   const opts: ReviewAiCallOptions = {
     ...requestOpts,
+    onAttempt: limit.guard(requestOpts.onAttempt),
     // 원문이 빈 예전 보고서는 화면처럼 보존된 쓰기 원문을 원문으로 쓴다. 다른 글로 다시 인덱싱하면 제외한 문단이 풀린다.
     working: { ...requestOpts.working, rawEmr: resolveOriginText(requestOpts.working, 2) },
     caseRules: [...requestOpts.caseRules],
@@ -569,7 +573,10 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
             };
       }
     }
-    const decomposed = await decomposedReviewCall(opts, session);
+    let decomposed = await decomposedReviewCall(opts, session, limit.chars());
+    const retrySmall = !decomposed && limit.refused() && !opts.signal.aborted;
+    limit.useSmall();
+    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit.chars());
     if (decomposed) return decomposed;
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };

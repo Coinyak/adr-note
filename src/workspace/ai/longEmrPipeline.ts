@@ -355,6 +355,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     opinionCalls += 1;
     const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });
     const parsed = parseStepCReply(reply);
+    // 의견이 없는 답은 결과로 쓰지 않고 호출부의 대체 경로로 넘긴다.
+    if (!parsed.opinion) throw new Error('AI 답에 검토의견이 없습니다.');
     opinion = parsed.opinion;
     aiDetail = parsed.detail;
     aiWho = parsed.aiWho;

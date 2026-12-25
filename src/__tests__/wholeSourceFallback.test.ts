@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+
+const mockInvoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke, Channel: class { constructor(readonly onmessage: (message: string) => void) {} } }));
+
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { sendLlmChatSafe } from '../services/tauri/ai';
+import type { LlmConfig } from '../types/adr';
+import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
+import { callReviewAi, type ReviewAiCallOptions } from '../workspace/ai/reviewAiCall';
+
+/** 클라우드 AI가 실패해 로컬 AI로 넘어갈 때도 로컬의 원문 상한을 지킨다. 전송과 전환은 앱의 실제 코드를 쓰고 원문은 합성이다. */
+const LINE = '외래경과 (2026-01-10) 특별한 불편 없음. 식사와 수면 양호함.\n';
+const config = { provider: 'ollamaCloud', model: 'synthetic:31b-cloud', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '', maskPhiForCloud: false, reasoningEffort: 'auto', fallbackOrder: ['ollamaLocal', 'openAiApi'] } as LlmConfig;
+const providers = [
+  { id: 'ollamaLocal', available: true, models: ['synthetic:8b'] },
+  { id: 'openAiApi', available: true, models: ['synthetic-api'] },
+];
+type Sent = { provider: string; prompt: string };
+
+beforeEach(() => { (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}; const wait = globalThis.setTimeout; vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void) => wait(run, 0)) as typeof setTimeout); });
+afterEach(() => { mockInvoke.mockReset(); vi.restoreAllMocks(); delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__; });
+
+async function review(length: number, cloudFails: (prompt: string) => boolean) {
+  const sent: Sent[] = [];
+  const attempts: string[] = [];
+  mockInvoke.mockImplementation(async (cmd: string, args: { request: { config: LlmConfig; userPrompt: string } }) => {
+    if (cmd === 'detect_providers_cmd') return providers;
+    if (cmd === 'get_emr_index_cmd') return null;
+    if (cmd.endsWith('_llm_work_cmd')) return undefined;
+    if (cmd !== 'send_llm_chat_cmd') throw new Error('시험에서 쓰지 않는 명령');
+    const { config: used, userPrompt: prompt } = args.request;
+    if (used.provider === 'ollamaCloud' && cloudFails(prompt)) throw new Error('503 합성 장애');
+    sent.push({ provider: used.provider, prompt });
+    const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
+    return { reply, providerUsed: used.provider, phiMasked: false };
+  });
+  const raw = LINE.repeat(Math.ceil(length / LINE.length)).slice(0, length);
+  const legacy = vi.fn(async () => ({ live: { ok: false as const, offlinePreview: false as const, error: '대체 경로' }, parsed: null }));
+  const result = await callReviewAi({
+    working: { ...createBlankCase(), id: `fallback_${length}`, isBlank: false, rawEmr: raw, detail: raw },
+    userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
+    userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], llmConfig: config, providerStatuses: [],
+    signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: ({ provider }) => attempts.push(provider),
+    sendChatRequest: (request) => sendLlmChatSafe({ ...request, config, patientNames: [], imagesBase64: [] } as unknown as Parameters<typeof sendLlmChatSafe>[0]),
+    callAiWithAdrJsonRetry: legacy,
+  } as ReviewAiCallOptions);
+  return { sent, attempts, result, legacy, to: (provider: string) => sent.filter((item) => item.provider === provider).map((item) => item.prompt) };
+}
+
+test.each([
+  ['처음부터', () => true],
+  ['의견 단계에서', (prompt: string) => prompt.includes('[원문 전체]')],
+])('클라우드가 %s 실패하면 로컬에는 원문을 나눠서 보낸다', async (_label, cloudFails) => {
+  const { sent, result, legacy, to } = await review(WHOLE_SOURCE_MAX_CHARS + 8_000, cloudFails);
+  expect(result.live.ok).toBe(true);
+  expect(legacy).not.toHaveBeenCalled();
+  for (const prompt of to('ollamaLocal')) expect(prompt).not.toContain('[원문 전체]');
+  expect(sent.filter(({ prompt }) => prompt.includes('"timeline"')).length).toBeGreaterThan(1);
+  // 평가자가 정한 전환 순서에서 로컬 다음인 외부 AI로 건너뛰지 않는다.
+  expect(to('openAiApi')).toEqual([]);
+});
+
+test('로컬 상한 안의 원문은 멈추지 않고 그대로 로컬로 넘어간다', async () => {
+  const { result, to } = await review(WHOLE_SOURCE_MAX_CHARS - 2_000, () => true);
+  expect(result.live.ok).toBe(true);
+  expect(to('ollamaLocal')).toHaveLength(3);
+  expect(to('ollamaLocal').some((prompt) => prompt.includes('[원문 전체]'))).toBe(true);
+});
+
+test('클라우드가 정상이면 로컬 상한을 넘어도 통째로 보낸다', async () => {
+  const { sent, to } = await review(WHOLE_SOURCE_MAX_CHARS + 8_000, () => false);
+  expect(sent).toHaveLength(3);
+  expect(to('ollamaCloud').some((prompt) => prompt.includes('[원문 전체]'))).toBe(true);
+});
