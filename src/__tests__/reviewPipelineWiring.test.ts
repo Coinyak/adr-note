@@ -204,6 +204,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
   test.each([
     ['다른 사람의 사망', '배우자 사망 후 발생한 발진으로 판단합니다.', '사망'],
     ['표와 다른 회복 결과', '발진은 회복됨으로 판단합니다.', '회복됨'],
+    ['미회복 표현', '발진은 미회복 상태로 판단합니다.', '미회복'],
   ])('회복 결과 대조는 AI를 다시 부르지 않고 의견을 둔 채 안내만 남긴다: %s', async (_name, opinion, found) => {
     const raw = '합성약 A 10mg 투여 후 발진이 발생하였다. 중단 후 호전되었다.';
     const { doc, rows } = simpleRowsWithSpan(raw, `case_v4_notice_${found}`, '회복중');

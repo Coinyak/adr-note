@@ -124,7 +124,7 @@ export interface CitationBadge {
 export interface LiteratureAuditInput {
   opinion?: string;
   detail?: string;
-  evidence?: ReadonlyArray<{ quote?: string; url?: string; sourceLabel?: string; source_label?: string; drug?: string }>;
+  evidence?: ReadonlyArray<{ status?: string; quote?: string; url?: string; sourceLabel?: string; source_label?: string; drug?: string }>;
   citationAudits?: ReadonlyArray<{ raw: string; status: string; reason?: string }>;
   adrRows?: ReadonlyArray<{ term?: string; meddra?: string }>;
   suspectRows?: ReadonlyArray<{ drug?: string; meddraCode?: string }>;

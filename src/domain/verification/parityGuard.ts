@@ -49,17 +49,18 @@ export function verifyParity(input: ParityInput): ParityResult {
       const outcome = String(row.outcome ?? '').trim();
       if (!term || !outcome) continue;
       const sentence = splitSentences(opinion).find(
-        (item) => nameMatches(item, term) && /(?:회복됨|회복중|회복되지\s*않|사망)/.test(item),
+        (item) => nameMatches(item, term) && /(?:회복됨|회복중|회복되지\s*않|미회복|사망|치명적\(사망\))/.test(item),
       );
       if (!sentence) continue;
       const mentioned = sentence.match(/(회복되지\s*않음?|회복되지\s*않|미회복|회복중|회복됨|사망|치명적\(사망\))/)?.[1];
       if (!mentioned) continue;
       const normalizedMention = mentioned.replace(/\s+/g, '');
       const normalizedOutcome = outcome.replace(/\s+/g, '');
+      const unrecovered = (value: string) => /회복되지|미회복/.test(value);
       const mismatch =
-        (normalizedOutcome.includes('회복되지') && /회복됨|회복중/.test(normalizedMention) && !/회복되지/.test(normalizedMention))
-        || (normalizedOutcome === '회복됨' && /회복중|회복되지/.test(normalizedMention))
-        || (normalizedOutcome === '회복중' && /회복됨|회복되지/.test(normalizedMention))
+        (unrecovered(normalizedOutcome) && /회복됨|회복중/.test(normalizedMention) && !unrecovered(normalizedMention))
+        || (normalizedOutcome === '회복됨' && (/회복중/.test(normalizedMention) || unrecovered(normalizedMention)))
+        || (normalizedOutcome === '회복중' && (/회복됨/.test(normalizedMention) || unrecovered(normalizedMention)))
         || (/(?:사망|치명적)/.test(normalizedOutcome) !== /(?:사망|치명적)/.test(normalizedMention));
       if (mismatch) {
         conflicts.push({
@@ -76,5 +77,5 @@ export function verifyParity(input: ParityInput): ParityResult {
       }
     }
   }
-  return { code: 'V4', ok: violations.length === 0, violations, warnings, conflicts };
+  return { code: 'V4', ok: violations.every((item) => item.severity !== 'error'), violations, warnings, conflicts };
 }

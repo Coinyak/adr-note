@@ -4,6 +4,7 @@ import type {
   LiteratureAuditResult,
   VerificationViolation,
 } from './types';
+import { isLinkOnlyLiteratureItem } from '../../utils/drugQuery';
 
 const LICENSE_MENTION_RE = /(?:허가사항|첨부문서|식약처\s*허가)/;
 const LEGACY_LICENSE_RE = /(?:허가사항|라벨)/;
@@ -112,7 +113,10 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
     citations.push({ kind: 'doi', id: match[1].replace(/[.,;]+$/, ''), raw: match[0] });
   }
   const licenseMentioned = LICENSE_MENTION_RE.test(opinion);
-  if (evidenceItems.length === 0) {
+  const hasReadableEvidence = evidenceItems.some(
+    (item) => !isLinkOnlyLiteratureItem({ status: item.status ?? '' }) && Boolean((item.quote ?? '').trim()),
+  );
+  if (!hasReadableEvidence) {
     // '허가사항은 확인하지 못했다'고 쓴 글도 걸리므로 인용했다고 단정하지 않고 조회 결과만 알린다.
     if (licenseMentioned || LEGACY_LICENSE_RE.test(text)) {
       violations.push({

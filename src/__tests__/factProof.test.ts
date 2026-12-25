@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   runCrossVerification,
   verifyLiteratureCitationAudit,
+  verifyParity,
 } from '../domain/verification/crossVerify';
 
 const meddraMocks = vi.hoisted(() => ({
@@ -69,13 +70,48 @@ describe('V6 경량 팩트 증명 커널 — words_ok / refs_ok', () => {
       evidence: [{ quote: '   ' }],
       adrRows: [{ term: '발진' }],
     });
-    expect(blankQuote.violations.some((item) => item.code === 'V6' && item.severity === 'warning')).toBe(true);
+    expect(blankQuote.violations.map((item) => [item.severity, item.message])).toEqual([
+      ['warning', '조회된 공식 문헌·허가사항 자료가 없어 글에 나온 허가사항 언급을 확인하지 못했습니다.'],
+    ]);
+    const linkOnly = verifyLiteratureCitationAudit({
+      opinion: '첨부문서를 근거로 판단합니다.',
+      evidence: [{ status: '직접 링크 연결됨 (본문 미추출)', quote: '' }],
+      adrRows: [{ term: '발진' }],
+    });
+    expect(linkOnly.violations.map((item) => [item.severity, item.message])).toEqual([
+      ['warning', '조회된 공식 문헌·허가사항 자료가 없어 글에 나온 허가사항 언급을 확인하지 못했습니다.'],
+    ]);
     const unrelated = verifyLiteratureCitationAudit({
       opinion: '특별한 인용 없이 평가했습니다.',
       evidence: [],
       adrRows: [{ term: '발진' }],
     });
     expect(unrelated.violations).toEqual([]);
+  });
+
+  test('verifyParity는 회복 결과 안내만 있으면 ok: true, 중대성 오류는 ok: false를 돌려준다', () => {
+    const otherDeath = verifyParity({
+      opinion: '배우자 사망 후 발생한 발진으로 판단합니다.',
+      adrRows: [{ term: '발진', outcome: '회복중', sae: '비중대' }],
+    });
+    expect(otherDeath.ok).toBe(true);
+    expect(otherDeath.violations).toHaveLength(1);
+    expect(otherDeath.violations[0].severity).toBe('warning');
+
+    const unrecovered = verifyParity({
+      opinion: '발진은 미회복 상태로 판단합니다.',
+      adrRows: [{ term: '발진', outcome: '회복중', sae: '비중대' }],
+    });
+    expect(unrecovered.ok).toBe(true);
+    expect(unrecovered.violations).toHaveLength(1);
+    expect(unrecovered.violations[0].message).toContain('미회복');
+
+    const seriousError = verifyParity({
+      opinion: '[중대한 이상사례] 발진은 회복중으로 판단합니다.',
+      adrRows: [{ term: '발진', outcome: '회복중', sae: '비중대' }],
+    });
+    expect(seriousError.ok).toBe(false);
+    expect(seriousError.violations.some((item) => item.severity === 'error')).toBe(true);
   });
 
   test('MedDRA LLT 코드는 로컬 사전 엔트리가 있을 때만 currency=Y 여부를 검증한다', () => {
