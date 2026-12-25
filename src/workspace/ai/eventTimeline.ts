@@ -63,16 +63,21 @@ export async function collectEventTimeline(params: {
 /** 날짜 칸에 시각까지 적힌 답은 날짜만 남기고 시각을 시각 칸으로 옮긴다. 보고서의 날짜 칸은 날짜만 받는다. */
 export function splitClock<T extends { startDate: string; endDate: string }>(row: T, clockField: 'timeNote' | 'startTime'): T {
   const [startDate, rawClock = ''] = row.startDate.split(/(?<=^\d{4}-\d{2}-\d{2})[T\s]+(?=\d{1,2}:\d{2})/);
+  const [endDate, rawEndClock = ''] = row.endDate.split(/(?<=^\d{4}-\d{2}-\d{2})[T\s]+(?=\d{1,2}:\d{2})/);
   const clock = rawClock.match(/^(\d{1,2}:\d{2})/)?.[1] ?? rawClock;
-  const written = textOf((row as Record<string, unknown>)[clockField]);
+  const endClock = rawEndClock.match(/^(\d{1,2}:\d{2})/)?.[1] ?? rawEndClock;
+  const record = row as Record<string, unknown>;
+  const written = textOf(record[clockField]);
+  const writtenEnd = textOf(record.endTime);
   const mergedClock = !clock || /\d{1,2}:\d{2}/.test(written)
     ? undefined
     : written ? `${clock} (${written})` : clock;
   return {
     ...row,
     startDate,
-    endDate: row.endDate.replace(/(?<=^\d{4}-\d{2}-\d{2})[T\s]+\d{1,2}:\d{2}.*$/, ''),
+    endDate,
     ...(mergedClock ? { [clockField]: mergedClock } : {}),
+    ...(endClock && !writtenEnd ? { endTime: endClock } : {}),
   };
 }
 

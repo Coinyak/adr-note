@@ -190,6 +190,7 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
   test('비대상 검사 본문 행의 MM-DD 모양 참고치를 날짜 머리글로 오인하지 않는다', () => {
     for (const rawText of [
       '검사명\t결과\t참고치\nUrine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
+      '검사명\t결과\t참고치\nUrine RBC\t01-05\t03-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
       'Urine RBC\tNegative\t01-05\nHb\t7.9\t12.0~16.0\nAST\t120\t<40',
     ]) {
       expect(v3Errors({ rawText, opinion: 'Hb 7.9 g/dL, AST 120 U/L였다.' })).toEqual([]);
@@ -205,6 +206,20 @@ describe('맞는 검사값과 혈압을 틀렸다고 막지 않는다', () => {
     const ecg = '시간\tPR interval\tRR interval\n09:00\t160\t800';
     expect(v3Errors({ rawText: ecg, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
     expect(v3Errors({ rawText: ecg, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const ecgParen = '시간\tPR(ms)\tRR(ms)\n09:00\t160\t800';
+    expect(v3Errors({ rawText: ecgParen, opinion: 'HR 160회/분이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: ecgParen, opinion: 'RR 800회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const withRefRow = '시간\tSBP\tDBP\tHR\n정상범위\t120\t80\t100\n09:00\t72\t41\t128';
+    expect(v3Errors({ rawText: withRefRow, opinion: 'BP 72/41, HR 128회/분이었다.' })).toEqual([]);
+    expect(v3Errors({ rawText: withRefRow, opinion: 'BP 120/80이었다.' }).length).toBeGreaterThan(0);
+    expect(v3Errors({ rawText: withRefRow, opinion: 'HR 100회/분이었다.' }).length).toBeGreaterThan(0);
+
+    const fahrenheit = '시간\tBT(°F)\tHR\n09:00\t100.4\t120';
+    expect(v3Errors({ rawText: fahrenheit, opinion: 'BT 100.4℃였다.' }).length).toBeGreaterThan(0);
+    const celsius = '시간\tBT(℃)\tHR\n09:00\t36.6\t120';
+    expect(v3Errors({ rawText: celsius, opinion: 'BT 36.6℃였다.' })).toEqual([]);
 
     const nonVital = '시간\tPRN\t호흡기내과\n09:00\t120\t24';
     expect(v3Errors({ rawText: nonVital, opinion: 'HR 120회/분이었다.' }).length).toBeGreaterThan(0);

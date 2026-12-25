@@ -45,7 +45,7 @@ function isPureUnitRow(row: TableRow, deps: LabTableDeps): boolean {
 // '12-16' 같은 정상범위와 모양이 같아, 검사 이름과 값이 없는 머리글 줄에서만 월-일로 읽는다.
 const HEADER_MONTH_DAY_RE = /^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 
-function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps, allowSingleMonthDay = true): DateColsSchema | null {
+function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps, allowMonthDayHeader = true): DateColsSchema | null {
   const row = rows[idx];
   if (row.divider) return null;
   const fullDateCols: number[] = [];
@@ -56,8 +56,8 @@ function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: Lab
   });
   const dateCols = new Set([...fullDateCols, ...monthDayCols]);
   if (dateCols.size === 0 || dateCols.size === row.cells.length) return null;
-  const singleMonthDay = fullDateCols.length === 0 && monthDayCols.length === 1 ? monthDayCols[0] : -1;
-  if (singleMonthDay >= 0 && !allowSingleMonthDay) return null;
+  const pureMonthDay = fullDateCols.length === 0 && monthDayCols.length > 0;
+  if (pureMonthDay && !allowMonthDayHeader) return null;
   let hasHeaderText = false;
   for (let c = 0; c < row.cells.length; c += 1) {
     if (dateCols.has(c)) continue;
@@ -70,21 +70,23 @@ function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: Lab
   }
   if (dateCols.size < 2 && !hasHeaderText) return null;
   let sawLabelRow = false;
-  let sawSingleValue = false;
+  let sawMonthDayValue = false;
   for (let r = idx + 1; r < rows.length; r += 1) {
     const next = rows[r];
     if (next.divider || next.cells.some((cell, c) => dateCols.has(c) && hasDateCell(cell))) continue;
     const labelCol = next.cells.findIndex((cell, c) => !dateCols.has(c) && Boolean(matchAnalyteLabel(cell.text, deps)));
     if (labelCol < 0) continue;
-    if (singleMonthDay < 0) return { kind: 'date_cols', header: row, dateCols };
+    if (!pureMonthDay) return { kind: 'date_cols', header: row, dateCols };
     sawLabelRow = true;
-    const cell = alignCellToHeader(next, row, singleMonthDay);
-    if (!cell) continue;
-    if (isRangeCell(cell)) return null;
     const label = matchAnalyteLabel(next.cells[labelCol].text, deps)!;
-    if (parseLabCellValue(cell, label.spec, '', deps)) sawSingleValue = true;
+    for (const col of monthDayCols) {
+      const cell = alignCellToHeader(next, row, col);
+      if (!cell) continue;
+      if (isRangeCell(cell)) return null;
+      if (parseLabCellValue(cell, label.spec, '', deps)) sawMonthDayValue = true;
+    }
   }
-  return sawLabelRow && sawSingleValue ? { kind: 'date_cols', header: row, dateCols } : null;
+  return sawLabelRow && sawMonthDayValue ? { kind: 'date_cols', header: row, dateCols } : null;
 }
 
 function matchAnalyteColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps): AnalyteColsSchema | null {

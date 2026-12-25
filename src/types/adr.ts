@@ -271,6 +271,7 @@ export interface AdrRow {
   meddraLabel?: string;
   startDate: string;
   endDate: string;
+  endTime?: string;
   timeNote: string;
   outcome: string;
   sae: string;
@@ -286,7 +287,9 @@ export interface SuspectRow {
   freq: string;
   interval: string;
   startDate: string;
+  startTime?: string;
   endDate: string;
+  endTime?: string;
   indication: string;
   meddraCode: string;
   action: string;
@@ -303,7 +306,9 @@ export interface ConcomRow {
   freq: string;
   interval: string;
   startDate: string;
+  startTime?: string;
   endDate: string;
+  endTime?: string;
   indication: string;
   meddraCode: string;
   action: string;

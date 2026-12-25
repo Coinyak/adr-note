@@ -149,7 +149,8 @@ export function buildStepBContext(params: {
 
 /** Step C: 검증 완료 표·시각순 사건표·공식 문헌·RuleCompiler 출력으로 검토의견만 합성한다. 한 번에 들어가는 원문은 함께 보여 주고, 더 길면 재조회한 구간만 준다. */
 export function buildStepCPrompt(params: {
-  rows: { patient?: Record<string, string>; adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
+  rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
+  patient?: Record<string, string>;
   pairEvals?: readonly { term?: string; drug?: string }[];
   officialContext: string;
   reportConfig: ReportConfig;
@@ -186,6 +187,9 @@ export function buildStepCPrompt(params: {
     params.timeline ? `[시각순 사건표 — AI가 원문에서 찾은 인용. 빠진 사건이 있을 수 있음]\n${params.timeline}` : '',
     params.sourceText ? `[원문 전체]\n${params.sourceText}` : '',
     `[검증된 표]\n${JSON.stringify(params.rows)}`,
+    params.patient && Object.keys(params.patient).length
+      ? `[환자·진단 추출 정보 — 원문과 다르면 원문 우선]\n${JSON.stringify(params.patient)}`
+      : '',
     params.pairEvals?.length
       ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
       : '',

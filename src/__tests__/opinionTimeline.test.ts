@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { indexEmrLocal } from '../domain/emrIndex';
+import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
+import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
 import { formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
@@ -53,14 +55,35 @@ describe('시각순 사건표', () => {
 test('날짜 칸에 시각까지 적힌 답은 날짜와 시각을 나눠 담고, 같은 날 약이 늦으면 확인을 묻는다', () => {
   const rows = normalizeStepAExtraction({
     adrRows: [
-      { term: '오심', startDate: '2026-12-03 14:25', endDate: '2026-12-04T18:22', timeNote: '오후' },
+      { term: '오심', startDate: '2026-12-03 14:25', endDate: '2026-12-03 18:22', timeNote: '오후' },
       { term: '발진', startDate: '2026-12-03', timeNote: '저녁' },
       { term: '두통', startDate: '알 수 없음' },
     ],
-    suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03 16:00' }], concomRows: [{ drug: '합성약 B', startDate: '2026-12-03 09:10' }],
+    suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03 16:00', endDate: '2026-12-03 20:00' }],
+    concomRows: [{ drug: '합성약 B', startDate: '2026-12-03 09:10', endDate: '2026-12-03 12:00' }],
   });
-  expect(rows.adrRows.map(({ startDate, endDate, timeNote }) => [startDate, endDate, timeNote])).toEqual([['2026-12-03', '2026-12-04', '14:25 (오후)'], ['2026-12-03', '', '저녁'], ['알 수 없음', '', '']]);
-  expect(rows.suspectRows[0]).toMatchObject({ startDate: '2026-12-03', startTime: '16:00' });
+  expect(rows.adrRows.map(({ startDate, endDate, endTime, timeNote }) => [startDate, endDate, endTime ?? '', timeNote])).toEqual([
+    ['2026-12-03', '2026-12-03', '18:22', '14:25 (오후)'],
+    ['2026-12-03', '', '', '저녁'],
+    ['알 수 없음', '', '', ''],
+  ]);
+  expect(rows.suspectRows[0]).toMatchObject({ startDate: '2026-12-03', startTime: '16:00', endDate: '2026-12-03', endTime: '20:00' });
+  expect(rows.concomRows[0]).toMatchObject({ startDate: '2026-12-03', startTime: '09:10', endDate: '2026-12-03', endTime: '12:00' });
+
+  const reparsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows })}\n\`\`\``);
+  expect(reparsed.ok).toBe(true);
+  if (reparsed.ok) {
+    expect(reparsed.data.adrRows?.[0]).toMatchObject({ endTime: '18:22', timeNote: '14:25 (오후)' });
+    expect(reparsed.data.suspectRows?.[0]).toMatchObject({ startTime: '16:00', endTime: '20:00' });
+    expect(reparsed.data.concomRows?.[0]).toMatchObject({ startTime: '09:10', endTime: '12:00' });
+    const nodes = buildTimelineFromCase({ ...createBlankCase(), adrRows: reparsed.data.adrRows ?? [], suspectRows: reparsed.data.suspectRows ?? [], concomRows: reparsed.data.concomRows ?? [] });
+    expect(nodes.find((node) => node.label === '오심' && node.tag === '이상반응 발현')).toMatchObject({ time: '2026-12-03 14:25' });
+    expect(nodes.find((node) => node.label === '오심' && node.detail === '증상 회복/종료 시점')).toMatchObject({ time: '2026-12-03 18:22' });
+    expect(nodes.find((node) => node.label === '합성약 A' && node.tag.includes('개시'))).toMatchObject({ time: '2026-12-03 16:00' });
+    expect(nodes.find((node) => node.label === '합성약 A' && node.tag.includes('종료'))).toMatchObject({ time: '2026-12-03 20:00' });
+    expect(nodes.find((node) => node.label === '합성약 B')).toMatchObject({ time: '2026-12-03 09:10' });
+  }
+
   const { violations, questions } = verifyFullTemporalGuard(rows as unknown as Parameters<typeof verifyFullTemporalGuard>[0]);
   expect(violations.map((item) => [item.severity, item.message])).toEqual([['warning', "의심약 '합성약 A'의 시작일(2026-12-03 16:00)이 오심 발현일(2026-12-03 14:25)보다 늦어 시간 역전입니다."]]);
   expect(questions).toHaveLength(1);
@@ -154,6 +177,9 @@ test('32,000자를 넘는 원문에서도 검증된 환자 진단·진료과를 
   });
   expect(output.ok).toBe(true);
   expect(opinionPrompt).not.toContain('[원문 전체]');
+  const verifiedSection = opinionPrompt.split('[검증된 표]')[1]?.split('\n\n')[0] ?? '';
+  expect(verifiedSection).not.toContain('합성 진단명');
+  expect(opinionPrompt).toContain('[환자·진단 추출 정보 — 원문과 다르면 원문 우선]');
   expect(opinionPrompt).toContain('"dept":"정형외과"');
   expect(opinionPrompt).toContain('"dx":"합성 진단명"');
   expect(opinionPrompt).not.toContain('99kg');

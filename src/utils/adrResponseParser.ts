@@ -439,11 +439,13 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       const r = readRowCells(item);
       const term = asTrimmedString(r.term);
       if (!term || isPlaceholderText(term)) continue;
+      const endTime = asTrimmedString(r.endTime);
       rows.push({
         term,
         meddra: asTrimmedString(r.meddra),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
+        ...(endTime ? { endTime } : {}),
         timeNote: asTrimmedString(r.timeNote),
         outcome: readOption(normalizeOutcome, r.outcome, '이상반응', { table: 'adrRows', row: term, field: 'outcome' }),
         sae: readOption(normalizeSae, r.sae, '이상반응', { table: 'adrRows', row: term, field: 'sae' }),
@@ -465,6 +467,8 @@ function cleanOptionalField(v: unknown): string {
       const r = readRowCells(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
+      const startTime = asTrimmedString(r.startTime);
+      const endTime = asTrimmedString(r.endTime);
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
@@ -473,7 +477,9 @@ function cleanOptionalField(v: unknown): string {
         freq: cleanOptionalField(r.freq),
         interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
+        ...(startTime ? { startTime } : {}),
         endDate: asTrimmedString(r.endDate),
+        ...(endTime ? { endTime } : {}),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
         action: readOption(normalizeDrugAction, r.action, '의심약', { table: 'suspectRows', row: drug, field: 'action' }),
@@ -491,6 +497,8 @@ function cleanOptionalField(v: unknown): string {
       const r = readRowCells(item);
       const drug = asTrimmedString(r.drug);
       if (!drug || isPlaceholderText(drug)) continue;
+      const startTime = asTrimmedString(r.startTime);
+      const endTime = asTrimmedString(r.endTime);
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
@@ -499,7 +507,9 @@ function cleanOptionalField(v: unknown): string {
         freq: cleanOptionalField(r.freq),
         interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
+        ...(startTime ? { startTime } : {}),
         endDate: asTrimmedString(r.endDate),
+        ...(endTime ? { endTime } : {}),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
         action: readOption(normalizeDrugAction, r.action, '병용약', { table: 'concomRows', row: drug, field: 'action' }),

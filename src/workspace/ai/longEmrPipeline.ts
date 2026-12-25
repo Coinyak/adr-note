@@ -331,7 +331,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const officialContext = buildStepBContext({ evidence });
   const validatedPatient = sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta);
   const stepCPrompt = buildStepCPrompt({
-    rows: { ...(validatedPatient ? { patient: validatedPatient } : {}), adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+    rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+    patient: validatedPatient,
     pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,
