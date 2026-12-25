@@ -7,7 +7,9 @@ import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { isReachableDate, isWrittenDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
   analyteEntriesMatch,
+  buildAnalyteMap,
   buildPatientMeasureGrounding,
+  buildSourceSpanEntries,
   confirmedCaseText,
   deriveKnownDrugs,
   drugKeyForRow,
@@ -178,24 +180,23 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const table = original.trim() ? input.confirmed ?? {} : {};
   const confirmed = confirmedCaseText(table).trim();
   const source = [original, confirmed].filter((text) => text.trim()).join('\n');
+  const sourceSpans: readonly SpanLike[] = input.spans?.length
+    ? input.spans
+    : original.trim() ? [{ spanId: 'source', rawExcerpt: original }] : [];
   const spanList: readonly SpanLike[] = [
-    ...(input.spans?.length ? input.spans : original.trim() ? [{ spanId: 'source', rawExcerpt: original }] : []),
+    ...sourceSpans,
     ...(confirmed ? [{ spanId: 'confirmed', rawExcerpt: confirmed }] : []),
   ];
 
-  const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
+  const spanEntries = buildSourceSpanEntries(original, sourceSpans);
   const spanTexts = new Map<string, string>();
-  for (const span of spanList) {
+  sourceSpans.forEach((span, idx) => {
     const text = spanText(span);
-    if (!text.trim()) continue;
-    const id = spanIdOf(span) || String(spanEntries.size);
-    const usable = new Map<string, AnalyteEntry[]>();
-    for (const [analyte, list] of extractAnalyteEntries(text, true)) {
-      const filtered = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
-      if (filtered.length > 0) usable.set(analyte, filtered);
-    }
-    spanEntries.set(id, usable);
-    spanTexts.set(id, text);
+    if (text.trim()) spanTexts.set(spanIdOf(span) || String(idx), text);
+  });
+  if (confirmed) {
+    spanEntries.set('confirmed', buildAnalyteMap(confirmed));
+    spanTexts.set('confirmed', confirmed);
   }
   const hasStructuredRows = Boolean(input.adrRows?.length || input.suspectRows?.length || input.concomRows?.length);
   const skipJsonOutput = hasStructuredRows && Boolean(input.outputText && /^\s*\{/.test(input.outputText));
