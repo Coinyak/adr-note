@@ -66,7 +66,9 @@ test('이름 없이 적힌 체온도 근거로 인정하고, 다른 수를 체�
   const source = '4/20 얼굴과 몸통에 홍반성 발진, 38.6도.';
   for (const opinion of ['BT 38.6℃로 상승하였다.', 'BT 38.6', '체온 38.6도', '발열 38.6도']) expect(held(source, opinion), opinion).toBe(false);
   expect(held(source, 'BT 39.6℃로 상승하였다.')).toBe(true);
-  expect(held('합성약 A 38.6mg 투여 후 발진.', 'BT 38.6℃로 상승하였다.')).toBe(true);
+  expect(verifyNumericFormulationGuard({ rawText: '합성약 A 38.6mg 투여 후 발진.', opinion: 'BT 38.6℃로 상승하였다.' }).violations).toEqual([
+    expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+  ]);
 });
 
 test('날짜 뒤에 오는 낱말이나 표기 때문에 원문의 날짜를 놓치지 않는다', () => {

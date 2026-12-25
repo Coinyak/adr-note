@@ -104,9 +104,11 @@ describe('문체 변환과 보류 후보', () => {
 
 describe('사실 근거 가드', () => {
   test('참고 기준의 수치를 환자 관측값 근거로 쓰지 않는다', () => {
-    const held = (source: string) => !verifyNumericFormulationGuard({ rawText: source, opinion: '환자 ANC <500/µL로 확인되었다.' }).ok;
-    expect(held('정상 참고 ANC <500/µL.')).toBe(true);
-    expect(held('환자 ANC <500/µL 확인.')).toBe(false);
+    const check = (source: string) => verifyNumericFormulationGuard({ rawText: source, opinion: '환자 ANC <500/µL로 확인되었다.' }).violations;
+    expect(check('정상 참고 ANC <500/µL.')).toEqual([
+      expect.objectContaining({ code: 'V3', severity: 'warning', details: expect.objectContaining({ reason: 'missing_evidence' }) }),
+    ]);
+    expect(check('환자 ANC <500/µL 확인.')).toEqual([]);
   });
 
   const guard = (rawEmr: string, data: object) => holdUngroundedNumbers(caseWith({ rawEmr, detail: rawEmr }), data as never).data;

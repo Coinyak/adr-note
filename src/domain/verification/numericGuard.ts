@@ -261,16 +261,20 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           };
           if (usableSpans.length === 0) {
             if (evaluators) continue;
+            // 검토의견에서 원문에 없는 수치는 파싱 한계나 정상범위 언급일 수 있으므로 의견을 숨기지 않고 안내만 남긴다.
+            const advisory = item.kind === 'opinion';
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
                 code: 'V3',
-                severity: 'error',
-                message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})에 대한 원문 근거가 없습니다.`,
+                severity: advisory ? 'warning' : 'error',
+                message: advisory
+                  ? `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.`
+                  : `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})에 대한 원문 근거가 없습니다.`,
                 rowKey: item.rowKey ?? item.label,
                 details: { ...base, expected: [], reason: 'missing_evidence' },
               },
-              formatAnalyteEntry(entry),
+              advisory ? undefined : formatAnalyteEntry(entry),
             );
             continue;
           }
