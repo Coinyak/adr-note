@@ -5,6 +5,7 @@ import {
   CAUSALITY_CHECKLIST_RULE,
   KOR_CHECKLIST_LABELS,
   NARANJO_CHECKLIST_LABELS,
+  OFF_SCALE_MARK,
   hasChecklistSelfContradiction,
   hasLockedKorSpecificTestPositive,
   isPositiveRecoveryOutcome,
@@ -406,7 +407,7 @@ describe('PR #130 후속 수정 — 3. 잠금·폴백 문항을 AI 자기모순�
     expect(sanitized?.items[3]).toMatchObject({ score: -3, note: '사용자 잠금', locked: true });
     expect(sanitized?.aiAuthoredItems).toHaveLength(1);
     expect(sanitized?.aiAuthoredItems[0]).toMatchObject({
-      label: '1. 시간적 선후관계', score: 3, note: '비공식', locked: false,
+      label: '1. 시간적 선후관계', score: 3, note: `비공식 (${OFF_SCALE_MARK} 5점을 3점으로 바꿈, 확인 필요)`, locked: false,
     });
     const lockedOverride = sanitizeAndScoreAiChecklist(
       raw,

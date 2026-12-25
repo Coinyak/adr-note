@@ -5,6 +5,7 @@ import { createBlankCase } from '../data/seedCases';
 import {
   KOR_ALLOWED_SCORES,
   NARANJO_ALLOWED_SCORES,
+  OFF_SCALE_MARK,
   hasChecklistSelfContradiction,
   sanitizeAndScoreAiChecklist,
 } from '../domain/causalityScoring';
@@ -355,7 +356,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     ];
     const sanitized = sanitizeAndScoreAiChecklist(rawKor, 'kor', undefined, fallback);
     expect(sanitized?.items).toHaveLength(8);
-    expect(sanitized?.items[0]).toMatchObject({ state: 'ok', score: 3, note: '비공식 점수' });
+    expect(sanitized?.items[0]).toMatchObject({ state: 'ok', score: 3, note: `비공식 점수 (${OFF_SCALE_MARK} 5점을 3점으로 바꿈, 확인 필요)` });
     expect(sanitized?.items[1]).toMatchObject({ state: 'ok', score: 3, note: '중단 후 호전' });
     expect(sanitized?.items[3]).toMatchObject({ state: 'no', score: -3, note: '부호 모순' });
     expect(sanitized?.items[4]).toMatchObject({ state: 'na', score: 0 });
@@ -370,7 +371,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       fallback,
     );
     expect(locked?.items[1]).toMatchObject({ state: 'no', score: -2, note: '사용자 잠금', locked: true });
-    expect(locked?.items[0]).toMatchObject({ score: 3, note: '비공식 점수' });
+    expect(locked?.items[0]).toMatchObject({ score: 3, note: expect.stringContaining('비공식 점수') });
     expect(locked?.total).toBe(-2);
     expect(locked?.summary).toBe('-2점 (Unlikely)');
 
@@ -427,7 +428,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     ]);
     expect(merged[0].who).toBe('Probable (상당히 확실함)');
     expect(merged[0].korItems).toHaveLength(8);
-    expect(merged[0].korItems?.[0]).toMatchObject({ score: 3, note: '비공식 점수' });
+    expect(merged[0].korItems?.[0]).toMatchObject({ score: 3, note: `비공식 점수 (${OFF_SCALE_MARK} 5점을 3점으로 바꿈, 확인 필요)` });
     expect(merged[0].korItems?.[1]).toMatchObject(lockedItem);
     expect(merged[0].kor).toBe(formatKorSummary(merged[0].korItems || []));
     expect(merged[0].kor).not.toBe('99점 (Certain)');

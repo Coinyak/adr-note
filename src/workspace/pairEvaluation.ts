@@ -7,6 +7,7 @@ import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
+  fallbackChecklistItems,
   filterAiChecklistAgainstFacts,
   hasLockedKorSpecificTestPositive,
   isPositiveRecoveryOutcome,
@@ -215,14 +216,16 @@ export async function buildPairEvalsForCase(
         ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems, recoveryAnswered)
         : [];
       const sanitizedKor = validKorItems.length
-        ? sanitizeAndScoreAiChecklist(validKorItems, 'kor', existingLocked.korItems, computed.korItems)
+        ? sanitizeAndScoreAiChecklist(
+            validKorItems, 'kor', existingLocked.korItems, fallbackChecklistItems(computed.korItems, 'kor', facts, recoveryAnswered),
+          )
         : null;
       const sanitizedNaranjo = validNaranjoItems.length
         ? sanitizeAndScoreAiChecklist(
             validNaranjoItems,
             'naranjo',
             existingLocked.naranjoItems,
-            computed.naranjoItems,
+            fallbackChecklistItems(computed.naranjoItems, 'naranjo', facts, recoveryAnswered),
           )
         : null;
       const hasRecoveryEvidence = hasExplicitRecoveryEvidence(

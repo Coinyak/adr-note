@@ -7,6 +7,7 @@ import {
   effectiveTemporalOk,
   formatKorSummary,
   formatNaranjoSummary,
+  resolveTemporalState,
 } from './causalityRules';
 import {
   KOR_SCORE_SPEC,
@@ -47,9 +48,12 @@ export const NARANJO_ALLOWED_SCORES: Record<number, readonly number[]> = {
 export const KOR_CHECKLIST_LABELS = KOR_SCORE_SPEC.map((spec) => spec.label);
 export const NARANJO_CHECKLIST_LABELS = NARANJO_SCORE_SPEC.map((spec) => spec.label);
 
+const allowedScoreList = (allowed: Record<number, readonly number[]>) =>
+  Object.entries(allowed).map(([slot, scores]) => `${slot}번 ${scores.join('/')}`).join(', ');
+
 /** 채팅·리뷰·장문 분해 Step C가 공유하는 문항별 체크리스트 작성 규칙. */
 export const CAUSALITY_CHECKLIST_RULE =
-  `- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 causality.pairs[]마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: ${KOR_CHECKLIST_LABELS.join(' / ')}. Naranjo: ${NARANJO_CHECKLIST_LABELS.join(' / ')}.`;
+  `- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 causality.pairs[]마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: ${KOR_CHECKLIST_LABELS.join(' / ')}. Naranjo: ${NARANJO_CHECKLIST_LABELS.join(' / ')}. score에는 문항별 공식 점수만 쓴다. 한국형 v2.0: ${allowedScoreList(KOR_ALLOWED_SCORES)}. Naranjo: ${allowedScoreList(NARANJO_ALLOWED_SCORES)}. 한국형 6번은 허가사항에 반영되어 있으면 3, 허가사항에는 없으나 증례보고가 있으면 2, 알려진 바 없으면 0이다.`;
 export const CAUSALITY_SCALE_GUIDANCE_RULE = [
   '- 한국형 v2.0 4번(병용약물)은 병용약물 단독으로 설명 불가 또는 의심약물과 병용약물의 상호작용으로 설명되는 경우(+2), 병용약물 단독 설명 가능(-3), 정보 부족(0)이다. Naranjo Q5(대체 원인)는 단독으로(on their own) 이상반응을 설명할 수 있는 대체원인이 없으면(+2), 단독 유발 가능한 상대약(예: 약력학적 상가작용)·질환이 있으면(-1), 불명확하면(0)이다. PK와 PD 상호작용에서 두 척도가 다르게 채점될 수 있다.',
   '- 비약물요인(5번)은 투여 전 정상이던 임상상태·검사수치가 약물 시작 후 악화되고 기저질환이 기존 치료로 조절 중이면 비약물요인만으로 설명 어려움(+1)으로 두고, 기저질환 자체가 급성 이상반응의 직접 원인이면(-1)으로 둔다.',
@@ -138,6 +142,15 @@ function snapStateForScore(
   return 'na';
 }
 
+/** 공식 배점에 없는 점수를 앱이 바꿔 적은 문항의 메모에 남기는 표시. */
+export const OFF_SCALE_MARK = '공식 배점에 없는 점수';
+
+/** AI 점수를 넘지 않는 가장 큰 공식 점수. 그보다 낮은 공식 점수가 없을 때만 최솟값을 쓴다. */
+function officialScoreFor(score: number, allowed: readonly number[]): number {
+  const notAbove = allowed.filter((value) => value <= score);
+  return notAbove.length > 0 ? Math.max(...notAbove) : Math.min(...allowed);
+}
+
 function normalizeChecklistItem(
   spec: ScoreItemSpec,
   raw: CausalityChecklistItem | undefined,
@@ -145,14 +158,24 @@ function normalizeChecklistItem(
 ): CausalityChecklistItem {
   const base = { label: spec.label, okScore: spec.okScore, noScore: spec.noScore, locked: false };
   if (!raw) return { ...base, state: 'na', score: 0, note: '' };
-  let state: EvalCheckState = raw.state === 'ok' || raw.state === 'no' || raw.state === 'na' ? raw.state : 'na';
-  let score = typeof raw.score === 'number' && Number.isFinite(raw.score) ? raw.score : 0;
-  if (!allowed.includes(score)) {
-    score = state === 'ok' ? spec.okScore : state === 'no' ? spec.noScore : 0;
-  } else {
-    state = snapStateForScore(state, score, spec);
-  }
-  return { ...base, state, score, note: (raw.note || '').trim() };
+  const state: EvalCheckState = raw.state === 'ok' || raw.state === 'no' || raw.state === 'na' ? raw.state : 'na';
+  const rawScore = raw.score as unknown;
+  const parsed = typeof rawScore === 'number'
+    ? (Number.isFinite(rawScore) ? rawScore : null)
+    : typeof rawScore === 'string' && rawScore.trim() !== '' && Number.isFinite(Number(rawScore))
+      ? Number(rawScore)
+      : null;
+  const given = parsed ?? 0;
+  const score = officialScoreFor(given, allowed);
+  const mark = parsed === null && rawScore !== undefined
+    ? `(${OFF_SCALE_MARK} 입력값(${String(rawScore)})을 0점으로 바꿈, 확인 필요)`
+    : score === given ? '' : `(${OFF_SCALE_MARK} ${given}점을 ${score}점으로 바꿈, 확인 필요)`;
+  return {
+    ...base,
+    state: snapStateForScore(state, score, spec),
+    score,
+    note: [(raw.note || '').trim(), mark].filter(Boolean).join(' '),
+  };
 }
 
 function itemsBySlot(
@@ -168,6 +191,28 @@ function itemsBySlot(
 }
 
 /**
+ * 앱이 계산하지 못하고 글자로만 짐작한 문항 슬롯. AI 점수를 덮거나 AI가 빠뜨린 자리를 채우는 데 쓰지 않는다.
+ * '투여 후'라는 말은 다른 약의 투여일 수 있고, 약 이름이 맞는 문헌도 이 이상반응을 다루는지 앱은 알 수 없다.
+ */
+function guessedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'): Set<number> {
+  const slots = new Set<number>([kind === 'kor' ? 6 : 1]);
+  if (resolveTemporalState(facts) === 'plausible_narrative') slots.add(kind === 'kor' ? 1 : 2);
+  return slots;
+}
+
+/** AI가 일부 문항만 답했을 때 빈자리를 채울 규칙 문항. 확정된 공통 사실이 있는 문항만 남겨 미확정 문항을 0점(모름)으로 유지한다. */
+export function fallbackChecklistItems(
+  ruleItems: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+  facts: ClinicalFactsPayload,
+  recoveryAnswered = false,
+): CausalityChecklistItem[] {
+  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered);
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  return ruleItems.filter((item) => item.locked || confirmed.has(resolveSlot(item.label, specs) ?? 0));
+}
+
+/**
  * 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다.
  * 표의 '투여중지'와 '회복'만으로는 회복이 중단 덕분인지 스테로이드 같은 다른 치료 덕분인지 알 수 없다.
  * 그래서 중단 후 호전은 평가자가 직접 답했을 때만 확정하고, 호전되지 않았다는 기록은 그대로 확정한다.
@@ -175,7 +220,6 @@ function itemsBySlot(
 function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo', recoveryAnswered: boolean): Set<number> {
   const known = (value: boolean | null | undefined) => value === true || value === false;
   const temporalKnown = effectiveTemporalOk(facts) !== null;
-  const labelKnown = facts.labelStatus === 'labeled' || facts.labelStatus === 'case_report';
   const dechallengeKnown = facts.dechallengeImproved === false || recoveryAnswered;
   const slots = new Set<number>();
   if (kind === 'kor') {
@@ -184,11 +228,9 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
     if (known(facts.priorExposureAdr)) slots.add(3);
     if (known(facts.concomCanExplain)) slots.add(4);
     if (known(facts.nonDrugExplain)) slots.add(5);
-    if (labelKnown) slots.add(6);
     if (known(facts.rechallengeRecurred)) slots.add(7);
     if (known(facts.specificTestPositive)) slots.add(8);
   } else {
-    if (labelKnown) slots.add(1);
     if (temporalKnown) slots.add(2);
     if (dechallengeKnown) slots.add(3);
     if (known(facts.rechallengeRecurred)) slots.add(4);
@@ -200,6 +242,7 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
     if (known(facts.priorExposureAdr)) slots.add(9);
     // 10번(객관적 증거)은 본문의 검사 기록이 이 반응을 확인한 것인지 앱이 확정할 수 없어 AI 판단에 맡긴다.
   }
+  guessedFactSlots(facts, kind).forEach((slot) => slots.delete(slot));
   return slots;
 }
 
