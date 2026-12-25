@@ -4,7 +4,7 @@ import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleAp
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
-import { DRUG_TABLE_RULES } from '../constants/drugTableRules';
+import { DRUG_TABLE_RULES, REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_CHOICES } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
@@ -396,7 +396,7 @@ export function buildReportSystemPrompt(params: {
           ...(evalSettings.evalTools.ctcae
             ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다.']
             : []),
-          DRUG_TABLE_RULES,
+          REVIEW_DRUG_TABLE_RULES,
           CLEARED_CELLS_RULE,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',

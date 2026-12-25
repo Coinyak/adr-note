@@ -1,4 +1,4 @@
-import type { LiteratureItem, PolicyMode, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
+import type { LiteratureItem, LlmConfig, PolicyMode, ProviderStatus, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import type { EmrSpan } from '../types/emrIndex';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
 import {
@@ -7,15 +7,25 @@ import {
 } from '../domain/causalityScoring';
 import { isLinkOnlyLiteratureItem } from './drugQuery';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
-import { DRUG_TABLE_RULES } from '../constants/drugTableRules';
+import { REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_VALUE_RULE } from '../constants/kaers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { DETAIL_H1_RULES } from './detailDistill';
+import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
 /** 의견 단계에 원문을 통째로 보여 줄 길이. 로컬 AI의 문맥 상한(32K 토큰)에 의견 단계 지시문까지 들어가도록 잡는다. */
 export const WHOLE_SOURCE_MAX_CHARS = 32_000;
+/** 문맥이 긴 클라우드 AI에 쓰는 상한. 합성 차트로 확인한 길이까지만 둔다. 표 추출 단계에는 이미 원문 전체가 들어간다. */
+export const WHOLE_SOURCE_MAX_CHARS_REMOTE = 60_000;
 export const CHUNK_TARGET_CHARS = 12_000;
+
+/** 실제로 부를 AI에 맞는 원문 상한. 로컬 모델, 문맥 길이를 모르는 사용자 지정 서버, 아직 정해지지 않은 자동 선택은 작은 값을 쓴다. */
+export function wholeSourceMaxCharsFor(llmConfig: LlmConfig, providerStatuses: ProviderStatus[] = []): number {
+  const { provider, model } = resolveEffectiveProviderConfig(llmConfig, providerStatuses);
+  const small = provider === 'auto' || provider === 'customOpenAi' || (provider === 'ollamaLocal' && !isOllamaCloudTag(model ?? ''));
+  return small ? WHOLE_SOURCE_MAX_CHARS : WHOLE_SOURCE_MAX_CHARS_REMOTE;
+}
 
 export interface EmrChunk {
   chunkId: string;
@@ -118,7 +128,7 @@ export function buildStepAPrompt(params: {
     '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
     '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
     '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라.',
-    DRUG_TABLE_RULES,
+    REVIEW_DRUG_TABLE_RULES,
     SERIOUSNESS_CRITERIA_RULE,
     KAERS_VALUE_RULE,
     CLEARED_CELLS_RULE,

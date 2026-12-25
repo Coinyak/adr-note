@@ -8,7 +8,7 @@ import {
 } from '../../domain/causalityScoring';
 import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts } from '../../domain/temporalFacts';
-import { readRowCells, parseChecklistItems } from '../../utils/adrResponseParser';
+import { readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
@@ -86,7 +86,7 @@ export function extractJsonFromReply<T = Record<string, unknown>>(reply: string)
   const text = (reply || '').trim();
   if (!text) return null;
   const fenced = text.match(/```(?:json|adr-update)?\s*([\s\S]*?)```/i);
-  const candidates = [fenced?.[1], text].filter((value): value is string => Boolean(value));
+  const candidates = [fenced?.[1], text].filter((value): value is string => Boolean(value)).flatMap((value) => [value, repairJsonStrings(value)]);
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
     try {
@@ -326,7 +326,7 @@ function parseStepCPairs(raw: unknown): StepCAiPair[] {
 
 export function stripInternalSpanMarkers(text: string): string {
   return text
-    .replace(/\s*[\(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[\)\]]/g, '')
+    .replace(/\s*[(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[)\]]/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([.,;:!?])/g, '$1')
     .trim();
@@ -374,6 +374,7 @@ export function parseStepCReply(
   reply: string,
   previousPairs: readonly StepCAiPair[] = [],
   previousDetail = '',
+  previous: { opinion: string; aiWho: string } = { opinion: '', aiWho: '' },
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
   const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
@@ -384,10 +385,13 @@ export function parseStepCReply(
     : null;
   const aiWho = record ? trimmedText(record.who) : '';
   const aiPairs = record ? parseStepCPairs(record.pairs) : [];
+  // 보완 답이 표만 고쳐 보내면 의견이 빠진다. JSON 답 자체를 의견으로 쓰지 않고 앞의 의견을 남긴다. 앞의 의견도 없으면 비운다.
+  const isJsonReply = Boolean(parsed) || /```|^\s*\{/.test(reply);
+  const opinionWithoutField = isJsonReply ? previous.opinion : reply.trim();
   return {
-    opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()),
+    opinion: stripInternalSpanMarkers(parsedOpinion || opinionWithoutField),
     detail: parsedDetail || previousDetail,
-    aiWho,
+    aiWho: aiWho || previous.aiWho,
     aiPairs: mergeStepCPairs(previousPairs, aiPairs),
   };
 }

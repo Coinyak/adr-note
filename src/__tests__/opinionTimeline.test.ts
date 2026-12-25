@@ -4,10 +4,11 @@ import { indexEmrLocal } from '../domain/emrIndex';
 import { buildTimelineFromCase } from '../domain/timeline';
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
-import { WHOLE_SOURCE_MAX_CHARS } from '../utils/promptStages';
+import { WHOLE_SOURCE_MAX_CHARS, WHOLE_SOURCE_MAX_CHARS_REMOTE } from '../utils/promptStages';
 import { collectEventTimeline, formatTimeline, normalizeTimeline } from '../workspace/ai/eventTimeline';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { extractJsonFromReply, normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
+import { callReviewAi, type ReviewAiCallOptions } from '../workspace/ai/reviewAiCall';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { excludeSpan } from './support/excludeSpan';
 
@@ -138,6 +139,107 @@ describe.each([['한 번에 들어가는 원문', 12_500, true], ['더 긴 원�
       expect(output.ok).toBe(true);
       expect(opinion).not.toContain('[시각순 사건표');
     }
+  });
+});
+
+test('보완 답에 의견이 빠져도 앞에서 받은 정상 의견과 등급을 남긴다', async () => {
+  const raw = [NURSING, ORDERS, filler(9_000)].join('\n\n');
+  const doc = indexEmrLocal(raw, 'repair_without_opinion');
+  const cite = (quote: string) => [{ spanId: doc.spans.find((span) => span.rawExcerpt.includes(quote))!.spanId, quote }];
+  const rows = {
+    concomRows: [], questions: [],
+    adrRows: [{ term: '오심', startDate: '2026-12-03', sae: '비중대', evidenceSpans: cite('메스꺼워 식사를 남겼다고 함.') }],
+    suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03', evidenceSpans: cite('합성약 A 50mg inj') }],
+  };
+  const opinion = '오심은 합성약 A 첫 투여보다 먼저 기록되었다.';
+  const output = await runLongEmrPipeline({
+    rawEmr: raw, caseId: 'repair_without_opinion', reportConfig: DEFAULT_REPORT_CONFIG, doc, skipLiterature: true, detailDistill: true,
+    callAi: async (_prompt, { stage }) => {
+      if (stage === 'map') return '{"timeline":[]}';
+      if (stage === 'opinion') return JSON.stringify({ opinion, detail: '합성약 A 75mg 투여 후 오심이 발생하였다.', causality: { who: 'Unlikely', pairs: [] } });
+      return `\`\`\`json\n${JSON.stringify(rows)}\n\`\`\``;
+    },
+  });
+  expect(output.repairCalls).toBe(1);
+  expect(output.opinion).toBe(opinion);
+  expect(output.aiWho).toBe('Unlikely');
+  expect(output.detail).toBe('');
+  const parsed = buildParsedReview(output);
+  expect(parsed?.ok && parsed.data.opinion).toBe(opinion);
+});
+
+test('단위를 $\\mu$g처럼 적어 JSON의 역슬래시가 깨져도 답을 읽는다', () => {
+  const broken = '```adr-update\n{"detail":"농도 34.6 $\\mu$g/mL, 0.88 $\\underline{x}$","opinion":"첫 줄\\n둘째 줄 \\u00b5g C:\\\\a"}\n```';
+  expect(() => JSON.parse(broken.slice(13, -4)) as unknown).toThrow();
+  const expected = { detail: '농도 34.6 $\\mu$g/mL, 0.88 $\\underline{x}$', opinion: '첫 줄\n둘째 줄 µg C:\\a' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(broken);
+  expect(parsed.ok && parsed.data.detail).toBe(expected.detail);
+  expect(parsed.ok && parsed.data.opinion).toBe(expected.opinion);
+});
+
+test('깨진 답을 바로잡을 때 수식 명령을 줄바꿈이나 탭으로 바꾸지 않는다', () => {
+  const broken = '{"opinion":"$\\mu$g, $\\nu$, $\\text{단위}$, $\\beta$, $\\\\alpha$\\n둘째 줄"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  expect(extractJsonFromReply(broken)).toEqual({ opinion: '$\\mu$g, $\\nu$, $\\text{단위}$, $\\beta$, $\\alpha$\n둘째 줄' });
+});
+
+test.each([['{"adrRows":[]}'], ['```json\n{"adrRows":[]}\n```'], ['{"opinion":"깨진 답']])('첫 의견 답에 의견이 없으면 JSON을 의견으로 저장하지 않고 대체 경로로 넘긴다: %s', async (reply) => {
+  const output = await runLongEmrPipeline({
+    rawEmr: [NURSING, ORDERS, filler(9_000)].join('\n\n'), caseId: 'opinion_missing', reportConfig: DEFAULT_REPORT_CONFIG, skipLiterature: true,
+    callAi: async (_prompt, { stage }) => (stage === 'map' ? '{"timeline":[]}' : stage === 'extract' ? '{"adrRows":[],"suspectRows":[],"concomRows":[]}' : reply),
+  });
+  expect(output.opinion).toBe('');
+  expect(output.error).toContain('검토의견이 없습니다');
+});
+
+test('수식 안에 따옴표가 있어도 두 읽기 경로 모두 명령을 보존한다', () => {
+  const broken = '{"opinion":"$\\mu$ $\\text{\\"단위\\"}$","detail":"5$\\n둘째 줄"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  const expected = { opinion: '$\\mu$ $\\text{"단위"}$', detail: '5$\n둘째 줄' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${broken}\n\`\`\``);
+  expect(parsed.ok && [parsed.data.opinion, parsed.data.detail]).toEqual([expected.opinion, expected.detail]);
+});
+
+test('화폐 금액 사이의 줄바꿈은 보존하고 수식 명령만 이스케이프한다', () => {
+  const broken = '{"opinion":"가격 $100\\nnext $200\\n$2\\times 10^3$ $\\mu$g"}';
+  expect(() => JSON.parse(broken) as unknown).toThrow();
+  const expected = { opinion: '가격 $100\nnext $200\n$2\\times 10^3$ $\\mu$g' };
+  expect(extractJsonFromReply(broken)).toEqual(expected);
+  const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${broken}\n\`\`\``);
+  expect(parsed.ok && parsed.data.opinion).toBe(expected.opinion);
+});
+
+describe('원문을 통째로 보여 줄 상한은 실제로 부를 AI에 맞춘다', () => {
+  const middle = Math.round((WHOLE_SOURCE_MAX_CHARS + WHOLE_SOURCE_MAX_CHARS_REMOTE) / 2);
+  const local = { id: 'ollamaLocal', label: '', category: 'ollama', installed: true, available: true, detail: '', models: ['synthetic:8b'] };
+  test.each([
+    ['외부 API', { provider: 'openAiApi', model: 'synthetic' }, [], middle, true],
+    ['외부 API의 상한을 넘는 원문', { provider: 'openAiApi', model: 'synthetic' }, [], WHOLE_SOURCE_MAX_CHARS_REMOTE + 4_000, false],
+    ['로컬 Ollama', { provider: 'ollamaLocal', model: 'synthetic:8b' }, [], middle, false],
+    ['로컬 Ollama로 부르는 클라우드 모델', { provider: 'ollamaLocal', model: 'synthetic:31b-cloud' }, [], middle, true],
+    ['사용자 지정 서버', { provider: 'customOpenAi', model: 'synthetic' }, [], middle, false],
+    ['자동 선택이 로컬로 정해질 때', { provider: 'auto', model: '' }, [local], middle, false],
+    ['자동 선택을 아직 모를 때', { provider: 'auto', model: '' }, [], middle, false],
+  ])('%s', async (label, llmConfig, providerStatuses, length, whole) => {
+    // filler는 요청한 길이보다 조금 길거나 짧아, 필요한 길이로 자른다.
+    const raw = [NURSING, ORDERS, filler(length * 2)].join('\n\n').slice(0, length);
+    const sent: string[] = [];
+    await callReviewAi({
+      working: { ...createBlankCase(), id: `whole_source_${label}`, isBlank: false, rawEmr: raw, detail: raw },
+      userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
+      userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], llmConfig: { ...llmConfig, reasoningEffort: 'auto' }, providerStatuses,
+      signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
+      sendChatRequest: async ({ userPrompt }: { userPrompt: string }) => {
+        sent.push(userPrompt);
+        const reply = sent.length === 1 || userPrompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
+        return { ok: true, data: { reply, providerUsed: 'test', phiMasked: false } };
+      },
+      callAiWithAdrJsonRetry: async () => ({ live: { ok: false, offlinePreview: false, error: '대체 경로' }, parsed: null }),
+    } as unknown as ReviewAiCallOptions);
+    expect(sent.some((prompt) => prompt.includes('[원문 전체]'))).toBe(whole);
+    expect(sent.filter((prompt) => prompt.includes('"timeline"')).length === 1).toBe(whole);
   });
 });
 

@@ -264,7 +264,7 @@ flowchart TD
 2. **Step B — 공식 외부 근거 병렬 선조회 + 로컬 공식 규칙 계산 (0 LLM 호출)**
    - 검증된 표 기반으로 식약처(단일제·함량·성분 우선 매칭 + `&nbsp;` HTML 엔티티 디코딩)·OpenFDA·DailyMed·PubMed 병렬 조회, 로컬 MedDRA 매핑, `evaluate_causality_cmd`(WHO-UMC 6범주·한국형·Naranjo·CTCAE·SAE·민감도 What-If) 실행.
 3. **Step C — 사용자 스타일 검토의견 합성 (`RuleCompiler` 적용)**
-   - 입력: **검증 완료된 표 + 선조회 공식 문헌 + Tier 2 비교 컨텍스트 + `Active` 핵심 스팬 + `RuleCompiler` 출력(Tier 3)**. 2026-12-25 변경: Pass 1의 청크 요약을 시각순 사건표로 바꾸어 Step A와 Step C에 준다. 원문이 `WHOLE_SOURCE_MAX_CHARS`(32,000자) 이하이면 사건표를 한 번에 만들고 Step C에 원문도 함께 준다. 더 길면 12,000자씩 나눠 사건을 찾고 Step C에는 재조회한 구간만 준다. 사건은 AI가 찾고 앱은 인용 확인과 정렬만 하며, 사건표로 등급을 바꾸지 않는다.
+   - 입력: **검증 완료된 표 + 선조회 공식 문헌 + Tier 2 비교 컨텍스트 + `Active` 핵심 스팬 + `RuleCompiler` 출력(Tier 3)**. 2026-12-25 변경: Pass 1의 청크 요약을 시각순 사건표로 바꾸어 Step A와 Step C에 준다. 원문이 상한(`wholeSourceMaxCharsFor`: 클라우드 AI 60,000자, 로컬 Ollama 모델과 사용자 지정 서버 32,000자) 이하이면 사건표를 한 번에 만들고 Step C에 원문도 함께 준다. 더 길면 12,000자씩 나눠 사건을 찾고 Step C에는 재조회한 구간만 준다. 사건은 AI가 찾고 앱은 인용 확인과 정렬만 하며, 사건표로 등급을 바꾸지 않는다.
    - 직후 **V4 + V5 + V6** 실행.
 
 | 검증기 | 검사 내용 | 위반 시 동작 |

@@ -1,3 +1,4 @@
+import { WHOLE_SOURCE_MAX_CHARS_REMOTE } from '../utils/promptStages';
 import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
@@ -33,7 +34,7 @@ function count(text: string, needle: string): number {
 }
 
 function syntheticEmrOfLength(length: number): string {
-  const unit = '2026-12-01 합성약 A 10mg 투여 후 발진. ';
+  const unit = '2026-12-01 합성약 A 10mg 투여 후 발진.\n';
   return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
 }
 
@@ -142,8 +143,8 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
 
   test.each([
     [8001, false],
-    [32_000, false],
-    [32_001, true],
+    [WHOLE_SOURCE_MAX_CHARS_REMOTE, false],
+    [WHOLE_SOURCE_MAX_CHARS_REMOTE + 1, true],
   ])('%i자 분해 경로는 참고자료를 검토의견 단계에만 한 번 전달하고 경계에서 누락하지 않는다', async (length, expectChunks) => {
     const raw = syntheticEmrOfLength(length);
     expect(raw.length).toBe(length);
