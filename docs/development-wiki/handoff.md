@@ -21,7 +21,7 @@
 
 프런트엔드를 고쳤으면 `npm test`, `npm run build`를 실행한다. Rust 또는 Tauri 경계를 바꿨으면 `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`도 실행한다. UI 수정은 브라우저 또는 앱에서 사용자와 같은 경로로 열어 확인하고, WebView 또는 실제 AI 연결이 필요한 동작을 확인하지 못했으면 그 범위를 적는다.
 
-PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴다. 데스크톱 경계가 바뀌면 [설치본 검증](desktop-verification.md)에서 해당 환경과 결과를 가져온다. 문서만 고친 경우에는 설명을 대조한 소스와 링크 확인 결과로 충분하다. 리뷰를 요청한 경우 CodeRabbit과 Copilot이 남긴 지적을 현재 코드와 대조하고, 반영한 변경은 다시 검증한다. 리뷰 요청이나 봇의 접수 메시지만으로 리뷰가 끝났다고 기록하지 않는다. 머지 후에는 PR이 실제로 머지됐는지와 대상 브랜치를 확인한다.
+PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴다. 데스크톱 경계가 바뀌면 [설치본 검증](desktop-verification.md)에서 해당 환경과 결과를 가져온다. 문서만 고친 경우에는 설명을 대조한 소스와 링크 확인 결과로 충분하다. 리뷰를 요청한 경우 CodeRabbit, Copilot, Claude 자동 코드 리뷰가 남긴 지적을 현재 코드와 대조하고, 반영한 변경은 다시 검증한다. 리뷰 요청이나 봇의 접수 메시지만으로 리뷰가 끝났다고 기록하지 않는다. 머지 후에는 PR이 실제로 머지됐는지와 대상 브랜치를 확인한다.
 
 다음 작업으로 넘길 기록은 관련 위키 문장 또는 PR에 함께 남긴다. 넓은 검토가 끝나 구현으로 넘어가거나 다음 PR을 시작할 때는 새 세션을 권한다. 여러 세션에 걸친 작업이면 아래 형식으로 짧게 정리한다.
 
