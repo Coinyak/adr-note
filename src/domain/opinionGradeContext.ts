@@ -110,10 +110,26 @@ const HYPOTHETICAL_PREFIX_RE = /(?:만약|가정|\bif\b|(?:이면|라면|다면)
 const ANCHOR_GRADE_CONNECTOR_RE =
   /^(?:\s*(?:기준(?:상|으로|으로는|에\s*따라|에서|에서는)?(?![가-힣])|등급(?:은|는|이|가)?(?![가-힣])|판정(?:은|는|이|가)?(?![가-힣])|평가(?:상|상으로는|은|는)?(?![가-힣])|척도(?:상|은|는)?(?![가-힣])|(?:상|은|는|이|가|으로|로)(?![가-힣])|[:：]|['"‘’“”「」『』()\[\]]))*\s*/;
 const GRADE_AT_START_RE = new RegExp(`^(?:(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(${WHO_KO_TOKEN_SOURCE}))`, 'i');
-const PAIRED_GRADE_AFTER_RE = new RegExp(`^['"‘’“”「」『』\\]]*\\s*\\(\\s*(?:${WHO_EN_TOKEN_SOURCE}|${WHO_KO_TOKEN_SOURCE})\\s*\\)`, 'i');
+const PAIRED_GRADE_AFTER_RE = new RegExp(
+  `^['"‘’“”「」『』\\]]*\\s*\\(\\s*(?:(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(${WHO_KO_TOKEN_SOURCE}))\\s*\\)`,
+  'i',
+);
 const CLOSING_DELIM_RE = /^['"‘’“”「」『』)\]]*/;
 const AFFIRMATIVE_TAIL_RE =
   /^(?:\s*등급)?(?:\s*(?:이다|입니다|임|이며|이고)|\s*(?:으로|로)\s*(?:평가|판단|판정|분류|사료|간주|결론)(?:한다|합니다|된다|됩니다|함|됨|했다|했습니다|하였다|하였습니다|되었다|되었습니다|하며|되며|하고|되고)|\s*에\s*해당(?:한다|합니다|함|된다|됩니다|됨))?\s*(?:$|[,.)])/;
+const SCALE_BOUNDARY_SLASH_TAIL_RE = /^(?:\s*등급)?\s*\/\s*$/;
+const CONFLICTING_WHO_IN_CLAUSE_RE = new RegExp(
+  `(?<![A-Za-z])(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(?:^|[,/·~-]\\s*|(?:또는|및|내지)\\s+|\\(\\s*)(${WHO_KO_TOKEN_SOURCE})(?=$|[\\s,.)/·]|(?:으로|로|등급|중|및|또는|이나|나|이|가|은|는)(?![가-힣]))`,
+  'gi',
+);
+
+function hasConflictingWhoGrade(rest: string, key: WhoGradeKey): boolean {
+  for (const match of rest.matchAll(CONFLICTING_WHO_IN_CLAUSE_RE)) {
+    const otherKey = normalizeWhoGradeToken(match[1] ?? match[2]);
+    if (otherKey && otherKey !== key) return true;
+  }
+  return false;
+}
 
 function normalizeWhoGradeToken(token: string): WhoGradeKey | null {
   const clean = token.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -149,6 +165,7 @@ export function extractExplicitOpinionWhoKey(opinion?: string): WhoGradeKey | nu
       const nextOtherStart = otherAnchors.find((other) => other.start > anchor.end)?.start ?? sentence.length;
       const semicolonAt = sentence.indexOf(';', anchor.end);
       const limit = semicolonAt >= 0 && semicolonAt < nextOtherStart ? semicolonAt : nextOtherStart;
+      const hasScaleBoundary = limit < sentence.length;
       let rest = sentence.slice(anchor.end, limit);
       const conn = rest.match(ANCHOR_GRADE_CONNECTOR_RE);
       if (conn) rest = rest.slice(conn[0].length);
@@ -157,9 +174,16 @@ export function extractExplicitOpinionWhoKey(opinion?: string): WhoGradeKey | nu
       const key = normalizeWhoGradeToken(gradeMatch[1] ?? gradeMatch[2]);
       rest = rest.slice(gradeMatch[0].length);
       const paired = rest.match(PAIRED_GRADE_AFTER_RE);
-      if (paired) rest = rest.slice(paired[0].length);
+      if (paired) {
+        const pairedKey = normalizeWhoGradeToken(paired[1] ?? paired[2]);
+        if (!pairedKey || pairedKey !== key) continue;
+        rest = rest.slice(paired[0].length);
+      }
       rest = rest.replace(CLOSING_DELIM_RE, '');
-      if (key && AFFIRMATIVE_TAIL_RE.test(rest)) affirmed.add(key);
+      if (key && hasConflictingWhoGrade(rest, key)) continue;
+      if (key && (AFFIRMATIVE_TAIL_RE.test(rest) || (hasScaleBoundary && SCALE_BOUNDARY_SLASH_TAIL_RE.test(rest)))) {
+        affirmed.add(key);
+      }
     }
   }
   return affirmed.size === 1 ? [...affirmed][0] : null;

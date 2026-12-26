@@ -49,6 +49,10 @@ const makeCase = (over: Partial<AdrCase> = {}): AdrCase => ({
 describe('extractExplicitOpinionWhoKey: 명시적 WHO-UMC 등급 추출', () => {
   test('다른 척도의 영문·한글 등급과 혼동하지 않는다', () => {
     expect(extractExplicitOpinionWhoKey('WHO-UMC Certain. Naranjo Possible.')).toBe('Certain');
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain, Naranjo Possible.')).toBe('Certain');
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain, 재투여 양성으로 확인.')).toBe('Certain');
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain / Naranjo Possible.')).toBe('Certain');
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain(확실함), Naranjo Possible.')).toBe('Certain');
     expect(extractExplicitOpinionWhoKey('Naranjo Possible. WHO-UMC Certain.')).toBe('Certain');
     expect(extractExplicitOpinionWhoKey('WHO-UMC Certain으로 평가합니다. Naranjo Possible.')).toBe('Certain');
     expect(extractExplicitOpinionWhoKey('WHO-UMC Possible로 평가합니다. Naranjo Certain.')).toBe('Possible');
@@ -103,6 +107,12 @@ describe('extractExplicitOpinionWhoKey: 명시적 WHO-UMC 등급 추출', () => 
   test('모호한 비교·다중 등급·WHO 명칭 생략·일반 서술은 null을 반환한다', () => {
     expect(extractExplicitOpinionWhoKey('WHO-UMC Possible 또는 Certain으로 고려된다.')).toBeNull();
     expect(extractExplicitOpinionWhoKey('WHO-UMC Certain 및 Possible로 각각 평가된다.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain, Possible 중 판단 유보.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain, 가능함 중 판단 유보.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain, Possible 중 판단 유보, Naranjo Possible.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC 확실함(Possible)으로 평가함.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC Certain(가능함)으로 평가함.')).toBeNull();
+    expect(extractExplicitOpinionWhoKey('WHO-UMC 확실함(Possible), Naranjo Possible.')).toBeNull();
     expect(extractExplicitOpinionWhoKey('Possible로 평가합니다.')).toBeNull();
     expect(extractExplicitOpinionWhoKey('Certain으로 평가합니다.')).toBeNull();
     expect(extractExplicitOpinionWhoKey('인과관계는 상당히 확실함(Probable)으로 평가합니다.')).toBeNull();
@@ -124,6 +134,8 @@ describe('V5 guidelineAudit & KAERS Blocking 3 통합 검증', () => {
       'WHO-UMC Certain으로 판단할 수 없다.',
       'WHO-UMC Certain 근거가 부족해 Possible로 평가함.',
       'WHO-UMC Certain으로 평가하지 않았다.',
+      'WHO-UMC Certain, Possible 중 판단 유보.',
+      'WHO-UMC 확실함(Possible)으로 평가함.',
       '재투여 양성이면 WHO-UMC Certain으로 평가된다.',
     ]) {
       expect(verifyTier1GuidelineAudit({
