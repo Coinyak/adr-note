@@ -4,6 +4,7 @@ import {
   effectiveTemporalOk,
   resolveTemporalState,
 } from '../causalityRules';
+import { extractExplicitOpinionWhoKey } from '../opinionGradeContext';
 import type {
   ComparisonCard,
   Tier1AuditInput,
@@ -27,14 +28,6 @@ function gradeKey(grade?: string): GradeKey | null {
   return key && key in GRADE_RANK ? key as GradeKey : null;
 }
 
-function explicitOpinionWho(opinion?: string): string | undefined {
-  const text = opinion ?? '';
-  const match = text.match(
-    /(?:WHO[-\s]?UMC(?:\s*기준)?(?:\s*(?:으로는|로는|에서는|에서|상|은|는|이|가|[:：]))?|인과성\s*등급\s*(?:은|는|이|가|[:：])?)\s*(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)\b/i,
-  );
-  return match?.[1];
-}
-
 /** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 차단하고 LLM·규칙 차이는 비교 카드로 제출한다. */
 export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
   const violations: VerificationViolation[] = [];
@@ -43,7 +36,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
   const state = resolveTemporalState(input.facts);
   const temporalOk = effectiveTemporalOk(input.facts);
   const ruleGrade = input.ruleWho ?? input.ruleEval?.who ?? computeWhoGrade(input.facts);
-  const llmGrade = input.aiWho ?? input.aiEval?.who ?? explicitOpinionWho(input.opinion);
+  const llmGrade = input.aiWho ?? input.aiEval?.who ?? extractExplicitOpinionWhoKey(input.opinion) ?? undefined;
   const officialViolations: string[] = [];
   for (const [source, grade] of [['규칙', ruleGrade], ['AI', llmGrade]] as const) {
     const key = gradeKey(grade);

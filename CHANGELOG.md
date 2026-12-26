@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- 수정(다시 연 문서의 KAERS 복사 전 경고 재검증): 저장 후 다시 연 문서는 메모리의 `reviewVerification`이 비어 있어 검토의견·상세내용의 원문 대조 필요 수치나 V5 치명 오류가 복사 전 배너에서 사라지던 문제를 고쳤습니다. 이제 `kaersCopyWarnings`가 `caseId`만 같은 과거 `reviewVerification`을 재사용하지 않고 현재 문서(`opinion`·`detail`·`resolveOriginText`·표·등급)만으로 V3·V5를 일관되게 재검증하며, 수동 잠금 등급·현재 문서의 객관적 모순·차단된 과거 AI 등급을 구분합니다. `KaersTabPanel`은 경고 관련 필드가 바뀔 때만 디바운스(250ms) 재계산하고 복사 직전 최신 상태로 즉시 갱신합니다.
+- 수정(다시 연 문서의 KAERS 복사 전 경고 재검증): 저장 후 다시 연 문서는 메모리의 `reviewVerification`이 비어 있어 검토의견·상세내용의 원문 대조 필요 수치나 V5 치명 오류가 복사 전 배너에서 사라지던 문제를 고쳤습니다. 이제 `kaersCopyWarnings`는 과거 `reviewVerification` 인자를 받지 않고 현재 문서(`opinion`·`detail`·`resolveOriginText`·표·등급)만으로 V3·V5를 일관되게 재검증합니다. V5 검증은 `resolveRepresentativePairFacts`로 대표 등급이 유일하게 식별되는 쌍의 근거(확인 질문 답변·쌍별 및 단일 쌍 한국형 8번 +3 잠금)를 쌍별 평가와 공유해 의심약 행 순서와 무관하게 판정하고, `extractExplicitOpinionWhoKey`로 명시적 WHO-UMC 긍정 등급만 추출해 Naranjo·한국형 등급·부정 표현·모호한 비교와 혼동하지 않습니다. `KaersTabPanel`은 경고 관련 필드만 감시해 250ms 디바운스로 재계산하고, 250ms 이내 즉시 복사 시 `flushSync`로 복사 직전 배너를 DOM에 반영합니다.
 
 - 수정(의견 작성 전 새 의심약 문헌 선조회): 초장문 분해 파이프라인(`longEmrPipeline.ts`)의 Step B에서 기존 문헌(`input.evidence`)이 있다는 이유로 추가 조회를 건너뛰어 Step A가 새로 찾은 의심약의 문헌이 Step C 의견 작성 전에 빠지던 문제를 고쳤습니다. 이제 이미 조회한 키(`queriedLiteratureKeys`) 및 기존 문헌(성분명·정확한 제품명 stem 기준, 접두 오일치 방지)과 대조해 미조회 의심약만 추가 조회·중복 없이 병합하고, `useReviewWorkflow.ts`에서 Step B 조회 결과를 이어받아 사후 중복 재조회를 없앱니다. `skipLiterature`와 조회 실패 시 기존 문헌 보존, 무효화된 요청 키 비오염 규칙은 그대로 유지합니다.
 

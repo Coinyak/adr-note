@@ -1,7 +1,7 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 
 import type { AdrCase, ChatFieldJump, KaersCompletenessAudit, ReportConfig } from '../../types/adr';
-import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
 import { computeSingleBendConnector, findJumpTargetElement, type JumpConnectorGeometry } from '../../utils/jumpConnector';
 import { KAERS_AUDIT_STATUS_LABELS } from '../../utils/kaersAudit';
 import { buildKaersReportText, kaersCopyWarnings } from '../../workspace/kaersReportText';
@@ -12,41 +12,25 @@ interface KaersTabPanelProps {
   curCase: AdrCase;
   audit: KaersCompletenessAudit;
   reportConfig?: Pick<ReportConfig, 'evalTools'>;
-  reviewVerification?: ReviewVerificationSummary | null;
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
 }
 
 const WARNINGS_DEBOUNCE_MS = 250;
 
-interface WarningInputs {
-  id: string;
-  rawEmr: string;
-  originalDetail: string | undefined;
-  detail: string;
-  opinion: string;
-  suspectRows: AdrCase['suspectRows'];
-  concomRows: AdrCase['concomRows'];
-  adrRows: AdrCase['adrRows'];
-  meta: AdrCase['meta'];
-  evalSummary: AdrCase['evalSummary'];
-  editQuestionItems: AdrCase['editQuestionItems'];
-  editQuestions: AdrCase['editQuestions'];
-}
+const WARNING_INPUT_KEYS = [
+  'id', 'rawEmr', 'originalDetail', 'detail', 'opinion',
+  'suspectRows', 'concomRows', 'adrRows', 'meta',
+  'evalSummary', 'editQuestionItems', 'editQuestions',
+] as const satisfies ReadonlyArray<keyof AdrCase>;
 
-const warningInputsEqual = (a: WarningInputs, b: WarningInputs): boolean =>
-  a.id === b.id
-  && a.rawEmr === b.rawEmr
-  && a.originalDetail === b.originalDetail
-  && a.detail === b.detail
-  && a.opinion === b.opinion
-  && a.suspectRows === b.suspectRows
-  && a.concomRows === b.concomRows
-  && a.adrRows === b.adrRows
-  && a.meta === b.meta
-  && a.evalSummary === b.evalSummary
-  && a.editQuestionItems === b.editQuestionItems
-  && a.editQuestions === b.editQuestions;
+type WarningSnapshot = ReadonlyArray<AdrCase[(typeof WARNING_INPUT_KEYS)[number]]>;
+
+const snapshotWarningInputs = (curCase: AdrCase): WarningSnapshot =>
+  WARNING_INPUT_KEYS.map((key) => curCase[key]);
+
+const warningSnapshotsEqual = (a: WarningSnapshot, b: WarningSnapshot): boolean =>
+  a.every((value, index) => Object.is(value, b[index]));
 
 /** 오른쪽 패널의 KAERS 탭. 제출 전 완성도를 확인하고 8개 탭의 내용을 복사한다. */
 export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, reportConfig, onCopyText, onJumpToField }) => {
@@ -81,57 +65,55 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
   const visibleItems = filter === 'all' ? audit.items : gapItems;
   const tone = audit.requiredMissingCount > 0 ? 'danger' : gapItems.length === 0 ? 'ok' : 'warn';
   const report = React.useMemo(() => buildKaersReportText(curCase, reportConfig), [curCase, reportConfig]);
-  const {
-    id, rawEmr, originalDetail, detail, opinion,
-    suspectRows, concomRows, adrRows, meta,
-    evalSummary, editQuestionItems, editQuestions,
-  } = curCase;
-  const warningInputs = React.useMemo<WarningInputs>(
-    () => ({
-      id, rawEmr, originalDetail, detail, opinion,
-      suspectRows, concomRows, adrRows, meta,
-      evalSummary, editQuestionItems, editQuestions,
-    }),
-    [
-      id, rawEmr, originalDetail, detail, opinion,
-      suspectRows, concomRows, adrRows, meta,
-      evalSummary, editQuestionItems, editQuestions,
-    ],
-  );
+  const warningSnapshot = snapshotWarningInputs(curCase);
   const [warningsState, setWarningsState] = React.useState<{ caseId: string; items: string[] }>(() => ({
     caseId: curCase.id,
     items: kaersCopyWarnings(curCase),
   }));
-  const computedInputsRef = React.useRef<WarningInputs>(warningInputs);
+  const computedSnapshotRef = React.useRef<WarningSnapshot>(warningSnapshot);
+  const pendingSnapshotRef = React.useRef<WarningSnapshot | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const clearWarningTimer = React.useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    pendingSnapshotRef.current = null;
   }, []);
   React.useEffect(() => {
-    if (warningInputsEqual(computedInputsRef.current, warningInputs)) return undefined;
-    clearWarningTimer();
-    if (computedInputsRef.current.id !== warningInputs.id) {
-      computedInputsRef.current = warningInputs;
-      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
-      return undefined;
+    const nextSnapshot = snapshotWarningInputs(curCase);
+    if (warningSnapshotsEqual(computedSnapshotRef.current, nextSnapshot)) {
+      if (abortRef.current) clearWarningTimer();
+      return;
     }
+    if (computedSnapshotRef.current[0] !== nextSnapshot[0]) {
+      clearWarningTimer();
+      computedSnapshotRef.current = nextSnapshot;
+      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
+      return;
+    }
+    if (pendingSnapshotRef.current && warningSnapshotsEqual(pendingSnapshotRef.current, nextSnapshot)) {
+      return;
+    }
+    clearWarningTimer();
+    pendingSnapshotRef.current = nextSnapshot;
     const controller = new AbortController();
     abortRef.current = controller;
     void delay(WARNINGS_DEBOUNCE_MS, controller.signal).then(() => {
       if (controller.signal.aborted) return;
       abortRef.current = null;
-      computedInputsRef.current = warningInputs;
+      pendingSnapshotRef.current = null;
+      computedSnapshotRef.current = nextSnapshot;
       setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
     });
-    return clearWarningTimer;
-  }, [warningInputs, curCase, clearWarningTimer]);
+  }, [curCase, clearWarningTimer]);
   React.useEffect(() => clearWarningTimer, [clearWarningTimer]);
   const handleCopy = (txt: string, msg: string) => {
-    if (!warningInputsEqual(computedInputsRef.current, warningInputs)) {
+    if (!warningSnapshotsEqual(computedSnapshotRef.current, warningSnapshot)) {
       clearWarningTimer();
-      computedInputsRef.current = warningInputs;
-      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
+      computedSnapshotRef.current = warningSnapshot;
+      const nextItems = kaersCopyWarnings(curCase);
+      flushSync(() => {
+        setWarningsState({ caseId: curCase.id, items: nextItems });
+      });
     }
     onCopyText(txt, msg);
   };

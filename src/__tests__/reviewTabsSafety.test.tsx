@@ -199,13 +199,8 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       }],
       evalSummary: { ...createBlankCase().evalSummary, who: 'Certain (확실함)' },
     });
-    const verification: ReviewVerificationSummary = {
-      caseId: risky.id, source: 'single',
-      violations: [{ code: 'V5', severity: 'error', message: '치명 오류' }],
-      comparisonCards: [], questions: [], repullHits: [], blockedRowKeys: [], causalityConflicts: [],
-    };
     const { container } = render(createElement(KaersTabPanel, {
-      curCase: risky, audit: auditKaersCompleteness(risky), reviewVerification: verification, onCopyText: vi.fn(),
+      curCase: risky, audit: auditKaersCompleteness(risky), onCopyText: vi.fn(),
     }));
     const banner = container.querySelector('.kaers-safety-banner') as HTMLElement;
     expect(banner).not.toBeNull();

@@ -1,14 +1,13 @@
 import type { AdrCase, PairEval, ReportConfig } from '../types/adr';
-import type { ReviewVerificationSummary } from './ai/reviewVerification';
-import { hasLockedKorSpecificTestPositive, isSinglePairCase } from '../domain/causalityScoring';
 import { extractWhoKey } from '../domain/evalChecklist';
-import { needsGradeCheck, representativeNote, representativePair, showsRuleGrade } from '../domain/gradeStatus';
-import { deriveClinicalFacts } from '../domain/temporalFacts';
+import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
+import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { VerificationViolation } from '../domain/verification/types';
 import { normalizeClarificationQuestions } from './clarification';
+import { resolveRepresentativePairFacts } from './pairEvaluation';
 import { keptWho } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
 import { isPlaceholderText } from '../utils/casePlaceholder';
@@ -121,16 +120,9 @@ function summarizeNumericLabels(
 }
 
 function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): boolean {
-  const rawFacts = deriveClinicalFacts(curCase);
-  if (!rawFacts) return false;
-  const facts = isSinglePairCase({
-    adrRows: curCase.adrRows,
-    suspectRows: curCase.suspectRows,
-    pairEvals: curCase.evalSummary.pairEvals,
-  }) && hasLockedKorSpecificTestPositive(curCase.evalSummary.korItems)
-    ? { ...rawFacts, specificTestPositive: true }
-    : rawFacts;
-  const repPair = representativePair(activePairs);
+  const resolved = resolveRepresentativePairFacts(curCase, activePairs);
+  if (!resolved) return false;
+  const { pair: repPair, facts } = resolved;
   const validCaseLock = activePairs.length > 0
     ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
     : Boolean(curCase.evalSummary.whoLockedFor);
@@ -143,12 +135,14 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
     }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
     if (gradeFatal) return true;
   }
+  const opinionWhoKey = extractExplicitOpinionWhoKey(curCase.opinion);
+  if (!opinionWhoKey) return false;
   const opinionFatal = verifyTier1GuidelineAudit({
     facts,
     opinion: curCase.opinion,
   }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
   if (!opinionFatal) return false;
-  if (lockedKey && extractWhoKey(curCase.opinion) === lockedKey) return false;
+  if (lockedKey && opinionWhoKey === lockedKey) return false;
   return true;
 }
 
@@ -157,7 +151,7 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
  * 메모리 검증 요약(`reviewVerification`)은 문서 수정·재열람 시 어긋나므로 재사용하지 않고,
  * 현재 문서(`curCase`)만으로 V3·V5를 일관되게 판정한다.
  */
-export function kaersCopyWarnings(curCase: AdrCase, _reviewVerification?: ReviewVerificationSummary | null): string[] {
+export function kaersCopyWarnings(curCase: AdrCase): string[] {
   const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
     q.slot === 'attribution'
     && q.status !== 'answered'
