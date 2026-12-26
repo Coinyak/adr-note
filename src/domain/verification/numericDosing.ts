@@ -83,7 +83,8 @@ function drugAt(text: string, fact: DoseFact, drugs: readonly string[]): string 
   const after = text.slice(fact.end);
   return drugs.find((name) => {
     const words = name.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    return new RegExp(`${words}[가-힣]{0,3}\\s*[(:]?\\s*$`, 'i').test(before) || new RegExp(`^\\s*(?:의|짜리)\\s*${words}`, 'i').test(after);
+    return new RegExp(`(?<![\\p{L}\\p{N}])${words}[가-힣]{0,3}\\s*[(:]?\\s*$`, 'iu').test(before)
+      || new RegExp(`^\\s*(?:의|짜리)\\s*${words}(?![\\p{L}\\p{N}])`, 'iu').test(after);
   }) ?? '';
 }
 
@@ -264,7 +265,7 @@ export function validateDoseText(
   opts: { skipReference?: boolean; rowDrug?: string } = {},
 ): DoseFinding[] {
   const findings = new Map<string, DoseFinding>();
-  const rowDrug = allowed.drugs.find((name) => normalizeDrugName(name) === opts.rowDrug);
+  const rowDrug = allowed.drugs.find((name) => normalizeDrugName(name) === opts.rowDrug) ?? (opts.rowDrug || undefined);
   for (const fact of doseFactsIn(text, Boolean(opts.skipReference), [], { drugs: allowed.drugs, owner: rowDrug })) {
     const drug = drugAt(text, fact, allowed.drugs) || (rowDrug ?? '');
     // 이름이 확인된 다른 약에만 적힌 용량은 이 약의 근거가 아니다.
