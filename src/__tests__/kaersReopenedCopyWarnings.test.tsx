@@ -1,11 +1,18 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, test, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { KaersTabPanel } from '../components/rightpanel/KaersTabPanel';
 import { createBlankCase } from '../data/seedCases';
-import type { AdrCase, AdrRow, SuspectRow } from '../types/adr';
+import type { AdrCase, AdrRow, PairEval, SuspectRow } from '../types/adr';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
+import * as kaersReportText from '../workspace/kaersReportText';
 import { kaersCopyWarnings } from '../workspace/kaersReportText';
+import { applyEvalSummaryPatch } from '../workspace/whoChoice';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const makeSuspect = (over: Partial<SuspectRow> = {}): SuspectRow => ({
   drug: '합성약 A 10mg',
@@ -194,5 +201,82 @@ describe('다시 연 문서의 KAERS 복사 전 경고 (현재 본문·의견·�
     expect(screen.getByText(/검토의견에 원문 대조가 필요한 수치가 있습니다\(ALT 512u\/l\)/)).toBeInTheDocument();
     expect(screen.getByText(/상세내용에 원문 대조가 필요한 수치가 있습니다\(ALT 713u\/l\)/)).toBeInTheDocument();
     expect(screen.getByText(/V5 치명 검증 오류가 남아 있습니다/)).toBeInTheDocument();
+  });
+
+  test('수동 잠금 등급·의견 내 객관적 모순·차단된 과거 AI 등급을 구분한다', () => {
+    const pair: PairEval = {
+      id: 'p1', term: '발진', drug: '합성약 A 10mg', who: 'Possible (가능함)',
+      kor: '3점 (Possible)', naranjo: '2점 (Possible)', ctcae: '', sae: '비중대', outcome: '회복됨',
+    };
+    const base = makeCaseDoc({ evalSummary: { ...createBlankCase().evalSummary, who: 'Possible (가능함)', pairEvals: [pair] } });
+    const manualLocked = applyEvalSummaryPatch(base, { who: 'Certain (확실함)' });
+    const manualWithMatchingOpinion = { ...manualLocked, opinion: 'WHO-UMC Certain으로 평가합니다.' };
+    expect(kaersCopyWarnings(manualWithMatchingOpinion, null)).not.toContain('V5 치명 검증 오류가 남아 있습니다');
+
+    const opinionConflict = { ...base, opinion: 'WHO-UMC Certain으로 평가합니다.' };
+    expect(kaersCopyWarnings(opinionConflict, null)).toContain('V5 치명 검증 오류가 남아 있습니다');
+
+    const blockedPastAi = makeCaseDoc({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Possible (가능함)',
+        pairEvals: [{ ...pair, aiWho: 'Certain (확실함)', whoBlocked: true, gradeConflict: '재투여 근거 부족' }],
+      },
+    });
+    const blockedWarnings = kaersCopyWarnings(blockedPastAi, null);
+    expect(blockedWarnings).not.toContain('V5 치명 검증 오류가 남아 있습니다');
+    expect(blockedWarnings.join()).toContain('WHO-UMC 등급을 확인할 쌍이 있습니다(발진)');
+  });
+
+  test('동일 문서에서 메모리 reviewVerification 유무(재열람)와 무관하게 경고가 완전히 같다', () => {
+    const stale = makeStaleSummary('case_reopened', [
+      { code: 'V3', severity: 'warning', message: '미발견', details: { kind: 'opinion', analyte: 'ALT', value: '512u/l', reason: 'missing_evidence' } },
+      { code: 'V5', severity: 'error', message: '과거 V5 오류' },
+    ]);
+    const active = makeCaseDoc({
+      opinion: 'ALT 512 U/L 확인.',
+      evalSummary: { ...createBlankCase().evalSummary, who: 'Certain (확실함)' },
+    });
+    const fixed = makeCaseDoc({
+      opinion: 'ANC 420/µL 확인.',
+      evalSummary: { ...createBlankCase().evalSummary, who: 'Possible (가능함)' },
+    });
+    const noOrigin = makeCaseDoc({ rawEmr: '', originalDetail: '', detail: '합성' });
+    const unevaluated = makeCaseDoc({ evalSummary: { ...createBlankCase().evalSummary, who: '미평가' } });
+    for (const doc of [active, fixed, noOrigin, unevaluated]) {
+      expect(kaersCopyWarnings(doc, stale)).toEqual(kaersCopyWarnings(doc, null));
+    }
+  });
+
+  test('KaersTabPanel은 무관한 편집 시 재계산을 피하고 타이핑은 디바운스하며 복사 직전 최신 경고를 반영한다', async () => {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(kaersReportText, 'kaersCopyWarnings');
+    const onCopyText = vi.fn();
+    const doc = makeCaseDoc({ opinion: 'ANC 420/µL 확인.' });
+    const { rerender } = render(
+      <KaersTabPanel curCase={doc} audit={auditKaersCompleteness(doc)} onCopyText={onCopyText} />,
+    );
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    rerender(<KaersTabPanel curCase={{ ...doc, title: '제목 변경', patientName: '홍가명', writingNotes: [] }} audit={auditKaersCompleteness(doc)} onCopyText={onCopyText} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    rerender(<KaersTabPanel curCase={{ ...doc, opinion: 'A' }} audit={auditKaersCompleteness(doc)} onCopyText={onCopyText} />);
+    rerender(<KaersTabPanel curCase={{ ...doc, opinion: 'AL' }} audit={auditKaersCompleteness(doc)} onCopyText={onCopyText} />);
+    const edited = { ...doc, opinion: 'ALT 512 U/L 확인.' };
+    rerender(<KaersTabPanel curCase={edited} audit={auditKaersCompleteness(edited)} onCopyText={onCopyText} />);
+    expect(spy).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/검토의견에 원문 대조가 필요한 수치가 있습니다\(ALT 512u\/l\)/)).toBeInTheDocument();
+
+    const editedDetail = { ...edited, detail: '합성약 A 투여 후 ALT 713 U/L 상승.' };
+    rerender(<KaersTabPanel curCase={editedDetail} audit={auditKaersCompleteness(editedDetail)} onCopyText={onCopyText} />);
+    expect(spy).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(onCopyText).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/상세내용에 원문 대조가 필요한 수치가 있습니다\(ALT 713u\/l\)/)).toBeInTheDocument();
   });
 });

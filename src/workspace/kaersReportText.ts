@@ -1,13 +1,15 @@
 import type { AdrCase, PairEval, ReportConfig } from '../types/adr';
 import type { ReviewVerificationSummary } from './ai/reviewVerification';
 import { hasLockedKorSpecificTestPositive, isSinglePairCase } from '../domain/causalityScoring';
-import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
+import { extractWhoKey } from '../domain/evalChecklist';
+import { needsGradeCheck, representativeNote, representativePair, showsRuleGrade } from '../domain/gradeStatus';
 import { deriveClinicalFacts } from '../domain/temporalFacts';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { VerificationViolation } from '../domain/verification/types';
 import { normalizeClarificationQuestions } from './clarification';
+import { keptWho } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
@@ -118,8 +120,44 @@ function summarizeNumericLabels(
   return labels.length > 3 ? `${labels.slice(0, 3).join(', ')} 외 ${labels.length - 3}건` : labels.join(', ');
 }
 
-/** 복사하기 전에 확인할 미확정 항목. */
-export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewVerificationSummary | null): string[] {
+function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): boolean {
+  const rawFacts = deriveClinicalFacts(curCase);
+  if (!rawFacts) return false;
+  const facts = isSinglePairCase({
+    adrRows: curCase.adrRows,
+    suspectRows: curCase.suspectRows,
+    pairEvals: curCase.evalSummary.pairEvals,
+  }) && hasLockedKorSpecificTestPositive(curCase.evalSummary.korItems)
+    ? { ...rawFacts, specificTestPositive: true }
+    : rawFacts;
+  const repPair = representativePair(activePairs);
+  const validCaseLock = activePairs.length > 0
+    ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
+    : Boolean(curCase.evalSummary.whoLockedFor);
+  const isManuallyLocked = validCaseLock || Boolean(repPair?.whoLocked);
+  const lockedKey = isManuallyLocked ? extractWhoKey(curCase.evalSummary.who) : null;
+  if (!isManuallyLocked && curCase.evalSummary.who && curCase.evalSummary.who !== '미평가') {
+    const gradeFatal = verifyTier1GuidelineAudit({
+      facts,
+      aiWho: curCase.evalSummary.who,
+    }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
+    if (gradeFatal) return true;
+  }
+  const opinionFatal = verifyTier1GuidelineAudit({
+    facts,
+    opinion: curCase.opinion,
+  }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
+  if (!opinionFatal) return false;
+  if (lockedKey && extractWhoKey(curCase.opinion) === lockedKey) return false;
+  return true;
+}
+
+/**
+ * 복사하기 전에 확인할 미확정 항목.
+ * 메모리 검증 요약(`reviewVerification`)은 문서 수정·재열람 시 어긋나므로 재사용하지 않고,
+ * 현재 문서(`curCase`)만으로 V3·V5를 일관되게 판정한다.
+ */
+export function kaersCopyWarnings(curCase: AdrCase, _reviewVerification?: ReviewVerificationSummary | null): string[] {
   const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
     q.slot === 'attribution'
     && q.status !== 'answered'
@@ -127,10 +165,8 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     && q.status !== 'not_applicable'
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
-  const uncheckedGrades = currentPairEvals(curCase).filter(needsGradeCheck);
-  const matchingSummary = reviewVerification && reviewVerification.caseId === curCase.id
-    ? reviewVerification
-    : null;
+  const activePairs = currentPairEvals(curCase);
+  const uncheckedGrades = activePairs.filter(needsGradeCheck);
   const originText = resolveOriginText(curCase, 2);
   let opinionNumericSummary = '';
   let detailNumericSummary = '';
@@ -147,28 +183,8 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     });
     opinionNumericSummary = summarizeNumericLabels(v3.violations, 'opinion');
     detailNumericSummary = summarizeNumericLabels(v3.violations, 'detail');
-  } else if (matchingSummary) {
-    opinionNumericSummary = summarizeNumericLabels(matchingSummary.violations, 'opinion');
   }
-  const rawFacts = deriveClinicalFacts(curCase);
-  const aiWho = curCase.evalSummary.who && curCase.evalSummary.who !== '미평가'
-    ? curCase.evalSummary.who
-    : undefined;
-  const hasCurrentV5Fatal = rawFacts
-    ? verifyTier1GuidelineAudit({
-        facts: isSinglePairCase({
-          adrRows: curCase.adrRows,
-          suspectRows: curCase.suspectRows,
-          pairEvals: curCase.evalSummary.pairEvals,
-        }) && hasLockedKorSpecificTestPositive(curCase.evalSummary.korItems)
-          ? { ...rawFacts, specificTestPositive: true }
-          : rawFacts,
-        aiWho,
-        opinion: curCase.opinion,
-      }).violations.some((item) => item.code === 'V5' && item.severity === 'error')
-    : false;
-  const hasV5Fatal = hasCurrentV5Fatal
-    || (!aiWho && Boolean(matchingSummary?.violations.some((item) => item.code === 'V5' && item.severity === 'error')));
+  const hasV5Fatal = hasCurrentV5Fatal(curCase, activePairs);
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',

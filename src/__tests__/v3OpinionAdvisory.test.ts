@@ -71,6 +71,8 @@ describe('검토의견 V3 미발견 수치는 숨기지 않고 확인 안내만 
       ...createBlankCase(),
       id: 'case_warn',
       isBlank: false,
+      rawEmr: '2026-12-01 합성약 A 10mg 투여. ANC 420/µL.',
+      opinion: 'ALT 512 U/L, ALT 512 U/L, Hb 12 g/dL, AST 90 U/L, Cr 2.1 mg/dL 확인.',
       adrRows: [{ term: '발진', meddra: '', startDate: '2026-12-02', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
     };
     const summary: ReviewVerificationSummary = {
@@ -89,8 +91,12 @@ describe('검토의견 V3 미발견 수치는 숨기지 않고 확인 안내만 
       blockedRowKeys: [],
       causalityConflicts: [],
     };
-    expect(kaersCopyWarnings(curCase, summary)).toContain('검토의견에 원문 대조가 필요한 수치가 있습니다(ALT 512u/l, Hb 12g/dl, AST 90u/l 외 1건)');
-    expect(kaersCopyWarnings(curCase, { ...summary, caseId: 'other_case' })).not.toEqual(
+    expect(kaersCopyWarnings(curCase)).toContain('검토의견에 원문 대조가 필요한 수치가 있습니다(AST 90u/l, ALT 512u/l, Hb 12g/dl 외 1건)');
+    const cleanCase = { ...curCase, opinion: 'ANC 420/µL 확인.' };
+    expect(kaersCopyWarnings(cleanCase, summary)).not.toEqual(
+      expect.arrayContaining([expect.stringContaining('원문 대조가 필요한 수치')]),
+    );
+    expect(kaersCopyWarnings(cleanCase, { ...summary, caseId: 'other_case' })).not.toEqual(
       expect.arrayContaining([expect.stringContaining('원문 대조가 필요한 수치')]),
     );
   });
