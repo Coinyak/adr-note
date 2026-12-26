@@ -334,13 +334,17 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
       ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
     ]);
-    const doseText = [original, ...(input.spans ?? []).map(spanText), confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
+    const rawDoseText = [original, ...(input.spans ?? []).map(spanText)].filter(Boolean).join('\n');
+    const doseText = [rawDoseText, confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
     const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs);
+    const rawWholeGrounding = buildDoseGrounding(rawDoseText, knownDrugs);
     for (const item of sources) {
-      const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
+      // 이상반응 처치(adrRows.action)는 증상 발생 스팬이 아닌 뒤이은 처방·응급 처치 스팬에 적히는 경우가 많아 원문 전체와 해당 행의 기존 확정값만 대조한다.
+      const isAdrAction = item.kind === 'adr' && item.field === 'action';
+      const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length) && !isAdrAction;
       const allowedText = scoped
         ? item.citedSpanIds.map((id) => spanTexts.get(id) ?? '').filter(Boolean).join('\n')
-        : sourceCorpus;
+        : isAdrAction ? rawDoseText : sourceCorpus;
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
       const detailsBase = outputTargetOf(item);
       const rowDrug = item.kind === 'suspect' || item.kind === 'concom'
@@ -348,10 +352,12 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         : undefined;
       const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
       // 행은 원문과 평가자가 적은 그 행만 근거로 삼는다. 다른 회차나 다른 약의 행은 근거가 아니다.
-      const allowed = scoped || item.previous
-        ? buildDoseGrounding(scoped ? allowedText : doseText, knownDrugs, item.previous ? [item.previous] : [])
-        : wholeGrounding;
-      for (const { fact, calculation } of validateDoseText(item.text, allowed, wholeGrounding, {
+      const allowed = isAdrAction
+        ? (item.previous ? buildDoseGrounding(rawDoseText, knownDrugs, [item.previous]) : rawWholeGrounding)
+        : scoped || item.previous
+          ? buildDoseGrounding(scoped ? allowedText : doseText, knownDrugs, item.previous ? [item.previous] : [])
+          : wholeGrounding;
+      for (const { fact, calculation } of validateDoseText(item.text, allowed, isAdrAction ? allowed : wholeGrounding, {
         skipReference,
         ...(rowDrug ? { rowDrug } : {}),
       })) {

@@ -58,17 +58,44 @@ function eventsIn(reply: string, extractJson: (reply: string) => Record<string, 
 export async function collectEventTimeline(params: {
   sentText: string;
   wholeSource: boolean;
-  callMap: (prompt: string) => Promise<string>;
+  callMap: (prompt: string, signal?: AbortSignal) => Promise<string>;
   extractJson: (reply: string) => Record<string, unknown> | null;
   onCall?: () => void;
+  concurrency?: number;
 }): Promise<TimelineEvent[]> {
   const chunks = splitEmrIntoChunks(params.sentText, params.wholeSource ? params.sentText.length : undefined);
-  const found: unknown[] = [];
-  for (const chunk of chunks) {
-    params.onCall?.();
-    const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)));
-    found.push(...eventsIn(reply, params.extractJson));
-  }
+  const limit = Math.max(1, Math.min(Math.floor(params.concurrency ?? 1) || 1, chunks.length || 1));
+  const perChunk: unknown[][] = new Array(chunks.length);
+  const abort = new AbortController();
+  let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown = null;
+  let rejectFirst: (error: unknown) => void = () => {};
+  const firstFailure = new Promise<never>((_, reject) => { rejectFirst = reject; });
+  const worker = async () => {
+    while (!hasError) {
+      const index = nextIndex;
+      if (index >= chunks.length) return;
+      nextIndex += 1;
+      const chunk = chunks[index];
+      try {
+        params.onCall?.();
+        const reply = await params.callMap(buildTimelinePrompt(chunk, chunks.length, params.sentText.slice(0, 300)), abort.signal);
+        perChunk[index] = eventsIn(reply, params.extractJson);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+          abort.abort();
+          rejectFirst(error);
+        }
+        return;
+      }
+    }
+  };
+  await Promise.race([Promise.all(Array.from({ length: limit }, () => worker())), firstFailure]);
+  if (hasError) throw firstError;
+  const found = perChunk.flatMap((items) => items ?? []);
   return normalizeTimeline(found, params.sentText);
 }
 

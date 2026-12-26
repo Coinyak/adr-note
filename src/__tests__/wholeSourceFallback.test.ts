@@ -135,3 +135,36 @@ test.each([
   // 최초 사건표 1회와 표 추출 1회만 보내고 재분할 사건표를 추가 호출하지 않는다.
   expect(sent.filter(({ prompt }) => prompt.includes('"timeline"'))).toHaveLength(1);
 });
+
+test('초장문(65,000자) 병렬 사건표가 로컬로 전환되면 동시 요청 없이 순차로 다시 수집한다', async () => {
+  let localActive = 0;
+  let maxLocalActive = 0;
+  let localMapCalls = 0;
+  mockInvoke.mockImplementation(async (cmd: string, args: { request: { config: LlmConfig; userPrompt: string } }) => {
+    if (cmd === 'detect_providers_cmd') return [{ id: 'ollamaLocal', available: true, models: ['synthetic:8b'] }];
+    if (cmd === 'get_emr_index_cmd') return null;
+    if (cmd.endsWith('_llm_work_cmd')) return undefined;
+    if (cmd !== 'send_llm_chat_cmd') throw new Error('시험에서 쓰지 않는 명령');
+    const { config: used, userPrompt: prompt } = args.request;
+    if (used.provider === 'ollamaCloud') throw new Error('503 합성 장애');
+    localActive += 1;
+    maxLocalActive = Math.max(maxLocalActive, localActive);
+    if (prompt.includes('"timeline"')) localMapCalls += 1;
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    localActive -= 1;
+    const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
+    return { reply, providerUsed: used.provider, phiMasked: false };
+  });
+  const raw = LINE.repeat(Math.ceil(65_000 / LINE.length)).slice(0, 65_000);
+  const result = await callReviewAi({
+    working: { ...createBlankCase(), id: 'fallback_65k_seq', isBlank: false, rawEmr: raw, detail: raw },
+    userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
+    userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], llmConfig: config, providerStatuses: [],
+    signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
+    sendChatRequest: (request) => sendLlmChatSafe({ ...request, config, patientNames: [], imagesBase64: [] } as unknown as Parameters<typeof sendLlmChatSafe>[0]),
+    callAiWithAdrJsonRetry: vi.fn(async () => ({ live: { ok: false as const, offlinePreview: false as const, error: '대체 경로' }, parsed: null })),
+  } as ReviewAiCallOptions);
+  expect(result.live.ok).toBe(true);
+  expect(localMapCalls).toBeGreaterThan(2);
+  expect(maxLocalActive).toBe(1);
+});

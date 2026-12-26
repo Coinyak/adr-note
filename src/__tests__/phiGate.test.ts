@@ -299,4 +299,51 @@ describe('createPhiAttemptGate', () => {
     await gate(attempt({ imagesBase64: ['data:image/png;base64,synthetic'] }));
     expect(requestPhi).toHaveBeenCalledTimes(1);
   });
+
+  test('serializes concurrent fallback confirmations and shares approval', async () => {
+    let resolvePrompt!: (value: { proceed: boolean; extraMaskTerms: string[] }) => void;
+    const requestPhi = vi.fn(() => new Promise<{ proceed: boolean; extraMaskTerms: string[] }>((resolve) => {
+      resolvePrompt = resolve;
+    }));
+    const gate = createPhiAttemptGate({
+      llmConfig: config,
+      requestPhiConfirmation: requestPhi,
+      actionLabel: '합성 병렬 요청',
+      patientNames: [],
+    });
+
+    const p1 = gate(attempt({ provider: 'geminiApi', model: 'gemini-2.5-flash', reason: 'fallback' }));
+    const p2 = gate(attempt({ provider: 'geminiApi', model: 'gemini-2.5-flash', reason: 'fallback' }));
+    await Promise.resolve();
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+
+    resolvePrompt(approve({ extraMaskTerms: ['합성어'] }));
+    const [d1, d2] = await Promise.all([p1, p2]);
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+    expect(d1).toMatchObject({ proceed: true, extraMaskTerms: ['합성어'] });
+    expect(d2).toMatchObject({ proceed: true, extraMaskTerms: ['합성어'] });
+  });
+
+  test('propagates cancellation to queued concurrent calls without a second prompt', async () => {
+    let resolvePrompt!: (value: { proceed: boolean; extraMaskTerms: string[] }) => void;
+    const requestPhi = vi.fn(() => new Promise<{ proceed: boolean; extraMaskTerms: string[] }>((resolve) => {
+      resolvePrompt = resolve;
+    }));
+    const gate = createPhiAttemptGate({
+      llmConfig: config,
+      requestPhiConfirmation: requestPhi,
+      actionLabel: '합성 병렬 취소',
+      patientNames: [],
+    });
+
+    const p1 = gate(attempt({ provider: 'geminiApi', model: 'gemini-2.5-flash', reason: 'fallback' }));
+    const p2 = gate(attempt({ provider: 'geminiApi', model: 'gemini-2.5-flash', reason: 'fallback' }));
+    await Promise.resolve();
+    resolvePrompt({ proceed: false, extraMaskTerms: [] });
+
+    const [d1, d2] = await Promise.all([p1, p2]);
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+    expect(d1).toEqual({ proceed: false });
+    expect(d2).toEqual({ proceed: false });
+  });
 });

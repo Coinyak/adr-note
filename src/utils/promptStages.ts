@@ -89,9 +89,10 @@ export function buildTimelinePrompt(chunk: EmrChunk, totalChunks: number, source
     totalChunks > 1 ? `전체 기록의 ${chunk.index + 1}/${totalChunks} 부분이다. 이 부분에 적힌 사건만 적는다.` : '',
     chunk.index > 0 && sourceHead ? `[전체 기록의 맨 앞 — 참고용]\n${sourceHead}` : '',
     '- 보고된 이상반응과 관련될 수 있는 사건을 빠짐없이 적는다: 증상의 첫 기록과 변화, 보고된 약과 다른 약의 첫 투여와 중단, 수술·마취·실혈·검사·활력징후·수혈·처치의 핵심 수치와 변화.',
+    '- 변화 없는 반복 정상 간호·활력징후 기록은 생략하고, 증상·투약·처치·이상 수치의 시작과 변화 위주로 적는다.',
     '- time은 "YYYY-MM-DD HH:MM"으로 적는다. 시각이 없으면 날짜만 적고, 둘 다 모르면 비운다.',
     '- 없다고 적힌 증상, 과거 일, 예정이거나 실제로 쓰지 않은 약은 event에 그렇다고 밝혀 적는다.',
-    '- quote는 기록에 있는 글자를 그대로 짧게 옮긴다. 가명 토큰([PATIENT_n], [MASK_n] 등)도 그대로 둔다.',
+    '- quote는 기록에 연속으로 적힌 한 구절(한 줄 이내)을 중간 생략(..., …) 없이 그대로 옮긴다. 가명 토큰([PATIENT_n], [MASK_n] 등)도 그대로 둔다.',
     '- 다음 JSON만 반환: {"timeline":[{"time":"","event":"짧은 사실","quote":"원문 인용"}]}',
     '--- 기록 ---',
     chunk.text,
@@ -107,8 +108,10 @@ export function buildStepAPrompt(params: {
   pageIndexPaths?: string[];
   confirmedAnswers?: string;
   reviewInstruction?: string;
+  includeClinicalReasoning?: boolean;
 }): string {
   const scope = params.extractionScopeText?.trim() || params.extractionScope || 'balanced';
+  const includeReasoning = params.includeClinicalReasoning !== false;
   return [
     '당신은 임상약물감시 추출기다. 원문만 근거로 자유롭게 임상 추론을 수행한다.',
     `추출 범위: ${scope}. 원문에 없는 사실·날짜·수치·용량·약물 역할을 창작하지 않는다.`,
@@ -127,14 +130,16 @@ export function buildStepAPrompt(params: {
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
     '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
     '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
-    '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라.',
+    '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라. 단순 정상 소견·중복 문맥은 생략하고 실제 조회(lookup)·보류(defer) 후보 위주로 간결하게 담는다.',
     REVIEW_DRUG_TABLE_RULES,
     SERIOUSNESS_CRITERIA_RULE,
     KAERS_VALUE_RULE,
     CLEARED_CELLS_RULE,
-    '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
+    includeReasoning
+      ? '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.'
+      : '- 불확실한 내용은 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
-    '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"clearedCells":[],"pairEvals":[{"term":"","drug":""}],"meddraTerms":[],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
+    `{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"clearedCells":[],"pairEvals":[{"term":"","drug":""}],"meddraTerms":[],${includeReasoning ? '"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},' : ''}"questions":[]}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -225,6 +230,7 @@ export function buildStepCPrompt(params: {
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
+    '- 검토의견은 활성화된 구성 항목과 사용자 지정 설정에서 요구하는 핵심 임상 근거를 빠뜨리지 않되 중복 서술 없이 간결하게 작성한다.',
     '- 검토의견은 보고서에 그대로 실리는 최종 임상 서술로 쓴다. "표를 유지한다" 같은 내부 검수 문구나 의료진·작성자 실명은 쓰지 않는다(필요하면 "담당의", "의료진"으로 적는다).',
     '- 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 판단해 causality.who에 적는다.',
     '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
