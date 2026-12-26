@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(정상 상세내용의 불필요한 보류·재요청 축소): 검토의견과 동일하게 상세내용(`detail`·`revisedDetail`)에서도 원문에서 찾지 못한 수치(`missing_evidence`)를 숨기거나 AI를 다시 부르지 않고 `warning` 확인 안내와 `KAERS` 탭 `복사 전 확인` 배너로만 표시합니다. 실제 모순·없는 용량·제형·체중 오류와 표 행(`adrRows`/`suspectRows`/`concomRows`) 미발견 수치는 계속 `error`로 차단하며, 장문 Step C 국소 수리 프롬프트에도 `detail`을 포함해 실제 오류를 1회 교정할 수 있게 했습니다. `crossVerify.ts`의 `needsTargetedRepair`도 V3 `error`만 세도록 일치시켰습니다.
+
 - 수정(로컬·클라우드 Ollama 추론 옵션 호환성): Ollama `/api/chat` 요청에서 `gpt-oss` 계열(로컬·클라우드 공용)은 불리언 대신 문자열 추론 단계(`"low"`·`"medium"`·`"high"`)로 전송합니다. 로컬 Ollama 가중치 모델(비-`:cloud`/`-cloud`)이 명시적인 추론 미지원·거절 HTTP 400을 돌려줄 때만 `think`를 제거해 1회 재요청합니다(`OllamaCloud`와 원격 태그는 재시도 0회, 기존 OpenAI 호환 경로는 변경 없음).
 
 - 개선(장문 리뷰 속도·불필요 출력 축소): 원문 전체를 검토의견 단계에 넘길 때 사용하지 않는 Step A `clinicalReasoning` 스키마를 생략하고, 사건표 인용·반복 정상 기록·MedDRA 후보·검토의견에 간결화 안내를 추가했습니다. 이상반응 처치(`adrRows.action`)의 용량·제형은 증상 발생 스팬뿐 아니라 원문 전체와 대조해 다른 스팬의 응급 처치로 인한 불필요한 재요청을 줄였습니다(원문에 없는 값은 계속 차단). 클라우드 초장문 청크 사건표는 최대 2개까지 제한 병렬 수집하며, 동시 대체 경로의 PHI 확인 게이트(`phiGate.ts`)는 직렬화해 중복 확인창을 막습니다.

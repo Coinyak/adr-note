@@ -109,6 +109,9 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind, ta
   return out;
 }
 
+const isNarrativeKind = (kind: OutputSource['kind']): boolean =>
+  kind === 'opinion' || kind === 'detail';
+
 const rowText = (row: RowRecord | undefined) => Object.values(row ?? {}).filter((value) => typeof value === 'string').join('\n');
 
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
@@ -237,7 +240,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   // 1) 분석물 수치: 같은 스팬을 근거로 삼은 값만 허용하고 부재와 모순을 구분한다.
   if (spanEntries.size > 0) {
     for (const item of sources) {
-      const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
+      const skipReference = isNarrativeKind(item.kind) || item.kind === 'output';
       const outputEntries = new Map<string, AnalyteEntry[]>();
       for (const [analyte, list] of extractAnalyteEntries(item.text)) {
         const filtered = skipReference
@@ -272,8 +275,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           };
           if (usableSpans.length === 0) {
             if (evaluators) continue;
-            // 검토의견에서 원문에 없는 수치는 파싱 한계나 정상범위 언급일 수 있으므로 의견을 숨기지 않고 안내만 남긴다.
-            const advisory = item.kind === 'opinion';
+            // 검토의견·상세내용에서 원문에 없는 수치는 파싱 한계나 정상범위 언급일 수 있으므로 숨기지 않고 확인 안내만 남긴다.
+            const advisory = isNarrativeKind(item.kind);
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
@@ -313,7 +316,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
 
   // 의견·상세내용의 체중·신장도 근거가 있어야 한다.
   const measures = buildPatientMeasureGrounding([source, ...spanTexts.values()].join('\n'));
-  for (const item of source.trim() ? sources.filter(({ kind }) => kind === 'opinion' || kind === 'detail') : []) {
+  for (const item of source.trim() ? sources.filter(({ kind }) => isNarrativeKind(kind)) : []) {
     for (const key of buildPatientMeasureGrounding(item.text)) {
       if (measures.has(key)) continue;
       const value = key.split(':').slice(1).join('');
@@ -350,7 +353,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const rowDrug = item.kind === 'suspect' || item.kind === 'concom'
         ? drugKeyForRow(item.rowKey ?? '')
         : undefined;
-      const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
+      const skipReference = isNarrativeKind(item.kind) || item.kind === 'output';
       // 행은 원문과 평가자가 적은 그 행만 근거로 삼는다. 다른 회차나 다른 약의 행은 근거가 아니다.
       const allowed = isAdrAction
         ? (item.previous ? buildDoseGrounding(rawDoseText, knownDrugs, [item.previous]) : rawWholeGrounding)

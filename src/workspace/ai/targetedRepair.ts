@@ -11,6 +11,7 @@ export interface TargetedRepairInput {
   rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
   spans?: readonly EmrSpan[];
   opinion?: string;
+  detail?: string;
   reasoning?: unknown;
 }
 
@@ -35,6 +36,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
       concomRows: input.rows.concomRows,
       clinicalReasoning: input.reasoning,
       opinion: input.opinion,
+      ...(input.detail ? { detail: input.detail } : {}),
     })}`,
     '[수리 원칙]',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',
