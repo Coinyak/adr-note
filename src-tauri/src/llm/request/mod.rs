@@ -15,10 +15,12 @@ use base64::Engine;
 use std::path::{Path, PathBuf};
 
 mod cli_process;
+mod compat;
 mod providers;
 pub(super) use providers::*;
 mod chat_history;
 use chat_history::{history_prompt_block, prepare_masked_history};
+#[cfg(test)] mod compat_tests;
 #[cfg(test)] mod history_tests;
 
 const MAX_TEMP_IMAGES: usize = 10;
@@ -573,7 +575,7 @@ pub async fn send_llm_chat_with_session(
                 &model,
                 full_prompt.chars().count(),
             );
-            let body = build_ollama_request_body_with_history(
+            let mut body = build_ollama_request_body_with_history(
                 &model,
                 &masked_system,
                 &masked_history,
@@ -582,16 +584,22 @@ pub async fn send_llm_chat_with_session(
                 &req.config.reasoning_effort,
                 ollama_options,
             );
-            let mut builder = client.post(&endpoint).json(&body);
-            if effective == ProviderKind::OllamaCloud {
-                let key = load_secret("ollama_cloud_key")?
-                    .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
-                builder = builder.bearer_auth(key);
-            }
-            let resp = builder.send().await.map_err(|e| format!("Ollama 호출 실패: {}", error_with_sources(&e)))?;
-            if !resp.status().is_success() {
-                return Err(format!("Ollama 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
-            }
+            let cloud_key = if effective == ProviderKind::OllamaCloud {
+                Some(
+                    load_secret("ollama_cloud_key")?
+                        .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?,
+                )
+            } else {
+                None
+            };
+            let resp = compat::send_ollama_chat_request(
+                &client,
+                &endpoint,
+                cloud_key.as_deref(),
+                &mut body,
+                &report,
+            )
+            .await?;
             stream_progress::read_http(resp, ApiFormat::Ollama, streaming, &report).await?
         }
         ProviderKind::OpenAiApi | ProviderKind::OpenRouterApi | ProviderKind::CustomOpenAi => {
@@ -634,35 +642,16 @@ pub async fn send_llm_chat_with_session(
                 &req.config.reasoning_effort,
                 streaming,
             );
-            let post = |body: &serde_json::Map<String, serde_json::Value>| {
-                let mut builder = client.post(&url);
-                if let Some(key) = &optional_key {
-                    builder = builder.bearer_auth(key);
-                }
-                builder.json(body).send()
-            };
-            let mut resp = post(&body_map).await
-                .map_err(|e| format!("API 호출 실패: {}", error_with_sources(&e)))?;
-            let mut read_stream = streaming;
-            if !resp.status().is_success() && streaming && effective == ProviderKind::CustomOpenAi {
-                let status = resp.status();
-                let error = resp.text().await.unwrap_or_default();
-                let message = error.to_ascii_lowercase();
-                if matches!(status.as_u16(), 400 | 422) && message.contains("stream")
-                    && ["not support", "unsupported", "not allowed", "unexpected"].iter().any(|text| message.contains(text))
-                {
-                    report("AI 연결 · 전체 응답 방식으로 전환".into());
-                    body_map.remove("stream");
-                    resp = post(&body_map).await
-                        .map_err(|e| format!("API 호출 실패: {}", error_with_sources(&e)))?;
-                    read_stream = false;
-                } else {
-                    return Err(format!("API 오류 ({status}): {error}"));
-                }
-            }
-            if !resp.status().is_success() {
-                return Err(format!("API 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
-            }
+            let (resp, read_stream) = compat::send_openai_chat_request(
+                &client,
+                &url,
+                optional_key.as_deref(),
+                &mut body_map,
+                streaming,
+                effective == ProviderKind::CustomOpenAi,
+                &report,
+            )
+            .await?;
             stream_progress::read_http(resp, ApiFormat::OpenAi, read_stream, &report).await?
         }
         ProviderKind::AnthropicApi => {
