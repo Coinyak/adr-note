@@ -43,6 +43,8 @@ describe('PR C-2: V3 외부 문헌 수치와 환자 수치 분리', () => {
       '문헌에 간독성이 보고되었고, 입원 시 ALT 300 U/L로 보고됨.',
       '문헌에 발진이 기재됨, 환자 ALT 300 U/L로 보고됨.',
       '문헌에 발진이 기재됨, ALT 300 U/L로 보고됨.',
+      '문헌에서 ALT 300. 입원 시 ALT 300 U/L로 보고됨.',
+      '문헌에서 ALT 300 U/L로 보고됨.입원 시 ALT 300 U/L로 보고됨.',
       '해당 증례에서 ALT 300 U/L가 확인됨.',
     ]) {
       const res = verifyNumericFormulationGuard({ ...exactExternalCase, opinion });
@@ -64,9 +66,9 @@ describe('PR C-2: V3 외부 문헌 수치와 환자 수치 분리', () => {
     }
 
     const multiAnalytes = verifyNumericFormulationGuard({
-      rawText: '환자 WBC 5,000/µL, ALT 45 U/L, AST 40 U/L 확인.',
-      externalEvidenceTexts: ['문헌 보고: WBC 3,200/µL, ALT 300 U/L, AST 250 U/L 사례 있음.'],
-      opinion: '문헌에서 WBC 3,200/µL, ALT 300 U/L, AST 250 U/L가 보고됨. 본 환자는 ALT 45 U/L임.',
+      rawText: '환자 WBC 5,000/µL, SCr 1.1 mg/dL, ALT 45 U/L, AST 40 U/L 확인.',
+      externalEvidenceTexts: ['문헌 보고: WBC 3,200/µL, SCr 4.2 mg/dL, ALT 300 U/L, AST 250 U/L 사례 있음.'],
+      opinion: '문헌에서 WBC 3,200/µL, SCr 4.2 mg/dL, ALT 300 U/L, AST 250 U/L가 보고됨. 본 환자는 SCr 1.1 mg/dL, ALT 45 U/L임.',
     });
     expect(multiAnalytes.violations.filter((v) => v.code === 'V3')).toEqual([]);
   });
