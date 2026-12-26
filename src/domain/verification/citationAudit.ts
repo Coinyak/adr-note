@@ -13,7 +13,16 @@ const NEGATED_OR_UNVERIFIED_LICENSE_RE =
   /(?:기재(?:되어|돼)?\s*있지\s*않|기재되지\s*않|명시(?:되어|돼)?\s*있지\s*않|명시되지\s*않|확인하지\s*못|확인되지\s*않|확인\s*불가|미확인|찾을\s*수\s*없|해당\s*사항\s*없|해당사항\s*없|언급되어\s*있지\s*않|언급되지\s*않)/;
 import { isSubstantiveUserRef } from '../../utils/userRefsPrompt';
 const LLT_CODE_RE = /^\d{8}$/;
-const DRUG_STOPWORDS = new Set(['tab', 'cap', 'inj', 'syr', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr']);
+const DRUG_STOPWORDS = new Set(['tab', 'tabs', 'cap', 'caps', 'inj', 'syr', 'sol', 'susp', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr', 'xr', 'cr', 'dr']);
+const DOSE_UNIT_SOURCE =
+  '(?:mg|g|kg|mcg|ug|μg|µg|ng|ml|dl|l|iu|u|meq|mmol|mol|%|정|캡슐|포|앰플|바이알|병|tab|tabs|cap|caps|inj|syr)';
+const DOSE_DENOM_SOURCE =
+  '(?:\\d+(?:\\.\\d+)?)?(?:mg|g|kg|mcg|ug|μg|µg|ng|ml|dl|l|iu|u|meq|mmol|mol|m2|m²|hr|h|day|d|min|tab|cap|inj|syr)';
+const DOSE_EXPR_RE = new RegExp(
+  `(?<![0-9A-Za-z가-힣-])\\d+(?:\\.\\d+)?(?:\\s*\\/\\s*\\d+(?:\\.\\d+)?)?\\s*${DOSE_UNIT_SOURCE}(?:\\s*\\/\\s*${DOSE_DENOM_SOURCE})?(?![0-9A-Za-z가-힣])`,
+  'gi',
+);
+const PURE_NUMBER_TOKEN_RE = /(?<![0-9A-Za-z가-힣-])\d+(?:\.\d+)?(?![0-9A-Za-z가-힣-])/g;
 
 const PMID_LABEL_RE = /\bPMID\s*[:#]?\s*(\d{7,9})(?!\d)/gi;
 const PMID_URL_RE = /pubmed\.ncbi\.nlm\.nih\.gov\/(\d{7,9})(?!\d)/gi;
@@ -64,16 +73,39 @@ function termInText(haystack: string, term: string): boolean {
   return compact.length >= 2 && compactText(haystack).includes(compact);
 }
 
+function stripDoseAndFormTokens(raw: string): string {
+  const withoutDose = raw
+    .normalize('NFKC')
+    .replace(DOSE_EXPR_RE, ' ')
+    .replace(PURE_NUMBER_TOKEN_RE, ' ');
+  return withoutDose
+    .split(/\s+/)
+    .map((token) => token.replace(/^[,.;:[\]{}]+|[,.;:[\]{}]+$/g, ''))
+    .filter((token) => token && !DRUG_STOPWORDS.has(token.toLowerCase()))
+    .join(' ')
+    .trim();
+}
+
+function addDrugCandidate(out: Set<string>, raw: string): void {
+  const cleaned = stripDoseAndFormTokens(raw);
+  if (cleaned.length >= 2) out.add(cleaned);
+}
+
 function drugCandidateLabels(drug: string): string[] {
-  const trimmed = drug.trim();
+  const trimmed = drug.normalize('NFKC').trim();
   if (!trimmed) return [];
-  const base = trimmed.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-  const out = new Set<string>([trimmed]);
-  if (base.length >= 2) out.add(base);
-  for (const token of trimmed.split(/[\s()[\]{}+/,]+/)) {
-    const clean = token.replace(/[^0-9A-Za-z가-힣-]/g, '');
-    if (clean.length >= 3 && !/^\d+$/.test(clean) && !DRUG_STOPWORDS.has(clean.toLowerCase())) {
-      out.add(clean);
+  const out = new Set<string>();
+  const baseCleaned = stripDoseAndFormTokens(trimmed.replace(/\([^)]*\)/g, ' '));
+  if (baseCleaned.length >= 2) {
+    out.add(trimmed);
+    out.add(baseCleaned);
+    for (const part of baseCleaned.split(/\s*[+/]\s*/)) addDrugCandidate(out, part);
+  }
+  for (const match of trimmed.matchAll(/\(([^)]+)\)/g)) {
+    const inner = stripDoseAndFormTokens(match[1]);
+    if (inner.length >= 2) {
+      out.add(inner);
+      for (const part of inner.split(/\s*[+/]\s*/)) addDrugCandidate(out, part);
     }
   }
   return [...out];

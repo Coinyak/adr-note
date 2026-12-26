@@ -120,4 +120,24 @@ describe('PR D: 평가 도구 명칭 규칙의 독립 해석·충돌 제거·사
     expect(out.opinion).not.toMatch(/WHO[-\s]?UMC/i);
     expect(out.opinion).toContain('Possible');
   });
+
+  test('도구 명칭 제거 시 뒤따르는 단어의 첫 음절을 자르지 않고 타 명사 수식 제외 지시를 오인하지 않는다', () => {
+    const compiled = compileRules({
+      reportConfig: configWithRules(['WHO-UMC 명칭은 빼줘']),
+      requestScope: 'review',
+    });
+    expect(applyDeterministicOpinionToolRules('WHO-UMC 가능함으로 평가함.', compiled)).toBe('가능함으로 평가함.');
+    expect(applyDeterministicOpinionToolRules('WHO-UMC 이상반응 인과성은 가능함으로 판단함.', compiled))
+      .toBe('이상반응 인과성은 가능함으로 판단함.');
+    expect(applyDeterministicOpinionToolRules('WHO-UMC 기준으로 Probable로 평가함.', compiled))
+      .toBe('Probable로 평가함.');
+    expect(applyDeterministicOpinionToolRules('WHO-UMC 기준치에 해당함.', compiled))
+      .toBe('기준치에 해당함.');
+
+    expect(parseToolMentionDirectives('WHO-UMC로 평가하되 검토의견에서 환자 이름은 제외해')).toEqual({});
+    expect(parseToolMentionDirectives('WHO-UMC로 평가하되 검토의견에서 환자의 이름은 제외해')).toEqual({});
+    expect(parseToolMentionDirectives('WHO-UMC로 평가하되 병원 명칭은 제외해')).toEqual({});
+    expect(parseToolMentionDirectives('WHO-UMC로 평가하되 검토의견에서 명칭은 제외해')).toEqual({ who: 'suppress' });
+    expect(parseToolMentionDirectives('WHO-UMC로 평가하되 그 이름은 빼줘')).toEqual({ who: 'suppress' });
+  });
 });

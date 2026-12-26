@@ -144,4 +144,46 @@ describe('PR C-1 (C1): 다른 약의 동일 증상 문헌을 허가사항 근거
     });
     expect(variantMismatch.violations.some((v) => v.code === 'V6' && v.details?.reason === 'license_drug_mismatch')).toBe(true);
   });
+
+  test('용량·공통 접두어 단독 일치를 막고 숫자 약명과 제목 약명+인용문 증상은 보존한다', () => {
+    const doseMismatch = verifyLiteratureCitationAudit({
+      opinion: 'Alpha 10mg 허가사항에 발진이 기재되어 있다.',
+      suspectRows: [{ drug: 'Alpha 10mg' }],
+      adrRows: [{ term: '발진' }],
+      evidence: [{ drug: 'Beta 10mg', status: '실시간 확인됨 ✓', quote: '발진이 보고됨' }],
+    });
+    expect(doseMismatch.violations.some((v) => v.code === 'V6' && v.details?.reason === 'license_drug_mismatch')).toBe(true);
+
+    const syntheticPrefixMismatch = verifyLiteratureCitationAudit({
+      opinion: '합성약 A 10mg 허가사항에 발진이 기재되어 있다.',
+      suspectRows: [{ drug: '합성약 A 10mg' }],
+      adrRows: [{ term: '발진' }],
+      evidence: [{ drug: '합성약 B 10mg', status: '실시간 확인됨 ✓', quote: '발진이 보고됨' }],
+    });
+    expect(syntheticPrefixMismatch.violations.some((v) => v.code === 'V6' && v.details?.reason === 'license_drug_mismatch')).toBe(true);
+
+    const syntheticSameDrug = verifyLiteratureCitationAudit({
+      opinion: '합성약 A 10mg 허가사항에 발진이 기재되어 있다.',
+      suspectRows: [{ drug: '합성약 A 10mg' }],
+      adrRows: [{ term: '발진' }],
+      evidence: [{ drug: '', sourceLabel: '식약처 허가사항 — 합성약 A', status: '실시간 확인됨 ✓', quote: '발진이 보고됨' }],
+    });
+    expect(syntheticSameDrug.violations).toEqual([]);
+
+    const numericDrugPass = verifyLiteratureCitationAudit({
+      opinion: '5-FU 허가사항에 구내염이 기재되어 있다.',
+      suspectRows: [{ drug: '5-FU 500mg/m2' }],
+      adrRows: [{ term: '구내염' }],
+      evidence: [{ drug: '', sourceLabel: '식약처 허가사항 — 5-FU 주사제', status: '실시간 확인됨 ✓', quote: '구내염 발생 가능' }],
+    });
+    expect(numericDrugPass.violations).toEqual([]);
+
+    const numericDrugDoseOnlyMismatch = verifyLiteratureCitationAudit({
+      opinion: '5-FU 500mg 허가사항에 구내염이 기재되어 있다.',
+      suspectRows: [{ drug: '5-FU 500mg' }],
+      adrRows: [{ term: '구내염' }],
+      evidence: [{ drug: 'Other 500mg', status: '실시간 확인됨 ✓', quote: '구내염 발생 가능' }],
+    });
+    expect(numericDrugDoseOnlyMismatch.violations.some((v) => v.code === 'V6' && v.details?.reason === 'license_drug_mismatch')).toBe(true);
+  });
 });
