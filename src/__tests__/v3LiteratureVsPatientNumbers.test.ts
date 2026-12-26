@@ -41,6 +41,8 @@ describe('PR C-2: V3 외부 문헌 수치와 환자 수치 분리', () => {
       '입원 시 ALT 300 U/L로 보고됨.',
       '검사 결과 ALT 300 U/L로 보고되어 투약을 중단함.',
       '문헌에 간독성이 보고되었고, 입원 시 ALT 300 U/L로 보고됨.',
+      '문헌에 발진이 기재됨, 환자 ALT 300 U/L로 보고됨.',
+      '문헌에 발진이 기재됨, ALT 300 U/L로 보고됨.',
       '해당 증례에서 ALT 300 U/L가 확인됨.',
     ]) {
       const res = verifyNumericFormulationGuard({ ...exactExternalCase, opinion });
@@ -50,11 +52,23 @@ describe('PR C-2: V3 외부 문헌 수치와 환자 수치 분리', () => {
       ).toBe(true);
     }
 
-    const grounded = verifyNumericFormulationGuard({
-      ...exactExternalCase,
-      opinion: '문헌에 ALT 300 U/L 사례가 보고되어 있으나 본 환자의 ALT는 45 U/L임.',
+    for (const okOpinion of [
+      '문헌에 ALT 300 U/L 사례가 보고되어 있으나 본 환자의 ALT는 45 U/L임.',
+      '본 환자는 ALT 45 U/L, 문헌에서 ALT 300 U/L로 보고됨.',
+      '문헌에 따르면, ALT 300 U/L 사례가 보고됨.',
+    ]) {
+      expect(
+        verifyNumericFormulationGuard({ ...exactExternalCase, opinion: okOpinion }).violations.filter((v) => v.code === 'V3'),
+        okOpinion,
+      ).toEqual([]);
+    }
+
+    const multiAnalytes = verifyNumericFormulationGuard({
+      rawText: '환자 WBC 5,000/µL, ALT 45 U/L, AST 40 U/L 확인.',
+      externalEvidenceTexts: ['문헌 보고: WBC 3,200/µL, ALT 300 U/L, AST 250 U/L 사례 있음.'],
+      opinion: '문헌에서 WBC 3,200/µL, ALT 300 U/L, AST 250 U/L가 보고됨. 본 환자는 ALT 45 U/L임.',
     });
-    expect(grounded.violations.filter((v) => v.code === 'V3')).toEqual([]);
+    expect(multiAnalytes.violations.filter((v) => v.code === 'V3')).toEqual([]);
   });
 
   test('역방향: 외부 자료에 없는 수치는 문헌 인용 표현이 있어도 예외로 통과하지 않는다', () => {

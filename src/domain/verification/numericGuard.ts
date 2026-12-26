@@ -45,11 +45,12 @@ export interface NumericFormulationInput {
 
 const EXTERNAL_REF_PLACEHOLDER_RE = /^(?:요약\s*미입력|미입력|없음|-)$/;
 const EXTERNAL_CLAUSE_BOUNDARY_RE =
-  /[.!?。\n;]+|(?<=[가-힣])(?:이나|으나|지만|는데|였으나|있으나|됐으나|되었으나|되었고|됐고|였고|있고|있으며|되었으며|됐으며)(?=[,\s]|$)|(?:그러나|하지만|반면|다만)/g;
+  /(?<!\d)[.!?。]+(?=\s|$)|[\n;]+|(?<=[가-힣])(?:이나|으나|지만|는데)(?=[,\s]|$)|(?:그러나|하지만|반면|다만)/g;
 const EXTERNAL_LIT_ATTRIBUTION_RE =
   /(?:문헌(?:\s*보고)?(?:에|에서|상)|논문(?:에|에서|상)|참고자료(?:에|에서|상)|허가사항(?:에|에서|상)|첨부문서(?:에|에서|상)|증례보고(?:에|에서|상)|(?:선행|기존|외부|타)\s*(?:연구|보고|증례|문헌)(?:에|에서|상)?|\bPMID\s*[:#]?\s*\d{7,9}\b|\bDOI\s*[:#]?\s*10\.\d{4,9}\/)/i;
+const EXTERNAL_LEADIN_TAIL_RE = /(?:따르면|의하면|기준으로|에서|상)$/;
 const PATIENT_SUBJECT_RE =
-  /(?:본\s*환자|이\s*환자|해당\s*환자|환자(?:의|는|가|에서)|본\s*증례|이\s*증례|해당\s*증례)/;
+  /(?:(?:본|이|해당)\s*(?:환자|증례)|(?<![가-힣])환자(?=$|[^가-힣]|(?:의|는|가|은|에서)(?![가-힣])))/;
 
 /** 공식 문헌 quote와 실질적 사용자 참고자료 요약에서 외부 수치 대조용 텍스트 목록을 만든다. */
 export function externalEvidenceTextsFrom(
@@ -68,7 +69,24 @@ export function externalEvidenceTextsFrom(
   return out;
 }
 
-function localClauseAround(text: string, start: number, end: number): string {
+function splitCommaSegments(text: string, clauseStart: number, clauseEnd: number): Array<{ start: number; text: string }> {
+  const segs: Array<{ start: number; text: string }> = [];
+  let segStart = clauseStart;
+  for (const match of text.slice(clauseStart, clauseEnd).matchAll(/,(?!\d)/g)) {
+    const abs = clauseStart + (match.index ?? 0);
+    segs.push({ start: segStart, text: text.slice(segStart, abs) });
+    segStart = abs + 1;
+  }
+  segs.push({ start: segStart, text: text.slice(segStart, clauseEnd) });
+  return segs;
+}
+
+function isExternalLeadin(segText: string): boolean {
+  const clean = segText.trim();
+  return !PATIENT_SUBJECT_RE.test(clean) && EXTERNAL_LIT_ATTRIBUTION_RE.test(clean) && EXTERNAL_LEADIN_TAIL_RE.test(clean);
+}
+
+function hasLocalExternalAttribution(text: string, start: number, end: number): boolean {
   let clauseStart = 0;
   let clauseEnd = text.length;
   for (const match of text.matchAll(new RegExp(EXTERNAL_CLAUSE_BOUNDARY_RE.source, EXTERNAL_CLAUSE_BOUNDARY_RE.flags))) {
@@ -80,7 +98,24 @@ function localClauseAround(text: string, start: number, end: number): string {
       break;
     }
   }
-  return text.slice(clauseStart, clauseEnd).trim();
+  const segs = splitCommaSegments(text, clauseStart, clauseEnd);
+  const idx = segs.findIndex((seg, i) => start >= seg.start && (i === segs.length - 1 || start < segs[i + 1].start));
+  if (idx < 0) return false;
+  const cur = segs[idx];
+  if (PATIENT_SUBJECT_RE.test(cur.text)) return false;
+  if (EXTERNAL_LIT_ATTRIBUTION_RE.test(cur.text)) return true;
+  if (idx > 0 && isExternalLeadin(segs[idx - 1].text)) return true;
+  if (cur.text.slice(0, start - cur.start).trim() !== '') return false;
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const prev = segs[i].text.trim();
+    if (PATIENT_SUBJECT_RE.test(prev)) return false;
+    const entries = [...extractAnalyteEntries(prev).values()].flat();
+    if (entries.length === 0) return false;
+    if (EXTERNAL_LIT_ATTRIBUTION_RE.test(prev)) return true;
+    if (i > 0 && isExternalLeadin(segs[i - 1].text)) return true;
+    if (!entries.some((e) => e.start === 0)) return false;
+  }
+  return false;
 }
 
 function isGroundedExternalLiteratureClause(
@@ -92,10 +127,7 @@ function isGroundedExternalLiteratureClause(
   externalAnalytes: Map<string, AnalyteEntry[]>,
 ): boolean {
   const allowed = externalAnalytes.get(analyte);
-  if (!allowed?.length) return false;
-  const clause = localClauseAround(text, start, end);
-  if (!EXTERNAL_LIT_ATTRIBUTION_RE.test(clause)) return false;
-  if (PATIENT_SUBJECT_RE.test(clause)) return false;
+  if (!allowed?.length || !hasLocalExternalAttribution(text, start, end)) return false;
   return allowed.some((refEntry) => analyteEntriesMatch(entry, refEntry));
 }
 
