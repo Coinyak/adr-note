@@ -1,6 +1,6 @@
 use super::compat::{
-    is_ollama_think_rejection, is_openai_reasoning_effort_rejection, is_openai_stream_rejection,
-    ollama_think_value, send_ollama_chat_request, send_openai_chat_request,
+    is_ollama_think_rejection, ollama_think_value, send_ollama_chat_request,
+    should_retry_ollama_local_think,
 };
 use super::{build_ollama_request_body, send_llm_chat};
 use crate::llm::{LlmChatRequest, LlmConfig, ProviderKind};
@@ -77,6 +77,30 @@ async fn spawn_mock_server(
     (format!("http://{addr}"), captured, handle)
 }
 
+fn local_ollama_request(base_url: String, model: &str, effort: &str) -> LlmChatRequest {
+    LlmChatRequest {
+        config: LlmConfig {
+            provider: ProviderKind::OllamaLocal,
+            model: model.into(),
+            ollama_local_url: base_url,
+            reasoning_effort: effort.into(),
+            mask_phi_for_cloud: false,
+            ..Default::default()
+        },
+        system_prompt: "합성 시스템".into(),
+        user_prompt: "합성 요청".into(),
+        messages: vec![],
+        patient_names: vec![],
+        extra_mask_terms: vec![],
+        structured_mask_terms: vec![],
+        images_base64: vec![],
+        proofread: false,
+        allow_cloud_images: false,
+        inject_stream_review_brief: Some(false),
+        case_id: None,
+    }
+}
+
 #[test]
 fn maps_ollama_think_value_by_model_family_and_effort() {
     assert_eq!(ollama_think_value("gemma4:e4b", "high"), Some(serde_json::json!(true)));
@@ -115,55 +139,41 @@ fn maps_ollama_think_value_by_model_family_and_effort() {
 }
 
 #[test]
-fn detects_ollama_think_rejections_without_matching_unrelated_errors() {
-    for (status, body) in [
-        (400, r#"{"error":"\"qwen2.5:14b\" does not support thinking"}"#),
-        (400, r#"{"error":"think value \"medium\" is unsupported"}"#),
-        (400, r#"{"error":"cannot disable thinking for this model"}"#),
-        (400, r#"{"error":"unknown field \"think\" in request"}"#),
-        (422, r#"{"detail":[{"type":"extra_forbidden","loc":["body","think"],"msg":"Extra inputs are not permitted"}]}"#),
-        (400, r#"{"error":{"message":"invalid value","param":"think"}}"#),
+fn restricts_think_retry_to_local_ollama_weights() {
+    assert!(should_retry_ollama_local_think(&ProviderKind::OllamaLocal, "qwen2.5:14b"));
+    assert!(should_retry_ollama_local_think(&ProviderKind::OllamaLocal, "gpt-oss:20b"));
+    assert!(!should_retry_ollama_local_think(&ProviderKind::OllamaLocal, "gemma4:31b:cloud"));
+    assert!(!should_retry_ollama_local_think(&ProviderKind::OllamaLocal, "qwen3:32b-cloud"));
+    assert!(!should_retry_ollama_local_think(&ProviderKind::OllamaCloud, "gemma4:31b"));
+    assert!(!should_retry_ollama_local_think(&ProviderKind::OllamaCloud, "gpt-oss:120b"));
+}
+
+#[test]
+fn detects_only_explicit_ollama_think_rejection_http_400() {
+    for body in [
+        r#"{"error":"\"qwen2.5:14b\" does not support thinking"}"#,
+        r#"{"error":"think value \"medium\" is unsupported"}"#,
+        r#"{"error":"cannot disable thinking for this model"}"#,
+        r#"{"error":"unknown field \"think\" in request"}"#,
+        r#"{"error":"thinking is not supported"}"#,
+        r#"{"error":"invalid think value for model"}"#,
     ] {
-        assert!(is_ollama_think_rejection(status, body), "{status}: {body}");
+        assert!(is_ollama_think_rejection(400, body), "400: {body}");
     }
 
     for (status, body) in [
+        (400, r#"{"error":"invalid image data for thinking-model:latest"}"#),
+        (400, r#"{"error":"invalid context length for thinking model"}"#),
+        (400, r#"{"error":"invalid API token for think endpoint"}"#),
         (400, r#"{"error":"my-think-model:latest invalid image data"}"#),
+        (422, r#"{"error":"\"qwen2.5:14b\" does not support thinking"}"#),
+        (422, r#"{"detail":[{"type":"extra_forbidden","loc":["body","think"],"msg":"Extra inputs are not permitted"}]}"#),
         (404, r#"{"error":"model \"qwen2.5:14b\" not found"}"#),
         (500, r#"{"error":"does not support thinking"}"#),
         (401, r#"{"error":"unauthorized think"}"#),
     ] {
         assert!(!is_ollama_think_rejection(status, body), "{status}: {body}");
     }
-}
-
-#[test]
-fn detects_openai_reasoning_effort_and_stream_rejections() {
-    assert!(is_openai_reasoning_effort_rejection(
-        400,
-        r#"{"error":{"message":"invalid value","param":"reasoning_effort"}}"#
-    ));
-    assert!(is_openai_reasoning_effort_rejection(
-        422,
-        r#"{"detail":[{"type":"extra_forbidden","loc":["body","reasoning_effort"],"msg":"Extra inputs are not permitted"}]}"#
-    ));
-    assert!(!is_openai_reasoning_effort_rejection(
-        400,
-        r#"{"error":{"message":"context_length_exceeded","code":"context_length_exceeded"}}"#
-    ));
-    assert!(!is_openai_reasoning_effort_rejection(
-        500,
-        r#"{"error":"unsupported parameter reasoning_effort"}"#
-    ));
-
-    assert!(is_openai_stream_rejection(
-        400,
-        r#"{"error":"stream parameter is not supported"}"#
-    ));
-    assert!(!is_openai_stream_rejection(
-        400,
-        r#"{"error":"invalid image in stream"}"#
-    ));
 }
 
 #[tokio::test]
@@ -174,29 +184,9 @@ async fn send_llm_chat_retries_ollama_local_without_think_on_rejection() {
     ])
     .await;
 
-    let req = LlmChatRequest {
-        config: LlmConfig {
-            provider: ProviderKind::OllamaLocal,
-            model: "qwen2.5:14b".into(),
-            ollama_local_url: base_url,
-            reasoning_effort: "low".into(),
-            mask_phi_for_cloud: false,
-            ..Default::default()
-        },
-        system_prompt: "합성 시스템".into(),
-        user_prompt: "합성 요청".into(),
-        messages: vec![],
-        patient_names: vec![],
-        extra_mask_terms: vec![],
-        structured_mask_terms: vec![],
-        images_base64: vec![],
-        proofread: false,
-        allow_cloud_images: false,
-        inject_stream_review_brief: Some(false),
-        case_id: None,
-    };
-
-    let resp = send_llm_chat(req, None).await.expect("should succeed after retry");
+    let resp = send_llm_chat(local_ollama_request(base_url, "qwen2.5:14b", "low"), None)
+        .await
+        .expect("should succeed after retry");
     handle.await.expect("server task");
     assert_eq!(resp.reply, "합성 응답");
 
@@ -217,29 +207,9 @@ async fn send_llm_chat_sends_string_think_for_gpt_oss_in_single_request() {
     ])
     .await;
 
-    let req = LlmChatRequest {
-        config: LlmConfig {
-            provider: ProviderKind::OllamaLocal,
-            model: "gpt-oss:20b".into(),
-            ollama_local_url: base_url,
-            reasoning_effort: "medium".into(),
-            mask_phi_for_cloud: false,
-            ..Default::default()
-        },
-        system_prompt: "합성 시스템".into(),
-        user_prompt: "합성 요청".into(),
-        messages: vec![],
-        patient_names: vec![],
-        extra_mask_terms: vec![],
-        structured_mask_terms: vec![],
-        images_base64: vec![],
-        proofread: false,
-        allow_cloud_images: false,
-        inject_stream_review_brief: Some(false),
-        case_id: None,
-    };
-
-    let resp = send_llm_chat(req, None).await.expect("single request succeeds");
+    let resp = send_llm_chat(local_ollama_request(base_url, "gpt-oss:20b", "medium"), None)
+        .await
+        .expect("single request succeeds");
     handle.await.expect("server task");
     assert_eq!(resp.reply, "gpt-oss 응답");
 
@@ -249,143 +219,66 @@ async fn send_llm_chat_sends_string_think_for_gpt_oss_in_single_request() {
 }
 
 #[tokio::test]
-async fn send_llm_chat_does_not_retry_unrelated_400_for_think_named_model() {
+async fn send_llm_chat_does_not_retry_unrelated_400_for_thinking_named_model() {
     let (base_url, captured, handle) = spawn_mock_server(vec![
-        (400, r#"{"error":"my-think-model:latest invalid image"}"#),
+        (400, r#"{"error":"invalid image data for thinking-model:latest"}"#),
     ])
     .await;
 
-    let req = LlmChatRequest {
-        config: LlmConfig {
-            provider: ProviderKind::OllamaLocal,
-            model: "my-think-model:latest".into(),
-            ollama_local_url: base_url,
-            reasoning_effort: "high".into(),
-            mask_phi_for_cloud: false,
-            ..Default::default()
-        },
-        system_prompt: "sys".into(),
-        user_prompt: "usr".into(),
-        messages: vec![],
-        patient_names: vec![],
-        extra_mask_terms: vec![],
-        structured_mask_terms: vec![],
-        images_base64: vec![],
-        proofread: false,
-        allow_cloud_images: false,
-        inject_stream_review_brief: Some(false),
-        case_id: None,
-    };
-
-    let err = send_llm_chat(req, None).await.unwrap_err();
+    let err = send_llm_chat(local_ollama_request(base_url, "thinking-model:latest", "high"), None)
+        .await
+        .unwrap_err();
     handle.await.expect("server task");
     assert!(err.contains("400"));
     assert_eq!(captured.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn send_ollama_chat_request_preserves_bearer_token_on_think_retry() {
+async fn send_llm_chat_does_not_retry_ollama_local_cloud_tags() {
+    for model in ["gemma4:31b:cloud", "qwen3:32b-cloud"] {
+        let (base_url, captured, handle) = spawn_mock_server(vec![
+            (400, r#"{"error":"model does not support thinking"}"#),
+        ])
+        .await;
+
+        let err = send_llm_chat(local_ollama_request(base_url, model, "high"), None)
+            .await
+            .unwrap_err();
+        handle.await.expect("server task");
+        assert!(err.contains("400"), "{model}: {err}");
+        assert_eq!(captured.lock().unwrap().len(), 1, "{model}");
+    }
+}
+
+#[tokio::test]
+async fn send_ollama_chat_request_does_not_retry_ollama_cloud_provider() {
     let (base_url, captured, handle) = spawn_mock_server(vec![
         (400, r#"{"error":"model does not support thinking"}"#),
-        (200, r#"{"message":{"content":"ok"},"done":true}"#),
     ])
     .await;
     let client = reqwest::Client::new();
     let mut body = serde_json::Map::new();
-    body.insert("model".into(), serde_json::json!("cloud-model"));
+    body.insert("model".into(), serde_json::json!("gemma4:31b"));
     body.insert("think".into(), serde_json::json!(true));
     let report = |_: String| {};
+    let allow = should_retry_ollama_local_think(&ProviderKind::OllamaCloud, "gemma4:31b");
+    assert!(!allow);
 
-    let resp = send_ollama_chat_request(
+    let err = send_ollama_chat_request(
         &client,
         &format!("{base_url}/api/chat"),
         Some("test-token"),
         &mut body,
-        &report,
-    )
-    .await
-    .expect("retry succeeds");
-    handle.await.expect("server task");
-    assert!(resp.status().is_success());
-
-    let reqs = captured.lock().unwrap();
-    assert_eq!(reqs.len(), 2);
-    assert_eq!(reqs[0].auth_header.as_deref(), Some("Bearer test-token"));
-    assert_eq!(reqs[1].auth_header.as_deref(), Some("Bearer test-token"));
-    assert_eq!(reqs[0].body["think"], serde_json::json!(true));
-    assert!(reqs[1].body.get("think").is_none());
-}
-
-#[tokio::test]
-async fn send_openai_chat_request_strips_reasoning_effort_then_stream_for_custom_server() {
-    let (base_url, captured, handle) = spawn_mock_server(vec![
-        (422, r#"{"detail":[{"type":"extra_forbidden","loc":["body","reasoning_effort"],"msg":"Extra inputs are not permitted"}]}"#),
-        (400, r#"{"error":"stream is not supported"}"#),
-        (200, r#"{"choices":[{"message":{"content":"ok"}}]}"#),
-    ])
-    .await;
-    let client = reqwest::Client::new();
-    let mut body = serde_json::Map::new();
-    body.insert("model".into(), serde_json::json!("gpt-5"));
-    body.insert("reasoning_effort".into(), serde_json::json!("medium"));
-    body.insert("stream".into(), serde_json::json!(true));
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let events_clone = Arc::clone(&events);
-    let report = move |msg: String| events_clone.lock().unwrap().push(msg);
-
-    let (resp, read_stream) = send_openai_chat_request(
-        &client,
-        &format!("{base_url}/chat/completions"),
-        Some("custom-key"),
-        &mut body,
-        true,
-        true,
-        &report,
-    )
-    .await
-    .expect("compat retries succeed");
-    handle.await.expect("server task");
-    assert!(resp.status().is_success());
-    assert!(!read_stream);
-
-    let reqs = captured.lock().unwrap();
-    assert_eq!(reqs.len(), 3);
-    assert_eq!(reqs[0].auth_header.as_deref(), Some("Bearer custom-key"));
-    assert_eq!(reqs[1].auth_header.as_deref(), Some("Bearer custom-key"));
-    assert_eq!(reqs[2].auth_header.as_deref(), Some("Bearer custom-key"));
-    assert_eq!(reqs[0].body["reasoning_effort"], serde_json::json!("medium"));
-    assert_eq!(reqs[0].body["stream"], serde_json::json!(true));
-    assert!(reqs[1].body.get("reasoning_effort").is_none());
-    assert_eq!(reqs[1].body["stream"], serde_json::json!(true));
-    assert!(reqs[2].body.get("reasoning_effort").is_none());
-    assert!(reqs[2].body.get("stream").is_none());
-    assert_eq!(events.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn send_openai_chat_request_skips_compat_fallback_when_disabled() {
-    let (base_url, captured, handle) = spawn_mock_server(vec![
-        (400, r#"{"error":{"message":"unsupported parameter","param":"reasoning_effort"}}"#),
-    ])
-    .await;
-    let client = reqwest::Client::new();
-    let mut body = serde_json::Map::new();
-    body.insert("model".into(), serde_json::json!("gpt-5"));
-    body.insert("reasoning_effort".into(), serde_json::json!("medium"));
-    let report = |_: String| {};
-
-    let err = send_openai_chat_request(
-        &client,
-        &format!("{base_url}/chat/completions"),
-        Some("openai-key"),
-        &mut body,
-        false,
-        false,
+        allow,
         &report,
     )
     .await
     .unwrap_err();
     handle.await.expect("server task");
     assert!(err.contains("400"));
-    assert_eq!(captured.lock().unwrap().len(), 1);
+
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].auth_header.as_deref(), Some("Bearer test-token"));
+    assert_eq!(reqs[0].body["think"], serde_json::json!(true));
 }
