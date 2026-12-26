@@ -32,6 +32,31 @@ describe('PR C-2: V3 외부 문헌 수치와 환자 수치 분리', () => {
     }
   });
 
+  test('역방향: 외부 문헌과 동일한 수치라도 입원·검사 보고 등 비외부 귀속 절이면 error로 차단한다', () => {
+    const exactExternalCase = {
+      rawText: '2026-12-01 합성약 A 투여. 환자 ALT 45 U/L 확인.',
+      externalEvidenceTexts: ['문헌 보고: ALT 300 U/L 사례 보고 있음.'],
+    };
+    for (const opinion of [
+      '입원 시 ALT 300 U/L로 보고됨.',
+      '검사 결과 ALT 300 U/L로 보고되어 투약을 중단함.',
+      '문헌에 간독성이 보고되었고, 입원 시 ALT 300 U/L로 보고됨.',
+      '해당 증례에서 ALT 300 U/L가 확인됨.',
+    ]) {
+      const res = verifyNumericFormulationGuard({ ...exactExternalCase, opinion });
+      expect(
+        res.violations.some((v) => v.code === 'V3' && v.severity === 'error' && v.details?.reason === 'contradiction'),
+        opinion,
+      ).toBe(true);
+    }
+
+    const grounded = verifyNumericFormulationGuard({
+      ...exactExternalCase,
+      opinion: '문헌에 ALT 300 U/L 사례가 보고되어 있으나 본 환자의 ALT는 45 U/L임.',
+    });
+    expect(grounded.violations.filter((v) => v.code === 'V3')).toEqual([]);
+  });
+
   test('역방향: 외부 자료에 없는 수치는 문헌 인용 표현이 있어도 예외로 통과하지 않는다', () => {
     const res = verifyNumericFormulationGuard({
       ...altCase,
