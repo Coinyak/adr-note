@@ -165,6 +165,8 @@ fn detects_only_explicit_ollama_think_rejection_http_400() {
         (400, r#"{"error":"invalid image data for thinking-model:latest"}"#),
         (400, r#"{"error":"invalid context length for thinking model"}"#),
         (400, r#"{"error":"invalid API token for think endpoint"}"#),
+        (400, r#"{"error":"unsupported thinking-model:latest"}"#),
+        (400, r#"{"error":"unsupported thinking-model:latest: invalid image data"}"#),
         (400, r#"{"error":"my-think-model:latest invalid image data"}"#),
         (422, r#"{"error":"\"qwen2.5:14b\" does not support thinking"}"#),
         (422, r#"{"detail":[{"type":"extra_forbidden","loc":["body","think"],"msg":"Extra inputs are not permitted"}]}"#),
@@ -220,17 +222,20 @@ async fn send_llm_chat_sends_string_think_for_gpt_oss_in_single_request() {
 
 #[tokio::test]
 async fn send_llm_chat_does_not_retry_unrelated_400_for_thinking_named_model() {
-    let (base_url, captured, handle) = spawn_mock_server(vec![
-        (400, r#"{"error":"invalid image data for thinking-model:latest"}"#),
-    ])
-    .await;
+    for body in [
+        r#"{"error":"invalid image data for thinking-model:latest"}"#,
+        r#"{"error":"unsupported thinking-model:latest"}"#,
+        r#"{"error":"unsupported thinking-model:latest: invalid image data"}"#,
+    ] {
+        let (base_url, captured, handle) = spawn_mock_server(vec![(400, body)]).await;
 
-    let err = send_llm_chat(local_ollama_request(base_url, "thinking-model:latest", "high"), None)
-        .await
-        .unwrap_err();
-    handle.await.expect("server task");
-    assert!(err.contains("400"));
-    assert_eq!(captured.lock().unwrap().len(), 1);
+        let err = send_llm_chat(local_ollama_request(base_url, "thinking-model:latest", "high"), None)
+            .await
+            .unwrap_err();
+        handle.await.expect("server task");
+        assert!(err.contains("400"), "{body}: {err}");
+        assert_eq!(captured.lock().unwrap().len(), 1, "{body}");
+    }
 }
 
 #[tokio::test]

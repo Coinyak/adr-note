@@ -6,7 +6,6 @@ const THINK_REJECTION_PHRASES: &[&str] = &[
     "thinking is not supported",
     "thinking not supported",
     "think is not supported",
-    "unsupported think",
     "cannot disable thinking",
     "can't disable thinking",
     "invalid think value",
