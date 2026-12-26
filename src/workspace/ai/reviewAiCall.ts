@@ -47,6 +47,7 @@ import {
   type ParsedReview,
 } from './reviewReplySpans';
 import { repullEmrSpansForRows } from './emrRepull';
+import { mergeLiteratureItems } from './reviewLiterature';
 import { buildSingleReviewPrompt, caseForReviewPrompt } from './singleReviewPrompt';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { buildMeddraReviewSources, parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
@@ -362,6 +363,7 @@ async function decomposedReviewCall(
   session: PreparedChatSession | null,
   limit: ReturnType<typeof createWholeSourceLimit>,
   onError?: (error: string) => void,
+  onLiteratureFetch?: (result: EvidenceFetchResult) => void,
 ): Promise<ReviewAiCallResult | null> {
   const send = opts.sendChatRequest;
   if (!session && !send) return null;
@@ -440,6 +442,7 @@ async function decomposedReviewCall(
         const exclude = excludeKeys?.size ? new Set(excludeKeys) : undefined;
         const fetched = await fetchCase(provisional, opts.signal, opts.reportProgress, exclude);
         stepBFetch = fetched;
+        onLiteratureFetch?.(fetched);
         return fetched.items;
       }
     : undefined;
@@ -574,15 +577,23 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
       }
     }
     let lastDecomposedError = '';
-    let decomposed = await decomposedReviewCall(opts, session, limit, (err) => { lastDecomposedError = err; });
+    let carriedFetch: EvidenceFetchResult | undefined;
+    const queriedKeys = new Set(opts.queriedLiteratureKeys ?? []);
+    const onLiteratureFetch = (fetched: EvidenceFetchResult) => {
+      carriedFetch = fetched;
+      if (fetched.items.length > 0) opts.evidence = mergeLiteratureItems(opts.evidence, fetched.items);
+      for (const key of fetched.queriedKeys) queriedKeys.add(key);
+      opts.queriedLiteratureKeys = queriedKeys;
+    };
+    let decomposed = await decomposedReviewCall(opts, session, limit, (err) => { lastDecomposedError = err; }, onLiteratureFetch);
     const retrySmall = !decomposed && !opts.signal.aborted && limit.shouldRetrySmall(lastDecomposedError);
     limit.useSmall(); // 마지막 단일 요청은 나눌 수 없으므로 전환을 막지 않는다.
-    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit);
-    if (decomposed) return decomposed;
+    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit, undefined, onLiteratureFetch);
+    if (decomposed) return decomposed.literatureFetch || !carriedFetch ? decomposed : { ...decomposed, literatureFetch: carriedFetch };
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };
     }
-    if (session) return single(session);
+    if (session) return { ...await single(session), ...(carriedFetch ? { literatureFetch: carriedFetch } : {}) };
   }
   return single();
 }

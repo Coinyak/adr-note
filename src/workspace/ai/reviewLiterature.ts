@@ -55,9 +55,11 @@ export function resolveStepBLiteraturePlan(
       );
     }
     const targetStem = parseDrugIdentity(target.displayDrug, target.drugQuery).productStem;
-    const queryStem = parseDrugIdentity(target.drugQuery).productStem;
+    const distinctQuery = Boolean(target.drugQuery.trim())
+      && !target.displayDrug.trim().toLowerCase().startsWith(target.drugQuery.trim().toLowerCase());
+    const queryStem = distinctQuery ? parseDrugIdentity(target.drugQuery).productStem : '';
     return existingIdentities.some(
-      (id) => Boolean(id.productStem) && (id.productStem === targetStem || id.productStem === queryStem),
+      (id) => Boolean(id.productStem) && (id.productStem === targetStem || (Boolean(queryStem) && id.productStem === queryStem)),
     );
   };
 

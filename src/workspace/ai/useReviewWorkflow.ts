@@ -303,7 +303,11 @@ export function useReviewWorkflow({
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
         if (litAbortController.signal.aborted) {
-          scopeControl.skipLiterature = true;
+          if (!scopeControl.skipLiterature) {
+            scopeControl.skipLiterature = true;
+            timings.push('추가 문헌 제외됨');
+            reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
+          }
         } else if (reviewAiResult.literatureFetch && isLatestEvidenceRequest(reviewAiResult.literatureFetch)) {
           const recorded = recordFetchedEvidence({
             result: reviewAiResult.literatureFetch, queriedTargetKeys, failedMap, currentItems: preFetchedItems,
