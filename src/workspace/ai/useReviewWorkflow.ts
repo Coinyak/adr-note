@@ -1,4 +1,3 @@
-import { gradeStatusLabel } from '../../domain/gradeStatus';
 import { useRef, useState } from 'react';
 import { auditCitationsSafe } from '../../services/tauri/literature';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
@@ -22,24 +21,19 @@ import type {
 } from '../../types/adr';
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
-import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
 import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
-import { fetchReviewEvidence } from './reviewLiterature';
+import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
-import {
-  buildLiteratureTargetKey,
-  collectCaseLiteratureTargets,
-} from '../../utils/drugQuery';
+import { collectCaseLiteratureTargets } from '../../utils/drugQuery';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
-import { resolveEvalToolSelection, selectedPairGradeParts } from '../../utils/evalToolSelection';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
-import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
+import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, formatReviewOutcomeSummary, prepareReviewedCase } from '../reviewResult';
 import {
   appliedClarificationAnswerIds,
   captureReviewSnapshot,
@@ -261,11 +255,12 @@ export function useReviewWorkflow({
         } else {
           recordTime('문헌 조회', literatureStarted);
           if (isLatestEvidenceRequest(preEvidence)) {
-            for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
-            for (const failed of preEvidence.failedTargets) failedMap.set(failed.key, failed);
-            if (preEvidence.items.length > 0) {
-              preFetchedItems = preEvidence.items;
-              working = { ...working, evidence: preEvidence.items };
+            const recorded = recordFetchedEvidence({
+              result: preEvidence, queriedTargetKeys, failedMap, currentItems: preFetchedItems,
+            });
+            if (recorded.added) {
+              preFetchedItems = recorded.items;
+              working = { ...working, evidence: preFetchedItems };
               changedCount += 1;
             }
           }
@@ -289,6 +284,7 @@ export function useReviewWorkflow({
           userRefs,
           pathBCases,
           evidence: preFetchedItems,
+          queriedLiteratureKeys: queriedTargetKeys,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
           llmConfig,
           providerStatuses,
@@ -298,7 +294,7 @@ export function useReviewWorkflow({
           callAiWithAdrJsonRetry,
           sendChatRequest,
           prepareChatSession,
-          fetchEvidenceForCase,
+          fetchEvidenceForCase: (target, _s, _p, excludeKeys) => runLiteratureFetch(target, excludeKeys),
         });
         const { live, parsed, verification, meddraExtraction } = reviewAiResult;
         verificationSummary = verification;
@@ -306,6 +302,22 @@ export function useReviewWorkflow({
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
+        if (reviewAiResult.literatureFetch && isLatestEvidenceRequest(reviewAiResult.literatureFetch)) {
+          const recorded = recordFetchedEvidence({
+            result: reviewAiResult.literatureFetch, queriedTargetKeys, failedMap, currentItems: preFetchedItems,
+          });
+          preFetchAttempted = true;
+          if (recorded.added) {
+            preFetchedItems = recorded.items;
+            working = { ...working, evidence: preFetchedItems };
+            changedCount += 1;
+          }
+        }
+        if (litAbortController.signal.aborted && !scopeControl.skipLiterature) {
+          scopeControl.skipLiterature = true;
+          timings.push('추가 문헌 제외됨');
+          reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
+        }
 
         if (live.ok) {
           actualModel = resolveReviewModel(live.data.providerUsed, live.data.modelUsed, {
@@ -363,11 +375,10 @@ export function useReviewWorkflow({
       }
 
       // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
-      const postTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
-      const remainingTargets = postTargets.filter((t) => !queriedTargetKeys.has(buildLiteratureTargetKey(t)));
-      if (!scopeControl.skipLiterature && remainingTargets.length > 0) {
+      const postLitPlan = resolveStepBLiteraturePlan(working.suspectRows, preFetchedItems, queriedTargetKeys, getDerivedDrug(working));
+      if (!scopeControl.skipLiterature && postLitPlan.missingKeys.length > 0) {
         const postLitStarted = performance.now();
-        const postEvidence = await runLiteratureFetch(working, queriedTargetKeys.size > 0 ? queriedTargetKeys : undefined);
+        const postEvidence = await runLiteratureFetch(working, postLitPlan.excludeKeys.size > 0 ? postLitPlan.excludeKeys : undefined);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
         if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
@@ -376,7 +387,7 @@ export function useReviewWorkflow({
           reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
         } else {
           recordTime(queriedTargetKeys.size > 0 ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
-          const remainingKeySet = new Set(remainingTargets.map((t) => buildLiteratureTargetKey(t)));
+          const remainingKeySet = new Set(postLitPlan.missingKeys);
           for (const failed of postEvidence.failedTargets) {
             if (isLatestEvidenceRequest(postEvidence) || remainingKeySet.has(failed.key)) {
               failedMap.set(failed.key, failed);
@@ -385,7 +396,7 @@ export function useReviewWorkflow({
           if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
             const mergedEvidence =
               preFetchAttempted && preFetchedItems.length > 0
-                ? [...preFetchedItems, ...postEvidence.items]
+                ? mergeLiteratureItems(preFetchedItems, postEvidence.items)
                 : postEvidence.items;
             working = { ...working, evidence: mergedEvidence };
             changedCount += 1;
@@ -493,54 +504,16 @@ export function useReviewWorkflow({
       const finalVerification = withReviewCausalityConflicts(verificationSummary, snap.id, reviewCausalityConflicts);
       if (finalVerification) setReviewVerification(finalVerification);
 
-      const pairEvals = finalCase.evalSummary.pairEvals || [];
-      const toolSelection = resolveEvalToolSelection(reportConfig);
-      const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
-      const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
-        selectedPairGradeParts(pair, toolSelection, toolFormat);
-      const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
-        gradePartsOf(pair)[0] ?? '평가 결과';
-      const pairLines = pairEvals.map((p, i) => {
-        const gradeParts = gradePartsOf(p);
-        return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
-      });
-      const summaryParts = [
-        toolSelection.who && finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${finalCase.evalSummary.who}` : '',
-        toolSelection.kor && finalCase.evalSummary.kor !== '미평가' ? `한국형 ${finalCase.evalSummary.kor}` : '',
-        toolSelection.naranjo && finalCase.evalSummary.naranjo !== '미평가' ? `Naranjo ${finalCase.evalSummary.naranjo}` : '',
-        toolSelection.ctcae && finalCase.evalSummary.ctcae !== '미평가' ? `CTCAE ${finalCase.evalSummary.ctcae}` : '',
-      ].filter(Boolean);
-      const summary =
-        changedCount > 0 || finalCase.evalSummary.who !== '미평가'
-          ? pairEvals.length > 1
-            ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map(primaryGradeOf).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
-            : summaryParts.length > 0
-              ? `리뷰 완료: ${summaryParts.join(', ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
-              : `리뷰 완료 (총 ${Math.max(1, changedCount)}개 항목 반영)`
-          : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
       const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());
-      const partialFailureNote =
-        failedTargets.length > 0
-          ? `⚠ 문헌 일부 조회 실패 (${failedTargets.map((item) => item.displayDrug).join(', ')}). 아래 버튼으로 실패한 항목만 다시 조회할 수 있습니다.`
-          : '';
-      const scopeNarrowNote = scopeControl.skipLiterature
-        ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
-        : '';
-      const guardrailNote =
-        guardrailWarnings.size > 0
-          ? `⚠ 원문 근거 확인 · ${Array.from(guardrailWarnings).join(' / ')}`
-          : '';
-      const reviewSummary = [
-        summary,
-        ...pairLines,
-        guardrailNote,
+      const { reviewSummary, toastMessage } = formatReviewOutcomeSummary({
+        finalCase,
+        reportConfig,
+        changedCount,
+        failedTargets,
+        skipLiterature: scopeControl.skipLiterature,
+        guardrailWarnings,
         truncationNotice,
-        partialFailureNote,
-        scopeNarrowNote,
-        finalCase.opinion,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      });
       const reviewMeta = [aiMeta, ...timings].join(' · ');
       const literatureRetry: ChatLiteratureRetry | undefined =
         failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
@@ -561,11 +534,7 @@ export function useReviewWorkflow({
           { appendedMessages: [reviewReply] },
         );
       }
-      showToast(
-        guardrailWarnings.size > 0
-          ? `${summary} · 원문 근거 확인 ${guardrailWarnings.size}건`
-          : summary,
-      );
+      showToast(toastMessage);
       return {
         ok: !aiConnError && !aiFormatError,
         summary: reviewSummary,

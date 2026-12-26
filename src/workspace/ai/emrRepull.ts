@@ -143,3 +143,50 @@ export async function repullEmrContextForChat(input: {
     sourceId,
   };
 }
+
+/** 추출된 표(또는 지정 쿼리)의 핵심 용어 최대 6개로 원문 스팬을 재조회해 중복 없이 모은다. */
+export async function repullEmrSpansForRows(args: {
+  caseId: string;
+  rawText: string;
+  doc: EmrIndexDocument | null;
+  rows: {
+    adrRows: ReadonlyArray<{ term?: unknown }>;
+    suspectRows: ReadonlyArray<{ drug?: unknown }>;
+    concomRows: ReadonlyArray<{ drug?: unknown }>;
+  };
+  queries?: readonly string[];
+  primaryDept?: string;
+  referenceDate?: string;
+}): Promise<{ hits: EmrSpanSearchHit[]; blocks: string[] }> {
+  const repullQueries = args.queries?.length
+    ? [...args.queries]
+    : [
+        ...args.rows.adrRows.map((row) => String(row.term ?? '').trim()),
+        ...args.rows.suspectRows.map((row) => String(row.drug ?? '').trim()),
+        ...args.rows.concomRows.map((row) => String(row.drug ?? '').trim()),
+      ];
+  const blocks: string[] = [];
+  const hits: EmrSpanSearchHit[] = [];
+  const seen = new Set<string>();
+  for (const query of Array.from(new Set(repullQueries.filter((item) => item.length >= 2))).slice(0, 6)) {
+    if (!query.trim()) continue;
+    const repull = await repullEmrSpans({
+      caseId: args.caseId,
+      query,
+      rawText: args.rawText,
+      doc: args.doc,
+      skipExcluded: true,
+      limit: 6,
+      primaryDept: args.primaryDept,
+      referenceDate: args.referenceDate,
+    });
+    if (repull.contextBlock) blocks.push(repull.contextBlock);
+    for (const hit of repull.hits) {
+      const key = `${hit.span.sourceId}:${hit.span.spanId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push(hit);
+    }
+  }
+  return { hits, blocks };
+}

@@ -1,5 +1,8 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
-import type { AdrCase, ChatLiteratureRetry, ChatMessage, StructuredProposal } from '../types/adr';
+import type { AdrCase, ChatLiteratureRetry, ChatMessage, FailedLiteratureTarget, ReportConfig, StructuredProposal } from '../types/adr';
+import { gradeStatusLabel } from '../domain/gradeStatus';
+import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
+import { resolveEvalToolSelection, selectedPairGradeParts } from '../utils/evalToolSelection';
 import { mergeClarificationQuestions } from './clarification';
 import {
   applyStructuredProposal,
@@ -310,4 +313,67 @@ export function createReviewRunResults() {
       error: '작업을 중단했습니다.',
     }),
   };
+}
+
+/** Formats the concise review summary, pair lines, warnings, and toast text. */
+export function formatReviewOutcomeSummary(args: {
+  finalCase: AdrCase;
+  reportConfig: ReportConfig;
+  changedCount: number;
+  failedTargets: readonly FailedLiteratureTarget[];
+  skipLiterature: boolean;
+  guardrailWarnings: ReadonlySet<string>;
+  truncationNotice: string | null;
+}) {
+  const pairEvals = args.finalCase.evalSummary.pairEvals || [];
+  const toolSelection = resolveEvalToolSelection(args.reportConfig);
+  const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
+  const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
+    selectedPairGradeParts(pair, toolSelection, toolFormat);
+  const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
+    gradePartsOf(pair)[0] ?? '평가 결과';
+  const pairLines = pairEvals.map((p, i) => {
+    const gradeParts = gradePartsOf(p);
+    return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
+  });
+  const summaryParts = [
+    toolSelection.who && args.finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${args.finalCase.evalSummary.who}` : '',
+    toolSelection.kor && args.finalCase.evalSummary.kor !== '미평가' ? `한국형 ${args.finalCase.evalSummary.kor}` : '',
+    toolSelection.naranjo && args.finalCase.evalSummary.naranjo !== '미평가' ? `Naranjo ${args.finalCase.evalSummary.naranjo}` : '',
+    toolSelection.ctcae && args.finalCase.evalSummary.ctcae !== '미평가' ? `CTCAE ${args.finalCase.evalSummary.ctcae}` : '',
+  ].filter(Boolean);
+  const summary =
+    args.changedCount > 0 || args.finalCase.evalSummary.who !== '미평가'
+      ? pairEvals.length > 1
+        ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map(primaryGradeOf).join(' / ')} (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
+        : summaryParts.length > 0
+          ? `리뷰 완료: ${summaryParts.join(', ')} (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
+          : `리뷰 완료 (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
+      : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
+  const partialFailureNote =
+    args.failedTargets.length > 0
+      ? `⚠ 문헌 일부 조회 실패 (${args.failedTargets.map((item) => item.displayDrug).join(', ')}). 아래 버튼으로 실패한 항목만 다시 조회할 수 있습니다.`
+      : '';
+  const scopeNarrowNote = args.skipLiterature
+    ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
+    : '';
+  const guardrailNote =
+    args.guardrailWarnings.size > 0
+      ? `⚠ 원문 근거 확인 · ${Array.from(args.guardrailWarnings).join(' / ')}`
+      : '';
+  const reviewSummary = [
+    summary,
+    ...pairLines,
+    guardrailNote,
+    args.truncationNotice,
+    partialFailureNote,
+    scopeNarrowNote,
+    args.finalCase.opinion,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const toastMessage = args.guardrailWarnings.size > 0
+    ? `${summary} · 원문 근거 확인 ${args.guardrailWarnings.size}건`
+    : summary;
+  return { summary, reviewSummary, toastMessage };
 }

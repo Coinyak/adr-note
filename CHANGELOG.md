@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(의견 작성 전 새 의심약 문헌 선조회): 초장문 분해 파이프라인(`longEmrPipeline.ts`)의 Step B에서 기존 문헌(`input.evidence`)이 있다는 이유로 추가 조회를 건너뛰어 Step A가 새로 찾은 의심약의 문헌이 Step C 의견 작성 전에 빠지던 문제를 고쳤습니다. 이제 이미 조회한 키(`queriedLiteratureKeys`) 및 기존 문헌(성분명·정확한 제품명 stem 기준, 접두 오일치 방지)과 대조해 미조회 의심약만 추가 조회·중복 없이 병합하고, `useReviewWorkflow.ts`에서 Step B 조회 결과를 이어받아 사후 중복 재조회를 없앱니다. `skipLiterature`와 조회 실패 시 기존 문헌 보존, 무효화된 요청 키 비오염 규칙은 그대로 유지합니다.
+
 - 수정(수치·농도·분수 바이알·LDL·병변 파서 5종 개선 및 상세내용 수리 연결): `detail`·`revisedDetail`의 `missing_evidence`는 기존대로 `error`로 차단하고, 원문에 실제로 존재하는 수치를 놓치던 파서 결함 5종을 공용 파서에서 바로잡았습니다(① 농도표 혼합 참고범위·단위 셀 `10~20 ug/mL` 분리·억제 ② `1g IV 0.5 via` 등 분수 바이알/제형 실투여 파생 용량 ③ `LDL Cholesterol` 별칭·날짜 없는 범위 포함 검사표 ④ `AST/ALT 30/31 U` 쌍별 슬래시 검사값 ⑤ 피부 병변 `cm`와 환자 신장 `cm` 구분). 장문 Step C 국소 수리 프롬프트에 `detail`을 포함해 실제 오류를 1회 교정할 수 있게 했고, `crossVerify.ts`의 `needsTargetedRepair`도 V1·V3 `error`만 집계하도록 일치시켰습니다.
 
 - 수정(로컬·클라우드 Ollama 추론 옵션 호환성): Ollama `/api/chat` 요청에서 `gpt-oss` 계열(로컬·클라우드 공용)은 불리언 대신 문자열 추론 단계(`"low"`·`"medium"`·`"high"`)로 전송합니다. 로컬 Ollama 가중치 모델(비-`:cloud`/`-cloud`)이 명시적인 추론 미지원·거절 HTTP 400을 돌려줄 때만 `think`를 제거해 1회 재요청합니다(`OllamaCloud`와 원격 태그는 재시도 0회, 기존 OpenAI 호환 경로는 변경 없음).
