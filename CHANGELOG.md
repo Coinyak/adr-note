@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(V6 인용 정규화 일치·사용자 참고자료 출처 구분·허가사항 약물 일치성): `citationAudit.ts`의 부분 문자열 `.includes()` 검사를 정규화된 PMID·DOI·공식 URL 집합 일치(`extractNormalizedCitationKeys`)로 교체해 부분 번호·관리번호 오일치를 차단합니다. `userRefs`를 공식 `evidence`와 분리해 V6에 전달하고, 공식 확인·사용자 제공(외부 미검증, 환각 오류/수리 비유발)·링크 전용(warning)·미제공(error)·외부 불일치(error)를 구분합니다. 또한 긍정적 허가사항 약물 기재 주장에 다른 약의 동일 증상 문헌만 있을 때 V6 불일치 경고를 띄웁니다.
+
 - 수정(문헌 조회 최신성·제품 일치성): 초장문 분해 리뷰 Step B의 문헌 조회 결과가 최신 요청이 아닌 것으로 판정되면(`isLatestEvidenceResult`) Step C 프롬프트·`queriedTargetKeys`·실패 목록·fallback 저장 어디에도 반영되지 않도록 진입 시점에서 차단합니다. 또한 `resolveStepBLiteraturePlan()`이 `productStem`뿐 아니라 `hasIdentityConflict()`를 재사용해 제형·함량·회사·제품 변형이 다른 의심약(예: `합성약정 5mg` 대비 `합성약주 5mg`·`합성약정 10mg`)을 기존 문헌으로 덮지 않고 추가 조회하도록 고쳤습니다(성분 공통 OpenFDA/PubMed 근거 재사용은 유지).
 
 - 수정(의견 작성 전 새 의심약 문헌 선조회): 초장문 분해 파이프라인(`longEmrPipeline.ts`)의 Step B에서 기존 문헌(`input.evidence`)이 있다는 이유로 추가 조회를 건너뛰어 Step A가 새로 찾은 의심약의 문헌이 Step C 의견 작성 전에 빠지던 문제를 고쳤습니다. 이제 이미 조회한 키(`queriedLiteratureKeys`) 및 기존 문헌(성분명·정확한 제품명 stem 기준, 접두 오일치 방지)과 대조해 미조회 의심약만 추가 조회·중복 없이 병합하고, `useReviewWorkflow.ts`에서 Step B 조회 결과를 이어받아 사후 중복 재조회를 없앱니다. `skipLiterature`와 조회 실패 시 기존 문헌 보존, 무효화된 요청 키 비오염 규칙은 그대로 유지합니다.

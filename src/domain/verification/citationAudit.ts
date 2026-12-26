@@ -5,11 +5,20 @@ import type {
   VerificationViolation,
 } from './types';
 import { isLinkOnlyLiteratureItem } from '../../utils/drugQuery';
+import { drugNameMatches } from '../../utils/drugNameMatch';
 
 const LICENSE_MENTION_RE = /(?:허가사항|첨부문서|식약처\s*허가)/;
 const LEGACY_LICENSE_RE = /(?:허가사항|라벨)/;
+const NEGATED_OR_UNVERIFIED_LICENSE_RE =
+  /(?:기재(?:되어|돼)?\s*있지\s*않|기재되지\s*않|명시(?:되어|돼)?\s*있지\s*않|명시되지\s*않|확인하지\s*못|확인되지\s*않|확인\s*불가|미확인|찾을\s*수\s*없|해당\s*사항\s*없|해당사항\s*없|언급되어\s*있지\s*않|언급되지\s*않)/;
+const EMPTY_REF_PLACEHOLDER_RE = /^(?:요약\s*미입력|미입력|없음|-)$/;
 const LLT_CODE_RE = /^\d{8}$/;
 const DRUG_STOPWORDS = new Set(['tab', 'cap', 'inj', 'syr', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr']);
+
+const PMID_LABEL_RE = /\bPMID\s*[:#]?\s*(\d{7,9})(?!\d)/gi;
+const PMID_URL_RE = /pubmed\.ncbi\.nlm\.nih\.gov\/(\d{7,9})(?!\d)/gi;
+const DOI_TOKEN_RE = /\b(10\.\d{4,9}\/[^\s\])}>,;]+)/gi;
+const DOI_URL_RE = /doi\.org\/(10\.\d{4,9}\/[^\s\])}>,;]+)/gi;
 
 function normalizeText(value: string): string {
   return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -19,15 +28,70 @@ function compactText(value: string): string {
   return normalizeText(value).replace(/[\s()[\]{}·,.;:/_\-]+/g, '');
 }
 
+function normalizeDoi(raw: string): string {
+  return raw.replace(/[.,;)]+$/, '').toLowerCase();
+}
+
+function isSubstantiveRefSummary(summary?: string): boolean {
+  const clean = (summary ?? '').normalize('NFKC').trim();
+  return Boolean(clean) && !EMPTY_REF_PLACEHOLDER_RE.test(clean);
+}
+
+/** 텍스트에서 정규화된 PMID·DOI·지원 공식 URL 식별자 집합을 정확히 추출한다(부분 문자열 매칭 금지). */
+export function extractNormalizedCitationKeys(text: string): Set<string> {
+  const keys = new Set<string>();
+  const source = text ?? '';
+  for (const re of [PMID_LABEL_RE, PMID_URL_RE]) {
+    for (const match of source.matchAll(new RegExp(re.source, re.flags))) {
+      keys.add(`pmid:${match[1]}`);
+    }
+  }
+  for (const re of [DOI_TOKEN_RE, DOI_URL_RE]) {
+    for (const match of source.matchAll(new RegExp(re.source, re.flags))) {
+      keys.add(`doi:${normalizeDoi(match[1])}`);
+    }
+  }
+  return keys;
+}
+
 function citationKeysFromRaw(raw: string): string[] {
   const text = raw.trim();
-  const keys: string[] = [];
-  for (const match of text.matchAll(/\bPMID\s*[:#]?\s*(\d{7,9})\b/gi)) keys.push(`pmid:${match[1]}`);
-  for (const match of text.matchAll(/\b(10\.\d{4,9}\/[^\s\])}>,;]+)/g)) {
-    keys.push(`doi:${match[1].replace(/[.,;]+$/, '').toLowerCase()}`);
-  }
+  const keys = [...extractNormalizedCitationKeys(text)];
   if (keys.length === 0) keys.push(text.toLowerCase());
   return Array.from(new Set(keys));
+}
+
+function termInText(haystack: string, term: string): boolean {
+  const cleanTerm = normalizeText(term);
+  if (cleanTerm.length < 2) return false;
+  if (normalizeText(haystack).includes(cleanTerm)) return true;
+  const compact = compactText(term);
+  return compact.length >= 2 && compactText(haystack).includes(compact);
+}
+
+function drugCandidateLabels(drug: string): string[] {
+  const trimmed = drug.trim();
+  if (!trimmed) return [];
+  const base = trimmed.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = new Set<string>([trimmed]);
+  if (base.length >= 2) out.add(base);
+  for (const token of trimmed.split(/[\s()[\]{}+/,]+/)) {
+    const clean = token.replace(/[^0-9A-Za-z가-힣-]/g, '');
+    if (clean.length >= 3 && !/^\d+$/.test(clean) && !DRUG_STOPWORDS.has(clean.toLowerCase())) {
+      out.add(clean);
+    }
+  }
+  return [...out];
+}
+
+function itemMatchesDrug(
+  item: { drug?: string; sourceLabel?: string; source_label?: string; quote?: string },
+  drugLabel: string,
+): boolean {
+  const meta = [item.drug ?? '', item.sourceLabel ?? item.source_label ?? ''].join(' ');
+  const candidates = drugCandidateLabels(drugLabel);
+  if (meta.trim() && candidates.some((cand) => drugNameMatches(meta, cand))) return true;
+  return candidates.some((cand) => drugNameMatches(item.quote ?? '', cand));
 }
 
 function collectTargetTerms(input: LiteratureAuditInput): string[] {
@@ -37,37 +101,87 @@ function collectTargetTerms(input: LiteratureAuditInput): string[] {
     if (term.length >= 2) terms.push(term);
   }
   for (const row of input.suspectRows ?? []) {
-    const drug = (row.drug ?? '').trim();
-    if (!drug) continue;
-    for (const token of drug.split(/[\s()[\]{}+/,]+/)) {
-      const clean = token.replace(/[^0-9A-Za-z가-힣-]/g, '').toLowerCase();
-      if (clean.length >= 3 && !/^\d+$/.test(clean) && !DRUG_STOPWORDS.has(clean)) terms.push(clean);
-    }
-    const base = drug.replace(/\([^)]*\)/g, '').trim();
-    if (base.length >= 3) terms.push(base);
+    for (const cand of drugCandidateLabels(row.drug ?? '')) terms.push(cand);
   }
   return Array.from(new Set(terms));
 }
 
-function hasRelevantLicenseEvidence(input: LiteratureAuditInput): boolean {
-  const evidence = input.evidence ?? [];
-  if (evidence.length === 0) return false;
+function hasRelevantLicenseEvidence(
+  readableEvidence: NonNullable<LiteratureAuditInput['evidence']>,
+  input: LiteratureAuditInput,
+): boolean {
+  if (readableEvidence.length === 0) return false;
   const terms = collectTargetTerms(input);
-  if (terms.length === 0) {
-    return evidence.some((item) => (item.quote ?? '').trim().length > 0);
-  }
-  return evidence.some((item) => {
+  if (terms.length === 0) return readableEvidence.some((item) => (item.quote ?? '').trim().length > 0);
+  return readableEvidence.some((item) => {
     const quote = (item.quote ?? '').trim();
     if (!quote) return false;
-    const haystack = normalizeText(quote);
-    const compactHaystack = compactText(quote);
-    return terms.some((term) => {
-      const normalized = normalizeText(term);
-      if (normalized.length >= 2 && haystack.includes(normalized)) return true;
-      const compact = compactText(term);
-      return compact.length >= 2 && compactHaystack.includes(compact);
-    });
+    return terms.some((term) => termInText(quote, term));
   });
+}
+
+function checkLicenseRelevance(
+  opinion: string,
+  text: string,
+  readableEvidence: NonNullable<LiteratureAuditInput['evidence']>,
+  input: LiteratureAuditInput,
+): VerificationViolation[] {
+  const sentences = opinion.split(/[.!?。]+(?=\s|$)|\n+/).map((s) => s.trim()).filter(Boolean);
+  const affirmativeLicenseSentences = sentences.filter(
+    (sentence) => LICENSE_MENTION_RE.test(sentence) && !NEGATED_OR_UNVERIFIED_LICENSE_RE.test(sentence),
+  );
+  const hasAnyLicenseWord = LICENSE_MENTION_RE.test(opinion) || LEGACY_LICENSE_RE.test(text);
+  if (readableEvidence.length === 0) {
+    if (hasAnyLicenseWord) {
+      return [{
+        code: 'V6',
+        severity: 'warning',
+        message: '조회된 공식 문헌·허가사항 자료가 없어 글에 나온 허가사항 언급을 확인하지 못했습니다.',
+      }];
+    }
+    return [];
+  }
+  if (affirmativeLicenseSentences.length === 0) return [];
+  const suspectDrugs = (input.suspectRows ?? []).map((row) => (row.drug ?? '').trim()).filter((d) => d.length >= 2);
+  const adrTerms = (input.adrRows ?? []).map((row) => (row.term ?? '').trim()).filter((t) => t.length >= 2);
+  const violations: VerificationViolation[] = [];
+  let checkedDrugSpecific = false;
+  for (const sentence of affirmativeLicenseSentences) {
+    const mentionedDrugs = suspectDrugs.filter((drug) =>
+      drugCandidateLabels(drug).some((cand) => drugNameMatches(sentence, cand)),
+    );
+    if (mentionedDrugs.length === 0) continue;
+    checkedDrugSpecific = true;
+    const mentionedAdrs = adrTerms.filter((term) => termInText(sentence, term));
+    for (const drug of mentionedDrugs) {
+      const drugItems = readableEvidence.filter((item) => itemMatchesDrug(item, drug));
+      if (drugItems.length === 0) {
+        violations.push({
+          code: 'V6',
+          severity: 'warning',
+          message: `검토의견이 '${drug}'의 허가사항·첨부문서를 언급하지만 선조회된 공식 문헌에서 해당 약물의 근거를 확인하지 못했습니다.`,
+          details: { drug, reason: 'license_drug_mismatch' },
+        });
+        continue;
+      }
+      if (mentionedAdrs.length > 0 && !drugItems.some((item) => mentionedAdrs.some((adr) => termInText(item.quote ?? '', adr)))) {
+        violations.push({
+          code: 'V6',
+          severity: 'warning',
+          message: `검토의견이 '${drug}' 허가사항의 이상반응(${mentionedAdrs.join(', ')}) 기재를 언급하지만 해당 약물의 문헌 인용에서 확인하지 못했습니다.`,
+          details: { drug, adrs: mentionedAdrs, reason: 'license_adr_unconfirmed' },
+        });
+      }
+    }
+  }
+  if (!checkedDrugSpecific && !hasRelevantLicenseEvidence(readableEvidence, input)) {
+    violations.push({
+      code: 'V6',
+      severity: 'warning',
+      message: '검토의견이 허가사항·첨부문서 등 공식 근거를 언급하지만 선조회된 문헌에서 대상 이상반응·약물과 연결되는 내용을 확인하지 못했습니다.',
+    });
+  }
+  return violations;
 }
 
 function collectMeddraRowCodes(input: LiteratureAuditInput): Array<{ label: string; code: string }> {
@@ -88,7 +202,7 @@ function collectMeddraRowCodes(input: LiteratureAuditInput): Array<{ label: stri
   return rows;
 }
 
-/** V6. Literature & Citation Audit: 선조회 근거·허가사항 문구·MedDRA 코드 실존을 검증한다. */
+/** V6. Literature & Citation Audit: 공식 선조회 근거·사용자 제공 참고자료·링크 전용·미존재 인용과 허가사항·MedDRA 코드를 구분 검증한다. */
 export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): LiteratureAuditResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
@@ -96,48 +210,51 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   const text = [input.opinion ?? '', input.detail ?? ''].join('\n');
   const opinion = input.opinion ?? '';
   const evidenceItems = input.evidence ?? [];
-  const evidenceText = evidenceItems
-    .map((item) => [item.quote, item.url, item.sourceLabel ?? item.source_label ?? '', item.drug].join(' '))
-    .join('\n');
+  const readableEvidence = evidenceItems.filter(
+    (item) => !isLinkOnlyLiteratureItem({ status: item.status ?? '' }) && Boolean((item.quote ?? '').trim()),
+  );
+  const linkOnlyEvidence = evidenceItems.filter(
+    (item) => isLinkOnlyLiteratureItem({ status: item.status ?? '' }) || !Boolean((item.quote ?? '').trim()),
+  );
+  const officialReadableKeys = new Set<string>();
+  for (const item of readableEvidence) {
+    const blob = [item.quote, item.url, item.sourceLabel ?? item.source_label ?? '', item.drug].join(' ');
+    for (const key of extractNormalizedCitationKeys(blob)) officialReadableKeys.add(key);
+  }
+  const linkOnlyKeys = new Set<string>();
+  for (const item of linkOnlyEvidence) {
+    const blob = [item.quote, item.url, item.sourceLabel ?? item.source_label ?? '', item.drug].join(' ');
+    for (const key of extractNormalizedCitationKeys(blob)) linkOnlyKeys.add(key);
+  }
+  const userRefKeys = new Set<string>();
+  for (const ref of input.userRefs ?? []) {
+    if (!isSubstantiveRefSummary(ref.summary)) continue;
+    for (const key of extractNormalizedCitationKeys([ref.name ?? '', ref.summary ?? ''].join(' '))) {
+      userRefKeys.add(key);
+    }
+  }
   const audits = new Map<string, NonNullable<LiteratureAuditInput['citationAudits']>[number]>();
   for (const audit of input.citationAudits ?? []) {
     for (const key of citationKeysFromRaw(audit.raw)) {
       if (!audits.has(key)) audits.set(key, audit);
     }
   }
-  const citations: Array<{ kind: 'pmid' | 'doi'; id: string; raw: string }> = [];
-  for (const match of text.matchAll(/\bPMID\s*[:#]?\s*(\d{7,9})\b/gi)) {
-    citations.push({ kind: 'pmid', id: match[1], raw: match[0] });
+  const citations: Array<{ kind: 'pmid' | 'doi'; id: string; key: string }> = [];
+  for (const match of text.matchAll(new RegExp(PMID_LABEL_RE.source, PMID_LABEL_RE.flags))) {
+    citations.push({ kind: 'pmid', id: match[1], key: `pmid:${match[1]}` });
   }
-  for (const match of text.matchAll(/\b(10\.\d{4,9}\/[^\s\])}>,;]+)/g)) {
-    citations.push({ kind: 'doi', id: match[1].replace(/[.,;]+$/, ''), raw: match[0] });
+  for (const match of text.matchAll(new RegExp(DOI_TOKEN_RE.source, DOI_TOKEN_RE.flags))) {
+    const normalizedId = normalizeDoi(match[1]);
+    citations.push({ kind: 'doi', id: normalizedId, key: `doi:${normalizedId}` });
   }
-  const licenseMentioned = LICENSE_MENTION_RE.test(opinion);
-  const hasReadableEvidence = evidenceItems.some(
-    (item) => !isLinkOnlyLiteratureItem({ status: item.status ?? '' }) && Boolean((item.quote ?? '').trim()),
-  );
-  if (!hasReadableEvidence) {
-    // '허가사항은 확인하지 못했다'고 쓴 글도 걸리므로 인용했다고 단정하지 않고 조회 결과만 알린다.
-    if (licenseMentioned || LEGACY_LICENSE_RE.test(text)) {
-      violations.push({
-        code: 'V6',
-        severity: 'warning',
-        message: '조회된 공식 문헌·허가사항 자료가 없어 글에 나온 허가사항 언급을 확인하지 못했습니다.',
-      });
-    }
-  } else if (licenseMentioned && !hasRelevantLicenseEvidence(input)) {
-    violations.push({
-      code: 'V6',
-      severity: 'warning',
-      message: '검토의견이 허가사항·첨부문서 등 공식 근거를 언급하지만 선조회된 문헌에서 대상 이상반응·약물과 연결되는 내용을 확인하지 못했습니다.',
-    });
-  }
+
+  violations.push(...checkLicenseRelevance(opinion, text, readableEvidence, input));
+
   const seen = new Set<string>();
   for (const citation of citations) {
-    const key = `${citation.kind}:${citation.id.toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const audit = audits.get(key);
+    if (seen.has(citation.key)) continue;
+    seen.add(citation.key);
+    const audit = audits.get(citation.key);
     let status: CitationBadge['status'];
     let label: string;
     if (audit) {
@@ -155,17 +272,30 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
           details: { citation: citation.id, kind: citation.kind, status: audit.status },
         });
       }
-    } else if (evidenceText.toLowerCase().includes(citation.id.toLowerCase())) {
+    } else if (officialReadableKeys.has(citation.key)) {
       status = '확인됨';
-      label = '확인됨 (선조회 근거에 존재)';
+      label = '확인됨 (선조회 공식 문헌에 존재)';
+    } else if (userRefKeys.has(citation.key)) {
+      // 사용자가 명시적으로 제공한 인용은 환각 오류나 불필요한 수리로 처리하지 않되, 공식 검증 완료로 승격하지도 않는다.
+      status = '확인 불가';
+      label = '사용자 제공 참고자료 (외부 미검증)';
+    } else if (linkOnlyKeys.has(citation.key)) {
+      status = '확인 불가';
+      label = '링크만 제공됨 (본문 미확인)';
+      violations.push({
+        code: 'V6',
+        severity: 'warning',
+        message: `${citation.kind.toUpperCase()} ${citation.id}은(는) 링크만 연결되어 본문을 확인하지 못했습니다.`,
+        details: { citation: citation.id, kind: citation.kind, provenance: 'link_only' },
+      });
     } else {
       status = '미존재';
-      label = '미존재 (선조회 근거에 없는 인용 — 환각 의심)';
+      label = '미존재 (제공·검증되지 않은 인용 — 환각 의심)';
       violations.push({
         code: 'V6',
         severity: 'error',
-        message: `${citation.kind.toUpperCase()} ${citation.id}은(는) 선조회된 공식 문헌 근거에 존재하지 않습니다.`,
-        details: { citation: citation.id, kind: citation.kind },
+        message: `${citation.kind.toUpperCase()} ${citation.id}은(는) 제공되거나 선조회된 문헌 근거에 존재하지 않습니다.`,
+        details: { citation: citation.id, kind: citation.kind, provenance: 'missing' },
       });
     }
     badges.push({ id: citation.id, kind: citation.kind, status, label });

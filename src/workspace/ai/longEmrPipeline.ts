@@ -392,6 +392,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const v6 = verifyLiteratureCitationAudit({
       opinion: candidateOpinion,
       evidence,
+      userRefs: input.userRefs,
       adrRows: rows.adrRows,
       suspectRows: rows.suspectRows,
       concomRows: rows.concomRows,

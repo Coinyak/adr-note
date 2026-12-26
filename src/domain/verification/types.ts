@@ -125,6 +125,8 @@ export interface LiteratureAuditInput {
   opinion?: string;
   detail?: string;
   evidence?: ReadonlyArray<{ status?: string; quote?: string; url?: string; sourceLabel?: string; source_label?: string; drug?: string }>;
+  /** 사용자가 직접 제공한 참고자료(공식 검증 완료 근거와 분리해 관리). */
+  userRefs?: ReadonlyArray<{ name?: string; role?: string; summary?: string }>;
   citationAudits?: ReadonlyArray<{ raw: string; status: string; reason?: string }>;
   adrRows?: ReadonlyArray<{ term?: string; meddra?: string }>;
   suspectRows?: ReadonlyArray<{ drug?: string; meddraCode?: string }>;
@@ -156,6 +158,7 @@ export interface CrossVerificationInput {
   opinion?: string;
   detail?: string;
   evidence?: LiteratureAuditInput['evidence'];
+  userRefs?: LiteratureAuditInput['userRefs'];
   meddraDictionary?: MeddraDictionarySnapshot;
   ruleEval?: { who: string };
   aiEval?: { who: string };

@@ -193,6 +193,7 @@ async function verifySingleReview(
     opinion: parsed.data.opinion ?? opts.working.opinion,
     detail: opts.working.detail,
     evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
+    userRefs: opts.userRefs,
     meddraDictionary,
     facts,
     ruleEval: { who: ruleEval.who },

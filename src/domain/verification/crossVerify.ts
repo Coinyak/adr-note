@@ -75,6 +75,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     opinion,
     detail,
     evidence: input.evidence ?? input.caseData?.evidence,
+    userRefs: input.userRefs,
     citationAudits: input.caseData?.citationAudits,
     adrRows,
     suspectRows,
