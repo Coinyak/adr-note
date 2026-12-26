@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(사용자 참고자료 프롬프트 통합·placeholder 제거·수리 맥락 유지): 공용 `userRefsPrompt.ts`를 신설해 단문(`chatPrompt.ts`)·장문(`promptStages.ts`)·V6(`citationAudit.ts`)·국소 수리(`targetedRepair.ts`)가 동일한 실질 자료 필터(`요약 미입력` 등 제외)와 역할별·지시문 비승격 안내를 공유합니다. 장문 Step C 프롬프트의 `"공식 문헌만 사용한다."` 상충 문구를 해소하고, `ReferenceMeddraPanel`이 빈 요약을 `''`로 저장(화면 표시만 `'요약 미입력'`)하게 변경했으며, Stage C 국소 수리 프롬프트에도 활성 사용자 규칙·공식 문헌·실질적 참고자료가 유지되도록 연결했습니다(`MAX_REPAIR_CALLS = 1` 유지).
+
 - 수정(사용자 평가 도구 표기·생략 규칙 통합 및 사후 적용): `ruleEngine.ts`가 활성 규칙 전체를 합쳐 `'마지막'`의 `'마'`나 부정·유지 문구까지 `WHO-UMC` 삭제로 오인하던 문제를 `toolMentionPolicy.ts`로 통합했습니다. 규칙별·도구별 긍정/부정(이중 부정 포함) 의도를 독립 해석해 `ruleCompiler`의 `toolMention` 슬롯에서 앱 기본 폴백 충돌 문구를 제거하며, V5 교차검증과 수리가 끝난 최종 검토의견(단문·장문·대체 경로·로컬 생성기 공통)에서 명시적으로 생략된 도구 명칭만 등급·구조화 데이터(`causality.who`)·문법 훼손 없이 제거합니다.
 
 - 수정(V6 인용 정규화 일치·사용자 참고자료 출처 구분·허가사항 약물 일치성): `citationAudit.ts`의 부분 문자열 `.includes()` 검사를 정규화된 PMID·DOI·공식 URL 집합 일치(`extractNormalizedCitationKeys`)로 교체해 부분 번호·관리번호 오일치를 차단합니다. `userRefs`를 공식 `evidence`와 분리해 V6에 전달하고, 공식 확인·사용자 제공(외부 미검증, 환각 오류/수리 비유발)·링크 전용(warning)·미제공(error)·외부 불일치(error)를 구분합니다. 또한 긍정적 허가사항 약물 기재 주장에 다른 약의 동일 증상 문헌만 있을 때 V6 불일치 경고를 띄웁니다.

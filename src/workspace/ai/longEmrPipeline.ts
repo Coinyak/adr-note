@@ -43,6 +43,7 @@ import {
   choosePipelineMode,
   WHOLE_SOURCE_MAX_CHARS,
 } from '../../utils/promptStages';
+import { buildUserRefsPromptBlock } from '../../utils/userRefsPrompt';
 import { runTargetedRepair } from './targetedRepair';
 import { repullEmrSpansForRows } from './emrRepull';
 import { resolveStepBEvidence } from './reviewLiterature';
@@ -416,6 +417,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         opinion,
         detail: aiDetail || undefined,
         reasoning: rows.clinicalReasoning,
+        ruleBlock: compiledRules.promptBlock,
+        evidenceContext: evidence.length ? officialContext : undefined,
+        userRefsBlock: buildUserRefsPromptBlock(input.userRefs) || undefined,
       },
       initial: { opinion, detail: aiDetail, aiWho, aiPairs },
       repair: async (prompt) => {

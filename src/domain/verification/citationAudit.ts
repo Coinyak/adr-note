@@ -11,7 +11,7 @@ const LICENSE_MENTION_RE = /(?:허가사항|첨부문서|식약처\s*허가)/;
 const LEGACY_LICENSE_RE = /(?:허가사항|라벨)/;
 const NEGATED_OR_UNVERIFIED_LICENSE_RE =
   /(?:기재(?:되어|돼)?\s*있지\s*않|기재되지\s*않|명시(?:되어|돼)?\s*있지\s*않|명시되지\s*않|확인하지\s*못|확인되지\s*않|확인\s*불가|미확인|찾을\s*수\s*없|해당\s*사항\s*없|해당사항\s*없|언급되어\s*있지\s*않|언급되지\s*않)/;
-const EMPTY_REF_PLACEHOLDER_RE = /^(?:요약\s*미입력|미입력|없음|-)$/;
+import { isSubstantiveUserRef } from '../../utils/userRefsPrompt';
 const LLT_CODE_RE = /^\d{8}$/;
 const DRUG_STOPWORDS = new Set(['tab', 'cap', 'inj', 'syr', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr']);
 
@@ -30,11 +30,6 @@ function compactText(value: string): string {
 
 function normalizeDoi(raw: string): string {
   return raw.replace(/[.,;)]+$/, '').toLowerCase();
-}
-
-function isSubstantiveRefSummary(summary?: string): boolean {
-  const clean = (summary ?? '').normalize('NFKC').trim();
-  return Boolean(clean) && !EMPTY_REF_PLACEHOLDER_RE.test(clean);
 }
 
 /** 텍스트에서 정규화된 PMID·DOI·지원 공식 URL 식별자 집합을 정확히 추출한다(부분 문자열 매칭 금지). */
@@ -228,7 +223,7 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   }
   const userRefKeys = new Set<string>();
   for (const ref of input.userRefs ?? []) {
-    if (!isSubstantiveRefSummary(ref.summary)) continue;
+    if (!isSubstantiveUserRef(ref)) continue;
     for (const key of extractNormalizedCitationKeys([ref.name ?? '', ref.summary ?? ''].join(' '))) {
       userRefKeys.add(key);
     }
