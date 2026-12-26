@@ -452,14 +452,8 @@ pub(super) fn build_ollama_request_body_with_history(
     if let Some(options) = options {
         body.insert("options".into(), options);
     }
-    match reasoning_effort.trim() {
-        "high" | "medium" => {
-            body.insert("think".into(), serde_json::json!(true));
-        }
-        "low" => {
-            body.insert("think".into(), serde_json::json!(false));
-        }
-        _ => {}
+    if let Some(think) = super::compat::ollama_think_value(model, reasoning_effort) {
+        body.insert("think".into(), think);
     }
     body
 }
