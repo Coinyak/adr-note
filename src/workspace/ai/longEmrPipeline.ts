@@ -58,6 +58,7 @@ import {
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
+  preserveStepARepairSae,
   sanitizePatientForStepC,
   spansForExtraction,
   verifyExtractionStage,
@@ -238,23 +239,34 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   const fatal = stage.violations.filter((item) => item.severity === 'error');
   if (fatal.length > 0) {
+    const initialRows = rows;
     const repairInput = {
       stage: 'A' as const,
       violations: fatal,
-      rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+      rows: { adrRows: initialRows.adrRows, suspectRows: initialRows.suspectRows, concomRows: initialRows.concomRows },
       spans,
-      reasoning: rows.clinicalReasoning,
+      reasoning: initialRows.clinicalReasoning,
     };
     const repaired = await runTargetedRepair<StepAExtraction>({
       input: repairInput,
-      initial: rows,
+      initial: initialRows,
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
         if (!parsed) return null;
         const next = normalizeStepAExtraction(parsed, spans);
-        return { ...rows, ...next };
+        return {
+          ...initialRows,
+          ...next,
+          adrRows: preserveStepARepairSae(
+            initialRows.adrRows,
+            next.adrRows,
+            fatal,
+            [...(initialRows.clearedCells ?? []), ...(next.clearedCells ?? [])],
+            parsed.adrRows,
+          ),
+        };
       },
       verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
     });

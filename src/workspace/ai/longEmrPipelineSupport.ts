@@ -10,6 +10,8 @@ import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pair
 import { deriveClinicalFacts } from '../../domain/temporalFacts';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
+import { isPlaceholderText } from '../../utils/casePlaceholder';
+import { normalizeSae } from '../../utils/kaersValues';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
   verifyFullTemporalGuard,
@@ -175,6 +177,90 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   if (Array.isArray(source.meddraTerms)) extraction.meddraTerms = source.meddraTerms;
   if (Array.isArray(source.clearedCells)) extraction.clearedCells = parseClearedCells(source.clearedCells);
   return extraction;
+}
+
+const adrTermKey = (term: unknown) => normalizeModelText(String(term ?? '').trim());
+const UNCHANGED_ADR_FIELDS = ['startDate', 'endDate', 'endTime', 'timeNote', 'outcome', 'action'] as const;
+
+function adrSpanSignature(row: AdrRow): string[] | null {
+  const refs = Array.isArray(row.evidenceSpans) ? row.evidenceSpans : [];
+  if (refs.length === 0) return null;
+  const entries: string[] = [];
+  for (const ref of refs) {
+    if (!ref || typeof ref !== 'object') return null;
+    const record = ref as { spanId?: unknown; span_id?: unknown; quote?: unknown };
+    const spanId = String(record.spanId ?? record.span_id ?? '').trim();
+    const quote = typeof record.quote === 'string' ? record.quote.trim() : '';
+    if (!spanId || !quote) return null;
+    entries.push(`${spanId}\u0000${quote}`);
+  }
+  return Array.from(new Set(entries)).sort();
+}
+
+function isSaeOrRowRepairTarget(
+  violations: readonly VerificationViolation[],
+  foldTerm: string,
+  rowIndex: number,
+): boolean {
+  return violations.some((violation) => {
+    if (violation.severity !== 'error') return false;
+    const details = violation.details;
+    const kind = typeof details?.kind === 'string' ? details.kind : '';
+    if (kind && kind !== 'adr') return false;
+    const vKey = adrTermKey(details?.rowKey ?? violation.rowKey ?? '').toLowerCase();
+    if (vKey && vKey !== foldTerm) return false;
+    if (!vKey && typeof details?.rowIndex === 'number' && details.rowIndex !== rowIndex) return false;
+    const field = typeof details?.field === 'string' ? details.field.trim() : '';
+    return !field || field === 'sae';
+  });
+}
+
+/** Step A 수리가 무관한 오류를 고치며 유일한 동일 반응(경과·처치·날짜·근거 불변)의 유효 중대성을 비운 경우에만 보존한다. */
+export function preserveStepARepairSae(
+  previousRows: readonly AdrRow[],
+  repairedRows: readonly AdrRow[],
+  repairViolations: readonly VerificationViolation[],
+  clearedCells?: readonly ClearedCell[],
+  rawRepairedRows?: unknown,
+): AdrRow[] {
+  if (previousRows.length === 0 || repairedRows.length === 0) return [...repairedRows];
+  const uniqueRows = (rows: readonly AdrRow[]) => {
+    const map = new Map<string, { row: AdrRow; index: number } | null>();
+    rows.forEach((row, index) => {
+      const fold = adrTermKey(row.term).toLowerCase();
+      if (fold) map.set(fold, map.has(fold) ? null : { row, index });
+    });
+    return map;
+  };
+  const prevByFold = uniqueRows(previousRows);
+  const nextByFold = uniqueRows(repairedRows);
+  const rawRows = asRows<Record<string, unknown>>(rawRepairedRows);
+  const clearedSae = new Set(
+    (clearedCells ?? [])
+      .filter((cell) => cell.table === 'adrRows' && cell.field === 'sae')
+      .map((cell) => adrTermKey(cell.row).toLowerCase())
+      .filter(Boolean),
+  );
+  return repairedRows.map((nextRow, idx) => {
+    const rawSae = rawRows[idx]?.sae;
+    if (nextRow.sae.trim() !== '' || (rawSae !== undefined && typeof rawSae !== 'string')) return nextRow;
+    const key = adrTermKey(nextRow.term);
+    const fold = key.toLowerCase();
+    if (!key || isPlaceholderText(key) || !nextByFold.get(fold) || clearedSae.has(fold)) return nextRow;
+    const prevMatch = prevByFold.get(fold);
+    if (!prevMatch || adrTermKey(prevMatch.row.term) !== key) return nextRow;
+    if (isSaeOrRowRepairTarget(repairViolations, fold, prevMatch.index)) return nextRow;
+    const validSae = normalizeSae(prevMatch.row.sae, [], '');
+    if (!validSae || UNCHANGED_ADR_FIELDS.some((field) => (prevMatch.row[field] ?? '').trim() !== (nextRow[field] ?? '').trim())) {
+      return nextRow;
+    }
+    const prevSpans = adrSpanSignature(prevMatch.row);
+    const nextSpans = adrSpanSignature(nextRow);
+    if (!prevSpans || !nextSpans || prevSpans.length !== nextSpans.length || !prevSpans.every((item, i) => item === nextSpans[i])) {
+      return nextRow;
+    }
+    return { ...nextRow, sae: validSae };
+  });
 }
 
 /** AI에게 보내는 목차. 제목은 문단의 첫 줄이므로, 보내지 않는 문단의 제목은 적지 않는다. */
