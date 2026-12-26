@@ -197,6 +197,7 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       adrRows: [{
         term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '',
       }],
+      evalSummary: { ...createBlankCase().evalSummary, who: 'Certain (확실함)' },
     });
     const verification: ReviewVerificationSummary = {
       caseId: risky.id, source: 'single',

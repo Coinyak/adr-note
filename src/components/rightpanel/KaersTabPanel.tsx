@@ -48,8 +48,8 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
   const gapItems = audit.items.filter((item) => item.status !== 'present');
   const visibleItems = filter === 'all' ? audit.items : gapItems;
   const tone = audit.requiredMissingCount > 0 ? 'danger' : gapItems.length === 0 ? 'ok' : 'warn';
-  const report = buildKaersReportText(curCase, reportConfig);
-  const warnings = kaersCopyWarnings(curCase, reviewVerification);
+  const report = React.useMemo(() => buildKaersReportText(curCase, reportConfig), [curCase, reportConfig]);
+  const warnings = React.useMemo(() => kaersCopyWarnings(curCase, reviewVerification), [curCase, reviewVerification]);
 
   const showJump = (jump: ChatFieldJump) => (e: React.SyntheticEvent<HTMLElement>) => setActiveJump({ jump, sourceEl: e.currentTarget });
   const hideJump = (e: React.SyntheticEvent<HTMLElement>) => {
