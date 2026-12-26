@@ -120,6 +120,8 @@ export function formulationClaimsIn(text: string, drugs: readonly string[]): str
 const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg|cm)(?![A-Za-z])/gi;
 const WEIGHT_TEXT_RE = /(?:체중|몸무게|weight)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
 const HEIGHT_TEXT_RE = /(?:신장|키|height)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
+const HEIGHT_KEYWORD_RE = /(?:신장|키|height)/i;
+const LESION_SIZE_CONTEXT_RE = /(?:병변|종괴|궤양|수포|팽진|홍반|반점|발진|부종|혈종|직경|지름|크기|lesion|mass|ulcer|diameter|size)/i;
 
 const TABLE_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel', 'startDate', 'drug']);
 
@@ -151,6 +153,13 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
     const end = start + match[0].length;
     if (comparatorAround(text, start, end) || isReference(start, end)) continue;
     const unit = match[2].toLowerCase();
+    const numericValue = Number(match[1].replace(/,/g, ''));
+    if (unit === 'cm') {
+      if (!(numericValue >= 30 && numericValue <= 250)) continue;
+      const before = text.slice(Math.max(0, start - 16), start);
+      if (/\d\s*[×x]\s*$/i.test(before)) continue;
+      if (!HEIGHT_KEYWORD_RE.test(before) && LESION_SIZE_CONTEXT_RE.test(before)) continue;
+    }
     keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
   }
   const addKeywordMeasure = (pattern: RegExp, unit: 'kg' | 'cm') => {
@@ -269,7 +278,7 @@ const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: 
   { analyte: 'Cr', prefix: String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)` },
   { analyte: 'T.Bil', prefix: String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)` },
   { analyte: 'CRP', prefix: String.raw`\b(?:CRP|hs-CRP)\b` },
-  { analyte: 'LDL', prefix: String.raw`\bLDL(?:[-\s]?C)?\b` },
+  { analyte: 'LDL', prefix: String.raw`(?:\bLDL(?:[-\s]?(?:cholesterol|C)\b|\s*콜레스테롤)|\bLDL\b)` },
   { analyte: 'INR', prefix: String.raw`\bINR\b` },
 ];
 
@@ -302,6 +311,15 @@ const LAB_TABLE_DEPS = {
   normalizeAnalyteUnit,
 };
 
+const SCALAR_ANALYTE_SPECS = ANALYTE_DEFS
+  .filter((def) => !def.compound)
+  .map((def) => ({ analyte: def.analyte, labelRe: new RegExp(`^(?:${def.prefix})$`, 'i'), prefix: def.prefix }));
+const PAIRED_LABEL_SOURCE = SCALAR_ANALYTE_SPECS.map((spec) => spec.prefix).join('|');
+const PAIRED_ANALYTE_RE = new RegExp(
+  `(${PAIRED_LABEL_SOURCE})\\s*\\/\\s*(${PAIRED_LABEL_SOURCE})\\s*[:=]?\\s*${CMP_BEFORE}${NUM}\\s*\\/\\s*${CMP_BEFORE}${NUM}${UNIT}`,
+  'gi',
+);
+
 // 원문은 '발진, 38.6도'처럼 이름 없이 체온을 적기도 한다.
 const UNNAMED_TEMPERATURE = { analyte: 'BT', re: analyteRegex(String.raw`(?<![\d.])(?=(?:3[4-9]|4[0-3])(?:\.\d+)?\s*(?:도|℃|°C))`), compound: false };
 
@@ -328,6 +346,18 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
     for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
   }
   const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
+  for (const match of text.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
+    const start = match.index ?? 0;
+    if (isSuppressed(start)) continue;
+    const first = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[1].trim()));
+    const second = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[2].trim()));
+    if (!first || !second || first.analyte === second.analyte) continue;
+    const end = start + match[0].trimEnd().length;
+    const unit = match[7] ? normalizeAnalyteUnit(match[7]) : '';
+    push(first.analyte, { raw: match[0].trim(), value: normalizeNumberToken(match[4]), comparator: normalizeComparator(match[3] ?? ''), unit, start, end });
+    push(second.analyte, { raw: match[0].trim(), value: normalizeNumberToken(match[6]), comparator: normalizeComparator(match[5] ?? ''), unit, start, end });
+    suppressedRanges.push({ start, end });
+  }
   for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
     for (const match of text.matchAll(regex)) {

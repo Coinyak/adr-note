@@ -282,5 +282,11 @@ export function rowUnitHint(cells: readonly TableCell[], skipCols: ReadonlySet<n
     const unit = unitFromCell(cells[i].text, deps, extraUnits);
     if (unit) return unit;
   }
+  const suffixRe = unitRegexes(deps, extraUnits).suffix;
+  for (let i = 0; i < cells.length; i += 1) {
+    if (skipCols.has(i) || !isRangeCell(cells[i])) continue;
+    const unit = stripAbnormalFlags(cells[i].text).match(suffixRe)?.[1];
+    if (unit) return deps.normalizeAnalyteUnit(unit);
+  }
   return '';
 }

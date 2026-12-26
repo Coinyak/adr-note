@@ -431,6 +431,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
         spans,
         opinion,
+        detail: aiDetail || undefined,
         reasoning: rows.clinicalReasoning,
       },
       initial: { opinion, detail: aiDetail, aiWho, aiPairs },
