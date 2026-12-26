@@ -62,6 +62,8 @@ export interface ReviewAiCallOptions {
     onProgress?: (message: string) => void,
     excludeKeys?: Set<string>,
   ) => Promise<EvidenceFetchResult>;
+  /** Step B 문헌 조회 결과가 여전히 최신 요청인지 확인해 무효화된 결과 오염을 막는다. */
+  isLatestEvidenceResult?: (result: EvidenceFetchResult) => boolean;
 }
 
 export type ReviewAiCallResult = AdrJsonRetryResult & {

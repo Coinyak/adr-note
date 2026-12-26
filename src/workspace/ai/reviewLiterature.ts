@@ -2,6 +2,7 @@ import type { AdrCase, FailedLiteratureTarget, LiteratureItem, SuspectRow } from
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
+  hasIdentityConflict,
   isLinkOnlyLiteratureItem,
   parseDrugIdentity,
 } from '../../utils/drugQuery';
@@ -52,19 +53,23 @@ export function resolveStepBLiteraturePlan(
   const missingKeys: string[] = [];
 
   const isTargetCovered = (target: (typeof targets)[number]): boolean => {
-    const targetStem = parseDrugIdentity(target.displayDrug, target.drugQuery).productStem;
+    const targetIdentity = parseDrugIdentity(target.displayDrug, target.drugQuery);
+    const targetStem = targetIdentity.productStem;
     const distinctQuery = Boolean(target.drugQuery.trim())
       && !target.displayDrug.trim().toLowerCase().startsWith(target.drugQuery.trim().toLowerCase());
     const queryStem = distinctQuery ? parseDrugIdentity(target.drugQuery).productStem : '';
     const stemMatches = (id: (typeof existingIdentities)[number]) =>
-      Boolean(id.productStem) && (id.productStem === targetStem || (Boolean(queryStem) && id.productStem === queryStem));
+      Boolean(id.productStem)
+      && (id.productStem === targetStem || (Boolean(queryStem) && id.productStem === queryStem));
+    const matchesCompatible = (id: (typeof existingIdentities)[number]) => !hasIdentityConflict(id, targetIdentity);
     if (target.genericEn) {
       return existingIdentities.some(
-        (id) => (id.genericEn === target.genericEn || Boolean(id.genericEns?.includes(target.genericEn!)))
+        (id) => matchesCompatible(id)
+          && (id.genericEn === target.genericEn || Boolean(id.genericEns?.includes(target.genericEn!)))
           && (id.isGenericRef || !id.productStem || stemMatches(id)),
       );
     }
-    return existingIdentities.some(stemMatches);
+    return existingIdentities.some((id) => matchesCompatible(id) && stemMatches(id));
   };
 
   for (const target of targets) {

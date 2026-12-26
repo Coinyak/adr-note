@@ -100,6 +100,8 @@ export async function decomposedReviewCall(
         };
         const exclude = excludeKeys?.size ? new Set(excludeKeys) : undefined;
         const fetched = await fetchCase(provisional, opts.signal, opts.reportProgress, exclude);
+        // 무효화된 이전 요청 결과는 Step C·queriedKeys·실패 목록·fallback 어느 경로에도 남기지 않는다.
+        if (opts.isLatestEvidenceResult && !opts.isLatestEvidenceResult(fetched)) return [];
         stepBFetch = fetched;
         onLiteratureFetch?.(fetched);
         return fetched.items;

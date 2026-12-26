@@ -441,7 +441,7 @@ export function parseDrugIdentity(text: string, kpicQuery?: string): DrugIdentit
   return { raw, productStem, genericEn, genericEns, strength, form, variant, company, isGenericRef };
 }
 
-function hasIdentityConflict(a: DrugIdentity, b: DrugIdentity): boolean {
+export function hasIdentityConflict(a: DrugIdentity, b: DrugIdentity): boolean {
   if (a.company && b.company && a.company !== b.company) return true;
   if (a.strength && b.strength && a.strength !== b.strength) return true;
   if (a.form && b.form && a.form !== b.form) return true;
