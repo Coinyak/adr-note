@@ -93,28 +93,6 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   };
 }
 
-function v3NumericWarningSummary(
-  reviewVerification: ReviewVerificationSummary | null | undefined,
-  caseId: string,
-  kind: 'opinion' | 'detail',
-): string {
-  if (!reviewVerification || reviewVerification.caseId !== caseId) return '';
-  const labels = Array.from(new Set(
-    reviewVerification.violations
-      .filter((item) => item.code === 'V3' && item.details?.kind === kind)
-      .map((item) => {
-        const analyte = typeof item.details?.analyte === 'string' ? item.details.analyte.trim() : '';
-        const value = typeof item.details?.value === 'string' ? item.details.value.trim() : '';
-        return [analyte, value].filter(Boolean).join(' ');
-      })
-      .filter(Boolean),
-  ));
-  if (labels.length === 0) return '';
-  return labels.length > 3
-    ? `${labels.slice(0, 3).join(', ')} 외 ${labels.length - 3}건`
-    : labels.join(', ');
-}
-
 /** 복사하기 전에 확인할 미확정 항목. */
 export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewVerificationSummary | null): string[] {
   const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
@@ -130,14 +108,26 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     && reviewVerification.caseId === curCase.id
     && reviewVerification.violations.some((item) => item.code === 'V5' && item.severity === 'error'),
   );
-  const opinionNumericSummary = v3NumericWarningSummary(reviewVerification, curCase.id, 'opinion');
-  const detailNumericSummary = v3NumericWarningSummary(reviewVerification, curCase.id, 'detail');
+  const opinionNumericLabels = reviewVerification && reviewVerification.caseId === curCase.id
+    ? Array.from(new Set(
+        reviewVerification.violations
+          .filter((item) => item.code === 'V3' && item.details?.kind === 'opinion')
+          .map((item) => {
+            const analyte = typeof item.details?.analyte === 'string' ? item.details.analyte.trim() : '';
+            const value = typeof item.details?.value === 'string' ? item.details.value.trim() : '';
+            return [analyte, value].filter(Boolean).join(' ');
+          })
+          .filter(Boolean),
+      ))
+    : [];
+  const opinionNumericSummary = opinionNumericLabels.length > 3
+    ? `${opinionNumericLabels.slice(0, 3).join(', ')} 외 ${opinionNumericLabels.length - 3}건`
+    : opinionNumericLabels.join(', ');
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
     uncheckedGrades.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${uncheckedGrades.map((pe) => pe.term).join(', ')})` : '',
     opinionNumericSummary ? `검토의견에 원문 대조가 필요한 수치가 있습니다(${opinionNumericSummary})` : '',
-    detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

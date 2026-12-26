@@ -1,6 +1,7 @@
 import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
 import { dateMarkersIn } from './numericDates';
 import { drugKeyForRow, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
+import { stripAbnormalFlags } from './numericLabTableCells';
 
 /**
  * 용량은 산술로만 확인한다. 어느 회차·날짜의 용량인지는 AI가 해석하고,
@@ -18,21 +19,32 @@ interface DoseFact {
   /** 단위를 맞춘 양. 복합제는 성분별로 하나씩이다. */
   amounts: number[];
   unit: string;
+  /** 분수 바이알·정제 등 원문 용량에서 산출된 실투여 파생값. */
+  derived?: boolean;
 }
 
 const tidy = (value: number) => Number(value.toPrecision(10));
 const keyOf = (amounts: readonly number[]) => [...amounts].sort((a, b) => a - b).join('/');
 
-function doseFactsIn(text: string, skipReference: boolean): DoseFact[] {
+const RANGE_BEFORE_CONC_RE = /(?:^|[^\p{L}\d/])\d+(?:,\d{3})*(?:\.\d+)?\s*(?:~|–|—|-)\s*$/u;
+
+function doseFactsIn(
+  text: string,
+  skipReference: boolean,
+  suppressedRanges: ReadonlyArray<{ start: number; end: number }> = [],
+): DoseFact[] {
   const found = [
     ...findCompoundStrengths(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
     ...findSingleDosages(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
   ].sort((a, b) => a.start - b.start);
   return found.flatMap(({ raw, start, end }) => {
+    if (suppressedRanges.some((range) => start >= range.start && start < range.end)) return [];
     if (skipReference && isReferenceNumericContext(text, start, end)) return [];
     const normalized = normalizeDosageToken(raw);
     // '1.8 mg/dL'·'655 IU/L'은 검사값의 단위이지 약의 용량이 아니다.
     if (/\/l$/.test(normalized) || /^\s*\/\s*dl\b/i.test(text.slice(end, end + 8))) return [];
+    // 산문 속 농도 참고범위('10~20 ug/mL')의 상한을 근거 용량으로 읽지 않는다.
+    if (skipReference && normalized.endsWith('/ml') && RANGE_BEFORE_CONC_RE.test(text.slice(Math.max(0, start - 24), start))) return [];
     const [, numbers = '', suffix = ''] = normalized.match(/^([\d./]*\d)(\D*)/) ?? [];
     const [factor, unit] = IN_BASE_UNIT[suffix] ?? [1, suffix];
     return [{ normalized, raw: raw.trim(), start, end, amounts: numbers.split('/').map((value) => tidy(Number(value) * factor)), unit }];
@@ -55,15 +67,56 @@ export interface DoseGrounding {
   drugs: string[];
 }
 
-const CONCENTRATION_UNIT_CELL_RE = /^(?:ug|mcg|µg|μg|mg|iu)\s*\/\s*ml$/i;
+const CONCENTRATION_UNIT_SOURCE = '(?:ug|mcg|µg|μg|mg|iu)\\s*\\/\\s*ml';
+const CONCENTRATION_UNIT_CELL_RE = new RegExp(`^${CONCENTRATION_UNIT_SOURCE}$`, 'i');
+const CONCENTRATION_RANGE_UNIT_CELL_RE = new RegExp(
+  `^\\d+(?:,\\d{3})*(?:\\.\\d+)?\\s*(?:~|–|—|-)\\s*\\d+(?:,\\d{3})*(?:\\.\\d+)?\\s*(${CONCENTRATION_UNIT_SOURCE})$`,
+  'i',
+);
+const CONCENTRATION_CMP_UNIT_CELL_RE = new RegExp(
+  `^(?:<=|>=|≤|≥|<|>)\\s*\\d+(?:,\\d{3})*(?:\\.\\d+)?\\s*(${CONCENTRATION_UNIT_SOURCE})$`,
+  'i',
+);
+const CONCENTRATION_LABEL_UNIT_RE = new RegExp(`(?:[(\\[]\\s*|\\s+)(${CONCENTRATION_UNIT_SOURCE})\\s*[)\\]]?$`, 'i');
 const TABLE_CELL_SPLIT_RE = /\t+|\s*\|\s*|\s{2,}/;
 const STANDALONE_NUMBER_CELL_RE = /^\d+(?:,\d{3})*(?:\.\d+)?$/;
 const REF_COL_HEADER_RE = /^(?:참고치|참고\s*범위|정상\s*범위|기준치|ref(?:erence)?(?:\s*range)?)$/i;
 const RESULT_COL_HEADER_RE = /^(?:결과|측정치?|측정\s*결과|수치|농도|result|value|level|conc(?:entration)?)$/i;
+const FRACTIONAL_DOSE_AFTER_RE =
+  /^(?:\s+(?:IV|IM|SC|SQ|PO|PR|정맥|경구|피하|근육|점적|주사|투여))?\s+(\d+(?:\.\d+)?|\d+\s*\/\s*\d+)\s*(?:vials?|via|바이알|amp(?:ule|oule)?s?|앰플|tab(?:let)?s?|정|cap(?:sule)?s?|캡슐|bags?|백|bottles?|병|syr(?:inge)?s?|포|packs?|[TVAC](?![A-Za-z]))/i;
 
-/** 격자형 검사표에서 약물 농도 단위 열(ug/mL 등)과 같은 줄의 단독 수치 셀을 근거로 읽는다(범위·날짜·참고치 열 제외). */
-function tabularConcentrationFacts(text: string, drugs: readonly string[]): Array<DoseFact & { drug: string }> {
+function fractionalDoseFact(source: string, fact: DoseFact & { drug: string }): (DoseFact & { drug: string }) | null {
+  const afterLine = source.slice(fact.end, fact.end + 48).split(/[\r\n]/, 1)[0];
+  const match = afterLine.match(FRACTIONAL_DOSE_AFTER_RE);
+  if (!match) return null;
+  const qty = match[1].replace(/\s+/g, '');
+  const factor = qty.includes('/')
+    ? (() => {
+        const [num, den] = qty.split('/').map(Number);
+        return den ? num / den : NaN;
+      })()
+    : Number(qty);
+  if (!Number.isFinite(factor) || factor <= 0 || factor >= 1) return null;
+  const end = fact.end + match[0].length;
+  return {
+    normalized: `${fact.amounts.map((amount) => tidy(amount * factor)).join('/')}${fact.unit}`,
+    raw: source.slice(fact.start, end).trim(),
+    start: fact.start,
+    end,
+    amounts: fact.amounts.map((amount) => tidy(amount * factor)),
+    unit: fact.unit,
+    drug: fact.drug,
+    derived: true,
+  };
+}
+
+/** 격자형 검사표에서 약물 농도 단위 열·혼합 참고범위 단위 셀과 같은 줄의 단독 수치 셀을 근거로 읽고 참고범위 셀은 억제한다. */
+function tabularConcentrationFacts(
+  text: string,
+  drugs: readonly string[],
+): { facts: Array<DoseFact & { drug: string }>; suppressedRanges: Array<{ start: number; end: number }> } {
   const facts: Array<DoseFact & { drug: string }> = [];
+  const suppressedRanges: Array<{ start: number; end: number }> = [];
   let refCols = new Set<number>();
   let resultCols = new Set<number>();
   let offset = 0;
@@ -89,11 +142,17 @@ function tabularConcentrationFacts(text: string, drugs: readonly string[]): Arra
       offset += match[0].length;
       continue;
     }
-    const unitCell = rawCells.find((cell) => CONCENTRATION_UNIT_CELL_RE.test(cell));
+    const unitCell = rawCells.find((cell) => CONCENTRATION_UNIT_CELL_RE.test(cell))
+      ?? rawCells.map((cell) => cell.match(CONCENTRATION_RANGE_UNIT_CELL_RE)?.[1]).find(Boolean)
+      ?? rawCells.map((cell) => cell.match(CONCENTRATION_CMP_UNIT_CELL_RE)?.[1]).find(Boolean)
+      ?? rawCells.map((cell) => cell.match(CONCENTRATION_LABEL_UNIT_RE)?.[1]).find(Boolean);
     if (unitCell) {
       const unitNorm = normalizeDosageToken(`1${unitCell}`).replace(/^1/, '');
       const rowDrug = rawCells
-        .filter((cell) => cell && !STANDALONE_NUMBER_CELL_RE.test(cell) && !CONCENTRATION_UNIT_CELL_RE.test(cell))
+        .filter((cell) => cell && !STANDALONE_NUMBER_CELL_RE.test(stripAbnormalFlags(cell))
+          && !CONCENTRATION_UNIT_CELL_RE.test(cell)
+          && !CONCENTRATION_RANGE_UNIT_CELL_RE.test(cell)
+          && !CONCENTRATION_CMP_UNIT_CELL_RE.test(cell))
         .map((cell) => normalizeDrugName(cell))
         .flatMap((compact) => drugs.filter((name) => compact.includes(normalizeDrugName(name))))[0] ?? '';
       let cursor = 0;
@@ -102,17 +161,23 @@ function tabularConcentrationFacts(text: string, drugs: readonly string[]): Arra
         if (!cell) continue;
         const at = line.indexOf(cell, cursor);
         if (at >= 0) cursor = at + cell.length;
-        if (refCols.has(col) || (resultCols.size > 0 && !resultCols.has(col))) continue;
-        if (!STANDALONE_NUMBER_CELL_RE.test(cell) || dateMarkersIn(cell).length > 0) continue;
-        const normalized = normalizeDosageToken(`${cell}${unitCell}`);
-        const amount = tidy(Number(cell.replace(/,/g, '')));
         const start = offset + (at >= 0 ? at : 0);
-        facts.push({ normalized, raw: `${cell} ${unitCell}`, start, end: start + cell.length, amounts: [amount], unit: unitNorm, drug: rowDrug });
+        const end = start + cell.length;
+        if (refCols.has(col) || CONCENTRATION_RANGE_UNIT_CELL_RE.test(cell) || CONCENTRATION_CMP_UNIT_CELL_RE.test(cell)) {
+          suppressedRanges.push({ start, end });
+          continue;
+        }
+        if (resultCols.size > 0 && !resultCols.has(col)) continue;
+        const cleaned = stripAbnormalFlags(cell);
+        if (!STANDALONE_NUMBER_CELL_RE.test(cleaned) || dateMarkersIn(cleaned).length > 0) continue;
+        const normalized = normalizeDosageToken(`${cleaned}${unitCell}`);
+        const amount = tidy(Number(cleaned.replace(/,/g, '')));
+        facts.push({ normalized, raw: `${cleaned} ${unitCell}`, start, end, amounts: [amount], unit: unitNorm, drug: rowDrug });
       }
     }
     offset += match[0].length;
   }
-  return facts;
+  return { facts, suppressedRanges };
 }
 
 /** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
@@ -124,10 +189,17 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   });
   // '합성약 AB'를 '합성약 A'로 읽지 않도록 긴 이름부터 찾는다.
   const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
-  const factsOf = (source: string, owner = '') => [
-    ...doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner })),
-    ...tabularConcentrationFacts(source, drugs).map((fact) => ({ ...fact, drug: fact.drug || drugAt(source, fact, drugs) || owner })),
-  ];
+  const factsOf = (source: string, owner = '') => {
+    const table = tabularConcentrationFacts(source, drugs);
+    const direct = doseFactsIn(source, true, table.suppressedRanges)
+      .map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
+    const derived = direct.flatMap((fact) => {
+      const fractional = fractionalDoseFact(source, fact);
+      return fractional ? [fractional] : [];
+    });
+    const tabular = table.facts.map((fact) => ({ ...fact, drug: fact.drug || drugAt(source, fact, drugs) || owner }));
+    return [...direct, ...derived, ...tabular];
+  };
   return { drugs, facts: [...factsOf(text), ...rows.flatMap(({ key, values }) => {
     // 칸마다 따로 읽어, 옆 칸에 적힌 다른 약 이름을 이 칸 용량의 주인으로 보지 않는다.
     const owner = drugs.find((name) => normalizeDrugName(name) === key);
@@ -143,7 +215,7 @@ function recordedIn(facts: readonly DoseFact[], { amounts, unit }: DoseFact): bo
 
 /** 같은 약의 용량을 정 수·횟수만큼 곱한 값이면 계산식을 돌려준다. 같은 약의 용량이 없을 때만 다른 용량을 본다. */
 function calculationOf({ amounts, unit }: DoseFact, own: readonly DoseFact[], usable: readonly DoseFact[]): string | undefined {
-  const bases = (own.length > 0 ? own : usable).filter((item) => item.unit === unit && item.amounts.length === 1);
+  const bases = (own.length > 0 ? own : usable).filter((item) => !item.derived && item.unit === unit && item.amounts.length === 1);
   const isTimes = (item: DoseFact, times: number) => amounts.length === 1 && tidy(item.amounts[0] * times) === amounts[0];
   // 10배는 자릿수를 틀린 값과 구분할 수 없다.
   if (bases.some((item) => isTimes(item, 10))) return undefined;

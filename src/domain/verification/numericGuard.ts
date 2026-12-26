@@ -275,8 +275,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           };
           if (usableSpans.length === 0) {
             if (evaluators) continue;
-            // 검토의견·상세내용에서 원문에 없는 수치는 파싱 한계나 정상범위 언급일 수 있으므로 숨기지 않고 확인 안내만 남긴다.
-            const advisory = isNarrativeKind(item.kind);
+            // 검토의견에서 원문에 없는 수치는 파싱 한계나 정상범위 언급일 수 있으므로 의견을 숨기지 않고 안내만 남긴다.
+            const advisory = item.kind === 'opinion';
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
