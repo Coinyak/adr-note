@@ -1,7 +1,15 @@
 import type { AdrCase, PairEval, ReportConfig } from '../types/adr';
-import type { ReviewVerificationSummary } from './ai/reviewVerification';
+import { extractWhoKey } from '../domain/evalChecklist';
 import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
+import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
+import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
+import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
+import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
+import type { VerificationViolation } from '../domain/verification/types';
 import { normalizeClarificationQuestions } from './clarification';
+import { resolveRepresentativePairFacts } from './pairEvaluation';
+import { keptWho } from './whoChoice';
+import { resolveOriginText } from '../utils/a4Origin';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
 import { formatMeddraKoCode } from '../utils/ruleEngine';
@@ -93,8 +101,57 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   };
 }
 
-/** 복사하기 전에 확인할 미확정 항목. */
-export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewVerificationSummary | null): string[] {
+function summarizeNumericLabels(
+  violations: readonly VerificationViolation[],
+  kind: 'opinion' | 'detail',
+): string {
+  const labels = Array.from(new Set(
+    violations
+      .filter((item) => item.code === 'V3' && item.details?.kind === kind)
+      .map((item) => {
+        const analyte = typeof item.details?.analyte === 'string' ? item.details.analyte.trim() : '';
+        const value = typeof item.details?.value === 'string' ? item.details.value.trim() : '';
+        const date = typeof item.details?.date === 'string' ? item.details.date.trim() : '';
+        return [analyte, value || date].filter(Boolean).join(' ');
+      })
+      .filter(Boolean),
+  ));
+  return labels.length > 3 ? `${labels.slice(0, 3).join(', ')} 외 ${labels.length - 3}건` : labels.join(', ');
+}
+
+function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): boolean {
+  const resolved = resolveRepresentativePairFacts(curCase, activePairs);
+  if (!resolved) return false;
+  const { pair: repPair, facts } = resolved;
+  const validCaseLock = activePairs.length > 0
+    ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
+    : Boolean(curCase.evalSummary.whoLockedFor);
+  const isManuallyLocked = validCaseLock || Boolean(repPair?.whoLocked);
+  const lockedKey = isManuallyLocked ? extractWhoKey(curCase.evalSummary.who) : null;
+  if (!isManuallyLocked && curCase.evalSummary.who && curCase.evalSummary.who !== '미평가') {
+    const gradeFatal = verifyTier1GuidelineAudit({
+      facts,
+      aiWho: curCase.evalSummary.who,
+    }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
+    if (gradeFatal) return true;
+  }
+  const opinionWhoKey = extractExplicitOpinionWhoKey(curCase.opinion);
+  if (!opinionWhoKey) return false;
+  const opinionFatal = verifyTier1GuidelineAudit({
+    facts,
+    opinion: curCase.opinion,
+  }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
+  if (!opinionFatal) return false;
+  if (lockedKey && opinionWhoKey === lockedKey) return false;
+  return true;
+}
+
+/**
+ * 복사하기 전에 확인할 미확정 항목.
+ * 메모리 검증 요약(`reviewVerification`)은 문서 수정·재열람 시 어긋나므로 재사용하지 않고,
+ * 현재 문서(`curCase`)만으로 V3·V5를 일관되게 판정한다.
+ */
+export function kaersCopyWarnings(curCase: AdrCase): string[] {
   const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
     q.slot === 'attribution'
     && q.status !== 'answered'
@@ -102,32 +159,33 @@ export function kaersCopyWarnings(curCase: AdrCase, reviewVerification?: ReviewV
     && q.status !== 'not_applicable'
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
-  const uncheckedGrades = currentPairEvals(curCase).filter(needsGradeCheck);
-  const hasV5Fatal = Boolean(
-    reviewVerification
-    && reviewVerification.caseId === curCase.id
-    && reviewVerification.violations.some((item) => item.code === 'V5' && item.severity === 'error'),
-  );
-  const opinionNumericLabels = reviewVerification && reviewVerification.caseId === curCase.id
-    ? Array.from(new Set(
-        reviewVerification.violations
-          .filter((item) => item.code === 'V3' && item.details?.kind === 'opinion')
-          .map((item) => {
-            const analyte = typeof item.details?.analyte === 'string' ? item.details.analyte.trim() : '';
-            const value = typeof item.details?.value === 'string' ? item.details.value.trim() : '';
-            return [analyte, value].filter(Boolean).join(' ');
-          })
-          .filter(Boolean),
-      ))
-    : [];
-  const opinionNumericSummary = opinionNumericLabels.length > 3
-    ? `${opinionNumericLabels.slice(0, 3).join(', ')} 외 ${opinionNumericLabels.length - 3}건`
-    : opinionNumericLabels.join(', ');
+  const activePairs = currentPairEvals(curCase);
+  const uncheckedGrades = activePairs.filter(needsGradeCheck);
+  const originText = resolveOriginText(curCase, 2);
+  let opinionNumericSummary = '';
+  let detailNumericSummary = '';
+  if (originText) {
+    const detailToCheck = curCase.detail.trim() && curCase.detail.trim() !== originText.trim()
+      ? curCase.detail
+      : undefined;
+    const v3 = verifyNumericFormulationGuard({
+      rawText: originText,
+      confirmed: curCase,
+      externalEvidenceTexts: externalEvidenceTextsFrom(curCase.evidence),
+      opinion: curCase.opinion || undefined,
+      detail: detailToCheck,
+      knownDrugs: deriveKnownDrugs([...curCase.suspectRows, ...curCase.concomRows]),
+    });
+    opinionNumericSummary = summarizeNumericLabels(v3.violations, 'opinion');
+    detailNumericSummary = summarizeNumericLabels(v3.violations, 'detail');
+  }
+  const hasV5Fatal = hasCurrentV5Fatal(curCase, activePairs);
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
     uncheckedGrades.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${uncheckedGrades.map((pe) => pe.term).join(', ')})` : '',
     opinionNumericSummary ? `검토의견에 원문 대조가 필요한 수치가 있습니다(${opinionNumericSummary})` : '',
+    detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

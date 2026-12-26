@@ -1,5 +1,7 @@
-const WHO_GRADE_SOURCE = 'Certain|Probable|Possible|Unlikely|Conditional|Unassessable';
-const WHO_KO_LOOKUP: ReadonlyArray<[string, string]> = [
+const WHO_EN_GRADES = ['Certain', 'Probable', 'Possible', 'Unlikely', 'Conditional', 'Unassessable'] as const;
+export type WhoGradeKey = (typeof WHO_EN_GRADES)[number];
+const WHO_GRADE_SOURCE = WHO_EN_GRADES.join('|');
+const WHO_KO_LOOKUP: ReadonlyArray<[string, WhoGradeKey]> = [
   ['상당히 확실함', 'Probable'],
   ['가능성 적음', 'Unlikely'],
   ['평가곤란', 'Conditional'],
@@ -91,6 +93,100 @@ export function otherValuesNotice(label: string, values: readonly string[], expe
   return others.length > 0 && others.length < values.length
     ? `검토의견에 평가표(${label} ${expected})와 다른 값(${[...new Set(others)].join(', ')})도 적혀 있습니다. 결론이 맞는지 참고하세요.`
     : null;
+}
+
+const WHO_KO_TOKEN_SOURCE = WHO_KO_LOOKUP.map(([label]) => label.replace(/\s+/g, '\\s*')).join('|');
+const WHO_EN_TOKEN_SOURCE = WHO_EN_GRADES.map((grade) =>
+  grade === 'Conditional'
+    ? 'Conditional(?:\\s*\\/\\s*Unclassified)?'
+    : grade === 'Unassessable'
+      ? 'Unassessable(?:\\s*\\/\\s*Unclassifiable)?'
+      : grade,
+).join('|');
+const OTHER_SCALE_ANCHOR_RE = /(?:\bNaranjo\b|나란조|한국형(?:\s*v?2\.0)?|\bK-?ADR\b|\bCTCAE\b)/gi;
+const WHO_SCALE_ANCHOR_RE = /\bWHO[-\s]?UMC\b/gi;
+const GENERIC_CAUSALITY_ANCHOR_RE = /인과성\s*등급/g;
+const HYPOTHETICAL_PREFIX_RE = /(?:만약|가정|\bif\b|(?:이면|라면|다면)(?:\s|$|,))/i;
+const ANCHOR_GRADE_CONNECTOR_RE =
+  /^(?:\s*(?:기준(?:상|으로|으로는|에\s*따라|에서|에서는)?(?![가-힣])|등급(?:은|는|이|가)?(?![가-힣])|판정(?:은|는|이|가)?(?![가-힣])|평가(?:상|상으로는|은|는)?(?![가-힣])|척도(?:상|은|는)?(?![가-힣])|(?:상|은|는|이|가|으로|로)(?![가-힣])|[:：]|['"‘’“”「」『』()\[\]]))*\s*/;
+const GRADE_AT_START_RE = new RegExp(`^(?:(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(${WHO_KO_TOKEN_SOURCE}))`, 'i');
+const PAIRED_GRADE_AFTER_RE = new RegExp(
+  `^['"‘’“”「」『』\\]]*\\s*\\(\\s*(?:(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(${WHO_KO_TOKEN_SOURCE}))\\s*\\)`,
+  'i',
+);
+const CLOSING_DELIM_RE = /^['"‘’“”「」『』)\]]*/;
+const AFFIRMATIVE_TAIL_RE =
+  /^(?:\s*등급)?(?:\s*(?:이다|입니다|임|이며|이고)|\s*(?:으로|로)\s*(?:평가|판단|판정|분류|사료|간주|결론)(?:한다|합니다|된다|됩니다|함|됨|했다|했습니다|하였다|하였습니다|되었다|되었습니다|하며|되며|하고|되고)|\s*에\s*해당(?:한다|합니다|함|된다|됩니다|됨))?\s*(?:$|[,.)])/;
+const SCALE_BOUNDARY_SLASH_TAIL_RE = /^(?:\s*등급)?\s*\/\s*$/;
+const CONFLICTING_WHO_IN_CLAUSE_RE = new RegExp(
+  `(?<![A-Za-z])(${WHO_EN_TOKEN_SOURCE})(?![A-Za-z])|(?:^|[,/·~-]\\s*|(?:또는|및|내지)\\s+|\\(\\s*)(${WHO_KO_TOKEN_SOURCE})(?=$|[\\s,.)/·]|(?:으로|로|등급|중|및|또는|이나|나|이|가|은|는)(?![가-힣]))`,
+  'gi',
+);
+
+function hasConflictingWhoGrade(rest: string, key: WhoGradeKey): boolean {
+  for (const match of rest.matchAll(CONFLICTING_WHO_IN_CLAUSE_RE)) {
+    const otherKey = normalizeWhoGradeToken(match[1] ?? match[2]);
+    if (otherKey && otherKey !== key) return true;
+  }
+  return false;
+}
+
+function normalizeWhoGradeToken(token: string): WhoGradeKey | null {
+  const clean = token.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const enMatch = clean.match(new RegExp(`^(${WHO_GRADE_SOURCE})\\b`, 'i'));
+  if (enMatch) {
+    const title = enMatch[1][0].toUpperCase() + enMatch[1].slice(1).toLowerCase();
+    return WHO_EN_GRADES.find((grade) => grade === title) ?? null;
+  }
+  return koreanWhoKey(clean) as WhoGradeKey | null;
+}
+
+/**
+ * 의견 문장에서 명시적으로 WHO-UMC에 귀속된 단일 긍정 결론 등급만 보수적으로 추출한다.
+ * 부정·가정·비교·불확실한 자연어 문맥은 개별 정규식으로 추측하지 않고 null로 남긴다.
+ */
+export function extractExplicitOpinionWhoKey(opinion?: string): WhoGradeKey | null {
+  const normalized = (opinion ?? '').normalize('NFKC');
+  if (!normalized.trim()) return null;
+  const affirmed = new Set<WhoGradeKey>();
+  for (const sentence of normalized.split(/[.!?。]+(?=\s|$)|\n+/)) {
+    if (!sentence.trim()) continue;
+    const otherAnchors = [...sentence.matchAll(new RegExp(OTHER_SCALE_ANCHOR_RE.source, OTHER_SCALE_ANCHOR_RE.flags))]
+      .map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }));
+    const anchors: Array<{ start: number; end: number }> = [
+      ...[...sentence.matchAll(new RegExp(WHO_SCALE_ANCHOR_RE.source, WHO_SCALE_ANCHOR_RE.flags))]
+        .map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length })),
+      ...[...sentence.matchAll(new RegExp(GENERIC_CAUSALITY_ANCHOR_RE.source, GENERIC_CAUSALITY_ANCHOR_RE.flags))]
+        .map((m) => ({ start: m.index ?? 0, end: (m.index ?? 0) + m[0].length }))
+        .filter((anchor) => !otherAnchors.some((other) => other.start < anchor.start)),
+    ];
+    for (const anchor of anchors) {
+      if (HYPOTHETICAL_PREFIX_RE.test(sentence.slice(0, anchor.start).trim())) continue;
+      const nextOtherStart = otherAnchors.find((other) => other.start > anchor.end)?.start ?? sentence.length;
+      const semicolonAt = sentence.indexOf(';', anchor.end);
+      const limit = semicolonAt >= 0 && semicolonAt < nextOtherStart ? semicolonAt : nextOtherStart;
+      const hasScaleBoundary = limit < sentence.length;
+      let rest = sentence.slice(anchor.end, limit);
+      const conn = rest.match(ANCHOR_GRADE_CONNECTOR_RE);
+      if (conn) rest = rest.slice(conn[0].length);
+      const gradeMatch = rest.match(GRADE_AT_START_RE);
+      if (!gradeMatch) continue;
+      const key = normalizeWhoGradeToken(gradeMatch[1] ?? gradeMatch[2]);
+      rest = rest.slice(gradeMatch[0].length);
+      const paired = rest.match(PAIRED_GRADE_AFTER_RE);
+      if (paired) {
+        const pairedKey = normalizeWhoGradeToken(paired[1] ?? paired[2]);
+        if (!pairedKey || pairedKey !== key) continue;
+        rest = rest.slice(paired[0].length);
+      }
+      rest = rest.replace(CLOSING_DELIM_RE, '');
+      if (key && hasConflictingWhoGrade(rest, key)) continue;
+      if (key && (AFFIRMATIVE_TAIL_RE.test(rest) || (hasScaleBoundary && SCALE_BOUNDARY_SLASH_TAIL_RE.test(rest)))) {
+        affirmed.add(key);
+      }
+    }
+  }
+  return affirmed.size === 1 ? [...affirmed][0] : null;
 }
 
 export function sentenceAround(text: string, start: number, end: number): string {

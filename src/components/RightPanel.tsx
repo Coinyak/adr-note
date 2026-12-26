@@ -312,7 +312,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             curCase={curCase}
             audit={kaersAudit}
             reportConfig={reportConfig}
-            reviewVerification={reviewVerification}
             onCopyText={onCopyText}
             onJumpToField={onJumpToField}
           />

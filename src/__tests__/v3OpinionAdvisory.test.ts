@@ -7,7 +7,6 @@ import { buildStepBContext, buildStepCPrompt, buildTimelinePrompt, WHOLE_SOURCE_
 import { kaersCopyWarnings } from '../workspace/kaersReportText';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { collectStepACitedContext, type StepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
-import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import type { EmrSpan } from '../types/emrIndex';
 
 const makeSpan = (spanId: string, rawExcerpt: string): EmrSpan => ({
@@ -71,26 +70,13 @@ describe('검토의견 V3 미발견 수치는 숨기지 않고 확인 안내만 
       ...createBlankCase(),
       id: 'case_warn',
       isBlank: false,
+      rawEmr: '2026-12-01 합성약 A 10mg 투여. ANC 420/µL.',
+      opinion: 'ALT 512 U/L, ALT 512 U/L, Hb 12 g/dL, AST 90 U/L, Cr 2.1 mg/dL 확인.',
       adrRows: [{ term: '발진', meddra: '', startDate: '2026-12-02', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
     };
-    const summary: ReviewVerificationSummary = {
-      caseId: 'case_warn',
-      source: 'decomposed',
-      violations: [
-        { code: 'V3', severity: 'warning', message: '미발견', details: { kind: 'opinion', analyte: 'ALT', value: '512u/l', reason: 'missing_evidence' } },
-        { code: 'V3', severity: 'warning', message: '중복', details: { kind: 'opinion', analyte: 'ALT', value: '512u/l', reason: 'missing_evidence' } },
-        { code: 'V3', severity: 'warning', message: '미발견', details: { kind: 'opinion', analyte: 'Hb', value: '12g/dl', reason: 'missing_evidence' } },
-        { code: 'V3', severity: 'warning', message: '미발견', details: { kind: 'opinion', analyte: 'AST', value: '90u/l', reason: 'missing_evidence' } },
-        { code: 'V3', severity: 'warning', message: '미발견', details: { kind: 'opinion', analyte: 'Cr', value: '2.1mg/dl', reason: 'missing_evidence' } },
-      ],
-      comparisonCards: [],
-      questions: [],
-      repullHits: [],
-      blockedRowKeys: [],
-      causalityConflicts: [],
-    };
-    expect(kaersCopyWarnings(curCase, summary)).toContain('검토의견에 원문 대조가 필요한 수치가 있습니다(ALT 512u/l, Hb 12g/dl, AST 90u/l 외 1건)');
-    expect(kaersCopyWarnings(curCase, { ...summary, caseId: 'other_case' })).not.toEqual(
+    expect(kaersCopyWarnings(curCase)).toContain('검토의견에 원문 대조가 필요한 수치가 있습니다(AST 90u/l, ALT 512u/l, Hb 12g/dl 외 1건)');
+    const cleanCase = { ...curCase, opinion: 'ANC 420/µL 확인.' };
+    expect(kaersCopyWarnings(cleanCase)).not.toEqual(
       expect.arrayContaining([expect.stringContaining('원문 대조가 필요한 수치')]),
     );
   });

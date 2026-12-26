@@ -31,6 +31,15 @@ export function representativePair(pairs: readonly PairEval[] = []): PairEval | 
     .reduce<PairEval | null>((best, pe) => (!best || isHigher(pe, best) ? pe : best), null);
 }
 
+/** 최고 등급이 동점 없이 한 쌍으로 특정될 때만 대표 쌍을 돌려준다. 소유가 모호하면 null이다. */
+export function uniqueRepresentativePair(pairs: readonly PairEval[] = []): PairEval | null {
+  const graded = pairs.filter((pe) => extractWhoKey(pe.who) !== null);
+  const best = representativePair(graded);
+  if (!best) return null;
+  const tiedCount = graded.filter((pe) => !isHigher(best, pe)).length;
+  return tiedCount === 1 ? best : null;
+}
+
 /** 쌍마다 등급이 다를 때, 대표 등급이 어느 쌍의 것인지 알린다. */
 export function representativeNote(pairs: readonly PairEval[] = []): string {
   if (new Set(pairs.map((pe) => `${pe.who}|${pe.kor}|${pe.naranjo}`)).size < 2) return '';
