@@ -1,6 +1,6 @@
 import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
 import { dateMarkersIn } from './numericDates';
-import { drugKeyForRow, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
+import { drugKeyForRow, extractAnalyteEntries, isReferenceNumericContext, normalizeDrugName, pairedAnalyteRangesIn } from './numericEvidence';
 import { stripAbnormalFlags } from './numericLabTableCells';
 
 /**
@@ -27,27 +27,53 @@ const tidy = (value: number) => Number(value.toPrecision(10));
 const keyOf = (amounts: readonly number[]) => [...amounts].sort((a, b) => a - b).join('/');
 
 const RANGE_BEFORE_CONC_RE = /(?:^|[^\p{L}\d/])\d+(?:,\d{3})*(?:\.\d+)?\s*(?:~|–|—|-)\s*$/u;
+const STANDALONE_U_RAW_RE = /\d\s*u\s*$/i;
+const DOSING_CONTEXT_CUE_RE = /\b(?:IV|IM|SC|SQ|PO|PR|QD|BID|TID|QID|HS|PRN|bolus|infusion)\b|투여|주사|증량|감량|용량|처방/i;
 
 function doseFactsIn(
   text: string,
   skipReference: boolean,
   suppressedRanges: ReadonlyArray<{ start: number; end: number }> = [],
+  opts: { drugs?: readonly string[]; owner?: string } = {},
 ): DoseFact[] {
   const found = [
     ...findCompoundStrengths(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
     ...findSingleDosages(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
   ].sort((a, b) => a.start - b.start);
+  if (found.length === 0) return [];
+  const excludedRanges = [...suppressedRanges, ...pairedAnalyteRangesIn(text)];
+  // 전체 검사값 파싱은 100K+ 원문에서 비용이 크므로 IU/U/단위 후보가 실제로 있을 때만 1회 지연 계산한다.
+  let analyteRanges: Array<{ start: number; end: number }> | null = null;
+  const getAnalyteRanges = () => {
+    if (analyteRanges === null) {
+      analyteRanges = [];
+      for (const list of extractAnalyteEntries(text, skipReference).values()) {
+        for (const entry of list) analyteRanges.push({ start: entry.start, end: entry.end });
+      }
+    }
+    return analyteRanges;
+  };
   return found.flatMap(({ raw, start, end }) => {
-    if (suppressedRanges.some((range) => start >= range.start && start < range.end)) return [];
+    if (excludedRanges.some((range) => start >= range.start && start < range.end)) return [];
     if (skipReference && isReferenceNumericContext(text, start, end)) return [];
     const normalized = normalizeDosageToken(raw);
-    // '1.8 mg/dL'·'655 IU/L'은 검사값의 단위이지 약의 용량이 아니다.
-    if (/\/l$/.test(normalized) || /^\s*\/\s*dl\b/i.test(text.slice(end, end + 8))) return [];
+    // '1.8 mg/dL'·'655 IU/L'·'30 U/L'은 검사값의 단위이지 약의 용량이 아니다.
+    if (/\/l$/.test(normalized) || /^\s*\/\s*(?:dl|l)\b/i.test(text.slice(end, end + 8))) return [];
     // 산문 속 농도 참고범위('10~20 ug/mL')의 상한을 근거 용량으로 읽지 않는다.
     if (skipReference && normalized.endsWith('/ml') && RANGE_BEFORE_CONC_RE.test(text.slice(Math.max(0, start - 24), start))) return [];
     const [, numbers = '', suffix = ''] = normalized.match(/^([\d./]*\d)(\D*)/) ?? [];
     const [factor, unit] = IN_BASE_UNIT[suffix] ?? [1, suffix];
-    return [{ normalized, raw: raw.trim(), start, end, amounts: numbers.split('/').map((value) => tidy(Number(value) * factor)), unit }];
+    if (unit === 'iu' && getAnalyteRanges().some((range) => start >= range.start && start < range.end)) return [];
+    const fact: DoseFact = { normalized, raw: raw.trim(), start, end, amounts: numbers.split('/').map((value) => tidy(Number(value) * factor)), unit };
+    // 독립 'U' 표기는 표 칸(owner), 알려진 약물 인접, 또는 명시적 투여 문맥이 있을 때만 용량으로 인정한다.
+    if (STANDALONE_U_RAW_RE.test(fact.raw)) {
+      const hasOwner = Boolean(opts.owner);
+      const hasDrug = Boolean(opts.drugs?.length && drugAt(text, fact, opts.drugs));
+      const localBefore = text.slice(Math.max(0, start - 16), start).split(/[.!?。\n;]/).pop() ?? '';
+      const localAfter = text.slice(end, end + 16).split(/[.!?。\n;]/, 1)[0] ?? '';
+      if (!hasOwner && !hasDrug && !DOSING_CONTEXT_CUE_RE.test(`${localBefore} ${localAfter}`)) return [];
+    }
+    return [fact];
   });
 }
 
@@ -86,6 +112,8 @@ const FRACTIONAL_DOSE_AFTER_RE =
   /^(?:\s+(?:IV|IM|SC|SQ|PO|PR|정맥|경구|피하|근육|점적|주사|투여))?\s+(\d+(?:\.\d+)?|\d+\s*\/\s*\d+)\s*(?:vials?|via|바이알|amp(?:ule|oule)?s?|앰플|tab(?:let)?s?|정|cap(?:sule)?s?|캡슐|bags?|백|bottles?|병|syr(?:inge)?s?|포|packs?|[TVAC](?![A-Za-z]))/i;
 
 function fractionalDoseFact(source: string, fact: DoseFact & { drug: string }): (DoseFact & { drug: string }) | null {
+  // 농도·비율 단위(mg/mL, mcg/mL, IU/mL 등)에는 바이알/제형 분수 배율을 곱하지 않는다.
+  if (fact.unit.includes('/')) return null;
   const afterLine = source.slice(fact.end, fact.end + 48).split(/[\r\n]/, 1)[0];
   const match = afterLine.match(FRACTIONAL_DOSE_AFTER_RE);
   if (!match) return null;
@@ -191,7 +219,7 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
   const factsOf = (source: string, owner = '') => {
     const table = tabularConcentrationFacts(source, drugs);
-    const direct = doseFactsIn(source, true, table.suppressedRanges)
+    const direct = doseFactsIn(source, true, table.suppressedRanges, { drugs, owner })
       .map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
     const derived = direct.flatMap((fact) => {
       const fractional = fractionalDoseFact(source, fact);
@@ -237,7 +265,7 @@ export function validateDoseText(
 ): DoseFinding[] {
   const findings = new Map<string, DoseFinding>();
   const rowDrug = allowed.drugs.find((name) => normalizeDrugName(name) === opts.rowDrug);
-  for (const fact of doseFactsIn(text, Boolean(opts.skipReference))) {
+  for (const fact of doseFactsIn(text, Boolean(opts.skipReference), [], { drugs: allowed.drugs, owner: rowDrug })) {
     const drug = drugAt(text, fact, allowed.drugs) || (rowDrug ?? '');
     // 이름이 확인된 다른 약에만 적힌 용량은 이 약의 근거가 아니다.
     const usable = allowed.facts.filter((item) => !drug || !item.drug || item.drug === drug);

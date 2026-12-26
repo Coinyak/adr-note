@@ -26,7 +26,7 @@ import {
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
-import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import { keepTableValues } from '../../domain/verification/previousRows';
 import { ignoreUnrequestedClears } from '../../utils/clearedCells';
@@ -369,6 +369,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
       confirmed: input.previousRows,
+      externalEvidenceTexts: externalEvidenceTextsFrom(evidence, input.userRefs),
       // 평가자가 제외한 문단의 값이라도 원문에 있으면 틀린 수치가 아니다.
       spans: allSpans,
       opinion: candidateOpinion,

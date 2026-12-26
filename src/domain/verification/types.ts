@@ -159,6 +159,7 @@ export interface CrossVerificationInput {
   detail?: string;
   evidence?: LiteratureAuditInput['evidence'];
   userRefs?: LiteratureAuditInput['userRefs'];
+  externalEvidenceTexts?: readonly string[];
   meddraDictionary?: MeddraDictionarySnapshot;
   ruleEval?: { who: string };
   aiEval?: { who: string };

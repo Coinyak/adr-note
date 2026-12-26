@@ -9,6 +9,10 @@
 
 - 수정(사용자 평가 도구 표기·생략 규칙 통합 및 사후 적용): `ruleEngine.ts`가 활성 규칙 전체를 합쳐 `'마지막'`의 `'마'`나 부정·유지 문구까지 `WHO-UMC` 삭제로 오인하던 문제를 `toolMentionPolicy.ts`로 통합했습니다. 규칙별·도구별 긍정/부정(이중 부정 포함) 의도를 독립 해석해 `ruleCompiler`의 `toolMention` 슬롯에서 앱 기본 폴백 충돌 문구를 제거하며, V5 교차검증과 수리가 끝난 최종 검토의견(단문·장문·대체 경로·로컬 생성기 공통)에서 명시적으로 생략된 도구 명칭만 등급·구조화 데이터(`causality.who`)·문법 훼손 없이 제거합니다.
 
+- 수정(V3 문헌 수치와 환자 수치 분리): `numericGuard.ts`에 `externalEvidenceTexts` 채널을 환자 원문(`spanEntries`/`confirmed`)과 분리해 추가했습니다. 검토의견(`opinion`)의 개별 절이 ① 명시적 외부 문헌 귀속 표현(`문헌/논문/참고자료/허가사항/증례보고`)을 포함하고 ② 환자 주어(`본 환자/이 환자/환자의` 등)가 없으며 ③ 실제 외부 자료에 동일한 검사명·수치·단위가 존재할 때만 V3 예외를 허용합니다. `"문헌을 참고했을 때 본 환자의 ALT는 300 U/L"` 같은 환자 오기재와 외부 근거 없는 문헌 수치는 계속 차단합니다.
+
+- 수정(V3 농도·쌍별 검사값·독립 U 용량·신장/병변 파서 후속 개선): 분수 바이알/제형 파생 용량 계산(`fractionalDoseFact`)이 농도·비율 단위(`mg/mL` 등)에는 적용되지 않도록 차단하고, `pairedAnalyteRangesIn` 및 `extractAnalyteEntries`로 파싱된 검사값 구간을 원문·출력 용량 파서 모두에서 제외했습니다. `SINGLE_DOSAGE_RE`와 `normalizeDosageToken`에 독립 `U` 투여 단위 정규화(`iu`)를 추가하되 표 칸 소유자·알려진 약물 인접·명시적 투여 문맥이 없는 독립 `U` 및 `/L`·`/dL` 단위는 용량에서 제외합니다. 또한 환자 신장(`cm`)과 피부 병변(`cm`)이 같은 문장에 있을 때 절 경계와 가장 가까운 측정 대상 맥락으로 구분해 병변 길이가 신장 근거로 혼입되지 않도록 고쳤습니다.
+
 - 수정(V6 인용 정규화 일치·사용자 참고자료 출처 구분·허가사항 약물 일치성): `citationAudit.ts`의 부분 문자열 `.includes()` 검사를 정규화된 PMID·DOI·공식 URL 집합 일치(`extractNormalizedCitationKeys`)로 교체해 부분 번호·관리번호 오일치를 차단합니다. `userRefs`를 공식 `evidence`와 분리해 V6에 전달하고, 공식 확인·사용자 제공(외부 미검증, 환각 오류/수리 비유발)·링크 전용(warning)·미제공(error)·외부 불일치(error)를 구분합니다. 또한 긍정적 허가사항 약물 기재 주장에 다른 약의 동일 증상 문헌만 있을 때 V6 불일치 경고를 띄웁니다.
 
 - 수정(문헌 조회 최신성·제품 일치성): 초장문 분해 리뷰 Step B의 문헌 조회 결과가 최신 요청이 아닌 것으로 판정되면(`isLatestEvidenceResult`) Step C 프롬프트·`queriedTargetKeys`·실패 목록·fallback 저장 어디에도 반영되지 않도록 진입 시점에서 차단합니다. 또한 `resolveStepBLiteraturePlan()`이 `productStem`뿐 아니라 `hasIdentityConflict()`를 재사용해 제형·함량·회사·제품 변형이 다른 의심약(예: `합성약정 5mg` 대비 `합성약주 5mg`·`합성약정 10mg`)을 기존 문헌으로 덮지 않고 추가 조회하도록 고쳤습니다(성분 공통 OpenFDA/PubMed 근거 재사용은 유지).

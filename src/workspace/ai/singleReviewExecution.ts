@@ -29,7 +29,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { buildMeddraReviewSources, parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
-import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { keepTableValues } from '../../domain/verification/previousRows';
 import { compileRules } from '../../domain/governance/ruleCompiler';
 import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
@@ -161,9 +161,12 @@ async function verifySingleReview(
   };
   // 파생 계산과 규칙 평가 전에 V3로 확인된 필드만 먼저 보류한다.
   // 적용 전 AI 후보(표·검토의견·상세내용/정리본)를 모두 기존 원문과 대조한다.
+  const evidence = opts.evidence.length ? opts.evidence : opts.working.evidence;
+  const externalEvidenceTexts = externalEvidenceTextsFrom(evidence, opts.userRefs);
   const preliminaryNumeric = verifyNumericFormulationGuard({
     rawText,
     confirmed: opts.working,
+    externalEvidenceTexts,
     spans: doc?.spans,
     opinion: parsed.data.opinion,
     detail: parsed.data.detail,
@@ -194,7 +197,8 @@ async function verifySingleReview(
     annotations: doc?.annotations,
     opinion: parsed.data.opinion ?? opts.working.opinion,
     detail: opts.working.detail,
-    evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
+    evidence,
+    externalEvidenceTexts,
     userRefs: opts.userRefs,
     meddraDictionary,
     facts,
