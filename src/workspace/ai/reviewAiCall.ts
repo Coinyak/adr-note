@@ -46,7 +46,7 @@ import {
   sanitizeNumericParsedReview,
   type ParsedReview,
 } from './reviewReplySpans';
-import { repullEmrSpans } from './emrRepull';
+import { repullEmrSpansForRows } from './emrRepull';
 import { buildSingleReviewPrompt, caseForReviewPrompt } from './singleReviewPrompt';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { buildMeddraReviewSources, parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
@@ -77,6 +77,7 @@ export interface ReviewAiCallOptions {
   userRefs: UserRefItem[];
   pathBCases: PathBCase[];
   evidence: LiteratureItem[];
+  queriedLiteratureKeys?: ReadonlySet<string>;
   confirmedAnswers: EditQuestionItem[];
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
@@ -92,6 +93,7 @@ export interface ReviewAiCallOptions {
     target: AdrCase,
     signal?: AbortSignal,
     onProgress?: (message: string) => void,
+    excludeKeys?: Set<string>,
   ) => Promise<EvidenceFetchResult>;
 }
 
@@ -100,6 +102,8 @@ export type ReviewAiCallResult = AdrJsonRetryResult & {
   meddraExtraction?: { rawTerms: unknown[]; segments?: MeddraSourceSegment[] };
   /** 제외한 문단을 본문에서 고쳐 써서 함께 보낸 줄. */
   rewrittenExcluded?: string[];
+  /** 분해 리뷰 Step B에서 새로 조회한 문헌 결과. */
+  literatureFetch?: EvidenceFetchResult;
 };
 
 /** AI에게 보내는 평가자의 표. 전송 승인 화면과 환자 이름 검색이 같은 글을 본다. */
@@ -196,32 +200,14 @@ async function collectRepullHits(
   rows: StepAExtraction,
 ): Promise<EmrSpanSearchHit[]> {
   if (!doc || !rawText.trim()) return [];
-  const queries = Array.from(new Set([
-    ...rows.adrRows.map((row) => String(row.term ?? '').trim()),
-    ...rows.suspectRows.map((row) => String(row.drug ?? '').trim()),
-    ...rows.concomRows.map((row) => String(row.drug ?? '').trim()),
-  ].filter((query) => query.length >= 2))).slice(0, 6);
-  const hits: EmrSpanSearchHit[] = [];
-  const seen = new Set<string>();
-  for (const query of queries) {
-    const repull = await repullEmrSpans({
-      caseId: opts.working.id,
-      query,
-      rawText,
-      doc,
-      skipExcluded: true,
-      limit: 6,
-      primaryDept: opts.working.dept,
-      referenceDate: opts.working.dateSort,
-    });
-    for (const hit of repull.hits) {
-      const key = `${hit.span.sourceId}:${hit.span.spanId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      hits.push(hit);
-    }
-  }
-  return hits;
+  return (await repullEmrSpansForRows({
+    caseId: opts.working.id,
+    rawText,
+    doc,
+    rows,
+    primaryDept: opts.working.dept,
+    referenceDate: opts.working.dateSort,
+  })).hits;
 }
 
 async function verifySingleReview(
@@ -442,15 +428,18 @@ async function decomposedReviewCall(
     throw new Error(lastError || 'AI 분해 리뷰 호출 실패');
   };
   const fetchCase = opts.fetchEvidenceForCase;
+  let stepBFetch: EvidenceFetchResult | undefined;
   const fetchEvidence = fetchCase
-    ? async (rows: StepAExtraction) => {
+    ? async (rows: StepAExtraction, excludeKeys?: ReadonlySet<string>) => {
         const provisional: AdrCase = {
           ...opts.working,
           adrRows: rows.adrRows,
           suspectRows: rows.suspectRows,
           concomRows: rows.concomRows,
         };
-        const fetched = await fetchCase(provisional, opts.signal, opts.reportProgress);
+        const exclude = excludeKeys?.size ? new Set(excludeKeys) : undefined;
+        const fetched = await fetchCase(provisional, opts.signal, opts.reportProgress, exclude);
+        stepBFetch = fetched;
         return fetched.items;
       }
     : undefined;
@@ -477,6 +466,7 @@ async function decomposedReviewCall(
       reviewInstruction: opts.userPrompt,
       skipLiterature: opts.skipLiterature,
       evidence: opts.evidence,
+      queriedLiteratureKeys: opts.queriedLiteratureKeys,
       userRefs: opts.userRefs,
       previousRows: {
         adrRows: opts.working.adrRows,
@@ -529,7 +519,7 @@ async function decomposedReviewCall(
       sourceLabel: '원시 EMR',
     })),
   };
-  return { live: lastOk, parsed, verification, meddraExtraction };
+  return { live: lastOk, parsed, verification, meddraExtraction, ...(stepBFetch ? { literatureFetch: stepBFetch } : {}) };
 }
 
 /**

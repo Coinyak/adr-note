@@ -43,7 +43,8 @@ import {
   WHOLE_SOURCE_MAX_CHARS,
 } from '../../utils/promptStages';
 import { runTargetedRepair } from './targetedRepair';
-import { repullEmrSpans } from './emrRepull';
+import { repullEmrSpansForRows } from './emrRepull';
+import { resolveStepBEvidence } from './reviewLiterature';
 import { collectEventTimeline, formatTimeline, type TimelineEvent } from './eventTimeline';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
@@ -78,6 +79,7 @@ export interface LongEmrPipelineInput {
   reviewInstruction?: string;
   skipLiterature?: boolean;
   evidence?: readonly LiteratureItem[];
+  queriedLiteratureKeys?: ReadonlySet<string>;
   /** 요청 시점에 선택된 사용자 참고자료. 검토의견 합성 단계(Step C)에만 전달한다. */
   userRefs?: readonly UserRefItem[];
   /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
@@ -100,7 +102,10 @@ export interface LongEmrPipelineInput {
     prompt: string,
     meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ) => Promise<string>;
-  fetchEvidence?: (rows: StepAExtraction) => Promise<LiteratureItem[]> | LiteratureItem[];
+  fetchEvidence?: (
+    rows: StepAExtraction,
+    excludeKeys?: ReadonlySet<string>,
+  ) => Promise<LiteratureItem[]> | LiteratureItem[];
   evaluateRules?: (rows: StepAExtraction) => Promise<PipelineRuleEval> | PipelineRuleEval;
 }
 
@@ -290,16 +295,13 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
   const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
   const [evidence, ruleEval] = await Promise.all([
-    (async (): Promise<LiteratureItem[]> => {
-      if (input.evidence?.length) return [...input.evidence];
-      if (input.skipLiterature || !input.fetchEvidence) return input.evidence ? [...input.evidence] : [];
-      try {
-        const fetched = await input.fetchEvidence(rows);
-        return fetched.length > 0 ? [...fetched] : input.evidence ? [...input.evidence] : [];
-      } catch {
-        return input.evidence ? [...input.evidence] : [];
-      }
-    })(),
+    resolveStepBEvidence({
+      rows,
+      existingEvidence: input.evidence,
+      queriedKeys: input.queriedLiteratureKeys,
+      skipLiterature: input.skipLiterature,
+      fetchEvidence: input.fetchEvidence,
+    }),
     (async (): Promise<PipelineRuleEval> => {
       if (input.ruleEval) return input.ruleEval;
       if (!input.evaluateRules) return fallbackRule.ruleEval;
@@ -308,36 +310,15 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   ]);
 
   // Step B-2: 원문 스팬 온디맨드 재조회. 평가자가 제외한 문단은 뺀다(리뷰 요청 또는 추출 표의 핵심 용어 기준).
-  const repullQueries = input.repullQueries?.length
-    ? [...input.repullQueries]
-    : [
-        ...rows.adrRows.map((row) => String(row.term ?? '').trim()),
-        ...rows.suspectRows.map((row) => String(row.drug ?? '').trim()),
-        ...rows.concomRows.map((row) => String(row.drug ?? '').trim()),
-      ];
-  const repullBlocks: string[] = [];
-  const repullHits: EmrSpanSearchHit[] = [];
-  const repullSeen = new Set<string>();
-  for (const query of Array.from(new Set(repullQueries.filter((item) => item.length >= 2))).slice(0, 6)) {
-    if (!query.trim()) continue;
-    const repull = await repullEmrSpans({
-      caseId,
-      query,
-      rawText: rawEmr,
-      doc,
-      skipExcluded: true,
-      limit: 6,
-      primaryDept: input.primaryDept,
-      referenceDate: input.referenceDate,
-    });
-    if (repull.contextBlock) repullBlocks.push(repull.contextBlock);
-    for (const hit of repull.hits) {
-      const key = `${hit.span.sourceId}:${hit.span.spanId}`;
-      if (repullSeen.has(key)) continue;
-      repullSeen.add(key);
-      repullHits.push(hit);
-    }
-  }
+  const { blocks: repullBlocks, hits: repullHits } = await repullEmrSpansForRows({
+    caseId,
+    rawText: rawEmr,
+    doc,
+    rows,
+    queries: input.repullQueries,
+    primaryDept: input.primaryDept,
+    referenceDate: input.referenceDate,
+  });
   const citedFallback = wholeSource ? '' : collectStepACitedContext(rows, spans, new Set(repullHits.map((hit) => hit.span.spanId)));
   const repullContext = [...repullBlocks, ...(citedFallback ? [citedFallback] : [])].join('\n\n');
 
