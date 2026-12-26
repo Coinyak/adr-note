@@ -13,7 +13,10 @@ const TOOL_PATTERNS: ReadonlyArray<readonly [EvalToolKey, RegExp]> = [
   ['ctcae', /\bCTCAE\b/i],
 ];
 const ALL_TOOLS_RE = /(?:(?:평가|판정)\s*도구|도구\s*(?:명칭|이름|약어)|판정\s*도구\s*약어|약어)/;
-const NAMING_REF_RE = /(?:명칭|이름|단어|표기|약어)/;
+const NAMING_REF_TOKEN_RE =
+  /(?<![가-힣A-Za-z0-9])(?:명칭|이름|단어|표기|약어)(?=$|[^가-힣]|(?:은|는|이|가|을|를|만|도|의|으로|로|에|에서|이나|나)(?![가-힣]))/g;
+const ANAPHORIC_PREFIX_RE =
+  /(?:^|[\s,(])(?:그|해당|동|위|이|단|다만|절대|직접|별도로|가능하면|항상|반드시)$|(?:에서|에서는|에는|에|만|도|으로|로|부터|까지)$|[,:(]$/;
 const CLAUSE_SPLIT_RE = /[.;\n]+|,|\s+(?:그리고|반면)\s+|(?:하되|이되|지만|으나|는데|하고|하며|이고|이며)(?=\s|$)/;
 const DOUBLE_NEGATION_KEEP_RE = /(?:빼|제외|생략|삭제|숨기|숨겨|지우)(?:하)?지\s*(?:말|마|않)/;
 const SUPPRESS_VERB_RE =
@@ -43,6 +46,14 @@ function detectIntentInClause(clause: string): ToolMentionIntent | null {
   return null;
 }
 
+function hasAnaphoricNamingRef(clause: string): boolean {
+  for (const match of clause.matchAll(NAMING_REF_TOKEN_RE)) {
+    const before = clause.slice(0, match.index ?? 0).trim();
+    if (!before || ANAPHORIC_PREFIX_RE.test(before)) return true;
+  }
+  return false;
+}
+
 /**
  * 단일 규칙 문장에서 평가 도구별 표기(mention)·생략(suppress) 의도를 독립적으로 추출한다.
  * 여러 규칙을 문자열로 합쳐 판단하지 않으므로 다른 규칙의 단어('마지막'의 '마' 등)가 섞이지 않는다.
@@ -55,7 +66,7 @@ export function parseToolMentionDirectives(ruleText: string): ToolMentionDirecti
     const explicit = detectToolsInClause(clause);
     const subjects = explicit.length > 0
       ? explicit
-      : NAMING_REF_RE.test(clause) ? lastSubjects : [];
+      : hasAnaphoricNamingRef(clause) ? lastSubjects : [];
     if (explicit.length > 0) lastSubjects = explicit;
     if (subjects.length === 0) continue;
     const intent = detectIntentInClause(clause);
@@ -118,6 +129,27 @@ export function resolveToolMentionPolicy(
   return policy;
 }
 
+const KO_PARTICLE_TAIL = '(?:으로|로|에\\s*따라|에서|은|는|이|가)(?![가-힣])';
+const toolSuffix = (nouns: string) =>
+  `(?:\\s*(?:${nouns})(?:${KO_PARTICLE_TAIL}|(?![가-힣]))|${KO_PARTICLE_TAIL})?`;
+
+const WHO_MENTION_RE = new RegExp(
+  `\\bWHO[-\\s]?UMC${toolSuffix('기준상?|등급상?|판정상?|평가상?')}(?:\\s*라는\\s*단어(?:는|은|를)?(?![가-힣])|\\s*[:：])?\\s*`,
+  'gi',
+);
+const NARANJO_MENTION_RE = new RegExp(
+  `(?:\\bNaranjo\\b|나란조)${toolSuffix('척도상?|알고리즘상?|기준상?|점수상?')}(?:\\s*[:：])?\\s*`,
+  'gi',
+);
+const KOR_MENTION_RE = new RegExp(
+  `한국형(?:\\s*v?2\\.0)?${toolSuffix('체크리스트|척도상?|기준상?|점수상?')}(?:\\s*[:：])?\\s*`,
+  'gi',
+);
+const CTCAE_MENTION_RE = new RegExp(
+  `(?:\\bNCI\\s+)?\\bCTCAE(?:\\s*v?\\d+(?:\\.\\d+)?)?${toolSuffix('기준상?|등급상?')}(?:\\s*[:：])?\\s*`,
+  'gi',
+);
+
 /**
  * V5 교차검증과 수리가 끝난 최종 검토의견에서 사용자가 명시적으로 생략을 지정한 평가 도구 명칭만 안전하게 제거한다.
  * 등급(Probable/Possible/상당히 확실함), 수치, 날짜, 약물명, 부정어, 구조화 causality.who는 변경하지 않는다.
@@ -132,22 +164,22 @@ export function applyDeterministicOpinionToolRules(
   if (policy.who === 'suppress') {
     out = out
       .replace(/\(\s*WHO[-\s]?UMC(?:\s*기준)?\s*\)/gi, '')
-      .replace(/\bWHO[-\s]?UMC(?:\s*(?:기준상?|등급상?|판정상?|평가상?))?(?:\s*(?:으로|로|에\s*따라|에서|은|는|이|가|라는\s*단어[는은를]?|[:：]))?\s*/gi, '');
+      .replace(WHO_MENTION_RE, '');
   }
   if (policy.naranjo === 'suppress') {
     out = out
       .replace(/\(\s*(?:Naranjo|나란조)(?:\s*척도)?\s*\)/gi, '')
-      .replace(/(?:\bNaranjo\b|나란조)(?:\s*(?:척도상?|알고리즘상?|기준상?|점수상?|[:：]))?\s*/gi, '');
+      .replace(NARANJO_MENTION_RE, '');
   }
   if (policy.kor === 'suppress') {
     out = out
       .replace(/\(\s*한국형(?:\s*v?2\.0)?\s*\)/gi, '')
-      .replace(/한국형(?:\s*v?2\.0)?(?:\s*(?:체크리스트|척도상?|기준상?|점수상?|[:：]))?\s*/gi, '');
+      .replace(KOR_MENTION_RE, '');
   }
   if (policy.ctcae === 'suppress') {
     out = out
       .replace(/\(\s*(?:NCI\s+)?CTCAE(?:\s*v?\d+(?:\.\d+)?)?\s*\)/gi, '')
-      .replace(/(?:\bNCI\s+)?\bCTCAE(?:\s*v?\d+(?:\.\d+)?)?(?:\s*(?:기준상?|등급상?|[:：]))?\s*/gi, '');
+      .replace(CTCAE_MENTION_RE, '');
   }
   if (out === opinion) return opinion;
   return out
