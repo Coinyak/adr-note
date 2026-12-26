@@ -156,9 +156,18 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
     const numericValue = Number(match[1].replace(/,/g, ''));
     if (unit === 'cm') {
       if (!(numericValue >= 30 && numericValue <= 250)) continue;
-      const before = text.slice(Math.max(0, start - 16), start);
-      if (/\d\s*[×x]\s*$/i.test(before)) continue;
-      if (!HEIGHT_KEYWORD_RE.test(before) && LESION_SIZE_CONTEXT_RE.test(before)) continue;
+      const rawBefore = text.slice(Math.max(0, start - 32), start);
+      if (/\d\s*[×x]\s*$/i.test(rawBefore)) continue;
+      const localBefore = rawBefore
+        .replace(/^.*(?:[,;.\n/]|\d+(?:\.\d+)?\s*(?:cm|mm|kg))/, '')
+        .trim();
+      const lastIndexOfMatch = (re: RegExp) => {
+        const matches = [...localBefore.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))];
+        return matches.length > 0 ? (matches[matches.length - 1].index ?? -1) : -1;
+      };
+      const lesionAt = lastIndexOfMatch(LESION_SIZE_CONTEXT_RE);
+      const heightAt = lastIndexOfMatch(HEIGHT_KEYWORD_RE);
+      if (lesionAt >= 0 && lesionAt > heightAt) continue;
     }
     keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
   }
@@ -319,6 +328,53 @@ const PAIRED_ANALYTE_RE = new RegExp(
   `(${PAIRED_LABEL_SOURCE})\\s*\\/\\s*(${PAIRED_LABEL_SOURCE})\\s*[:=]?\\s*${CMP_BEFORE}${NUM}\\s*\\/\\s*${CMP_BEFORE}${NUM}${UNIT}`,
   'gi',
 );
+const PAIRED_UNIT_TAIL_RE = /^\s*(?:IU|U)(?:\/L)?(?![A-Za-z0-9_])/i;
+
+interface PairedAnalyteMatch {
+  start: number;
+  end: number;
+  raw: string;
+  firstAnalyte: string;
+  secondAnalyte: string;
+  firstValue: string;
+  secondValue: string;
+  firstComparator: EvidenceComparator;
+  secondComparator: EvidenceComparator;
+  unit: string;
+}
+
+function findPairedAnalyteMatches(text: string): PairedAnalyteMatch[] {
+  const out: PairedAnalyteMatch[] = [];
+  for (const match of text.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
+    const start = match.index ?? 0;
+    const first = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[1].trim()));
+    const second = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[2].trim()));
+    if (!first || !second || first.analyte === second.analyte) continue;
+    let end = start + match[0].trimEnd().length;
+    if (!match[7]) {
+      const tail = text.slice(end, end + 8).match(PAIRED_UNIT_TAIL_RE);
+      if (tail) end += tail[0].length;
+    }
+    out.push({
+      start,
+      end,
+      raw: text.slice(start, end).trim(),
+      firstAnalyte: first.analyte,
+      secondAnalyte: second.analyte,
+      firstValue: normalizeNumberToken(match[4]),
+      secondValue: normalizeNumberToken(match[6]),
+      firstComparator: normalizeComparator(match[3] ?? ''),
+      secondComparator: normalizeComparator(match[5] ?? ''),
+      unit: match[7] ? normalizeAnalyteUnit(match[7]) : '',
+    });
+  }
+  return out;
+}
+
+/** 쌍별 슬래시 검사값(AST/ALT 30/31 IU 등)의 문자 범위를 용량 파서와 공유한다. */
+export function pairedAnalyteRangesIn(text: string): Array<{ start: number; end: number }> {
+  return findPairedAnalyteMatches(text).map(({ start, end }) => ({ start, end }));
+}
 
 // 원문은 '발진, 38.6도'처럼 이름 없이 체온을 적기도 한다.
 const UNNAMED_TEMPERATURE = { analyte: 'BT', re: analyteRegex(String.raw`(?<![\d.])(?=(?:3[4-9]|4[0-3])(?:\.\d+)?\s*(?:도|℃|°C))`), compound: false };
@@ -346,17 +402,11 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
     for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
   }
   const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
-  for (const match of text.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
-    const start = match.index ?? 0;
-    if (isSuppressed(start)) continue;
-    const first = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[1].trim()));
-    const second = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[2].trim()));
-    if (!first || !second || first.analyte === second.analyte) continue;
-    const end = start + match[0].trimEnd().length;
-    const unit = match[7] ? normalizeAnalyteUnit(match[7]) : '';
-    push(first.analyte, { raw: match[0].trim(), value: normalizeNumberToken(match[4]), comparator: normalizeComparator(match[3] ?? ''), unit, start, end });
-    push(second.analyte, { raw: match[0].trim(), value: normalizeNumberToken(match[6]), comparator: normalizeComparator(match[5] ?? ''), unit, start, end });
-    suppressedRanges.push({ start, end });
+  for (const pair of findPairedAnalyteMatches(text)) {
+    if (isSuppressed(pair.start)) continue;
+    push(pair.firstAnalyte, { raw: pair.raw, value: pair.firstValue, comparator: pair.firstComparator, unit: pair.unit, start: pair.start, end: pair.end });
+    push(pair.secondAnalyte, { raw: pair.raw, value: pair.secondValue, comparator: pair.secondComparator, unit: pair.unit, start: pair.start, end: pair.end });
+    suppressedRanges.push({ start: pair.start, end: pair.end });
   }
   for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);

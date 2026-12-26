@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(V3 농도·쌍별 검사값·독립 U 용량·신장/병변 파서 후속 개선): 분수 바이알/제형 파생 용량 계산(`fractionalDoseFact`)이 농도·비율 단위(`mg/mL` 등)에는 적용되지 않도록 차단하고, `pairedAnalyteRangesIn` 및 `extractAnalyteEntries`로 파싱된 검사값 구간을 원문·출력 용량 파서 모두에서 제외했습니다. `SINGLE_DOSAGE_RE`와 `normalizeDosageToken`에 독립 `U` 투여 단위 정규화(`iu`)를 추가하되 표 칸 소유자·알려진 약물 인접·명시적 투여 문맥이 없는 독립 `U` 및 `/L`·`/dL` 단위는 용량에서 제외합니다. 또한 환자 신장(`cm`)과 피부 병변(`cm`)이 같은 문장에 있을 때 절 경계와 가장 가까운 측정 대상 맥락으로 구분해 병변 길이가 신장 근거로 혼입되지 않도록 고쳤습니다.
+
 - 수정(의견 작성 전 새 의심약 문헌 선조회): 초장문 분해 파이프라인(`longEmrPipeline.ts`)의 Step B에서 기존 문헌(`input.evidence`)이 있다는 이유로 추가 조회를 건너뛰어 Step A가 새로 찾은 의심약의 문헌이 Step C 의견 작성 전에 빠지던 문제를 고쳤습니다. 이제 이미 조회한 키(`queriedLiteratureKeys`) 및 기존 문헌(성분명·정확한 제품명 stem 기준, 접두 오일치 방지)과 대조해 미조회 의심약만 추가 조회·중복 없이 병합하고, `useReviewWorkflow.ts`에서 Step B 조회 결과를 이어받아 사후 중복 재조회를 없앱니다. `skipLiterature`와 조회 실패 시 기존 문헌 보존, 무효화된 요청 키 비오염 규칙은 그대로 유지합니다.
 
 - 수정(수치·농도·분수 바이알·LDL·병변 파서 5종 개선 및 상세내용 수리 연결): `detail`·`revisedDetail`의 `missing_evidence`는 기존대로 `error`로 차단하고, 원문에 실제로 존재하는 수치를 놓치던 파서 결함 5종을 공용 파서에서 바로잡았습니다(① 농도표 혼합 참고범위·단위 셀 `10~20 ug/mL` 분리·억제 ② `1g IV 0.5 via` 등 분수 바이알/제형 실투여 파생 용량 ③ `LDL Cholesterol` 별칭·날짜 없는 범위 포함 검사표 ④ `AST/ALT 30/31 U` 쌍별 슬래시 검사값 ⑤ 피부 병변 `cm`와 환자 신장 `cm` 구분). 장문 Step C 국소 수리 프롬프트에 `detail`을 포함해 실제 오류를 1회 교정할 수 있게 했고, `crossVerify.ts`의 `needsTargetedRepair`도 V1·V3 `error`만 집계하도록 일치시켰습니다.
