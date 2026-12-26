@@ -2,7 +2,7 @@
 const COMPOUND_CANDIDATE_RE =
   /\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*\/\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
 const SINGLE_DOSAGE_RE =
-  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu|units?|단위)(?:\s*\/\s*(?:ml|l|mg|g))?(?![A-Za-z0-9_])/gi;
+  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_/]))(?:\s*\/\s*(?:ml|l|mg|g))?(?![A-Za-z0-9_])/gi;
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;
@@ -93,7 +93,7 @@ export function normalizeDosageToken(raw) {
     .replace(/\s+/g, '')
     .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
     .replace(/(?<=\d)(?:ug|[µμ]g)/gi, 'mcg')
-    .replace(/(?<=\d)(?:units?|단위)/gi, 'iu')
+    .replace(/(?<=\d)(?:units?|단위|u(?![a-z]))/gi, 'iu')
     .toLowerCase();
 }
 
@@ -135,6 +135,7 @@ export function findCompoundStrengths(text) {
     if (segments.length < 2) continue;
     if (!hasDosageUnit(normalized) && segments.length === 2) continue;
     if (VITAL_PREFIX_RE.test(source.slice(Math.max(0, index - 14), index))) continue;
+    if (/^\s*\/\s*(?:dl|l)\b/i.test(source.slice(index + raw.length, index + raw.length + 8))) continue;
     if (isDateLikeTuple(segments, hasDosageUnit(normalized))) continue;
     const unitMatch = normalized.match(DOSAGE_UNIT_SUFFIX_RE);
     matches.push({

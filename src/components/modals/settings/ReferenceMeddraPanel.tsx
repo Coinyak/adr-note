@@ -75,7 +75,7 @@ export const ReferenceMeddraPanel: React.FC<ReferenceMeddraPanelProps> = ({
                 className="btn-primary-sm"
                 onClick={() => {
                   if (!state.newRefName.trim()) return;
-                  const summary = state.newRefSummary.trim() || '요약 미입력';
+                  const summary = state.newRefSummary.trim();
                   setUserRefs([
                     { id: `r_${Date.now()}`, name: state.newRefName.trim(), role: state.newRefRole, summary },
                     ...userRefs,
@@ -114,7 +114,7 @@ export const ReferenceMeddraPanel: React.FC<ReferenceMeddraPanelProps> = ({
                   </button>
                 </div>
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>{r.summary}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>{r.summary.trim() || '요약 미입력'}</div>
             </div>
           ))}
         </>

@@ -13,6 +13,12 @@ export interface TargetedRepairInput {
   opinion?: string;
   detail?: string;
   reasoning?: unknown;
+  /** 수리 중에도 유지해야 할 활성 사용자 작성 규칙. */
+  ruleBlock?: string;
+  /** 수리 중에도 유지해야 할 선조회 공식 문헌 근거. */
+  evidenceContext?: string;
+  /** 수리 중에도 유지해야 할 실질적 사용자 참고자료. */
+  userRefsBlock?: string;
 }
 
 /** 치명적 V1~V3 위반 항목만 지적해 1회 국소 수리 프롬프트를 만든다. */
@@ -30,6 +36,11 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     ...(input.spans?.length
       ? ['[원문 스팬 — 인용은 반드시 이 스팬에서만]', formatSpanBlock(input.spans)]
       : []),
+    ...(input.ruleBlock?.trim()
+      ? ['[유지할 사용자 작성 규칙 — 수정 대상 외 문체·규칙을 보존]', input.ruleBlock.trim()]
+      : []),
+    ...(input.evidenceContext?.trim() ? [input.evidenceContext.trim()] : []),
+    ...(input.userRefsBlock?.trim() ? [input.userRefsBlock.trim()] : []),
     `[수리 대상 JSON]\n${JSON.stringify({
       adrRows: input.rows.adrRows,
       suspectRows: input.rows.suspectRows,
@@ -42,7 +53,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',
     '- 원문 스팬에 존재하는 spanId와 quote만 사용하고, 수치·날짜·함량·제형을 원문과 일치시킨다.',
     KAERS_VALUE_RULE,
-    '- 위반이 없는 행은 그대로 둔다. 동일한 JSON 구조와 필드를 유지해 반환한다.',
+    '- 위반이 없는 행은 그대로 두고, 활성 사용자 규칙·유효한 문헌 근거·문체를 훼손하지 않는다. 동일한 JSON 구조와 필드를 유지해 반환한다.',
   ].join('\n\n');
 }
 

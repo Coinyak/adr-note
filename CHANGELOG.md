@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+- 수정(사용자 참고자료 프롬프트 통합·placeholder 제거·수리 맥락 유지): 공용 `userRefsPrompt.ts`를 신설해 단문(`chatPrompt.ts`)·장문(`promptStages.ts`)·V6(`citationAudit.ts`)·국소 수리(`targetedRepair.ts`)가 동일한 실질 자료 필터(`요약 미입력` 등 제외)와 역할별·지시문 비승격 안내를 공유합니다. 장문 Step C 프롬프트의 `"공식 문헌만 사용한다."` 상충 문구를 해소하고, `ReferenceMeddraPanel`이 빈 요약을 `''`로 저장(화면 표시만 `'요약 미입력'`)하게 변경했으며, Stage C 국소 수리 프롬프트에도 활성 사용자 규칙·공식 문헌·실질적 참고자료가 유지되도록 연결했습니다(`MAX_REPAIR_CALLS = 1` 유지).
+
+- 수정(사용자 평가 도구 표기·생략 규칙 통합 및 사후 적용): `ruleEngine.ts`가 활성 규칙 전체를 합쳐 `'마지막'`의 `'마'`나 부정·유지 문구까지 `WHO-UMC` 삭제로 오인하던 문제를 `toolMentionPolicy.ts`로 통합했습니다. 규칙별·도구별 긍정/부정(이중 부정 포함) 의도를 독립 해석해 `ruleCompiler`의 `toolMention` 슬롯에서 앱 기본 폴백 충돌 문구를 제거하며, V5 교차검증과 수리가 끝난 최종 검토의견(단문·장문·대체 경로·로컬 생성기 공통)에서 명시적으로 생략된 도구 명칭만 등급·구조화 데이터(`causality.who`)·문법 훼손 없이 제거합니다.
+
+- 수정(V3 문헌 수치와 환자 수치 분리): `numericGuard.ts`에 `externalEvidenceTexts` 채널을 환자 원문(`spanEntries`/`confirmed`)과 분리해 추가했습니다. 검토의견(`opinion`)의 개별 절이 ① 명시적 외부 문헌 귀속 표현(`문헌/논문/참고자료/허가사항/증례보고`)을 포함하고 ② 환자 주어(`본 환자/이 환자/환자의` 등)가 없으며 ③ 실제 외부 자료에 동일한 검사명·수치·단위가 존재할 때만 V3 예외를 허용합니다. `"문헌을 참고했을 때 본 환자의 ALT는 300 U/L"` 같은 환자 오기재와 외부 근거 없는 문헌 수치는 계속 차단합니다.
+
+- 수정(V3 농도·쌍별 검사값·독립 U 용량·신장/병변 파서 후속 개선): 분수 바이알/제형 파생 용량 계산(`fractionalDoseFact`)이 농도·비율 단위(`mg/mL` 등)에는 적용되지 않도록 차단하고, `pairedAnalyteRangesIn` 및 `extractAnalyteEntries`로 파싱된 검사값 구간을 원문·출력 용량 파서 모두에서 제외했습니다. `SINGLE_DOSAGE_RE`와 `normalizeDosageToken`에 독립 `U` 투여 단위 정규화(`iu`)를 추가하되 표 칸 소유자·알려진 약물 인접·명시적 투여 문맥이 없는 독립 `U` 및 `/L`·`/dL` 단위는 용량에서 제외합니다. 또한 환자 신장(`cm`)과 피부 병변(`cm`)이 같은 문장에 있을 때 절 경계와 가장 가까운 측정 대상 맥락으로 구분해 병변 길이가 신장 근거로 혼입되지 않도록 고쳤습니다.
+
+- 수정(V6 인용 정규화 일치·사용자 참고자료 출처 구분·허가사항 약물 일치성): `citationAudit.ts`의 부분 문자열 `.includes()` 검사를 정규화된 PMID·DOI·공식 URL 집합 일치(`extractNormalizedCitationKeys`)로 교체해 부분 번호·관리번호 오일치를 차단합니다. `userRefs`를 공식 `evidence`와 분리해 V6에 전달하고, 공식 확인·사용자 제공(외부 미검증, 환각 오류/수리 비유발)·링크 전용(warning)·미제공(error)·외부 불일치(error)를 구분합니다. 또한 긍정적 허가사항 약물 기재 주장에 다른 약의 동일 증상 문헌만 있을 때 V6 불일치 경고를 띄웁니다.
+
+- 수정(문헌 조회 최신성·제품 일치성): 초장문 분해 리뷰 Step B의 문헌 조회 결과가 최신 요청이 아닌 것으로 판정되면(`isLatestEvidenceResult`) Step C 프롬프트·`queriedTargetKeys`·실패 목록·fallback 저장 어디에도 반영되지 않도록 진입 시점에서 차단합니다. 또한 `resolveStepBLiteraturePlan()`이 `productStem`뿐 아니라 `hasIdentityConflict()`를 재사용해 제형·함량·회사·제품 변형이 다른 의심약(예: `합성약정 5mg` 대비 `합성약주 5mg`·`합성약정 10mg`)을 기존 문헌으로 덮지 않고 추가 조회하도록 고쳤습니다(성분 공통 OpenFDA/PubMed 근거 재사용은 유지).
+
+- 수정(다시 연 문서의 KAERS 복사 전 경고 재검증): 저장 후 다시 연 문서는 메모리의 `reviewVerification`이 비어 있어 검토의견·상세내용의 원문 대조 필요 수치나 V5 치명 오류가 복사 전 배너에서 사라지던 문제를 고쳤습니다. 이제 `kaersCopyWarnings`는 과거 `reviewVerification` 인자를 받지 않고 현재 문서(`opinion`·`detail`·`resolveOriginText`·표·등급)만으로 V3·V5를 일관되게 재검증합니다. V5 검증은 `resolveRepresentativePairFacts`로 대표 등급이 유일하게 식별되는 쌍의 근거(확인 질문 답변·쌍별 및 단일 쌍 한국형 8번 +3 잠금)를 쌍별 평가와 공유해 의심약 행 순서와 무관하게 판정하고, `extractExplicitOpinionWhoKey`로 명시적 WHO-UMC 긍정 결론 문구만 보수적으로 추출해 Naranjo·한국형 등급·부정·가정·비교·모호 표현과 혼동하지 않습니다. `KaersTabPanel`은 경고 관련 필드만 감시해 250ms 디바운스로 재계산하고, 250ms 이내 즉시 복사 시 `flushSync`로 복사 직전 배너를 DOM에 반영합니다.
+
 - 수정(의견 작성 전 새 의심약 문헌 선조회): 초장문 분해 파이프라인(`longEmrPipeline.ts`)의 Step B에서 기존 문헌(`input.evidence`)이 있다는 이유로 추가 조회를 건너뛰어 Step A가 새로 찾은 의심약의 문헌이 Step C 의견 작성 전에 빠지던 문제를 고쳤습니다. 이제 이미 조회한 키(`queriedLiteratureKeys`) 및 기존 문헌(성분명·정확한 제품명 stem 기준, 접두 오일치 방지)과 대조해 미조회 의심약만 추가 조회·중복 없이 병합하고, `useReviewWorkflow.ts`에서 Step B 조회 결과를 이어받아 사후 중복 재조회를 없앱니다. `skipLiterature`와 조회 실패 시 기존 문헌 보존, 무효화된 요청 키 비오염 규칙은 그대로 유지합니다.
 
 - 수정(수치·농도·분수 바이알·LDL·병변 파서 5종 개선 및 상세내용 수리 연결): `detail`·`revisedDetail`의 `missing_evidence`는 기존대로 `error`로 차단하고, 원문에 실제로 존재하는 수치를 놓치던 파서 결함 5종을 공용 파서에서 바로잡았습니다(① 농도표 혼합 참고범위·단위 셀 `10~20 ug/mL` 분리·억제 ② `1g IV 0.5 via` 등 분수 바이알/제형 실투여 파생 용량 ③ `LDL Cholesterol` 별칭·날짜 없는 범위 포함 검사표 ④ `AST/ALT 30/31 U` 쌍별 슬래시 검사값 ⑤ 피부 병변 `cm`와 환자 신장 `cm` 구분). 장문 Step C 국소 수리 프롬프트에 `detail`을 포함해 실제 오류를 1회 교정할 수 있게 했고, `crossVerify.ts`의 `needsTargetedRepair`도 V1·V3 `error`만 집계하도록 일치시켰습니다.

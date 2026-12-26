@@ -7,7 +7,7 @@ import type {
 import type { EditQuestionItem } from '../../types/adr';
 import { verifySpanConTextGuard } from './spanGuard';
 import { verifyFullTemporalGuard } from './temporalGuard';
-import { verifyNumericFormulationGuard } from './numericGuard';
+import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from './numericGuard';
 import { verifyParity } from './parityGuard';
 import { verifyTier1GuidelineAudit } from './guidelineAudit';
 import { verifyLiteratureCitationAudit } from './citationAudit';
@@ -48,6 +48,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
   const v3 = verifyNumericFormulationGuard({
     rawText,
     confirmed: input.caseData,
+    externalEvidenceTexts: input.externalEvidenceTexts ?? externalEvidenceTextsFrom(input.evidence ?? input.caseData?.evidence, input.userRefs),
     spans: input.spans,
     opinion,
     detail,
@@ -75,6 +76,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     opinion,
     detail,
     evidence: input.evidence ?? input.caseData?.evidence,
+    userRefs: input.userRefs,
     citationAudits: input.caseData?.citationAudits,
     adrRows,
     suspectRows,

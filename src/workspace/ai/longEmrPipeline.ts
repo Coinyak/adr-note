@@ -25,7 +25,8 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
-import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
+import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import { keepTableValues } from '../../domain/verification/previousRows';
 import { ignoreUnrequestedClears } from '../../utils/clearedCells';
@@ -42,6 +43,7 @@ import {
   choosePipelineMode,
   WHOLE_SOURCE_MAX_CHARS,
 } from '../../utils/promptStages';
+import { buildUserRefsPromptBlock } from '../../utils/userRefsPrompt';
 import { runTargetedRepair } from './targetedRepair';
 import { repullEmrSpansForRows } from './emrRepull';
 import { resolveStepBEvidence } from './reviewLiterature';
@@ -367,6 +369,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
       confirmed: input.previousRows,
+      externalEvidenceTexts: externalEvidenceTextsFrom(evidence, input.userRefs),
       // 평가자가 제외한 문단의 값이라도 원문에 있으면 틀린 수치가 아니다.
       spans: allSpans,
       opinion: candidateOpinion,
@@ -392,6 +395,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const v6 = verifyLiteratureCitationAudit({
       opinion: candidateOpinion,
       evidence,
+      userRefs: input.userRefs,
       adrRows: rows.adrRows,
       suspectRows: rows.suspectRows,
       concomRows: rows.concomRows,
@@ -414,6 +418,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         opinion,
         detail: aiDetail || undefined,
         reasoning: rows.clinicalReasoning,
+        ruleBlock: compiledRules.promptBlock,
+        evidenceContext: evidence.length ? officialContext : undefined,
+        userRefsBlock: buildUserRefsPromptBlock(input.userRefs) || undefined,
       },
       initial: { opinion, detail: aiDetail, aiWho, aiPairs },
       repair: async (prompt) => {
@@ -437,6 +444,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const heldDetail = textQuarantine.has('detail') && aiDetail ? aiDetail : undefined;
   if (textQuarantine.has('opinion')) opinion = '';
   if (textQuarantine.has('detail')) aiDetail = '';
+  // V5 교차검증과 수리가 끝난 최종 의견에만 결정론적 평가 도구 명칭 생략 규칙을 적용한다.
+  if (opinion) opinion = applyDeterministicOpinionToolRules(opinion, compiledRules);
   const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
     rowKind: record.rowKind,
     rowKey: record.rowKey,

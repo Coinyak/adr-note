@@ -11,6 +11,7 @@ import { REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_VALUE_RULE } from '../constants/kaers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { DETAIL_H1_RULES } from './detailDistill';
+import { buildUserRefsPromptBlock } from './userRefsPrompt';
 import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
@@ -194,10 +195,7 @@ export function buildStepCPrompt(params: {
     compiled.slots.find((slot) => slot.slot === 'opinionSections')?.overridden
     || params.opinionPartsOverride,
   );
-  const refs = (params.userRefs ?? [])
-    .filter((item) => item.summary.trim())
-    .map((item) => `- [${item.role}] ${item.name}: ${item.summary}`)
-    .join('\n');
+  const refsBlock = buildUserRefsPromptBlock(params.userRefs);
   const reasoningLines = !params.sourceText && params.clinicalReasoning
     ? Object.entries(params.clinicalReasoning)
         .filter(([, value]) => typeof value === 'string' && value.trim())
@@ -221,12 +219,12 @@ export function buildStepCPrompt(params: {
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
-    refs ? `[참고자료]\n${refs}` : '',
+    refsBlock,
     params.detailDistill ? DETAIL_H1_RULES : '',
     '[작성 규칙]',
     params.sourceText
-      ? '- 제공된 원문·검증 표·공식 문헌만 사용한다. 사건표가 원문과 다르면 원문을 따른다.'
-      : '- 원문 전체를 다시 받지 않고 제공된 검증 표·사건표·공식 문헌·스팬 근거만 사용한다.',
+      ? '- 환자 사실은 제공된 원문과 검증 표를 근거로 한다. 사건표가 원문과 다르면 원문을 따른다. 공식 문헌과 [참고자료]는 각 역할 범위에서 활용하되 자료에 없는 인용이나 주장은 만들지 않는다.'
+      : '- 환자 사실은 제공된 검증 표·사건표·스팬 근거로만 서술한다. 공식 문헌과 [참고자료]는 각 역할 범위에서 활용하되 자료에 없는 인용이나 주장은 만들지 않는다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',

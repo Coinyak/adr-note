@@ -3,6 +3,7 @@ import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPa
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
+import { buildUserRefsPromptBlock } from './userRefsPrompt';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { DRUG_TABLE_RULES, REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_CHOICES } from '../constants/kaers';
@@ -249,10 +250,7 @@ export function buildReportSystemPrompt(params: {
   });
   // 각 규칙·평가 기준·슬롯 값은 RuleCompiler 출력에 한 번만 담긴다.
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
-  const refs = userRefs
-    .filter((r) => r.summary.trim())
-    .map((r) => `- [${r.role}] ${r.name}: ${r.summary}`)
-    .join('\n');
+  const refsBlock = buildUserRefsPromptBlock(userRefs);
   const examples = pathBCases
     .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
     .join('\n');
@@ -310,7 +308,7 @@ export function buildReportSystemPrompt(params: {
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
       '- 문서·표·환자 정보·검토의견·평가·규칙을 수정하거나 JSON 블록(`adr-update`)을 출력하지 않는다.',
       ruleApplicationBlock,
-      refs ? `[참고자료]\n${refs}` : '',
+      refsBlock,
       lightEvalSummary,
       `[현재 보고서]\n${caseBlock}`,
       history ? `[최근 대화]\n${history}` : '',
@@ -353,7 +351,7 @@ export function buildReportSystemPrompt(params: {
       '```',
       sharedDateFactRules,
       ruleApplicationBlock,
-      refs ? `[참고자료]\n${refs}` : '',
+      refsBlock,
       examples ? `[과거 작성 예시 — 문체만 참고]\n${examples}` : '',
       lightEvalSummary,
       `[현재 보고서]\n${caseBlock}`,
@@ -429,7 +427,7 @@ export function buildReportSystemPrompt(params: {
       : scope === 'write'
         ? '- 답변 맨 끝에 아래 JSON 형식으로 작성한 제목과 상세내용만 붙인다.\n```adr-update\n{\n  "title": "",\n  "detail": ""\n}\n```'
         : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "",\n' + buildDetailDistillFieldExample(Boolean(detailDistillBlock)) + '  "revisedDetail": "",\n  "edits": [{ "orig": "", "sugg": "", "type": "spell|clinical", "desc": "" }],\n  "opinion": "",\n  "patient": { "name": "", "regNo": "", "sexAge": "", "dept": "", "dx": "", "height": "", "reporter": "" },\n  "adrRows": [{ "term": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "' + KAERS_CHOICES.outcome + '", "sae": "' + KAERS_CHOICES.sae + '", "action": "" }],\n  "suspectRows": [{ "drug": "", "dose": "", "freq": "", "interval": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "", "action": "' + KAERS_CHOICES.action + '", "rechallenge": "' + KAERS_CHOICES.rechallenge + '" }],\n  "concomRows": [{ "drug": "", "dose": "", "freq": "", "interval": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "", "action": "", "note": "" }],\n  "reportSplit": { "reason": "", "events": [{ "term": "", "drug": "" }] },\n  "symptomGroups": [{ "symptoms": [""], "diagnosis": "", "reason": "" }],\n  "causality": { "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "ctcaeReason": "항목명과 객관적 판정 근거", "kaersBox": "", "emrBox": "", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 0, "note": "" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 0, "note": "" }] }] }\n}\n```',
-    refs ? `[참고자료]\n${refs}` : '',
+    refsBlock,
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
     reportStateBlock,

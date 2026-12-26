@@ -295,6 +295,7 @@ export function useReviewWorkflow({
           sendChatRequest,
           prepareChatSession,
           fetchEvidenceForCase: (target, _s, _p, excludeKeys) => runLiteratureFetch(target, excludeKeys),
+          isLatestEvidenceResult: isLatestEvidenceRequest,
         });
         const { live, parsed, verification, meddraExtraction } = reviewAiResult;
         verificationSummary = verification;

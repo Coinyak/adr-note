@@ -2,8 +2,9 @@ import { drugNameMatches } from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
 import { applyScopedAnswers } from './clarificationApply';
 
-import { evaluateCausalitySafe } from '../services/tauri/clinical';
-import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
+import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../services/tauri/clinical';
+import type { AdrCase, AdrRow, CausalityChecklistItem, PairEval, PolicyMode, SuspectRow } from '../types/adr';
+import { uniqueRepresentativePair } from '../domain/gradeStatus';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
@@ -151,6 +152,72 @@ export function replaceAiPairEvals(
 
 export { drugNameMatches } from '../utils/drugNameMatch';
 
+function deriveScopedPairFacts(
+  c: AdrCase,
+  adr: AdrRow,
+  suspect: Pick<SuspectRow, 'drug' | 'startDate' | 'action' | 'rechallenge'> | null,
+): ClinicalFactsPayload {
+  return applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
+}
+
+function hasPairSpecificTestPositive(
+  c: AdrCase,
+  facts: ClinicalFactsPayload,
+  pairKorItems: readonly CausalityChecklistItem[] | undefined,
+  singlePairCase: boolean,
+): boolean {
+  // 평가 모달의 수동 잠금은 사례 요약(evalSummary.korItems)에도 저장되므로 두 위치의 잠금을 모두 확인한다.
+  // 사례 요약 잠금은 소유 쌍을 알 수 없으므로 단일 쌍 사례에서만 이 쌍의 근거로 인정한다.
+  return facts.specificTestPositive === true
+    || hasLockedKorSpecificTestPositive(pairKorItems)
+    || (singlePairCase && hasLockedKorSpecificTestPositive(c.evalSummary.korItems));
+}
+
+/**
+ * 대표 등급을 소유한 쌍을 유일하게 식별해 쌍별 평가와 동일한 근거(확인 질문 답변·특이검사 잠금)를 반환한다.
+ * 소유 쌍이나 약물을 명확히 식별할 수 없으면 첫 의심약으로 대체하지 않고 null을 반환한다.
+ */
+export function resolveRepresentativePairFacts(
+  c: AdrCase,
+  activePairs: readonly PairEval[],
+): { pair: PairEval | null; facts: ClinicalFactsPayload } | null {
+  const realAdrs = c.adrRows.filter((r) => !isPlaceholderText(r.term));
+  const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
+  const singlePairCase = isSinglePairCase({
+    adrRows: c.adrRows,
+    suspectRows: c.suspectRows,
+    pairEvals: activePairs.length > 0 ? activePairs : c.evalSummary.pairEvals,
+  });
+  if (activePairs.length > 0) {
+    const repPair = uniqueRepresentativePair(activePairs);
+    if (!repPair) return null;
+    const adrKey = normalizePairPart(repPair.term);
+    const matchedAdrs = realAdrs.filter((r) => normalizePairPart(r.term) === adrKey);
+    if (matchedAdrs.length !== 1) return null;
+    const pairDrug = repPair.drug ? normalizePairPart(repPair.drug) : '';
+    const drugs = [...realSuspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
+    const matchedSuspect = matchDrugForPair(drugs, pairDrug);
+    if (pairDrug && !matchedSuspect) return null;
+    if (!pairDrug && realSuspects.length > 1) return null;
+    const suspect = matchedSuspect ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
+    const baseFacts = deriveScopedPairFacts(c, matchedAdrs[0], suspect);
+    const pairKorItems = matchedSuspect || (!pairDrug && singlePairCase) ? repPair.korItems : undefined;
+    const specificTestPositive = hasPairSpecificTestPositive(c, baseFacts, pairKorItems, singlePairCase);
+    return {
+      pair: repPair,
+      facts: specificTestPositive ? { ...baseFacts, specificTestPositive: true } : baseFacts,
+    };
+  }
+  if (realAdrs.length !== 1 || realSuspects.length > 1) return null;
+  const suspect = realSuspects[0] ?? null;
+  const baseFacts = deriveScopedPairFacts(c, realAdrs[0], suspect);
+  const specificTestPositive = hasPairSpecificTestPositive(c, baseFacts, undefined, true);
+  return {
+    pair: null,
+    facts: specificTestPositive ? { ...baseFacts, specificTestPositive: true } : baseFacts,
+  };
+}
+
 export async function buildPairEvalsForCase(
   c: AdrCase,
   policy: PolicyMode,
@@ -174,7 +241,7 @@ export async function buildPairEvalsForCase(
       // 확인 질문이 있다는 이유만으로 후보 쌍을 버리지 않는다. 답변은 아래 applyScopedAnswers가
       // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
+      const facts = deriveScopedPairFacts(c, adr, suspect);
       const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
       const recoveryAnswered = applyScopedAnswers(
@@ -237,11 +304,7 @@ export async function buildPairEvalsForCase(
       const hasRecoveryEvidence = hasExplicitRecoveryEvidence(
         selectPairScopedDetail(c, adr.term, suspect?.drug),
       ) || isPositiveRecoveryOutcome(adr.outcome);
-      // 평가 모달의 수동 잠금은 사례 요약(evalSummary.korItems)에도 저장되므로 두 위치의 잠금을 모두 확인한다.
-      // 사례 요약 잠금은 소유 쌍을 알 수 없으므로 단일 쌍 사례에서만 이 쌍의 근거로 인정한다.
-      const specificTestPositive = facts.specificTestPositive === true
-        || hasLockedKorSpecificTestPositive(existingLocked.korItems)
-        || (singlePairCase && hasLockedKorSpecificTestPositive(c.evalSummary.korItems));
+      const specificTestPositive = hasPairSpecificTestPositive(c, facts, existingLocked.korItems, singlePairCase);
       // 확인된 사실과 어긋나는 AI 등급만 규칙 등급으로 바꾸고, 확인하지 못한 기준은 알리기만 한다.
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
