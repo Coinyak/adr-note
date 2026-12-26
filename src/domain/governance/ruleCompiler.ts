@@ -15,6 +15,7 @@ import {
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
 import { cleanRuleText as clean, newestRulesFirst } from './ruleOrder';
+import { summarizeToolMentionSlotValue } from './toolMentionPolicy';
 import { outOfScopeReason } from './ruleScope';
 import { claimSlots, findShadow, type SlotOwners } from './ruleShadowing';
 import {
@@ -105,9 +106,7 @@ function summarizeSlotValue(
     case 'length':
       return describeLengthSlot(matched.map((item) => item.text));
     case 'toolMention':
-      return values.includes('suppress')
-        ? '판정 도구 약어 없이 등급과 근거를 연결한다. JSON의 causality.who 형식은 유지한다.'
-        : '평가 도구 약어를 필요한 곳에 표기한다. JSON의 causality.who 형식은 유지한다.';
+      return summarizeToolMentionSlotValue(matched.map((item) => item.text));
     case 'opinionSections':
       return values.includes('exclude')
         ? '사용자 지정대로 검토의견의 해당 구성을 제외한다([적용할 규칙] 참조).'

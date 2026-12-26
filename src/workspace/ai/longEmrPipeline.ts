@@ -25,6 +25,7 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
+import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import { keepTableValues } from '../../domain/verification/previousRows';
@@ -438,6 +439,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const heldDetail = textQuarantine.has('detail') && aiDetail ? aiDetail : undefined;
   if (textQuarantine.has('opinion')) opinion = '';
   if (textQuarantine.has('detail')) aiDetail = '';
+  // V5 교차검증과 수리가 끝난 최종 의견에만 결정론적 평가 도구 명칭 생략 규칙을 적용한다.
+  if (opinion) opinion = applyDeterministicOpinionToolRules(opinion, compiledRules);
   const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
     rowKind: record.rowKind,
     rowKey: record.rowKey,

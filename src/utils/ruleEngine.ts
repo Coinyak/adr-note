@@ -3,6 +3,7 @@ import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
+import { resolveToolMentionPolicy } from '../domain/governance/toolMentionPolicy';
 import { maskProtectedText } from './protectedText';
 
 export function formatDateDigits(raw: string): string {
@@ -118,7 +119,7 @@ function getRuleFlags(reportConfig: ReportConfig, opts?: LocalOpinionRuleOptions
   const rulesText = activeRules.join(' ');
   const toneSlot = compiled.slots.find((slot) => slot.slot === 'toneEnding');
   const usesUserTone = Boolean(toneSlot && toneSlot.source !== 'fallback');
-  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
+  const hideWhoWord = resolveToolMentionPolicy(compiled).who === 'suppress';
   const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
   const usePolite = usesUserTone
     ? toneSlot!.value.includes('존댓말')

@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 수정(사용자 평가 도구 표기·생략 규칙 통합 및 사후 적용): `ruleEngine.ts`가 활성 규칙 전체를 합쳐 `'마지막'`의 `'마'`나 부정·유지 문구까지 `WHO-UMC` 삭제로 오인하던 문제를 `toolMentionPolicy.ts`로 통합했습니다. 규칙별·도구별 긍정/부정(이중 부정 포함) 의도를 독립 해석해 `ruleCompiler`의 `toolMention` 슬롯에서 앱 기본 폴백 충돌 문구를 제거하며, V5 교차검증과 수리가 끝난 최종 검토의견(단문·장문·대체 경로·로컬 생성기 공통)에서 명시적으로 생략된 도구 명칭만 등급·구조화 데이터(`causality.who`)·문법 훼손 없이 제거합니다.
+
 - 수정(V6 인용 정규화 일치·사용자 참고자료 출처 구분·허가사항 약물 일치성): `citationAudit.ts`의 부분 문자열 `.includes()` 검사를 정규화된 PMID·DOI·공식 URL 집합 일치(`extractNormalizedCitationKeys`)로 교체해 부분 번호·관리번호 오일치를 차단합니다. `userRefs`를 공식 `evidence`와 분리해 V6에 전달하고, 공식 확인·사용자 제공(외부 미검증, 환각 오류/수리 비유발)·링크 전용(warning)·미제공(error)·외부 불일치(error)를 구분합니다. 또한 긍정적 허가사항 약물 기재 주장에 다른 약의 동일 증상 문헌만 있을 때 V6 불일치 경고를 띄웁니다.
 
 - 수정(문헌 조회 최신성·제품 일치성): 초장문 분해 리뷰 Step B의 문헌 조회 결과가 최신 요청이 아닌 것으로 판정되면(`isLatestEvidenceResult`) Step C 프롬프트·`queriedTargetKeys`·실패 목록·fallback 저장 어디에도 반영되지 않도록 진입 시점에서 차단합니다. 또한 `resolveStepBLiteraturePlan()`이 `productStem`뿐 아니라 `hasIdentityConflict()`를 재사용해 제형·함량·회사·제품 변형이 다른 의심약(예: `합성약정 5mg` 대비 `합성약주 5mg`·`합성약정 10mg`)을 기존 문헌으로 덮지 않고 추가 조회하도록 고쳤습니다(성분 공통 OpenFDA/PubMed 근거 재사용은 유지).

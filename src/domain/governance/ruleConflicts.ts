@@ -1,5 +1,6 @@
 import type { GovernanceConflictAxis } from '../../types/governance';
 import { findGradeDirectives, findGradeFreeze, isRestrictedTopic } from './gradeDirective';
+import { hasToolMentionConflict, parseToolMentionDirectives } from './toolMentionPolicy';
 import {
   asksForLonger,
   asksForShorter,
@@ -11,9 +12,6 @@ import {
 
 const EXTRACTION_CORE_RE = /(?:핵심만|핵심\s*위주|최소한|필요한\s*부분만|core_adr_focused|간추려|축약)/i;
 const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:원문|범위)|빠짐없이|누락없이|모두\s*보존|comprehensive_raw)/i;
-
-const TOOL_ABBR_SUPPRESS_RE = /(?:(?:도구|약어|WHO|한국형|Naranjo|CTCAE)[^.\n]{0,24}(?:약어|표기|언급)[^.\n]{0,16}(?:없이|생략|쓰지|표시하지|노출하지|제외)|판정\s*도구\s*약어\s*없이)/i;
-const TOOL_ABBR_MENTION_RE = /(?:(?:WHO[-\s]?UMC|한국형|Naranjo|CTCAE|약어)[^.\n]{0,24}(?:표기|명시|쓰|노출|포함|유지)|약어[^.\n]{0,12}(?:표기|표시|사용))/i;
 
 const SECTION_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['opinion', '검토의견'],
@@ -153,8 +151,11 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   if (EXTRACTION_CORE_RE.test(clean) || EXTRACTION_FULL_RE.test(clean)) {
     out.extractionScope = EXTRACTION_FULL_RE.test(clean) && !EXTRACTION_CORE_RE.test(clean) ? 'comprehensive_raw' : 'core_adr_focused';
   }
-  if (TOOL_ABBR_SUPPRESS_RE.test(clean)) out.toolMention = 'suppress';
-  else if (TOOL_ABBR_MENTION_RE.test(clean)) out.toolMention = 'mention';
+  const toolDirectives = parseToolMentionDirectives(clean);
+  const toolValues = Object.values(toolDirectives);
+  if (toolValues.length > 0) {
+    out.toolMention = toolValues.includes('suppress') ? 'suppress' : 'mention';
+  }
   const sections = Object.values(sectionDirectives(clean));
   if (sections.length > 0) {
     out.opinionSections = sections.includes('exclude') ? 'exclude' : 'include';
@@ -448,7 +449,7 @@ function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   if (aSlots.extractionScope && bSlots.extractionScope && aSlots.extractionScope !== bSlots.extractionScope) {
     return 'extraction_scope';
   }
-  if (aSlots.toolMention && bSlots.toolMention && aSlots.toolMention !== bSlots.toolMention) {
+  if (aSlots.toolMention && bSlots.toolMention && hasToolMentionConflict(parseToolMentionDirectives(a), parseToolMentionDirectives(b))) {
     return 'terminology_lang';
   }
   if (aSlots.languageStyle && bSlots.languageStyle && aSlots.languageStyle !== bSlots.languageStyle) {

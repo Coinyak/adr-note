@@ -31,6 +31,8 @@ import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { keepTableValues } from '../../domain/verification/previousRows';
+import { compileRules } from '../../domain/governance/ruleCompiler';
+import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
 import { buildReviewVerificationSummary, type ReviewVerificationSummary } from './reviewVerification';
 import type { AdrJsonRetryResult, PreparedChatSession } from '../usePhiGate';
 import type { ReviewAiCallOptions, ReviewAiCallResult } from './reviewAiCall';
@@ -211,6 +213,16 @@ async function verifySingleReview(
   ).values());
   const pruned = pruneV1BlockedRows(preSanitized, mergedViolations);
   const sanitized = sanitizeNumericParsedReview(pruned, mergedViolations, previousRows);
+  if (sanitized.data.opinion) {
+    const compiled = compileRules({
+      reportConfig: opts.reportConfig,
+      caseRules: opts.caseRules,
+      policy: opts.policy,
+      writingSettings: opts.writingSettings,
+      requestScope: 'review',
+    });
+    sanitized.data.opinion = applyDeterministicOpinionToolRules(sanitized.data.opinion, compiled);
+  }
   attachFallbackEvidenceSpans(doc, sanitized.data);
   const repullHits = await collectRepullHits(opts, doc, rawText, rows);
   const summary = buildReviewVerificationSummary({
