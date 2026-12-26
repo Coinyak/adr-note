@@ -5,7 +5,7 @@ import { indexEmrLocal } from '../domain/emrIndex/index';
 import type { AdrCase } from '../types/adr';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { kaersCopyWarnings } from '../workspace/kaersReportText';
+import { buildKaersReportText, kaersCopyWarnings } from '../workspace/kaersReportText';
 
 function makeCase(over: Partial<AdrCase> = {}): AdrCase {
   return {
@@ -159,7 +159,7 @@ describe('통합 회귀 검증 (#208 + #212 + #213 + #214 + #215)', () => {
     expect(out.violations.filter((v) => v.severity === 'error')).toEqual([]);
   });
 
-  test('KAERS 재열람 경고: 외부 문헌 수치와 모호 WHO 표현은 오경고하지 않고 오귀속 수치는 경고한다', () => {
+  test('KAERS 재열람 경고: 공식 문헌·현재 사용자 자료 수치와 모호 WHO 표현은 오경고하지 않고 삭제·오귀속 시 경고한다', () => {
     const base = makeCase({
       evidence: [{
         drug: '합성약 A', role: '1순위', status: '실시간 확인됨 ✓',
@@ -174,11 +174,29 @@ describe('통합 회귀 검증 (#208 + #212 + #213 + #214 + #215)', () => {
         }],
       },
     });
+    const userRefs = [{
+      id: 'u_scr', name: '사용자 참고', role: '보조 참고 (기준 아님)' as const,
+      summary: '선행 연구 SCr 3.5 mg/dL 보고.',
+    }];
 
     expect(kaersCopyWarnings({
       ...base,
-      opinion: '본 환자는 ALT 45 U/L, 문헌에서 ALT 300 U/L로 보고됨. WHO-UMC 확실함(Possible)으로 평가함.',
-    })).toEqual([]);
+      opinion: '본 환자는 ALT 45 U/L, 문헌에서 ALT 300 U/L로 보고됨. 선행 연구에서 SCr 3.5 mg/dL 사례가 보고됨. WHO-UMC 확실함(Possible)으로 평가함.',
+    }, userRefs)).toEqual([]);
+
+    expect(kaersCopyWarnings({
+      ...base,
+      opinion: '선행 연구에서 SCr 3.5 mg/dL 사례가 보고됨.',
+    }, [])).toEqual(expect.arrayContaining([expect.stringContaining('Cr 3.5mg/dl')]));
+
+    expect(kaersCopyWarnings({
+      ...base,
+      opinion: '입원 시 SCr 3.5 mg/dL로 보고됨.',
+    }, userRefs)).toEqual(expect.arrayContaining([expect.stringContaining('Cr 3.5mg/dl')]));
+
+    const refsSection = buildKaersReportText(base).sections.find((s) => s.title === '참고문헌')?.text ?? '';
+    expect(refsSection).not.toContain('SCr 3.5');
+    expect(refsSection).not.toContain('사용자 참고');
 
     expect(kaersCopyWarnings({
       ...base,

@@ -1,7 +1,7 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
 
-import type { AdrCase, ChatFieldJump, KaersCompletenessAudit, ReportConfig } from '../../types/adr';
+import type { AdrCase, ChatFieldJump, KaersCompletenessAudit, ReportConfig, UserRefItem } from '../../types/adr';
 import { computeSingleBendConnector, findJumpTargetElement, type JumpConnectorGeometry } from '../../utils/jumpConnector';
 import { KAERS_AUDIT_STATUS_LABELS } from '../../utils/kaersAudit';
 import { buildKaersReportText, kaersCopyWarnings } from '../../workspace/kaersReportText';
@@ -12,6 +12,7 @@ interface KaersTabPanelProps {
   curCase: AdrCase;
   audit: KaersCompletenessAudit;
   reportConfig?: Pick<ReportConfig, 'evalTools'>;
+  userRefs?: readonly UserRefItem[];
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
 }
@@ -20,20 +21,22 @@ const WARNINGS_DEBOUNCE_MS = 250;
 
 const WARNING_INPUT_KEYS = [
   'id', 'rawEmr', 'originalDetail', 'detail', 'opinion',
-  'suspectRows', 'concomRows', 'adrRows', 'meta',
+  'suspectRows', 'concomRows', 'adrRows', 'meta', 'evidence',
   'evalSummary', 'editQuestionItems', 'editQuestions',
 ] as const satisfies ReadonlyArray<keyof AdrCase>;
 
-type WarningSnapshot = ReadonlyArray<AdrCase[(typeof WARNING_INPUT_KEYS)[number]]>;
+type WarningSnapshot = ReadonlyArray<unknown>;
 
-const snapshotWarningInputs = (curCase: AdrCase): WarningSnapshot =>
-  WARNING_INPUT_KEYS.map((key) => curCase[key]);
+const snapshotWarningInputs = (curCase: AdrCase, userRefs?: readonly UserRefItem[]): WarningSnapshot => [
+  ...WARNING_INPUT_KEYS.map((key) => curCase[key]),
+  userRefs,
+];
 
 const warningSnapshotsEqual = (a: WarningSnapshot, b: WarningSnapshot): boolean =>
-  a.every((value, index) => Object.is(value, b[index]));
+  a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
 
 /** 오른쪽 패널의 KAERS 탭. 제출 전 완성도를 확인하고 8개 탭의 내용을 복사한다. */
-export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, reportConfig, onCopyText, onJumpToField }) => {
+export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, reportConfig, userRefs, onCopyText, onJumpToField }) => {
   const [filter, setFilter] = React.useState<'gaps' | 'all'>('gaps');
   const [activeJump, setActiveJump] = React.useState<{ jump: ChatFieldJump; sourceEl: HTMLElement } | null>(null);
   const [jumpLine, setJumpLine] = React.useState<JumpConnectorGeometry | null>(null);
@@ -65,10 +68,10 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
   const visibleItems = filter === 'all' ? audit.items : gapItems;
   const tone = audit.requiredMissingCount > 0 ? 'danger' : gapItems.length === 0 ? 'ok' : 'warn';
   const report = React.useMemo(() => buildKaersReportText(curCase, reportConfig), [curCase, reportConfig]);
-  const warningSnapshot = snapshotWarningInputs(curCase);
+  const warningSnapshot = snapshotWarningInputs(curCase, userRefs);
   const [warningsState, setWarningsState] = React.useState<{ caseId: string; items: string[] }>(() => ({
     caseId: curCase.id,
-    items: kaersCopyWarnings(curCase),
+    items: kaersCopyWarnings(curCase, userRefs),
   }));
   const computedSnapshotRef = React.useRef<WarningSnapshot>(warningSnapshot);
   const pendingSnapshotRef = React.useRef<WarningSnapshot | null>(null);
@@ -79,7 +82,7 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
     pendingSnapshotRef.current = null;
   }, []);
   React.useEffect(() => {
-    const nextSnapshot = snapshotWarningInputs(curCase);
+    const nextSnapshot = snapshotWarningInputs(curCase, userRefs);
     if (warningSnapshotsEqual(computedSnapshotRef.current, nextSnapshot)) {
       if (abortRef.current) clearWarningTimer();
       return;
@@ -87,7 +90,7 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
     if (computedSnapshotRef.current[0] !== nextSnapshot[0]) {
       clearWarningTimer();
       computedSnapshotRef.current = nextSnapshot;
-      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
+      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase, userRefs) });
       return;
     }
     if (pendingSnapshotRef.current && warningSnapshotsEqual(pendingSnapshotRef.current, nextSnapshot)) {
@@ -102,15 +105,15 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
       abortRef.current = null;
       pendingSnapshotRef.current = null;
       computedSnapshotRef.current = nextSnapshot;
-      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase) });
+      setWarningsState({ caseId: curCase.id, items: kaersCopyWarnings(curCase, userRefs) });
     });
-  }, [curCase, clearWarningTimer]);
+  }, [curCase, userRefs, clearWarningTimer]);
   React.useEffect(() => clearWarningTimer, [clearWarningTimer]);
   const handleCopy = (txt: string, msg: string) => {
     if (!warningSnapshotsEqual(computedSnapshotRef.current, warningSnapshot)) {
       clearWarningTimer();
       computedSnapshotRef.current = warningSnapshot;
-      const nextItems = kaersCopyWarnings(curCase);
+      const nextItems = kaersCopyWarnings(curCase, userRefs);
       flushSync(() => {
         setWarningsState({ caseId: curCase.id, items: nextItems });
       });

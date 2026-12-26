@@ -1,4 +1,4 @@
-import type { AdrCase, PairEval, ReportConfig } from '../types/adr';
+import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey } from '../domain/evalChecklist';
 import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
@@ -151,7 +151,10 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
  * 메모리 검증 요약(`reviewVerification`)은 문서 수정·재열람 시 어긋나므로 재사용하지 않고,
  * 현재 문서(`curCase`)만으로 V3·V5를 일관되게 판정한다.
  */
-export function kaersCopyWarnings(curCase: AdrCase): string[] {
+export function kaersCopyWarnings(
+  curCase: AdrCase,
+  userRefs?: ReadonlyArray<Pick<UserRefItem, 'summary'>>,
+): string[] {
   const hasOpenAttribution = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some((q) =>
     q.slot === 'attribution'
     && q.status !== 'answered'
@@ -171,7 +174,7 @@ export function kaersCopyWarnings(curCase: AdrCase): string[] {
     const v3 = verifyNumericFormulationGuard({
       rawText: originText,
       confirmed: curCase,
-      externalEvidenceTexts: externalEvidenceTextsFrom(curCase.evidence),
+      externalEvidenceTexts: externalEvidenceTextsFrom(curCase.evidence, userRefs),
       opinion: curCase.opinion || undefined,
       detail: detailToCheck,
       knownDrugs: deriveKnownDrugs([...curCase.suspectRows, ...curCase.concomRows]),

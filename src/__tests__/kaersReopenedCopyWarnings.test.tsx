@@ -2,10 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { KaersTabPanel } from '../components/rightpanel/KaersTabPanel';
 import { createBlankCase } from '../data/seedCases';
-import type { AdrCase, AdrRow, PairEval, SuspectRow } from '../types/adr';
+import type { AdrCase, AdrRow, PairEval, SuspectRow, UserRefItem } from '../types/adr';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 import * as kaersReportText from '../workspace/kaersReportText';
-import { kaersCopyWarnings } from '../workspace/kaersReportText';
+import { buildKaersReportText, kaersCopyWarnings } from '../workspace/kaersReportText';
 import { applyEvalSummaryPatch } from '../workspace/whoChoice';
 
 afterEach(() => {
@@ -227,5 +227,60 @@ describe('다시 연 문서의 KAERS 복사 전 경고 (현재 본문·의견·�
     expect(onCopyText.mock.calls[0][1]).toBe('KAERS 1~8탭 전체를 복사했습니다.');
     expect(bannerDuringCopy).toContain('상세내용에 원문 대조가 필요한 수치가 있습니다(ALT 713u/l)');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('KaersTabPanel은 evidence와 현재 userRefs 변경만으로도 경고를 갱신하고 삭제 시 재경고하며 참고문헌에는 혼입하지 않는다', async () => {
+    vi.useFakeTimers();
+    let bannerDuringCopy = '';
+    const onCopyText = vi.fn(() => {
+      bannerDuringCopy = document.querySelector('.kaers-safety-banner')?.textContent ?? '';
+    });
+    const base = makeCaseDoc({
+      rawEmr: '2026-12-01 합성약 A 10mg 투여. 환자 SCr 1.0 mg/dL, ALT 45 U/L 확인.',
+      detail: '2026-12-01 합성약 A 10mg 투여. 환자 SCr 1.0 mg/dL, ALT 45 U/L 확인.',
+      opinion: '선행 연구에서 SCr 3.5 mg/dL 사례가 보고됨. 본 환자는 SCr 1.0 mg/dL임.',
+      evidence: [],
+    });
+    const userRef: UserRefItem = {
+      id: 'u_scr', name: '개인 참고자료', role: '보조 참고 (기준 아님)', summary: '선행 연구: SCr 3.5 mg/dL 사례.',
+    };
+
+    // 사용자 자료가 있으면 통과하되 참고문헌 출력에는 절대 섞이지 않고, 환자 귀속 오기재는 계속 경고한다.
+    expect(kaersCopyWarnings(base, [userRef])).toEqual([]);
+    expect(kaersCopyWarnings(base, [])).toEqual(expect.arrayContaining([expect.stringContaining('Cr 3.5mg/dl')]));
+    expect(kaersCopyWarnings({ ...base, opinion: '입원 시 SCr 3.5 mg/dL로 보고됨.' }, [userRef]))
+      .toEqual(expect.arrayContaining([expect.stringContaining('Cr 3.5mg/dl')]));
+    const refsSection = buildKaersReportText(base).sections.find((s) => s.title === '참고문헌')?.text ?? '';
+    expect(refsSection).toBe('없음');
+    expect(buildKaersReportText(base).allText).not.toContain('개인 참고자료');
+
+    // KaersTabPanel에서 userRefs 삭제 시 250ms 이내 즉시 복사에도 재경고가 DOM에 즉시 반영된다.
+    const { rerender } = render(
+      <KaersTabPanel curCase={base} audit={auditKaersCompleteness(base)} userRefs={[userRef]} onCopyText={onCopyText} />,
+    );
+    expect(document.querySelector('.kaers-safety-banner')).toBeNull();
+    rerender(
+      <KaersTabPanel curCase={base} audit={auditKaersCompleteness(base)} userRefs={[]} onCopyText={onCopyText} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
+    expect(bannerDuringCopy).toContain('Cr 3.5mg/dl');
+
+    // evidence만 바뀌어도(문헌 추가/제거) 250ms 이내 즉시 복사 시 경고가 즉시 갱신된다.
+    const withLitOpinion = { ...base, opinion: '문헌에서 ALT 300 U/L로 보고됨. 본 환자는 ALT 45 U/L임.', evidence: [] };
+    rerender(
+      <KaersTabPanel curCase={withLitOpinion} audit={auditKaersCompleteness(withLitOpinion)} userRefs={[]} onCopyText={onCopyText} />,
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(screen.getByText(/검토의견에 원문 대조가 필요한 수치가 있습니다\(ALT 300u\/l\)/)).toBeInTheDocument();
+
+    const withEvidence = {
+      ...withLitOpinion,
+      evidence: [{ drug: '합성약 A', role: '1순위', status: '실시간 확인됨 ✓', sourceLabel: 'PubMed', quote: '문헌 보고: ALT 300 U/L 사례.', url: '' }],
+    };
+    rerender(
+      <KaersTabPanel curCase={withEvidence} audit={auditKaersCompleteness(withEvidence)} userRefs={[]} onCopyText={onCopyText} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
+    expect(bannerDuringCopy).toBe('');
   });
 });

@@ -8,6 +8,7 @@ import type {
   EditQuestionOption,
   EvaluationProfile,
   PolicyMode,
+  UserRefItem,
   WorkflowStep,
 } from '../types/adr';
 import {
@@ -95,6 +96,7 @@ interface RightPanelProps {
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
   reportConfig?: import('../types/adr').ReportConfig;
+  userRefs?: readonly UserRefItem[];
   reportScopedRules?: readonly string[];
   writingSettings?: import('../types/adr').WritingSettings;
   reviewVerification?: ReviewVerificationSummary | null;
@@ -111,8 +113,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   patientInfoTools,
   policy,
   onChangePolicy,
-  evaluationProfiles = [],
-  activeEvaluationProfileId = null,
+  evaluationProfiles,
+  activeEvaluationProfileId,
   onSelectEvaluationProfile,
   customDict,
   editStatusMsg = '',
@@ -156,6 +158,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onCopyText,
   onJumpToField,
   reportConfig,
+  userRefs,
   reportScopedRules = [],
   writingSettings,
   reviewVerification = null,
@@ -182,8 +185,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
+  const resolvedProfiles = evaluationProfiles ?? reportConfig?.evaluationProfiles ?? [];
+  const resolvedProfileId = activeEvaluationProfileId !== undefined
+    ? activeEvaluationProfileId
+    : (reportConfig?.activeEvaluationProfileId ?? null);
   const kaersAudit = React.useMemo(() => auditKaersCompleteness(curCase), [curCase]);
-  const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
+  const activeProfile = getActiveEvaluationProfile(resolvedProfiles, resolvedProfileId);
 
   return (
     <aside className="right-pane" id="rightPane">
@@ -312,6 +319,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             curCase={curCase}
             audit={kaersAudit}
             reportConfig={reportConfig}
+            userRefs={userRefs}
             onCopyText={onCopyText}
             onJumpToField={onJumpToField}
           />
@@ -334,7 +342,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <select
                   aria-label="평가 방식"
                   className="policy-select"
-                  value={getEvaluationSelectionValue(policy, evaluationProfiles, activeEvaluationProfileId)}
+                  value={getEvaluationSelectionValue(policy, resolvedProfiles, resolvedProfileId)}
                   onChange={(e) => {
                     const value = e.target.value;
                     if (value.startsWith(PROFILE_SELECT_PREFIX)) {
@@ -347,7 +355,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 >
                   <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
                   <option value="strict">{POLICY_MODE_LABELS.strict}</option>
-                  {evaluationProfiles.map((profile) => (
+                  {resolvedProfiles.map((profile) => (
                     <option key={profile.id} value={`${PROFILE_SELECT_PREFIX}${profile.id}`}>
                       {profile.name}
                     </option>

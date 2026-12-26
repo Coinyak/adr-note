@@ -1028,8 +1028,7 @@ export const App: React.FC = () => {
           reviewVerification={reviewVerification}
           onApplyReviewCausalityFix={applyReviewCausalityFix}
           onOpenSpan={openEmrSpan}
-          evaluationProfiles={reportConfig.evaluationProfiles}
-          activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
+          userRefs={userRefs}
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
           customDict={customDict}
           editStatusMsg={editStatusMsg}
