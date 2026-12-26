@@ -265,7 +265,7 @@ const makeScalarCellRe = (extraUnits?: readonly string[]) =>
 const BASE_SCALAR_CELL_RE = makeScalarCellRe();
 
 function analyteRegex(prefix: string): RegExp {
-  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
+  return new RegExp(`${prefix}\\s*(?:[:=]|(?:은|는|이|가)(?=\\s))?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
 }
 
 const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: boolean; extraUnits?: readonly string[] }> = [
