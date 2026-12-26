@@ -30,25 +30,29 @@ const RANGE_BEFORE_CONC_RE = /(?:^|[^\p{L}\d/])\d+(?:,\d{3})*(?:\.\d+)?\s*(?:~|�
 const STANDALONE_U_RAW_RE = /\d\s*u\s*$/i;
 const DOSING_CONTEXT_CUE_RE = /\b(?:IV|IM|SC|SQ|PO|PR|QD|BID|TID|QID|HS|PRN|bolus|infusion)\b|투여|주사|증량|감량|용량|처방/i;
 
-function parsedAnalyteRangesIn(text: string, isSource: boolean): Array<{ start: number; end: number }> {
-  const ranges = pairedAnalyteRangesIn(text);
-  for (const list of extractAnalyteEntries(text, isSource).values()) {
-    for (const entry of list) ranges.push({ start: entry.start, end: entry.end });
-  }
-  return ranges;
-}
-
 function doseFactsIn(
   text: string,
   skipReference: boolean,
   suppressedRanges: ReadonlyArray<{ start: number; end: number }> = [],
   opts: { drugs?: readonly string[]; owner?: string } = {},
 ): DoseFact[] {
-  const excludedRanges = [...suppressedRanges, ...parsedAnalyteRangesIn(text, skipReference)];
   const found = [
     ...findCompoundStrengths(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
     ...findSingleDosages(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
   ].sort((a, b) => a.start - b.start);
+  if (found.length === 0) return [];
+  const excludedRanges = [...suppressedRanges, ...pairedAnalyteRangesIn(text)];
+  // 전체 검사값 파싱은 100K+ 원문에서 비용이 크므로 IU/U/단위 후보가 실제로 있을 때만 1회 지연 계산한다.
+  let analyteRanges: Array<{ start: number; end: number }> | null = null;
+  const getAnalyteRanges = () => {
+    if (analyteRanges === null) {
+      analyteRanges = [];
+      for (const list of extractAnalyteEntries(text, skipReference).values()) {
+        for (const entry of list) analyteRanges.push({ start: entry.start, end: entry.end });
+      }
+    }
+    return analyteRanges;
+  };
   return found.flatMap(({ raw, start, end }) => {
     if (excludedRanges.some((range) => start >= range.start && start < range.end)) return [];
     if (skipReference && isReferenceNumericContext(text, start, end)) return [];
@@ -59,6 +63,7 @@ function doseFactsIn(
     if (skipReference && normalized.endsWith('/ml') && RANGE_BEFORE_CONC_RE.test(text.slice(Math.max(0, start - 24), start))) return [];
     const [, numbers = '', suffix = ''] = normalized.match(/^([\d./]*\d)(\D*)/) ?? [];
     const [factor, unit] = IN_BASE_UNIT[suffix] ?? [1, suffix];
+    if (unit === 'iu' && getAnalyteRanges().some((range) => start >= range.start && start < range.end)) return [];
     const fact: DoseFact = { normalized, raw: raw.trim(), start, end, amounts: numbers.split('/').map((value) => tidy(Number(value) * factor)), unit };
     // 독립 'U' 표기는 표 칸(owner), 알려진 약물 인접, 또는 명시적 투여 문맥이 있을 때만 용량으로 인정한다.
     if (STANDALONE_U_RAW_RE.test(fact.raw)) {
