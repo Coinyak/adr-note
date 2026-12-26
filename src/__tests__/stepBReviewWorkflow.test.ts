@@ -431,4 +431,42 @@ describe('Step B — review workflow and callReviewAi literature wiring', () => 
     expect(sessionCalls[sessionCalls.length - 1]).toContain('Synthetic evidence B PMID 22222222');
     expect(res.literatureFetch?.items).toEqual([litB]);
   });
+
+  test('preserves completed Step B evidence when user aborts remaining literature during Step C', async () => {
+    const raw = makeLongEmrWithDrugs('ABORT_DURING_C');
+    const initialCase = makeCase({
+      id: 'case_wf_abort_after_step_b', rawEmr: raw, detail: raw,
+      suspectRows: [makeSuspect('합성약 A 10mg')], adrRows: [], evidence: [],
+    });
+    const { reply: extractReply } = makeDecomposedExtractReply(raw, initialCase.id, ['합성약 A 10mg', '합성약 B 50mg']);
+    let latestSaved: AdrCase = initialCase;
+    let reqId = 0;
+    const fetchEvidenceForCase = vi.fn(async (target: AdrCase, _s?: AbortSignal, _p?: unknown, ex?: Set<string>) => {
+      reqId += 1;
+      const isB = Boolean(ex && ex.size > 0);
+      return {
+        items: [isB ? litB : litA], caseId: target.id, requestId: reqId,
+        queriedKeys: [isB ? '합성약 b 50mg::' : '합성약 a 10mg::'], failedTargets: [],
+      };
+    });
+    let workflowRef: ReturnType<typeof setup>['result'] | undefined;
+    const { result } = setup({
+      curCase: initialCase,
+      getCaseById: () => latestSaved,
+      updateCaseById: vi.fn((_id: string, updater: (prev: AdrCase) => AdrCase) => { latestSaved = updater(latestSaved); }),
+      fetchEvidenceForCase,
+      isLatestEvidenceRequest: () => true,
+      sendChatRequest: vi.fn(async (opts) => {
+        const label = opts.actionLabel ?? '';
+        if (label.includes('map')) return { ok: true as const, data: { reply: '{"events":[]}', providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+        if (label.includes('extract') || label.includes('repair')) return { ok: true as const, data: { reply: JSON.stringify(extractReply), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+        await workflowRef?.current.handleSendChat('잠깐, 문헌은 빼줘', []);
+        return { ok: true as const, data: { reply: JSON.stringify({ opinion: 'A·B 근거 의견.', causality: { who: 'Possible (가능함)' } }), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+      }),
+    });
+    workflowRef = result;
+    await act(async () => { await result.current.runReview({ userPrompt: '리뷰' }); });
+    expect(fetchEvidenceForCase).toHaveBeenCalledTimes(2);
+    expect(latestSaved.evidence).toEqual([litA, litB]);
+  });
 });

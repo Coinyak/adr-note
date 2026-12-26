@@ -2,6 +2,7 @@ import type { AdrCase, FailedLiteratureTarget, LiteratureItem, SuspectRow } from
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
+  isLinkOnlyLiteratureItem,
   parseDrugIdentity,
 } from '../../utils/drugQuery';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
@@ -44,28 +45,32 @@ export function resolveStepBLiteraturePlan(
   fallbackDrug?: string,
 ): { missingKeys: string[]; excludeKeys: Set<string> } {
   const targets = collectCaseLiteratureTargets({ suspectRows: [...suspectRows] }, fallbackDrug);
-  const existingIdentities = (existingEvidence ?? []).map((item) => parseDrugIdentity(item.drug));
+  const existingIdentities = (existingEvidence ?? [])
+    .filter((item) => !isLinkOnlyLiteratureItem(item) && Boolean((item.quote ?? '').trim()))
+    .map((item) => parseDrugIdentity(item.drug));
   const excludeKeys = new Set(queriedKeys ?? []);
   const missingKeys: string[] = [];
 
   const isTargetCovered = (target: (typeof targets)[number]): boolean => {
-    if (target.genericEn) {
-      return existingIdentities.some(
-        (id) => id.genericEn === target.genericEn || Boolean(id.genericEns?.includes(target.genericEn!)),
-      );
-    }
     const targetStem = parseDrugIdentity(target.displayDrug, target.drugQuery).productStem;
     const distinctQuery = Boolean(target.drugQuery.trim())
       && !target.displayDrug.trim().toLowerCase().startsWith(target.drugQuery.trim().toLowerCase());
     const queryStem = distinctQuery ? parseDrugIdentity(target.drugQuery).productStem : '';
-    return existingIdentities.some(
-      (id) => Boolean(id.productStem) && (id.productStem === targetStem || (Boolean(queryStem) && id.productStem === queryStem)),
-    );
+    const stemMatches = (id: (typeof existingIdentities)[number]) =>
+      Boolean(id.productStem) && (id.productStem === targetStem || (Boolean(queryStem) && id.productStem === queryStem));
+    if (target.genericEn) {
+      return existingIdentities.some(
+        (id) => (id.genericEn === target.genericEn || Boolean(id.genericEns?.includes(target.genericEn!)))
+          && (id.isGenericRef || !id.productStem || stemMatches(id)),
+      );
+    }
+    return existingIdentities.some(stemMatches);
   };
 
   for (const target of targets) {
     const key = buildLiteratureTargetKey(target);
-    if (excludeKeys.has(key) || isTargetCovered(target)) {
+    const displayKey = buildLiteratureTargetKey({ ...target, drugQuery: target.displayDrug });
+    if (excludeKeys.has(key) || excludeKeys.has(displayKey) || isTargetCovered(target)) {
       excludeKeys.add(key);
     } else {
       missingKeys.push(key);

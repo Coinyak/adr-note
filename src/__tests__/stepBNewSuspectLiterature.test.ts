@@ -235,6 +235,34 @@ describe('Step B — newly discovered suspect drug literature lookup', () => {
       [{ ...litA, drug: '합성성분 Y' }],
     );
     expect(kpicPlan.missingKeys).toEqual([]);
+
+    // Link-only stubs (no extracted quote body) must not suppress lookup
+    const linkOnlyPlan = resolveStepBLiteraturePlan(
+      [makeSuspect('합성약 A 10mg')],
+      [{ ...litA, status: '직접 링크 연결됨 (본문 미추출)', quote: '' }],
+    );
+    expect(linkOnlyPlan.missingKeys).toEqual(['합성약 a 10mg::']);
+
+    // Different Korean brand sharing a generic must not be skipped (generic refs still match above)
+    const brandPlan = resolveStepBLiteraturePlan(
+      [makeSuspect('노바스크정 5mg')],
+      [{ ...litA, drug: '아모프렐정 5mg' }],
+    );
+    expect(brandPlan.missingKeys).toEqual(['노바스크정 5mg::amlodipine']);
+
+    // 0-result pre-parse key continuity vs distinct drug
+    const zeroResultPlan = resolveStepBLiteraturePlan(
+      [makeSuspect('합성신약 50mg', { kpicQuery: '합성신약' })],
+      [],
+      new Set(['합성신약 50mg::']),
+    );
+    expect(zeroResultPlan.missingKeys).toEqual([]);
+    const distinctDrugPlan = resolveStepBLiteraturePlan(
+      [makeSuspect('합성신약 B 50mg', { kpicQuery: '합성신약' })],
+      [],
+      new Set(['합성신약 50mg::']),
+    );
+    expect(distinctDrugPlan.missingKeys).toEqual(['합성신약::']);
   });
 
   test('respects skipLiterature, fetch errors, and deduplicates merged literature', async () => {
