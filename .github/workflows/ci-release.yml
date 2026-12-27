@@ -2,7 +2,7 @@ name: CI & Cross-Platform Release
 
 on:
   push:
-    branches: [main, feat/*]
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -25,23 +25,30 @@ on:
         type: boolean
         default: false
 
+# Manual runs (releases) get their own group: a merge to main must not cancel one, nor the reverse.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # Pinned so a new Rust release cannot break unrelated PRs or drop the cache. Update on purpose.
+  RUST_VERSION: 1.101.0
 
 jobs:
   test-and-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           components: clippy
       - name: Install Linux Tauri system deps
         run: |
@@ -58,9 +65,10 @@ jobs:
 
   browser-ui:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -78,7 +86,7 @@ jobs:
           ADR_VISUAL_SNAPSHOTS: '1'
       - name: Upload synthetic browser evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: adr-browser-evidence
           path: .artifacts/browser/
@@ -90,10 +98,11 @@ jobs:
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [test-and-lint, browser-ui, build-installers, windows-installed-app]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Require applicable quality checks
@@ -106,6 +115,39 @@ jobs:
           WINDOWS_RESULT: ${{ needs.windows-installed-app.result }}
         run: node .github/adr-quality-gate.mjs
 
+  # PRs can only restore caches saved on main, so main compiles the Windows dependencies once per lockfile or toolchain change.
+  windows-rust-cache:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Look up the shared dependency cache
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: windows-release
+          lookup-only: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      # Same build options as the PR installers, so the compiled dependencies match.
+      - name: Compile dependencies for the cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: npm run tauri build -- --no-bundle --config .github/tauri-pr-build.conf.json
+
   build-installers:
     if: ${{ (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'codex/distribution-hardening') && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     permissions:
@@ -113,12 +155,22 @@ jobs:
     timeout-minutes: 60
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      # Signed and manual builds always compile from scratch.
+      - name: Restore Windows dependencies compiled on main
+        if: github.event_name == 'pull_request'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: windows-release
+          save-if: false
       - run: npm ci
       - name: Validate tag and bundled versions
         if: startsWith(github.ref, 'refs/tags/v')
@@ -143,8 +195,14 @@ jobs:
           $path = Join-Path $env:RUNNER_TEMP 'adr-signing-config.json'
           Set-Content -Path $path -Value $config -Encoding utf8
           "ADR_SIGNING_CONFIG=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # Only the EXE compression level differs from a release; the installed files are the same.
+      - name: Build PR verification installers with faster EXE compression
+        if: github.event_name == 'pull_request'
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+        run: npm run tauri build -- --bundles nsis,msi --config .github/tauri-pr-build.conf.json
       - name: Build unsigned verification installers
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only)) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v') && !inputs.personal_release && !inputs.verify_personal_release_only }}
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         run: npm run tauri build -- --bundles nsis,msi
@@ -185,7 +243,7 @@ jobs:
             $signature = Get-AuthenticodeSignature $file.FullName
             if ($signature.Status -ne 'Valid') { throw "Invalid installer signature for $($file.Name): $($signature.Status)" }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: adr-note-windows-latest-installers
           path: |
@@ -202,12 +260,14 @@ jobs:
     timeout-minutes: 60
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
       - name: Add Apple Silicon macOS target
         run: rustup target add aarch64-apple-darwin
       - run: npm ci
@@ -221,7 +281,7 @@ jobs:
       - name: Check Apple Silicon macOS architecture
         shell: bash
         run: lipo "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note" -verify_arch arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: adr-note-macos-latest-installers
           path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
@@ -235,7 +295,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: adr-note-windows-latest-installers
           path: release-artifacts
@@ -269,13 +329,13 @@ jobs:
         format: [exe, msi]
         scenario: [fresh, upgrade]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: adr-note-windows-latest-installers
           path: installer
@@ -406,7 +466,7 @@ jobs:
 
       - name: Upload synthetic Windows screen captures
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: adr-windows-screens-${{ matrix.format }}-${{ matrix.scenario }}
           path: ${{ runner.temp }}/adr-windows-screenshots/*.png

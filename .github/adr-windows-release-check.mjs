@@ -23,6 +23,28 @@ test('only a verified dispatch can publish stable, self-hosted can only publish 
   assert.doesNotMatch(hosted + local, /gh release delete|--cleanup-tag|--method DELETE/);
 });
 
+test('releases are not cancelled by merges and never use cached or PR-only build output', () => {
+  const hosted = workflow('ci-release').replaceAll('\r\n', '\n');
+  assert.match(hosted, /group: .*github\.event_name == 'workflow_dispatch' && 'manual' \|\| 'auto'/);
+  assert.match(hosted, /cancel-in-progress: \$\{\{ github\.event_name != 'workflow_dispatch' && !startsWith\(github\.ref, 'refs\/tags\/'\) \}\}/);
+  const jobs = hosted.split(/\n(?= {2}[\w-]+:\n)/);
+  const cacheJobs = jobs.filter(job => job.includes('Swatinem/rust-cache@'));
+  assert.deepEqual(cacheJobs.map(job => job.match(/^ {2}([\w-]+):/)[1]), ['windows-rust-cache', 'build-installers']);
+  assert.match(cacheJobs[0], /\n {4}if: \$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' \}\}\n/);
+  const steps = cacheJobs[1].split(/\n(?= {6}- )/).filter(step => /rust-cache@|tauri-pr-build/.test(step));
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.match(step, /\n {8}if: github\.event_name == 'pull_request'\n/);
+  assert.match(steps[0], /save-if: false/);
+});
+
+test('every external action is pinned to a full commit', () => {
+  for (const name of ['ci-release', 'docs', 'personal-release-selfhosted']) {
+    const uses = workflow(name).match(/uses: \S+/g);
+    assert.ok(uses.length > 0);
+    for (const use of uses) assert.match(use, /@[0-9a-f]{40}$/);
+  }
+});
+
 test('no silent fallback, tag reuse or backwards updates', () => {
   for (const channel of ['', 'test', undefined]) assert.throws(() => releasePlan(channel, '1.0.0', []));
   for (const version of ['1.0', '1.0.0-beta', '1.0.0+1', '1.01.0']) {
