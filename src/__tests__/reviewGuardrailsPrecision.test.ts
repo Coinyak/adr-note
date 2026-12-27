@@ -344,7 +344,23 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
       adrRows: [adr({ startDate: '2026-12-02', outcome: '회복되지 않음' })],
       suspectRows: [suspect({ startDate: '2026-12-01' })],
     };
-    const blocked = await evalWithAi(persistent, { who: 'Probable (상당히 확실함)', kor: { 1: 3, 2: 3 }, naranjo: { 2: 2, 3: 1 } });
+    const unblocked = await evalWithAi(persistent, { who: 'Probable (상당히 확실함)', kor: { 1: 3, 2: 3 }, naranjo: { 2: 2, 3: 1 } });
+    expect(unblocked.korItems?.[1].score).toBe(3);
+    expect(unblocked.naranjoItems?.[2].score).toBe(1);
+    expect(unblocked.whoBlocked).toBeUndefined();
+    expect(unblocked.who).toBe('Probable (상당히 확실함)');
+    expect(unblocked.gradeConflict).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+
+    const persistentNo: AdrCase = {
+      ...persistent,
+      editQuestionItems: [{
+        id: 'q_no', question: '중단 후 호전?', slot: 'dechallenge', status: 'answered',
+        targetDrug: '합성약 A', targetAdr: '설사', selectedOption: '아니오',
+        answerValue: { kind: 'dechallenge', value: 'no' },
+        options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge', value: 'no' } }],
+      }],
+    };
+    const blocked = await evalWithAi(persistentNo, { who: 'Probable (상당히 확실함)', kor: { 1: 3, 2: 3 }, naranjo: { 2: 2, 3: 1 } });
     expect(blocked.korItems?.[1].score).toBe(-2);
     expect(blocked.naranjoItems?.[2].score).toBe(0);
     expect(blocked.whoBlocked).toBe(true);

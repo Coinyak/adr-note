@@ -1,4 +1,4 @@
-import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
+import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, EditQuestionItem, PairEval, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import type { EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
 import { createBlankCase } from '../../data/seedCases';
@@ -6,8 +6,9 @@ import {
   hasLockedKorSpecificTestPositive,
   isSinglePairCase,
 } from '../../domain/causalityScoring';
-import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
-import { deriveClinicalFacts } from '../../domain/temporalFacts';
+import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
+import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
+import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -281,9 +282,12 @@ export function buildFactsFromRows(
   rows: StepAExtraction,
   reportConfig: ReportConfig,
   policy: PolicyMode = 'clinical',
+  editQuestionItems?: readonly EditQuestionItem[],
 ): {
   caseLike: AdrCase;
   facts: ClinicalFactsPayload;
+  authoritativeFacts: ClinicalFactsPayload;
+  sources: ClinicalFactSources;
   ruleEval: PipelineRuleEval;
 } {
   const base = createBlankCase();
@@ -295,32 +299,19 @@ export function buildFactsFromRows(
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
+    ...(editQuestionItems ? { editQuestionItems: [...editQuestionItems] } : {}),
   };
-  const facts = deriveClinicalFacts(merged) ?? {
-    temporalOk: null,
-    temporalState: 'missing_unverifiable' as const,
-    dechallengeImproved: null,
-    priorExposureAdr: null,
-    concomCanExplain: null,
-    nonDrugExplain: null,
-    labelStatus: 'unknown',
-    rechallengeRecurred: null,
-    specificTestPositive: null,
-    placeboRecurred: null,
-    toxicLevelDetected: null,
-    doseDependent: null,
-    objectiveEvidence: false,
-    delayedAfterStop: false,
-    firstDoseIrr: false,
-    ctcaeGrade: 0,
-    saeHospitalization: false,
-    saeMedicallyImportant: false,
-  };
+  const bundle = deriveCaseFactsWithSources(merged);
+  const facts = bundle?.facts ?? { ...EMPTY_AUTHORITATIVE_FACTS, temporalState: 'missing_unverifiable' as const };
+  const authoritativeFacts = bundle?.authoritativeFacts ?? EMPTY_AUTHORITATIVE_FACTS;
+  const sources: ClinicalFactSources = bundle?.sources ?? UNKNOWN_FACT_SOURCES;
   const evaluated = evaluateFactsLocalFallback(facts, policy, merged);
   void reportConfig;
   return {
     caseLike: merged,
     facts,
+    authoritativeFacts,
+    sources,
     ruleEval: {
       who: evaluated.who,
       kor: evaluated.kor,
@@ -445,6 +436,36 @@ export function applySinglePairSpecificTestLock(
     return { ...facts, specificTestPositive: true };
   }
   return facts;
+}
+
+/** 단문/장문 V5에서 대표 쌍이 유일하면 KAERS와 같은 쌍별 권위 사실을 쓰고, 모호하면 보수적 사례 사실을 유지한다. */
+export function resolvePipelineAuthoritativeFacts(params: {
+  caseLike: AdrCase;
+  pairs?: readonly Partial<PairEval>[];
+  lockedKorItems?: readonly CausalityChecklistItem[];
+  fallbackAuthoritativeFacts: ClinicalFactsPayload;
+}): ClinicalFactsPayload {
+  const candidates: PairEval[] = (params.pairs ?? [])
+    .filter((pair) => Boolean(pair.term && (pair.who || pair.drug)))
+    .map((pair, index) => ({
+      id: pair.id || `pipeline_pair_${index}`,
+      term: pair.term || '',
+      drug: pair.drug || '',
+      who: pair.who || '미평가',
+      kor: pair.kor || '미평가',
+      naranjo: pair.naranjo || '미평가',
+      ctcae: pair.ctcae || '',
+      sae: pair.sae || '',
+      outcome: pair.outcome || '',
+      ...(pair.korItems ? { korItems: pair.korItems } : {}),
+      ...(pair.naranjoItems ? { naranjoItems: pair.naranjoItems } : {}),
+    }));
+  if (candidates.length === 0) return params.fallbackAuthoritativeFacts;
+  const withLocks = params.lockedKorItems?.length
+    ? { ...params.caseLike, evalSummary: { ...params.caseLike.evalSummary, korItems: [...params.lockedKorItems] } }
+    : params.caseLike;
+  return resolveRepresentativePairFacts(withLocks, candidates)?.authoritativeFacts
+    ?? params.fallbackAuthoritativeFacts;
 }
 
 /** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 제거한다. */

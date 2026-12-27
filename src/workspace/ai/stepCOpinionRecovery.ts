@@ -26,6 +26,7 @@ export function verifyPreservedTableWithExistingOpinion(params: {
   rows: Pick<StepAExtraction, 'adrRows' | 'suspectRows' | 'concomRows'>;
   existingOpinion?: string;
   facts: ClinicalFactsPayload;
+  authoritativeFacts?: ClinicalFactsPayload;
   ruleWho: string;
   policy?: PolicyMode;
 }): { results: VerificationResult[]; violations: VerificationViolation[]; cards: ComparisonCard[] } {
@@ -39,6 +40,7 @@ export function verifyPreservedTableWithExistingOpinion(params: {
   });
   const v5 = verifyTier1GuidelineAudit({
     facts: params.facts,
+    authoritativeFacts: params.authoritativeFacts,
     ruleWho: params.ruleWho,
     aiWho: undefined,
     opinion: manualOpinion,
@@ -54,6 +56,7 @@ export function buildOpinionMissingOutput(params: {
   rows: StepAExtraction;
   existingOpinion?: string;
   facts: ClinicalFactsPayload;
+  authoritativeFacts?: ClinicalFactsPayload;
   ruleEval: PipelineRuleEval;
   policy?: PolicyMode;
   opinionError: string;
@@ -76,6 +79,7 @@ export function buildOpinionMissingOutput(params: {
     rows: { adrRows: params.rows.adrRows, suspectRows: params.rows.suspectRows, concomRows: params.rows.concomRows },
     existingOpinion: params.existingOpinion,
     facts: params.facts,
+    authoritativeFacts: params.authoritativeFacts,
     ruleWho: params.ruleEval.who,
     policy: params.policy,
   });

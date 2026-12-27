@@ -47,8 +47,13 @@ function question(over: Partial<EditQuestionItem> = {}): EditQuestionItem {
 }
 
 describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존', () => {
-  test('WHO 상향이 차단되어도 AI가 준 유효한 한국형·Naranjo 문항은 지우지 않는다', async () => {
-    const c = notImprovedCase();
+  test('평가자 호전 없음으로 WHO 상향이 차단되어도 AI가 준 유효한 한국형·Naranjo 문항은 지우지 않는다', async () => {
+    const answerNo = question({
+      id: 'q_no', slot: 'dechallenge', status: 'answered', selectedOption: '아니오',
+      answerValue: { kind: 'dechallenge', value: 'no' },
+      options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge', value: 'no' } }],
+    });
+    const c = notImprovedCase({ editQuestionItems: [answerNo] });
     const { korItems, naranjoItems } = aiChecklist(c);
     const result = await buildPairEvalsForCase(c, 'clinical', [{
       id: 'ai_probable',
@@ -74,7 +79,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     expect(pair.source).toBe('ai');
   });
 
-  test('확인 질문 상태(미상·보류·재개방·열림)가 쌍을 버리거나 근거 없는 상향을 되살리지 않는다', async () => {
+  test('확인 질문 상태(미상·보류·재개방·열림)가 쌍을 버리지 않고 미확인 안내와 AI 문항을 보존한다', async () => {
     for (const status of ['deferred', 'open', 'reopened', 'unknown'] as const) {
       const c = notImprovedCase({
         editQuestionItems: [question({ status, slot: 'dechallenge' })],
@@ -87,8 +92,9 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
         ctcae: '', sae: '비중대', outcome: '회복되지 않음',
       }]);
       expect(result).toHaveLength(1);
-      expect(result[0].who, status).not.toMatch(/Probable|Certain/);
-      expect(result[0].gradeConflict, status).toContain('중단 후 호전 없음');
+      expect(result[0].who, status).toBe('Probable (상당히 확실함)');
+      expect(result[0].whoBlocked, status).toBeUndefined();
+      expect(result[0].gradeConflict, status).toContain('중단 후 호전 여부 미상');
       expect(result[0].korItems?.some((item) => item.note === 'AI 문항 보존'), status).toBe(true);
       expect(result[0].naranjoItems?.some((item) => item.note === 'AI 나란조 보존'), status).toBe(true);
     }
@@ -162,9 +168,14 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     }
   });
 
-  test('재계산 뒤에도 등급·문항·의견 요약이 같은 판정을 가리키고 최초 차단 사유를 유지한다', async () => {
+  test('평가자 아니오 답변 뒤 재계산해도 등급·문항·의견 요약이 같은 판정을 가리키고 최초 차단 사유를 유지한다', async () => {
     vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const c = notImprovedCase();
+    const answerNo = question({
+      id: 'q_replay_no', slot: 'dechallenge', status: 'answered', selectedOption: '아니오',
+      answerValue: { kind: 'dechallenge', value: 'no' },
+      options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge', value: 'no' } }],
+    });
+    const c = notImprovedCase({ editQuestionItems: [answerNo] });
     const { korItems, naranjoItems } = aiChecklist(c);
     const prevPair: PairEval = {
       id: 'ai_replay', term: '발진', drug: '합성약 A',

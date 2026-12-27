@@ -57,6 +57,17 @@ function classifySubject(
   return clauseMentionsTerm(clean, targetTerm) ? 'match' : 'other';
 }
 
+/** 이상반응 표의 결과 문자열을 호전/회복(true), 미회복/지속/악화(false), 미상/빈값(null)으로 해석한다. */
+export function parseOutcomeState(outcome?: string): boolean | null {
+  const o = (outcome || '').trim();
+  if (!o || /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) || /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)) {
+    return null;
+  }
+  if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) return false;
+  if (/(?:회복됨|회복중|호전)/.test(o)) return true;
+  return null;
+}
+
 /**
  * 중단/감량 여부와 완전 회복 결과·본문 경과를 분리해
  * 임상적 호전 확인(true), 호전 없음 확인(false), 미상/추정/해당 없음(null) 3상태로 도출한다.
@@ -154,15 +165,7 @@ export function deriveDechallengeImproved(
     });
     if (hasLaterConflict) return null;
   }
-  const o = (outcome || '').trim();
-  const outcomeState: boolean | null = (() => {
-    if (!o || /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) || /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)) {
-      return null;
-    }
-    if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) return false;
-    if (/(?:회복됨|회복중|호전)/.test(o)) return true;
-    return null;
-  })();
+  const outcomeState = parseOutcomeState(outcome);
   if (postStopImproved && postStopNotImproved) return null;
   if (postStopImproved) return true;
   if (postStopHedged) return null;

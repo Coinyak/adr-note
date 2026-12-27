@@ -9,12 +9,17 @@ export const MAX_REPAIR_VIOLATIONS = 12;
 
 export interface TargetedRepairInput {
   stage: 'A' | 'C';
+  /** 수리 프롬프트에 지시할 대상 위반 목록. */
   violations: readonly VerificationViolation[];
+  /** 재검증 신규 오류 비교 기준이 될 전체 기존 위반 목록(생략 시 violations 사용). */
+  baselineViolations?: readonly VerificationViolation[];
   rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
   spans?: readonly EmrSpan[];
   opinion?: string;
   detail?: string;
   reasoning?: unknown;
+  /** V5 자기모순 수리일 때만 전달하는 원래 causality 응답(응답 스키마 유지). */
+  causality?: { who?: string; pairs?: readonly unknown[] };
   /** 수리 중에도 유지해야 할 활성 사용자 작성 규칙. */
   ruleBlock?: string;
   /** 수리 중에도 유지해야 할 선조회 공식 문헌 근거. */
@@ -50,12 +55,16 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
       clinicalReasoning: input.reasoning,
       opinion: input.opinion,
       ...(input.detail ? { detail: input.detail } : {}),
+      ...(input.causality ? { causality: input.causality } : {}),
     })}`,
     '[수리 원칙]',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',
     '- 원문 스팬에 존재하는 spanId와 quote만 사용하고, 수치·날짜·함량·제형을 원문과 일치시킨다.',
     KAERS_VALUE_RULE,
     '- 위반이 없는 행은 그대로 두고, 활성 사용자 규칙·유효한 문헌 근거·문체를 훼손하지 않는다.',
+    ...(violations.some((line) => line.includes('[V5]'))
+      ? ['- V5 자기모순 수리에서는 등급을 일방적으로 낮추지 말고, 원문 기록을 다시 확인해 문항 점수와 WHO 등급이 서로 일치하도록 바로잡는다.']
+      : []),
     ...(input.stage === 'A'
       ? ['- 수정할 행은 입력의 _rowId를 그대로 유지해 바꿀 필드만 반환한다. 생략한 표·행·필드는 삭제되지 않고 유지되며, V1 오류 행을 삭제할 때만 해당 행에 "delete": true를 명시한다.']
       : ['- 동일한 JSON 구조와 필드를 유지해 반환한다.']),
@@ -74,6 +83,12 @@ export interface TargetedRepairResult<T> {
 /** 같은 위반인지 단계·대상·필드·값 기준으로 비교하기 위한 정규 키. */
 export function violationIdentity(violation: VerificationViolation): string {
   const details = violation.details ?? {};
+  if (violation.code === 'V5' && details.kind === 'ai_self_contradiction') {
+    return `V5|ai_self_contradiction|${String(details.subtype ?? '')}`;
+  }
+  if (violation.code === 'V5' && details.kind === 'official_v5') {
+    return `V5|official_v5|${String(details.source ?? '')}|${String(details.ruleKey ?? '')}`;
+  }
   if (details.reason !== undefined || details.field !== undefined || details.analyte !== undefined) {
     // 행 순서가 바뀌어도 같은 오류인지 비교할 수 있게 rowIndex 대신 대상 이름과 인용 스팬을 쓴다.
     const citedSpanIds = Array.isArray(details.citedSpanIds)
@@ -231,11 +246,13 @@ export async function runTargetedRepair<T>(params: {
     ? params.parseResult(repaired, fallback)
     : repaired;
   const remaining = await params.verify(value);
-  const originalErrors = fatal.length;
+  const baselineFatal = (params.input.baselineViolations ?? params.input.violations)
+    .filter((item) => item.severity === 'error');
+  const originalErrors = baselineFatal.length;
   const remainingErrorItems = remaining.filter((item) => item.severity === 'error');
   // 위반 총수만 보지 않고 단계·대상·필드·값이 같은 위반인지 대조한다.
   // 수리로 기존 오류가 줄어도 새로운 사실 오류가 생기면 채택하지 않는다.
-  const originalErrorKeys = new Set(fatal.map(violationIdentity));
+  const originalErrorKeys = new Set(baselineFatal.map(violationIdentity));
   const introducedNewErrors = remainingErrorItems.filter((item) => !originalErrorKeys.has(violationIdentity(item)));
   if (introducedNewErrors.length > 0) {
     return {

@@ -146,19 +146,44 @@ export interface AiCausalityUpgradeDecision {
   message?: string;
 }
 
+export interface AiCausalityUpgradeOptions {
+  /** 비교 안내에 표시할 규칙 전용 등급(생략 시 localWho 사용). */
+  ruleWhoForDisplay?: string;
+  /** 자유서술 단서에서 감지된 비차단 불일치 안내. */
+  advisoryConflicts?: readonly string[];
+  /** 전체 사실에서 시간관계가 충돌 없이 확인된 경우 불필요한 시간 미상 안내만 생략한다(차단에는 미사용). */
+  temporalConfirmedInFullFacts?: boolean;
+}
+
 /**
  * AI가 제시한 WHO 등급을 공식 기준과 대조한다.
  * 확인된 사실(시간 역전, 호전 없음, 대체 원인, AI 자신의 문항)과 어긋날 때만 막는다.
- * 앱이 찾지 못한 것(미상)은 틀렸다는 근거가 아니다. AI 등급을 남기고 확인하지 못한 기준을 알린다.
+ * 앱이 찾지 못한 것(미상)이나 자유서술 단서는 틀렸다는 근거가 아니다. AI 등급을 남기고 안내만 더한다.
  */
 export function assessAiCausalityUpgrade(
   localWho: string,
   aiWho: string,
   facts: CausalityGuardFacts,
+  options?: AiCausalityUpgradeOptions,
 ): AiCausalityUpgradeDecision {
   const localGrade = whoGradeKey(localWho);
   const aiGrade = whoGradeKey(aiWho);
   if (!localGrade || !aiGrade) return { blocked: false };
+  const displayRuleGrade = whoGradeKey(options?.ruleWhoForDisplay ?? '') || localGrade;
+  const advisory = (options?.advisoryConflicts ?? []).filter(Boolean);
+  const buildAdvisory = (unknowns: readonly string[]): AiCausalityUpgradeDecision => {
+    if (unknowns.length === 0 && advisory.length > 0) {
+      return { blocked: false, message: advisory.join(' · ') };
+    }
+    const parts: string[] = [];
+    if (unknowns.length > 0) parts.push(`앱이 확인하지 못한 기준: ${unknowns.join(' · ')}`);
+    if (advisory.length > 0) parts.push(advisory.join(' · '));
+    return {
+      blocked: false,
+      ...(unknowns.length > 0 ? { unconfirmed: unknowns.join(' · ') } : {}),
+      message: `AI 등급(${aiGrade})을 유지했습니다. ${parts.join('. ')}. 규칙 계산: ${displayRuleGrade}.`,
+    };
+  };
   const aiRank = WHO_GRADE_RANK[aiGrade];
   const blockWith = (reason: string): AiCausalityUpgradeDecision => ({
     blocked: true,
@@ -175,7 +200,9 @@ export function assessAiCausalityUpgrade(
   if (facts.temporalState === 'missing_unverifiable' && aiGrade !== 'Unassessable') {
     return blockWith(temporalGuardReason({ ...facts, temporalState: 'missing_unverifiable' }));
   }
-  if (aiRank < WHO_GRADE_RANK.Probable) return { blocked: false };
+  if (aiRank < WHO_GRADE_RANK.Probable) {
+    return advisory.length > 0 ? buildAdvisory([]) : { blocked: false };
+  }
 
   const conflicts: string[] = [];
   if (facts.dechallengeImproved === false) conflicts.push('중단 후 호전 없음');
@@ -184,17 +211,14 @@ export function assessAiCausalityUpgrade(
   const selfContradiction = hasChecklistSelfContradiction(aiWho, facts.aiKorItems);
   if (selfContradiction) conflicts.push(selfContradiction);
   const unknowns: string[] = [];
-  if (facts.temporalOk !== true) unknowns.push(temporalGuardReason(facts));
+  if (facts.temporalOk !== true && !options?.temporalConfirmedInFullFacts) {
+    unknowns.push(temporalGuardReason(facts));
+  }
   if (facts.dechallengeImproved == null && facts.continued) unknowns.push('중단 후 호전(계속 투여함)');
   else if (facts.dechallengeImproved == null && !facts.hasRecoveryEvidence) unknowns.push('중단 후 호전 여부 미상');
   if (conflicts.length > 0) return blockWith([...unknowns, ...conflicts].join(' · '));
-  if (unknowns.length === 0) return { blocked: false };
-  const unconfirmed = unknowns.join(' · ');
-  return {
-    blocked: false,
-    unconfirmed,
-    message: `AI 등급(${aiGrade})을 유지했습니다. 앱이 확인하지 못한 기준: ${unconfirmed}. 규칙 계산: ${localGrade}.`,
-  };
+  if (unknowns.length === 0 && advisory.length === 0) return { blocked: false };
+  return buildAdvisory(unknowns);
 }
 
 const STOP_IMPROVEMENT_RE =

@@ -1,32 +1,37 @@
 import { drugNameMatches } from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
-import { applyScopedAnswers } from './clarificationApply';
+import { derivePairFactsWithSources } from './scopedFactAuthority';
+import { effectiveTemporalOk } from '../domain/causalityRules';
+import { parseOutcomeState } from '../domain/dechallengeFacts';
 
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../services/tauri/clinical';
-import type { AdrCase, AdrRow, CausalityChecklistItem, PairEval, PolicyMode, SuspectRow } from '../types/adr';
+import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { uniqueRepresentativePair } from '../domain/gradeStatus';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
+  AI_UNANSWERED_NOTE,
+  buildProtectedFallbackChecklist,
+  buildScaleOmittedFallback,
+  countMissingChecklistSlots,
   fallbackChecklistItems,
   filterAiChecklistAgainstFacts,
   hasLockedKorSpecificTestPositive,
   isPositiveRecoveryOutcome,
   isSinglePairCase,
+  isValidScaleSummary,
   sanitizeAndScoreAiChecklist,
+  snapshotRawAiItems,
 } from '../domain/causalityScoring';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
-  deriveClinicalFactsForPair,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
   formatCausalityScaleSummary,
-  hasExplicitRecoveryEvidence,
   mergeLockedChecklistItems,
-  selectPairScopedDetail,
 } from '../domain/evalChecklist';
 
 /**
@@ -138,10 +143,18 @@ export function replaceAiPairEvals(
   const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
   const pairs = incomingPairs.map((pair, index) => {
     const old = previous.get(pairKey(pair.term, pair.drug));
+    const aiKorItems = snapshotRawAiItems(pair.korItems, 'kor');
+    const aiNaranjoItems = snapshotRawAiItems(pair.naranjoItems, 'naranjo');
+    const aiKor = pair.kor && pair.kor !== '미평가' ? pair.kor : (!aiKorItems?.length ? '미평가' : undefined);
+    const aiNaranjo = pair.naranjo && pair.naranjo !== '미평가' ? pair.naranjo : (!aiNaranjoItems?.length ? '미평가' : undefined);
     return {
       ...pair,
       id: `ai_pair_${index}_${pair.term}`,
       aiWho: pair.who,
+      ...(aiKor ? { aiKor } : {}),
+      ...(aiNaranjo ? { aiNaranjo } : {}),
+      ...(aiKorItems ? { aiKorItems } : {}),
+      ...(aiNaranjoItems ? { aiNaranjoItems } : {}),
       ...(old?.whoLocked ? { who: old.who, whoLocked: true } : {}),
       korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
       naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
@@ -151,14 +164,6 @@ export function replaceAiPairEvals(
 }
 
 export { drugNameMatches } from '../utils/drugNameMatch';
-
-function deriveScopedPairFacts(
-  c: AdrCase,
-  adr: AdrRow,
-  suspect: Pick<SuspectRow, 'drug' | 'startDate' | 'startTime' | 'action' | 'rechallenge'> | null,
-): ClinicalFactsPayload {
-  return applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
-}
 
 function hasPairSpecificTestPositive(
   c: AdrCase,
@@ -180,7 +185,11 @@ function hasPairSpecificTestPositive(
 export function resolveRepresentativePairFacts(
   c: AdrCase,
   activePairs: readonly PairEval[],
-): { pair: PairEval | null; facts: ClinicalFactsPayload } | null {
+): {
+  pair: PairEval | null;
+  facts: ClinicalFactsPayload;
+  authoritativeFacts: ClinicalFactsPayload;
+} | null {
   const realAdrs = c.adrRows.filter((r) => !isPlaceholderText(r.term));
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
   const singlePairCase = isSinglePairCase({
@@ -200,21 +209,27 @@ export function resolveRepresentativePairFacts(
     if (pairDrug && !matchedSuspect) return null;
     if (!pairDrug && realSuspects.length > 1) return null;
     const suspect = matchedSuspect ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
-    const baseFacts = deriveScopedPairFacts(c, matchedAdrs[0], suspect);
+    const base = derivePairFactsWithSources(c, matchedAdrs[0], suspect);
     const pairKorItems = matchedSuspect || (!pairDrug && singlePairCase) ? repPair.korItems : undefined;
-    const specificTestPositive = hasPairSpecificTestPositive(c, baseFacts, pairKorItems, singlePairCase);
+    const specificTestPositive = hasPairSpecificTestPositive(c, base.authoritativeFacts, pairKorItems, singlePairCase);
     return {
       pair: repPair,
-      facts: specificTestPositive ? { ...baseFacts, specificTestPositive: true } : baseFacts,
+      facts: specificTestPositive ? { ...base.facts, specificTestPositive: true } : base.facts,
+      authoritativeFacts: specificTestPositive
+        ? { ...base.authoritativeFacts, specificTestPositive: true }
+        : base.authoritativeFacts,
     };
   }
   if (realAdrs.length !== 1 || realSuspects.length > 1) return null;
   const suspect = realSuspects[0] ?? null;
-  const baseFacts = deriveScopedPairFacts(c, realAdrs[0], suspect);
-  const specificTestPositive = hasPairSpecificTestPositive(c, baseFacts, undefined, true);
+  const base = derivePairFactsWithSources(c, realAdrs[0], suspect);
+  const specificTestPositive = hasPairSpecificTestPositive(c, base.authoritativeFacts, undefined, true);
   return {
     pair: null,
-    facts: specificTestPositive ? { ...baseFacts, specificTestPositive: true } : baseFacts,
+    facts: specificTestPositive ? { ...base.facts, specificTestPositive: true } : base.facts,
+    authoritativeFacts: specificTestPositive
+      ? { ...base.authoritativeFacts, specificTestPositive: true }
+      : base.authoritativeFacts,
   };
 }
 
@@ -238,19 +253,23 @@ export async function buildPairEvalsForCase(
       const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
       const matchedSuspect = matchDrugForPair(drugs, pairDrug);
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
-      // 확인 질문이 있다는 이유만으로 후보 쌍을 버리지 않는다. 답변은 아래 applyScopedAnswers가
-      // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
-      const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-      const facts = deriveScopedPairFacts(c, adr, suspect);
+      // 기존 규칙 전용 쌍(source === 'rule'이고 저장된 AI 원답 없음)은 AI 응답으로 취급하지 않고 잠금만 유지한다.
+      // 척도별로 저장된 원답(aiKor/aiKorItems, aiNaranjo/aiNaranjoItems)을 독립 판별해 한 척도만 있어도 보호한다.
+      const hasKorRaw = Boolean(candidate?.aiKorItems?.length || candidate?.aiKor !== undefined);
+      const hasNaranjoRaw = Boolean(candidate?.aiNaranjoItems?.length || candidate?.aiNaranjo !== undefined);
+      const isRuleOnlyPrev = candidate?.source === 'rule' && !candidate?.aiWho && !hasKorRaw && !hasNaranjoRaw;
+      const aiPair = (pairDrug && !matchedSuspect) || isRuleOnlyPrev ? undefined : candidate;
+      const inputKorItems = hasKorRaw ? aiPair?.aiKorItems : aiPair?.korItems;
+      const inputNaranjoItems = hasNaranjoRaw ? aiPair?.aiNaranjoItems : aiPair?.naranjoItems;
+      const inputKorSummary = hasKorRaw ? aiPair?.aiKor : aiPair?.kor;
+      const inputNaranjoSummary = hasNaranjoRaw ? aiPair?.aiNaranjo : aiPair?.naranjo;
+      const bundle = derivePairFactsWithSources(c, adr, suspect);
+      const { facts, authoritativeFacts, sources } = bundle;
       const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'과 '대체원인'은 AI 문항보다 우선한다.
-      const recoveryAnswered = applyScopedAnswers(
-        c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
-      ).dechallengeImproved === true;
-      const altAnswered = applyScopedAnswers(
-        c, suspect?.drug || '', adr.term, { concomCanExplain: null as boolean | null, nonDrugExplain: null as boolean | null },
-      );
-      const alternativeCauseAnswered = altAnswered.concomCanExplain !== null || altAnswered.nonDrugExplain !== null;
+      const recoveryAnswered = sources.dechallenge === 'user_answer' && authoritativeFacts.dechallengeImproved === true;
+      const evaluatorDechallengeNo = sources.dechallenge === 'user_answer' && authoritativeFacts.dechallengeImproved === false;
+      const alternativeCauseAnswered = sources.concom === 'user_answer' || sources.nonDrug === 'user_answer';
       const sliceCase: AdrCase = {
         ...c,
         suspectRows: suspect ? [suspect] : [],
@@ -260,6 +279,21 @@ export async function buildPairEvalsForCase(
         korItems: matchedSuspect ? candidate?.korItems : undefined,
         naranjoItems: matchedSuspect ? candidate?.naranjoItems : undefined,
       };
+      const lockedWho = matchedSuspect && candidate?.whoLocked ? candidate.who : '';
+      const givenWho = aiPair?.aiWho || (lockedWho ? '' : aiPair?.who);
+      const rawAiWho = givenWho && givenWho !== '미평가' ? givenWho : '';
+      const hasUnlockedItems = (items?: readonly CausalityChecklistItem[]) =>
+        Boolean(items?.some((item) => !item.locked));
+      const hasAiKorItems = hasUnlockedItems(inputKorItems);
+      const hasAiNaranjoItems = hasUnlockedItems(inputNaranjoItems);
+      const hasAiPairResponse = Boolean(
+        rawAiWho
+        || hasAiKorItems
+        || hasAiNaranjoItems
+        || (inputKorSummary && inputKorSummary !== '미평가')
+        || (inputNaranjoSummary && inputNaranjoSummary !== '미평가')
+        || (aiPair?.ctcae && aiPair.ctcae !== '미평가'),
+      );
       const remoteEval = await evaluateCausalitySafe(facts, policy, existingLocked).catch(() => null);
       const computed = remoteEval
         ? {
@@ -278,97 +312,175 @@ export async function buildPairEvalsForCase(
                 ),
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
-      // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
-      // 이전 저장된 일반 등급을 재사용하지 않는다. 다만 AI가 Possible 이상으로 올린 경우에는
-      // 등급을 채택하지 않더라도 상향 불일치(gradeConflict)는 표시해야 한다.
-      const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
-      const lockedWho = matchedSuspect && candidate?.whoLocked ? candidate.who : '';
-      const givenWho = aiPair?.aiWho || (lockedWho ? '' : aiPair?.who);
-      const rawAiWho = givenWho && givenWho !== '미평가' ? givenWho : '';
-      // 확정된 공통 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다.
-      const validKorItems = aiPair?.korItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems, recoveryAnswered, alternativeCauseAnswered)
+      // AI가 답한 쌍에서만 표·답변·잠금 기준 폴백을 계산해 규칙 전용 쌍의 이중 계산을 피한다.
+      const authoritativeComputed = hasAiPairResponse
+        ? evaluateFactsLocalFallback(authoritativeFacts, policy, sliceCase, existingLocked)
+        : null;
+      const unassessablePair = Boolean(
+        authoritativeComputed && extractWhoKey(authoritativeComputed.who) === 'Unassessable',
+      );
+      const rawKorUnlocked = hasAiKorItems ? inputKorItems?.filter((item) => !item.locked) : undefined;
+      const rawNaranjoUnlocked = hasAiNaranjoItems ? inputNaranjoItems?.filter((item) => !item.locked) : undefined;
+      const missingKorCount = hasAiKorItems ? countMissingChecklistSlots(inputKorItems, 'kor', existingLocked.korItems) : 0;
+      const missingNaranjoCount = hasAiNaranjoItems ? countMissingChecklistSlots(inputNaranjoItems, 'naranjo', existingLocked.naranjoItems) : 0;
+      // 표·평가자 답변으로 확정된 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다(잠금 전용 쌍은 제외).
+      const validKorItems = authoritativeComputed && hasAiKorItems && inputKorItems
+        ? filterAiChecklistAgainstFacts(inputKorItems, 'kor', authoritativeFacts, existingLocked.korItems, recoveryAnswered, alternativeCauseAnswered)
         : [];
-      const validNaranjoItems = aiPair?.naranjoItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems, recoveryAnswered, alternativeCauseAnswered)
+      const validNaranjoItems = authoritativeComputed && hasAiNaranjoItems && inputNaranjoItems
+        ? filterAiChecklistAgainstFacts(inputNaranjoItems, 'naranjo', authoritativeFacts, existingLocked.naranjoItems, recoveryAnswered, alternativeCauseAnswered)
         : [];
-      const sanitizedKor = validKorItems.length
+      const sanitizedKor = authoritativeComputed && validKorItems.length
         ? sanitizeAndScoreAiChecklist(
             validKorItems, 'kor', existingLocked.korItems,
-            fallbackChecklistItems(computed.korItems, 'kor', facts, recoveryAnswered, alternativeCauseAnswered),
+            fallbackChecklistItems(authoritativeComputed.korItems, 'kor', authoritativeFacts, recoveryAnswered, alternativeCauseAnswered),
+            AI_UNANSWERED_NOTE, inputKorItems,
           )
         : null;
-      const sanitizedNaranjo = validNaranjoItems.length
+      const sanitizedNaranjo = authoritativeComputed && validNaranjoItems.length
         ? sanitizeAndScoreAiChecklist(
             validNaranjoItems,
             'naranjo',
             existingLocked.naranjoItems,
-            fallbackChecklistItems(computed.naranjoItems, 'naranjo', facts, recoveryAnswered, alternativeCauseAnswered),
+            fallbackChecklistItems(authoritativeComputed.naranjoItems, 'naranjo', authoritativeFacts, recoveryAnswered, alternativeCauseAnswered),
+            AI_UNANSWERED_NOTE, inputNaranjoItems,
           )
         : null;
-      const hasRecoveryEvidence = hasExplicitRecoveryEvidence(
-        selectPairScopedDetail(c, adr.term, suspect?.drug),
-      ) || isPositiveRecoveryOutcome(adr.outcome);
-      const specificTestPositive = hasPairSpecificTestPositive(c, facts, existingLocked.korItems, singlePairCase);
-      // 확인된 사실과 어긋나는 AI 등급만 규칙 등급으로 바꾸고, 확인하지 못한 기준은 알리기만 한다.
-      const upgradeGuard = rawAiWho
-        ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
-            ...facts,
-            specificTestPositive,
-            hasRecoveryEvidence,
-            continued,
-            aiKorItems: aiPair?.korItems?.length
-              ? (sanitizedKor?.aiAuthoredItems ?? [])
-              : aiPair?.korItems?.filter((item) => !item.locked),
-          })
+      const slotScoreOf = (items: readonly CausalityChecklistItem[] | undefined, slot: number): number | null => {
+        const found = items?.find((item) => item.label.trim().startsWith(`${slot}.`));
+        return typeof found?.score === 'number' ? found.score : null;
+      };
+      const hasRecoveryEvidence = isPositiveRecoveryOutcome(adr.outcome);
+      const specificTestPositive = hasPairSpecificTestPositive(c, authoritativeFacts, existingLocked.korItems, singlePairCase);
+      const aiKorItemsRejected = hasAiKorItems && !sanitizedKor;
+      const aiNaranjoItemsRejected = hasAiNaranjoItems && !sanitizedNaranjo;
+      const aiKor = !unassessablePair && !aiKorItemsRejected && !hasAiKorItems && isValidScaleSummary(inputKorSummary, 'kor') ? inputKorSummary! : '';
+      const aiNaranjo = !unassessablePair && !aiNaranjoItemsRejected && !hasAiNaranjoItems && isValidScaleSummary(inputNaranjoSummary, 'naranjo') ? inputNaranjoSummary! : '';
+      const korOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiKorItems && !aiKor && !aiKorItemsRejected;
+      const naranjoOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiNaranjoItems && !aiNaranjo && !aiNaranjoItemsRejected;
+      // 표·AI 불일치 안내(a~d)는 등급이 Possible 이하이거나 본문 회복 문장이 있어도 유지한다.
+      const pairConflicts: string[] = [];
+      if (hasAiPairResponse && suspect) {
+        const aiK1 = slotScoreOf(sanitizedKor?.aiAuthoredItems, 1);
+        const aiK2 = slotScoreOf(sanitizedKor?.aiAuthoredItems, 2);
+        const aiN2 = slotScoreOf(sanitizedNaranjo?.aiAuthoredItems, 2);
+        const aiN3 = slotScoreOf(sanitizedNaranjo?.aiAuthoredItems, 3);
+        if (!evaluatorDechallengeNo && ((aiK2 !== null && aiK2 > 0) || (aiN3 !== null && aiN3 > 0))) {
+          if (parseOutcomeState(adr.outcome) === false) {
+            pairConflicts.push('표 결과(미회복)와 AI 호전 점수 충돌 — 확인 필요');
+          } else if (!adr.outcome.trim() && facts.dechallengeImproved === false) {
+            pairConflicts.push('결과 미입력·본문 호전 없음 단서와 AI 호전 점수 충돌 — 확인 필요');
+          }
+        }
+        if (authoritativeFacts.temporalOk === true && (aiK1 === -3 || aiN2 === -1)) {
+          pairConflicts.push('표 날짜(정순)와 AI 시간 역전 점수 충돌 — 확인 필요');
+        }
+        if (korOmitted) pairConflicts.push('한국형 척도 미응답');
+        else if (missingKorCount > 0) pairConflicts.push(`한국형 개별 문항 미응답 ${missingKorCount}건`);
+        if (naranjoOmitted) pairConflicts.push('Naranjo 척도 미응답');
+        else if (missingNaranjoCount > 0) pairConflicts.push(`Naranjo 개별 문항 미응답 ${missingNaranjoCount}건`);
+      }
+      const temporalConfirmedInFullFacts =
+        effectiveTemporalOk(facts) === true
+        && pairConflicts.length === 0
+        && authoritativeFacts.dechallengeImproved !== false
+        && authoritativeFacts.concomCanExplain !== true
+        && authoritativeFacts.nonDrugExplain !== true;
+      // 표·답변·잠금과 어긋나는 AI 등급만 대체하고, 미상이나 표-AI 충돌(a~d)은 안내로만 남긴다.
+      const upgradeGuard = rawAiWho && authoritativeComputed
+        ? assessAiCausalityUpgrade(
+            authoritativeComputed.who,
+            rawAiWho,
+            {
+              ...authoritativeFacts,
+              specificTestPositive,
+              hasRecoveryEvidence,
+              continued,
+              aiKorItems: hasAiKorItems ? (sanitizedKor?.aiAuthoredItems ?? []) : undefined,
+            },
+            { ruleWhoForDisplay: computed.who, advisoryConflicts: pairConflicts, temporalConfirmedInFullFacts },
+          )
         : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
       const aiWho = !unassessablePair && !blockedUpgrade ? rawAiWho : '';
-      // WHO 상향 차단은 WHO 등급에만 적용한다. AI가 유효한 한국형·Naranjo 문항을 주었으면
-      // 그 문항과 요약은 지우지 않고 보존한다.
+      const scaleConflict = pairConflicts.join(' · ');
+      const gradeConflict = blockedUpgrade
+        ? [upgradeGuard?.message, ...pairConflicts].filter(Boolean).join(' · ')
+        : (upgradeGuard?.message || scaleConflict);
+      // WHO 상향 차단은 WHO 등급에만 적용한다. AI가 유효한 한국형·Naranjo 문항을 주었으면 보존한다.
       const useAiKorItems = Boolean(suspect && !unassessablePair && sanitizedKor);
       const useAiNaranjoItems = Boolean(suspect && !unassessablePair && sanitizedNaranjo);
-      // AI 문항이 모두 사실 모순으로 제외되면 AI 요약 문자열도 쓰지 않고 규칙 계산을 따른다.
-      const aiKorItemsRejected = Boolean(aiPair?.korItems?.length) && !sanitizedKor;
-      const aiNaranjoItemsRejected = Boolean(aiPair?.naranjoItems?.length) && !sanitizedNaranjo;
-      const aiKor = !unassessablePair && !aiKorItemsRejected && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
-      const aiNaranjo = !unassessablePair && !aiNaranjoItemsRejected && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       const acceptedAiWho = aiWho;
-      const acceptedAiKor = existingLocked.korItems?.some((item) => item.locked)
-        || (blockedUpgrade && !useAiKorItems) ? '' : aiKor;
-      const acceptedAiNaranjo = existingLocked.naranjoItems?.some((item) => item.locked)
-        || (blockedUpgrade && !useAiNaranjoItems) ? '' : aiNaranjo;
+      const acceptedAiKor = existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
+      const acceptedAiNaranjo = existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
+      // 척도 전체 누락은 '미평가'·빈 목록(잠금만 보존), 일부 기각·전부 기각·차단은 정순 가점 없이 미응답(0)으로 채운다.
+      const omittedKor = suspect && authoritativeComputed && !useAiKorItems && !acceptedAiKor && !aiKorItemsRejected
+        ? buildScaleOmittedFallback('kor', existingLocked.korItems)
+        : null;
+      const omittedNaranjo = suspect && authoritativeComputed && !useAiNaranjoItems && !acceptedAiNaranjo && !aiNaranjoItemsRejected
+        ? buildScaleOmittedFallback('naranjo', existingLocked.naranjoItems)
+        : null;
+      const protectedKor = suspect && authoritativeComputed && !useAiKorItems && !acceptedAiKor && !omittedKor
+        ? buildProtectedFallbackChecklist(
+            authoritativeComputed.korItems, 'kor', authoritativeFacts,
+            existingLocked.korItems, recoveryAnswered, alternativeCauseAnswered, inputKorItems,
+          )
+        : null;
+      const protectedNaranjo = suspect && authoritativeComputed && !useAiNaranjoItems && !acceptedAiNaranjo && !omittedNaranjo
+        ? buildProtectedFallbackChecklist(
+            authoritativeComputed.naranjoItems, 'naranjo', authoritativeFacts,
+            existingLocked.naranjoItems, recoveryAnswered, alternativeCauseAnswered, inputNaranjoItems,
+          )
+        : null;
+      const fallbackWho = blockedUpgrade && authoritativeComputed ? authoritativeComputed.who : computed.who;
+      const fallbackKorSummary = omittedKor ? omittedKor.summary : protectedKor ? protectedKor.summary : computed.kor;
+      const fallbackNaranjoSummary = omittedNaranjo ? omittedNaranjo.summary : protectedNaranjo ? protectedNaranjo.summary : computed.naranjo;
+      const fallbackKorItems = omittedKor ? omittedKor.items : protectedKor ? protectedKor.items : computed.korItems;
+      const fallbackNaranjoItems = omittedNaranjo ? omittedNaranjo.items : protectedNaranjo ? protectedNaranjo.items : computed.naranjoItems;
       const hasAiKorContent = Boolean(sanitizedKor && sanitizedKor.aiAuthoredItems.length > 0);
       const hasAiNaranjoContent = Boolean(sanitizedNaranjo && sanitizedNaranjo.aiAuthoredItems.length > 0);
       const aiKorAccepted = (useAiKorItems && hasAiKorContent)
-        || (Boolean(acceptedAiKor) && !aiPair?.korItems?.length);
+        || (Boolean(acceptedAiKor) && !hasAiKorItems);
       const aiNaranjoAccepted = (useAiNaranjoItems && hasAiNaranjoContent)
-        || (Boolean(acceptedAiNaranjo) && !aiPair?.naranjoItems?.length);
+        || (Boolean(acceptedAiNaranjo) && !hasAiNaranjoItems);
+      const savedAiKorItems = rawKorUnlocked?.length ? snapshotRawAiItems(rawKorUnlocked, 'kor') : undefined;
+      const savedAiNaranjoItems = rawNaranjoUnlocked?.length ? snapshotRawAiItems(rawNaranjoUnlocked, 'naranjo') : undefined;
+      const savedAiKor = hasAiPairResponse
+        ? (inputKorSummary && inputKorSummary !== '미평가' ? inputKorSummary : (!savedAiKorItems?.length ? '미평가' : undefined))
+        : undefined;
+      const savedAiNaranjo = hasAiPairResponse
+        ? (inputNaranjoSummary && inputNaranjoSummary !== '미평가' ? inputNaranjoSummary : (!savedAiNaranjoItems?.length ? '미평가' : undefined))
+        : undefined;
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (lockedWho || acceptedAiWho || computed.who) : '미평가',
+        who: suspect ? (lockedWho || acceptedAiWho || fallbackWho) : '미평가',
         ...(rawAiWho ? { aiWho: rawAiWho } : {}),
-        ...(suspect ? { ruleWho: computed.who } : {}),
+        ...(savedAiKor ? { aiKor: savedAiKor } : {}),
+        ...(savedAiNaranjo ? { aiNaranjo: savedAiNaranjo } : {}),
+        ...(savedAiKorItems ? { aiKorItems: savedAiKorItems } : {}),
+        ...(savedAiNaranjoItems ? { aiNaranjoItems: savedAiNaranjoItems } : {}),
+        ...(suspect ? { ruleWho: fallbackWho } : {}),
         ...(blockedUpgrade ? { whoBlocked: true } : {}),
         ...(lockedWho ? { whoLocked: true } : {}),
-        kor: suspect ? (useAiKorItems ? sanitizedKor!.summary : acceptedAiKor || computed.kor) : '미평가',
+        kor: suspect ? (useAiKorItems ? sanitizedKor!.summary : acceptedAiKor || fallbackKorSummary) : '미평가',
         naranjo: suspect
-          ? (useAiNaranjoItems ? sanitizedNaranjo!.summary : acceptedAiNaranjo || computed.naranjo)
+          ? (useAiNaranjoItems ? sanitizedNaranjo!.summary : acceptedAiNaranjo || fallbackNaranjoSummary)
           : '미평가',
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
         source: acceptedAiWho || aiKorAccepted || aiNaranjoAccepted
           || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
-        ...(upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
+        ...(gradeConflict ? { gradeConflict } : {}),
+        ...(scaleConflict ? { scaleConflict } : {}),
         korItems: suspect
-          ? (useAiKorItems ? sanitizedKor!.items : !acceptedAiKor ? computed.korItems : undefined)
+          ? (useAiKorItems ? sanitizedKor!.items : !acceptedAiKor ? fallbackKorItems : undefined)
           : undefined,
         naranjoItems: suspect
-          ? (useAiNaranjoItems ? sanitizedNaranjo!.items : !acceptedAiNaranjo ? computed.naranjoItems : undefined)
+          ? (useAiNaranjoItems ? sanitizedNaranjo!.items : !acceptedAiNaranjo ? fallbackNaranjoItems : undefined)
           : undefined,
       });
     }

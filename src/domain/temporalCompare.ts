@@ -333,6 +333,10 @@ export function hasPriorExposureOrAggravationOrConflict(detail: string, pair?: S
         if (!pair?.drug && !pair?.term) return true;
         return PRIOR_GENERIC_REF_RE.test(clause) || segmentMatchesTokens(clause, pairTokens, false);
       }
-      return AGGRAVATION_RE.test(clause) && !POST_ONSET_AGGRAVATION_RE.test(clause);
+      if (AGGRAVATION_RE.test(clause) && !POST_ONSET_AGGRAVATION_RE.test(clause)) {
+        if (!pair?.drug && !pair?.term) return true;
+        return PRIOR_GENERIC_REF_RE.test(clause) || segmentMatchesTokens(clause, pairTokens, false);
+      }
+      return false;
     });
 }

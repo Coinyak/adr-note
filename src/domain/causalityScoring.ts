@@ -155,6 +155,67 @@ function snapStateForScore(
 
 /** 공식 배점에 없는 점수를 앱이 바꿔 적은 문항의 메모에 남기는 표시. */
 export const OFF_SCALE_MARK = '공식 배점에 없는 점수';
+/** AI가 개별 문항을 제출하지 않아 0점(모름)으로 채운 자리에 남기는 메모. */
+export const AI_UNANSWERED_NOTE = 'AI 미응답';
+
+const scaleScoreBounds = (allowed: Record<number, readonly number[]>) =>
+  Object.values(allowed).reduce<[number, number]>(
+    ([min, max], scores) => [min + Math.min(...scores), max + Math.max(...scores)],
+    [0, 0],
+  );
+const SCALE_SUMMARY_RE = /^\s*(-?\d+)\s*점(?:\s*\(([^)]+)\))?\s*$/;
+
+/** 문항 없이 온 척도 요약이 공식 배점 합산 범위와 명시 등급(있는 경우)에 맞는지 확인한다. */
+export function isValidScaleSummary(summary: string | undefined, kind: 'kor' | 'naranjo'): boolean {
+  const match = (summary ?? '').match(SCALE_SUMMARY_RE);
+  if (!match) return false;
+  const score = Number(match[1]);
+  const [min, max] = scaleScoreBounds(kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES);
+  if (!Number.isInteger(score) || score < min || score > max) return false;
+  const label = match[2]?.trim();
+  if (!label) return true;
+  const expected = kind === 'kor' ? computeKorGrade(score) : computeNaranjoGrade(score);
+  return label.toLowerCase() === expected.toLowerCase();
+}
+
+/** 필터·잠금 병합 전 AI가 제출한 비잠금 문항만 공식 점수로 스냅해 보존한다. */
+export function snapshotRawAiItems(
+  items: readonly CausalityChecklistItem[] | undefined,
+  kind: 'kor' | 'naranjo',
+): CausalityChecklistItem[] | undefined {
+  const unlocked = items?.filter((item) => !item.locked) ?? [];
+  if (unlocked.length === 0) return undefined;
+  const snapped = sanitizeAndScoreAiChecklist(unlocked, kind)?.aiAuthoredItems ?? [];
+  return snapped.length > 0 ? snapped : undefined;
+}
+
+function lockedSlotSet(
+  existingLocked: readonly CausalityChecklistItem[] | undefined,
+  specs: readonly ScoreItemSpec[],
+): Set<number> {
+  const locked = new Set<number>();
+  for (const item of existingLocked ?? []) {
+    if (!item.locked) continue;
+    const slot = resolveSlot(item.label, specs);
+    if (slot) locked.add(slot);
+  }
+  return locked;
+}
+
+/** AI 원문항에서 빠진 비잠금 슬롯 수를 센다. */
+export function countMissingChecklistSlots(
+  rawItems: readonly CausalityChecklistItem[] | undefined,
+  kind: 'kor' | 'naranjo',
+  existingLocked?: readonly CausalityChecklistItem[],
+): number {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  const submitted = itemsBySlot(rawItems, specs);
+  const locked = lockedSlotSet(existingLocked, specs);
+  return specs.reduce((count, _, index) => {
+    const slot = index + 1;
+    return submitted.has(slot) || locked.has(slot) ? count : count + 1;
+  }, 0);
+}
 
 /** AI 점수를 넘지 않는 가장 큰 공식 점수. 그보다 낮은 공식 점수가 없을 때만 최솟값을 쓴다. */
 function officialScoreFor(score: number, allowed: readonly number[]): number {
@@ -226,7 +287,8 @@ export function fallbackChecklistItems(
 
 /**
  * 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다.
- * 중단 후 호전과 병용·비약물 대체원인 배제는 본문 문장 추측으로 AI 점수를 덮지 않고 평가자 직접 답변(또는 호전 없음 기록)만 확정한다.
+ * 시간적 선후관계는 명시적 역전(false)만 강제하며, 정순 날짜나 본문 서술로 AI 점수를 올리지 않는다.
+ * 중단 후 호전과 병용·비약물 대체원인 배제는 평가자 직접 답변(또는 표의 명백한 미회복 모순)만 확정한다.
  */
 function confirmedFactSlots(
   facts: ClinicalFactsPayload,
@@ -235,7 +297,7 @@ function confirmedFactSlots(
   alternativeCauseAnswered = false,
 ): Set<number> {
   const known = (value: boolean | null | undefined) => value === true || value === false;
-  const temporalKnown = effectiveTemporalOk(facts) !== null;
+  const temporalKnown = effectiveTemporalOk(facts) === false;
   const dechallengeKnown = facts.dechallengeImproved === false || recoveryAnswered;
   const slots = new Set<number>();
   if (kind === 'kor') {
@@ -303,32 +365,92 @@ export function filterAiChecklistAgainstFacts(
   });
 }
 
+function finalizeChecklist(
+  generated: CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+  existingLocked?: CausalityChecklistItem[],
+  aiAuthoredItems: CausalityChecklistItem[] = [],
+): SanitizedCausalityChecklist {
+  const items = mergeLockedChecklistItems(generated, existingLocked);
+  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
+  const grade = kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total);
+  const summary = kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items);
+  return { items, total, grade, summary, aiAuthoredItems };
+}
+
+/**
+ * AI가 답한 쌍에서 일부 문항 기각·전부 기각·WHO 차단 시
+ * 정순 날짜·본문 추정 점수를 재주입하지 않고 잠금·명시적 역전·평가자 답변 슬롯만 채워 합산한다.
+ * `submittedRawItems`에 아예 없었던 슬롯만 `AI 미응답` 메모를 남긴다.
+ */
+export function buildProtectedFallbackChecklist(
+  ruleItems: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+  facts: ClinicalFactsPayload,
+  existingLocked?: CausalityChecklistItem[],
+  recoveryAnswered = false,
+  alternativeCauseAnswered = false,
+  submittedRawItems?: readonly CausalityChecklistItem[],
+): SanitizedCausalityChecklist {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  const keptBySlot = itemsBySlot(
+    fallbackChecklistItems(ruleItems, kind, facts, recoveryAnswered, alternativeCauseAnswered),
+    specs,
+  );
+  const submittedBySlot = submittedRawItems ? itemsBySlot(submittedRawItems, specs) : null;
+  const generated = specs.map((spec, index) => {
+    const slot = index + 1;
+    return keptBySlot.get(slot) ?? {
+      label: spec.label,
+      okScore: spec.okScore,
+      noScore: spec.noScore,
+      locked: false,
+      state: 'na' as const,
+      score: 0,
+      note: submittedBySlot && !submittedBySlot.has(slot) ? AI_UNANSWERED_NOTE : '',
+    };
+  });
+  return finalizeChecklist(generated, kind, existingLocked);
+}
+
+/** 척도 전체가 누락되었을 때 빈 목록('미평가')으로 두되 사용자 수동 잠금 문항만 보존한다. */
+export function buildScaleOmittedFallback(
+  kind: 'kor' | 'naranjo',
+  existingLocked?: readonly CausalityChecklistItem[],
+): { summary: string; items?: CausalityChecklistItem[] } {
+  const locked = existingLocked?.filter((item) => item.locked) ?? [];
+  if (locked.length === 0) return { summary: '미평가' };
+  const summary = kind === 'kor' ? formatKorSummary(locked) : formatNaranjoSummary(locked);
+  return { summary, items: locked };
+}
+
 /**
  * AI가 채운 한국형·Naranjo 문항을 공식 배점 화이트리스트에 맞춰 스냅하고
- * 누락 문항은 폴백으로 보충한 뒤 잠금 문항만 병합해 총점·등급을 재합산한다.
+ * 누락 문항은 폴백 또는 미응답(0점)으로 보충한 뒤 잠금 문항만 병합해 총점·등급을 재합산한다.
  */
 export function sanitizeAndScoreAiChecklist(
   rawItems: CausalityChecklistItem[] | undefined,
   kind: 'kor' | 'naranjo',
   existingLocked?: CausalityChecklistItem[],
   fallbackItems?: CausalityChecklistItem[],
+  unansweredNote?: string,
+  submittedRawItems?: readonly CausalityChecklistItem[],
 ): SanitizedCausalityChecklist | null {
   if (!rawItems?.length) return null;
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
   const allowedMap = kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES;
   const rawBySlot = itemsBySlot(rawItems, specs);
+  const submittedBySlot = submittedRawItems ? itemsBySlot(submittedRawItems, specs) : rawBySlot;
   const fallbackBySlot = itemsBySlot(fallbackItems, specs);
-  const lockedSlots = new Set<number>();
-  for (const item of existingLocked ?? []) {
-    if (!item.locked) continue;
-    const slot = resolveSlot(item.label, specs);
-    if (slot) lockedSlots.add(slot);
-  }
+  const lockedSlots = lockedSlotSet(existingLocked, specs);
   const allowedFor = (slot: number, spec: ScoreItemSpec) =>
     allowedMap[slot] ?? [spec.okScore, 0, spec.noScore];
   const generated = specs.map((spec, index) => {
     const slot = index + 1;
     const raw = rawBySlot.get(slot) ?? fallbackBySlot.get(slot);
+    if (!raw && unansweredNote && !submittedBySlot.has(slot)) {
+      return { label: spec.label, okScore: spec.okScore, noScore: spec.noScore, locked: false, state: 'na' as const, score: 0, note: unansweredNote };
+    }
     return normalizeChecklistItem(spec, raw, allowedFor(slot, spec));
   });
   const aiAuthoredItems = specs.flatMap((spec, index) => {
@@ -337,11 +459,57 @@ export function sanitizeAndScoreAiChecklist(
     if (!raw || raw.locked || lockedSlots.has(slot)) return [];
     return [normalizeChecklistItem(spec, raw, allowedFor(slot, spec))];
   });
-  const items = mergeLockedChecklistItems(generated, existingLocked);
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  const grade = kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total);
-  const summary = kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items);
-  return { items, total, grade, summary, aiAuthoredItems };
+  return finalizeChecklist(generated, kind, existingLocked, aiAuthoredItems);
+}
+
+export interface RepairableSelfContradiction {
+  message: string;
+  subtype: 'alt_cause' | 'certain_unconfirmed';
+}
+
+/**
+ * 단일 쌍 V5 자동수리 대상인 AI 문항 자기모순만 반환한다.
+ * - 한국형 4번(-3) 또는 5번(-1)이 직접 응답되었는데 Probable 이상
+ * - 한국형 7번과 8번이 모두 직접 응답된 0 이하인데 Certain(평가자 긍정 근거·잠금 제외)
+ * 누락 문항은 0으로 추정하지 않는다.
+ */
+export function findAiRepairableSelfContradiction(
+  aiWho: string | undefined,
+  aiKorItems?: readonly CausalityChecklistItem[],
+  facts?: Partial<Pick<ClinicalFactsPayload, 'rechallengeRecurred' | 'specificTestPositive'>>,
+  existingLocked?: readonly CausalityChecklistItem[],
+  alternativeCauseAnswered = false,
+): RepairableSelfContradiction | null {
+  const grade = (aiWho || '').match(/(Certain|Probable)/i)?.[1];
+  if (!grade || !aiKorItems?.length) return null;
+  const locked = lockedSlotSet(existingLocked, KOR_SCORE_SPEC);
+  const directSlotScore = (slot: number): number | null => {
+    if (locked.has(slot)) return null;
+    const item = aiKorItems.find((cand) => !cand.locked && resolveSlot(cand.label, KOR_SCORE_SPEC) === slot);
+    return typeof item?.score === 'number' && Number.isFinite(item.score) ? item.score : null;
+  };
+  if (!alternativeCauseAnswered) {
+    const altConflicts: string[] = [];
+    if (directSlotScore(4) === -3) altConflicts.push('병용약물 단독 설명 가능(-3)');
+    if (directSlotScore(5) === -1) altConflicts.push('비약물요인 단독 설명 가능(-1)');
+    if (altConflicts.length > 0) {
+      return {
+        message: `AI 자기모순: ${altConflicts.join(' · ')} 항목을 부여했는데 WHO ${grade} 이상으로 평가`,
+        subtype: 'alt_cause',
+      };
+    }
+  }
+  if (grade.toLowerCase() === 'certain' && facts?.rechallengeRecurred !== true && facts?.specificTestPositive !== true) {
+    const k7 = directSlotScore(7);
+    const k8 = directSlotScore(8);
+    if (k7 !== null && k8 !== null && k7 <= 0 && k8 <= 0) {
+      return {
+        message: 'AI 자기모순: 재투약(7번)과 특이검사(8번)를 모두 0 이하로 응답했는데 WHO Certain으로 평가',
+        subtype: 'certain_unconfirmed',
+      };
+    }
+  }
+  return null;
 }
 
 /** AI가 WHO-UMC Probable 이상으로 평가하면서 스스로 단독 대체원인 항목을 부여한 자기모순을 찾는다. */

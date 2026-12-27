@@ -7,8 +7,6 @@ import {
   hasSevereLabForTerm,
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
-import { CONTRAST_SPLIT_RE, deriveDechallengeImproved } from './dechallengeFacts';
-export { deriveDechallengeImproved } from './dechallengeFacts';
 import {
   combineDateAndClock,
   compareTemporalValues,
@@ -23,6 +21,15 @@ import {
 } from './temporalCompare';
 import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
+import { CONTRAST_SPLIT_RE, deriveDechallengeImproved } from './dechallengeFacts';
+
+export { deriveDechallengeImproved } from './dechallengeFacts';
+
+/** 표에 투여중지 또는 용량감소가 명시되어 있는지 확인한다. */
+export function isExplicitStopAction(action?: string): boolean {
+  const clean = (action || '').trim();
+  return clean === '투여중지' || clean === '용량감소';
+}
 
 function isExplicitNonStopAction(action?: string): boolean {
   const clean = (action || '').trim();
@@ -86,7 +93,7 @@ const EXCLUSION_NOT_RULED_OUT_RE =
 const BENIGN_DISCHARGE_CLAUSE_RE =
   /(?:호전|회복|완화|정상화|소실|안정)\s*(?:되어|되고|후)?\s*퇴원|무사히\s*퇴원|정상\s*퇴원|퇴원\s*(?:함|했다|하였다|됨|예정)$/;
 
-function cleanDateValue(value?: string): string {
+export function cleanDateValue(value?: string): string {
   const trimmed = (value || '').trim();
   return !trimmed || isDatePlaceholderValue(trimmed) ? '' : trimmed;
 }
@@ -107,15 +114,14 @@ function detailIndicatesStop(detail: string): boolean {
 
 export function deriveHasStopped(action: string | undefined, detail: string): boolean {
   return (
-    action === '투여중지' ||
-    action === '용량감소' ||
+    isExplicitStopAction(action) ||
     (!isExplicitNonStopAction(action) &&
       !isExplicitUnknownAction(action) &&
       detailIndicatesStop(detail))
   );
 }
 
-function deriveRechallengeRecurred(rechallenge?: string): boolean | null {
+export function deriveRechallengeRecurred(rechallenge?: string): boolean | null {
   if (rechallenge === '재투여함 - 이상사례 재발') return true;
   if (rechallenge === '재투여함 - 재발 안됨') return false;
   return null;
@@ -126,20 +132,19 @@ export interface TemporalEvidenceResult {
   temporalState: TemporalEvidenceState;
 }
 
-/**
- * 시간적 선후관계와 회복 결과(outcome)를 독립 변수로 분리한다.
- * `missing_supplementable`은 추가 차트·질의로 보완 가능한 공백(Conditional),
- * `missing_unverifiable`은 타원 전언·기록 부재로 보완 불가(Unassessable)다.
- */
-export function deriveTemporalEvidence(
-  suspectDates: string[],
-  adrDates: string[],
-  detail: string,
-  hearsayOnly: boolean,
-  observationDates: string[] = [],
-  pairContext?: SameDayPairContext,
-): TemporalEvidenceResult {
-  if (hearsayOnly) return { temporalOk: null, temporalState: 'missing_unverifiable' };
+export interface TableDateEvaluation {
+  hasValidAfterOrSame: boolean;
+  hasDiffDayInvalidBefore: boolean;
+  hasSameDayInvalidBefore: boolean;
+  hasSameDayOverlap: boolean;
+  unclockedSameDays: Set<string>;
+}
+
+/** 표의 실제 투약·발현 날짜/시각 쌍만 비교해 선후관계 신호를 모은다. */
+export function evaluateTableDates(
+  suspectDates: readonly string[],
+  adrDates: readonly string[],
+): TableDateEvaluation {
   let hasValidAfterOrSame = false;
   let hasDiffDayInvalidBefore = false;
   let hasSameDayInvalidBefore = false;
@@ -161,6 +166,36 @@ export function deriveTemporalEvidence(
       else hasDiffDayInvalidBefore = true;
     }
   }
+  return {
+    hasValidAfterOrSame,
+    hasDiffDayInvalidBefore,
+    hasSameDayInvalidBefore,
+    hasSameDayOverlap,
+    unclockedSameDays,
+  };
+}
+
+/**
+ * 시간적 선후관계와 회복 결과(outcome)를 독립 변수로 분리한다.
+ * `missing_supplementable`은 추가 차트·질의로 보완 가능한 공백(Conditional),
+ * `missing_unverifiable`은 타원 전언·기록 부재로 보완 불가(Unassessable)다.
+ */
+export function deriveTemporalEvidence(
+  suspectDates: string[],
+  adrDates: string[],
+  detail: string,
+  hearsayOnly: boolean,
+  observationDates: string[] = [],
+  pairContext?: SameDayPairContext,
+): TemporalEvidenceResult {
+  if (hearsayOnly) return { temporalOk: null, temporalState: 'missing_unverifiable' };
+  const {
+    hasValidAfterOrSame,
+    hasDiffDayInvalidBefore,
+    hasSameDayInvalidBefore,
+    hasSameDayOverlap,
+    unclockedSameDays,
+  } = evaluateTableDates(suspectDates, adrDates);
   if (hasValidAfterOrSame) return { temporalOk: true, temporalState: 'plausible_dated' };
   if (hasDiffDayInvalidBefore) return { temporalOk: false, temporalState: 'contradictory' };
   if (hasSameDayInvalidBefore) {

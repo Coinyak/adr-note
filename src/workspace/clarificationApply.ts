@@ -21,65 +21,65 @@ export function applyClarificationPreview(c: AdrCase, p: ClarificationPreview): 
   return { ...c, [collection]: rows.map(row => row === matches[0] ? { ...row, [p.field]: p.after } : row) };
 }
 
+import type { FactAnswerOverrides } from '../domain/clinicalFactAuthority';
+import { applyFactAnswerOverrides, NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
 import { continuedActionState } from '../utils/continuedAction';
 import { normalizeModelText } from '../utils/modelText';
 export { continuedActionState } from '../utils/continuedAction';
 
-/** Apply only explicit user answers whose target and typed option are unambiguous. */
-export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
+/** Resolve unambiguous, verified user answers scoped to a single (drug, adr) pair. */
+export function resolveScopedAnswerOverrides(c: AdrCase, drug: string, adr: string): FactAnswerOverrides {
   const clean = (value: string) => normalizeModelText(value).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   const drugRowCount = c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length
     + c.concomRows.filter(r => clean(r.drug) === clean(drug)).length;
-  if (!drug || !adr || drugRowCount !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
+  if (!drug || !adr || drugRowCount !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) {
+    return NO_ANSWER_OVERRIDES;
+  }
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
-  if (scoped.length === 0) return facts;
-  const next = { ...facts };
+  if (scoped.length === 0) return NO_ANSWER_OVERRIDES;
   const action = continuedActionState(c, drug, adr);
-  if (action.continued) next.dechallengeImproved = null;
   const slotQuestions = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => scoped.filter(q =>
     q.slot === slot || (slot === 'dechallenge' && q.slot === 'dechallenge_result'));
   const verifiedAnswer = (q: (typeof scoped)[number]) =>
     q.status === 'answered'
     && Boolean(q.answerValue)
     && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue));
-  // 결론이 나지 않은 질문은 등급을 올릴 근거를 없앨 수는 있어도, 기록된 낮출 근거(호전 없음, 재발 없음, 대체 원인)를 없애지 못한다.
-  const clearSlot = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => {
-    if (slot === 'dechallenge') next.dechallengeImproved = next.dechallengeImproved === false ? false : null;
-    else if (slot === 'rechallenge') next.rechallengeRecurred = next.rechallengeRecurred === false ? false : null;
-    else {
-      next.nonDrugExplain = next.nonDrugExplain || null;
-      next.concomCanExplain = next.concomCanExplain || null;
-    }
-  };
-  for (const slot of ['dechallenge', 'rechallenge', 'alternative_cause'] as const) {
+  const resolveSlot = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => {
     const questions = slotQuestions(slot);
-    if (questions.length === 0) continue;
+    if (questions.length === 0) return null;
     if (questions.some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred'
       || q.status === 'unknown' || q.status === 'not_applicable')) {
-      clearSlot(slot);
-      continue;
+      return 'clear' as const;
     }
     const candidates = questions.filter(q => verifiedAnswer(q) && q.answerValue?.kind === slot);
-    if (candidates.length === 0) {
-      clearSlot(slot);
-      continue;
-    }
+    if (candidates.length === 0) return 'clear' as const;
     const distinctValues = new Set(candidates.map(q => JSON.stringify(q.answerValue!.value)));
-    if (distinctValues.size !== 1) {
-      // 같은 대상·회차에 서로 다른 확정 답변이 있으면 공통 사실 모순으로 차단한다.
-      clearSlot(slot);
-      continue;
-    }
-    const value = candidates[0].answerValue!;
-    if (slot === 'dechallenge') {
-      if (action.continued) continue;
-      next.dechallengeImproved = value.value === 'yes';
-    } else if (slot === 'rechallenge') {
-      next.rechallengeRecurred = value.value === 'yes';
-    } else {
-      next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other';
-      next.concomCanExplain = value.value === 'other_drug';
-    }
-  }
-  return next;
+    if (distinctValues.size !== 1) return 'clear' as const;
+    return candidates[0].answerValue!;
+  };
+  const dech = action.continued ? null : resolveSlot('dechallenge');
+  const rech = resolveSlot('rechallenge');
+  const alt = resolveSlot('alternative_cause');
+  return {
+    continued: action.continued,
+    dechallenge: action.continued
+      ? 'clear'
+      : !dech ? 'none'
+        : dech === 'clear' ? 'clear'
+          : dech.value === 'yes' ? 'yes' : 'no',
+    rechallenge: !rech ? 'none'
+      : rech === 'clear' ? 'clear'
+        : rech.value === 'yes' ? 'yes' : 'no',
+    alternativeCause: !alt ? 'none'
+      : alt === 'clear' ? 'clear'
+        : {
+            nonDrug: alt.value === 'disease' || alt.value === 'procedure' || alt.value === 'other',
+            concom: alt.value === 'other_drug',
+          },
+  };
+}
+
+/** Apply only explicit user answers whose target and typed option are unambiguous. */
+export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
+  return applyFactAnswerOverrides(facts, resolveScopedAnswerOverrides(c, drug, adr));
 }

@@ -3,6 +3,7 @@ import {
   extractCtcaeGradeNumber,
   formatCtcaeSummary,
 } from '../constants/ctcaeGuideline';
+import { computeWhoGrade } from '../domain/causalityRules';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -28,7 +29,8 @@ import type {
 } from '../types/adr';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { representativePair } from '../domain/gradeStatus';
-import { buildPairEvalsForCase } from './pairEvaluation';
+import { buildPairEvalsForCase, resolveRepresentativePairFacts } from './pairEvaluation';
+import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 
 export interface ComputedCaseCausality {
   who: string;
@@ -132,14 +134,26 @@ export function selectRepresentativeCausalitySummary(params: {
   existingLocked: ExistingLockedItems;
   nextPairEvals: PairEval[];
   ctcaeSummary: ResolvedCtcaeSummary;
+  authoritativeCaseWho?: string;
 }): CasePanelCausalitySummary {
-  const { computed, existingLocked, nextPairEvals, ctcaeSummary } = params;
-  // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. 사례 규칙 판정이 Unassessable이면 사례 값을 유지한다.
+  const { computed, existingLocked, nextPairEvals, ctcaeSummary, authoritativeCaseWho } = params;
+  // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. AI 쌍은 본문 전언 기반 평가불가로 덮지 않는다.
   const computedWhoKey = extractWhoKey(computed.who);
+  const authWhoKey = authoritativeCaseWho ? extractWhoKey(authoritativeCaseWho) : null;
   const rawRepresentative = computedWhoKey !== null ? representativePair(nextPairEvals) : null;
+  const isProtectedAiPair = Boolean(
+    rawRepresentative && (
+      rawRepresentative.source === 'ai'
+      || rawRepresentative.aiWho
+      || rawRepresentative.whoBlocked
+      || rawRepresentative.whoLocked
+    ),
+  );
   const representative =
     rawRepresentative &&
-    (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
+    (isProtectedAiPair
+      ? authWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable'
+      : computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
       ? rawRepresentative
       : null;
   const hasCaseKorLock = existingLocked.korItems?.some((item) => item.locked);
@@ -189,8 +203,9 @@ export async function applyCaseCausalityFromFacts(
   // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
   // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
   const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
-  const facts = deriveClinicalFacts(merged);
-  if (!facts) {
+  const caseFactsBundle = deriveCaseFactsWithSources(merged);
+  const facts = caseFactsBundle?.facts ?? null;
+  if (!facts || !caseFactsBundle) {
     return {
       ...merged,
       evalSummary: {
@@ -243,6 +258,11 @@ export async function applyCaseCausalityFromFacts(
           ...pair,
           who: pair.whoLocked ? pair.who : '',
           aiWho: undefined,
+          aiKor: undefined,
+          aiNaranjo: undefined,
+          aiKorItems: undefined,
+          aiNaranjoItems: undefined,
+          whoBlocked: undefined,
           kor: '',
           naranjo: '',
           ctcae: '',
@@ -258,11 +278,14 @@ export async function applyCaseCausalityFromFacts(
     computed,
     nextPairEvals,
   });
+  const repAuthFacts = resolveRepresentativePairFacts(merged, nextPairEvals)?.authoritativeFacts
+    ?? caseFactsBundle.authoritativeFacts;
   const panelSummary = selectRepresentativeCausalitySummary({
     computed,
     existingLocked,
     nextPairEvals,
     ctcaeSummary,
+    authoritativeCaseWho: computeWhoGrade(repAuthFacts),
   });
   return rebuildCaseTexts(
     {

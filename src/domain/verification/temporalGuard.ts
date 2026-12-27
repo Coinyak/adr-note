@@ -101,7 +101,7 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
       question: `${label}의 투여 시작일(${startAt})과 ${term} 발현일(${onsetAt})의 선후관계를 원문 기록으로 확인해 주세요.`,
       reason: '시간 역전이 확인되어 시간관계 평가를 보류했습니다.',
       options: [
-        { label: '투여 시작일 수정', value: '투여 시작일 수정' },
+        { label: '투여 시작일 수정 (선행 투여 시 첫 투여일로 수정)', value: '투여 시작일 수정' },
         { label: '발현일 수정', value: '발현일 수정' },
         { label: '원문 기록 그대로', value: '원문 기록 그대로' },
       ],

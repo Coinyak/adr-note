@@ -506,7 +506,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     expect(guarded.data.suspectRows?.[0].doseNote).toBe('10mg');
     expect(guarded.data.detail).toBeUndefined();
     expect(guarded.data.opinion).toBeUndefined();
-    expect(guarded.data.causality?.pairs?.[0].kor).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
     expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
     expect(guarded.data.causality?.pairs?.[0].who).toBe('Possible (가능함)');
 

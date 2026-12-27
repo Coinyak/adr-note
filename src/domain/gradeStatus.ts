@@ -1,10 +1,12 @@
 import type { PairEval } from '../types/adr';
 import { extractWhoKey } from './evalChecklist';
+import { WHO_GRADE_ORDER } from './evalChecklistOpinion';
 
 const differs = (pe: PairEval) => Boolean(pe.aiWho && pe.ruleWho) && extractWhoKey(pe.aiWho!) !== extractWhoKey(pe.ruleWho!);
 
-/** 이 쌍의 등급을 평가자가 확인해야 하는지. 평가자가 골랐으면 끝난 일이다. */
-export const needsGradeCheck = (pe: PairEval) => Boolean(pe.gradeConflict) && !pe.whoLocked;
+/** 이 쌍의 등급을 평가자가 확인해야 하는지. 평가자가 골랐거나 척도·표 안내만 있으면 WHO 선택을 강요하지 않는다. */
+export const needsGradeCheck = (pe: PairEval) =>
+  Boolean(pe.gradeConflict) && !pe.whoLocked && pe.gradeConflict !== pe.scaleConflict;
 
 /** AI 등급 대신 규칙 등급을 표시하고 있는지. */
 export const showsRuleGrade = (pe: PairEval) => needsGradeCheck(pe) && extractWhoKey(pe.who) !== extractWhoKey(pe.aiWho ?? '');
@@ -19,10 +21,10 @@ export function gradeStatusLabel(pe: PairEval): string {
 /** AI 등급과 규칙 등급이 다르거나 평가자가 등급을 골랐으면 비교해서 보여 줄 내용이 있다. */
 export const hasGradeChoice = (pe: PairEval) => Boolean(pe.whoLocked || pe.gradeConflict) || differs(pe);
 
-const WHO_ORDER = ['Unassessable', 'Unlikely', 'Conditional', 'Possible', 'Probable', 'Certain'];
 const scoreOf = (summary: string) => Number(/-?\d+/.exec(summary)?.[0] ?? -99);
+const whoIndex = (who: string) => WHO_GRADE_ORDER.indexOf(extractWhoKey(who) as (typeof WHO_GRADE_ORDER)[number]);
 const isHigher = (a: PairEval, b: PairEval) =>
-  (WHO_ORDER.indexOf(extractWhoKey(a.who)!) - WHO_ORDER.indexOf(extractWhoKey(b.who)!)
+  (whoIndex(a.who) - whoIndex(b.who)
     || scoreOf(a.kor) - scoreOf(b.kor) || scoreOf(a.naranjo) - scoreOf(b.naranjo)) > 0;
 
 /** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */

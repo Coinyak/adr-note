@@ -16,7 +16,9 @@ import {
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
+import { isPositiveRecoveryOutcome, isValidScaleSummary } from '../domain/causalityScoring';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
+import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
@@ -87,13 +89,25 @@ export function applyReviewResponse(
   if (working.opinion && !opts?.preserveOpinion) {
     working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
-  const facts = deriveClinicalFacts(working);
-  const opinionWarnings = parsed.data.opinion
-    ? [
+  const hasNewAiPairs = Boolean(causality?.pairs?.length);
+  const opinionWarnings = (() => {
+    if (!parsed.data.opinion) return [];
+    if (!hasNewAiPairs) {
+      const facts = deriveClinicalFacts(working);
+      return [
         ...checkRecoveryContradiction(parsed.data.opinion, facts?.dechallengeImproved),
         ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, facts?.dechallengeImproved),
-      ]
-    : [];
+      ];
+    }
+    // AI 평가에서는 본문 추정 호전 여부를 경고 근거로 쓰지 않고 평가자 답변·표 회복 결과만 참고한다.
+    const authDechallenge = deriveCaseFactsWithSources(working)?.authoritativeFacts.dechallengeImproved ?? null;
+    const allRecovered = working.adrRows.length > 0 && working.adrRows.every((row) => isPositiveRecoveryOutcome(row.outcome));
+    const effective = authDechallenge !== null ? authDechallenge : (allRecovered ? true : undefined);
+    return [
+      ...(effective !== undefined ? checkRecoveryContradiction(parsed.data.opinion, effective) : []),
+      ...(effective === true ? [] : checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, effective)),
+    ];
+  })();
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
   const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
@@ -144,19 +158,20 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   };
 }
 
-/** 문항 없이 점수 요약만 온 쌍은 규칙 설정과 무관하게 자동 확정하지 않는다. */
+/** 문항 없이 온 척도 요약 중 공식 배점 범위를 벗어난 무효 문자열만 비우고 정상 요약(예: `5점 (Probable)`)은 유지한다. */
 export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
-  const unsupported = (score?: string, items?: readonly unknown[]) => Boolean(score) && !items?.length;
+  const unsupported = (score: string | undefined, items: readonly unknown[] | undefined, kind: 'kor' | 'naranjo') =>
+    Boolean(score && score !== '미평가') && !items?.length && !isValidScaleSummary(score, kind);
   const pairs = data.causality?.pairs;
-  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems) || unsupported(pair.naranjo, pair.naranjoItems))) return data;
+  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems, 'kor') || unsupported(pair.naranjo, pair.naranjoItems, 'naranjo'))) return data;
   return {
     ...data,
     causality: {
       ...data.causality,
       pairs: pairs.map((pair) => ({
         ...pair,
-        ...(unsupported(pair.kor, pair.korItems) ? { kor: '' } : {}),
-        ...(unsupported(pair.naranjo, pair.naranjoItems) ? { naranjo: '' } : {}),
+        ...(unsupported(pair.kor, pair.korItems, 'kor') ? { kor: '' } : {}),
+        ...(unsupported(pair.naranjo, pair.naranjoItems, 'naranjo') ? { naranjo: '' } : {}),
       })),
     },
   };
@@ -213,7 +228,7 @@ export function applyParsedReview(args: {
     }
   }
   const scored = dropUnsupportedScores(parsedForApply.data);
-  if (scored !== parsedForApply.data) heldWarnings.push('문항 근거 없이 제시된 한국형·Naranjo 점수 요약은 규칙 계산으로 대체했습니다.');
+  if (scored !== parsedForApply.data) heldWarnings.push('유효하지 않은 한국형·Naranjo 점수 요약은 비웠습니다.');
   const preservedParsed = {
     ...parsedForApply,
     data: preserveHeldRowEdits(working, scored),

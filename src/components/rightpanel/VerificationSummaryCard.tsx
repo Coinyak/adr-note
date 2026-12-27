@@ -4,6 +4,7 @@ import type { AdrCase } from '../../types/adr';
 import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
 import type { VerificationViolation } from '../../domain/verification/types';
 import { deriveDateGapQuestions, normalizeClarificationQuestions } from '../../workspace/clarification';
+import { needsGradeCheck } from '../../domain/gradeStatus';
 import { auditDetailH1Coverage } from '../../utils/detailDistill';
 import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 
@@ -117,6 +118,10 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       : []),
     [curCase, summary],
   );
+  const pairConflicts = React.useMemo(
+    () => (curCase?.evalSummary.pairEvals ?? []).filter((pe) => Boolean(pe.scaleConflict) || needsGradeCheck(pe)),
+    [curCase],
+  );
   const hasNonH1Chips = openQuestions.length > 0 || dateGapQuestions.length > 0 || comparisonCards.length > 0;
   const hasAnsweredAction = answeredQuestions.length > 0 && Boolean(onRerunReview);
   const fallbackSpanId = sortedHits[0]?.span.spanId
@@ -157,22 +162,31 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     })),
   ];
 
-  if (!summary && !hasNonH1Chips && !hasAnsweredAction) return null;
+  if (!summary && !hasNonH1Chips && !hasAnsweredAction && pairConflicts.length === 0) return null;
   const nothingToShow = violations.length === 0 && comparisonCards.length === 0
     && questions.length === 0 && sortedHits.length === 0 && causalityConflicts.length === 0
-    && blockedRowKeys.length === 0 && !hasNonH1Chips && !hasAnsweredAction;
+    && blockedRowKeys.length === 0 && pairConflicts.length === 0 && !hasNonH1Chips && !hasAnsweredAction;
   if (nothingToShow) return null;
   const errorCount = violations.filter((item) => item.severity === 'error').length;
-  const perspectiveOnly = errorCount === 0;
+  const hasActionableCheck =
+    violations.length > 0
+    || blockedRowKeys.length > 0
+    || causalityConflicts.length > 0
+    || questions.length > 0
+    || openQuestions.length > 0
+    || dateGapQuestions.length > 0
+    || h1Missing.length > 0
+    || pairConflicts.length > 0;
+  const perspectiveOnly = errorCount === 0 && !hasActionableCheck;
   const firstCard = comparisonCards[0];
-  const hasSummaryContent = Boolean(summary) && (
+  const hasSummaryContent = pairConflicts.length > 0 || (Boolean(summary) && (
     violations.length > 0 || comparisonCards.length > 0 || questions.length > 0
     || sortedHits.length > 0 || causalityConflicts.length > 0 || blockedRowKeys.length > 0
-  );
+  ));
   return (
     <section className="card verification-summary-card" role="region" aria-label="검증 요약">
       <div className="card-head">
-        <div className="card-title"><span className={`dot-ind ${errorCount > 0 ? 'amber' : 'green'}`} />확인할 내용</div>
+        <div className="card-title"><span className={`dot-ind ${hasActionableCheck ? 'amber' : 'green'}`} />확인할 내용</div>
       </div>
       {(chips.length > 0 || hasAnsweredAction) && (
         <div className="verify-assumption-box" aria-label="가정 · 예외">
@@ -213,6 +227,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
         {violations.length > 0 && (
           <li>{violationHeadline(violations, blockedRowKeys)} {violations.length}건</li>
         )}
+        {pairConflicts.map((pair) => (
+          <li key={`pc_${pair.id}`}>
+            {[pair.drug, pair.term].filter(Boolean).join(' — ')}: {pair.whoLocked && pair.scaleConflict ? pair.scaleConflict : pair.gradeConflict}
+          </li>
+        ))}
         {causalityConflicts.length > 0 && (
           <li>검토의견 등급 표기 확인 {causalityConflicts.length}건</li>
         )}

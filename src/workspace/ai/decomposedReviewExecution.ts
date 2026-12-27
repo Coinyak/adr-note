@@ -119,6 +119,7 @@ export async function decomposedReviewCall(
       caseRules: opts.caseRules,
       policy: opts.policy,
       lockedKorItems: opts.working.evalSummary.korItems,
+      editQuestionItems: opts.working.editQuestionItems,
       detailDistill: needsDetailDistill(opts.working),
       wholeSourceMaxChars: limit.chars(),
       mapConcurrency: limit.chars() > WHOLE_SOURCE_MAX_CHARS ? 2 : 1,

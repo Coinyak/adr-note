@@ -340,9 +340,9 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     expect(rash?.gradeConflict).toContain('중단 후 호전 여부 미상');
   });
 
-  test('단문 리뷰 V5는 이전 표가 아니라 새 응답의 회복 결과를 쓰고, AI가 모른다고 하면 평가자가 적은 결과를 쓴다', async () => {
+  test('단문 리뷰 V5는 표 미회복만으로 오류를 내지 않고, 평가자의 명시적 호전 없음 답변일 때만 오류를 낸다', async () => {
     const raw = '2026-01-01 합성약 A 10mg 투여 후 2026-01-02 발진이 발생하였다. 이후 경과는 기록되지 않았다.';
-    const runLegacy = async (caseId: string, oldOutcome: string, newOutcome: string) => {
+    const runLegacy = async (caseId: string, oldOutcome: string, newOutcome: string, answeredNo = false) => {
       const suspect = suspectRow({
         drug: '합성약 A 10mg', kpicQuery: '합성약 A', dose: '1', doseNote: '10mg',
         freq: '1', interval: '1', startDate: '2026-01-01', action: '투여중지', rechallenge: '재투여하지 않음',
@@ -365,6 +365,14 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
         detail: raw,
         adrRows: [adrRow({ term: '발진', startDate: '2026-01-02', outcome: oldOutcome, sae: '비중대' })],
         suspectRows: [suspect],
+        ...(answeredNo ? {
+          editQuestionItems: [{
+            id: 'q_no', question: '중단 후 호전?', slot: 'dechallenge', status: 'answered' as const,
+            targetDrug: '합성약 A 10mg', targetAdr: '발진', selectedOption: '아니오',
+            answerValue: { kind: 'dechallenge' as const, value: 'no' as const },
+            options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge' as const, value: 'no' as const } }],
+          }],
+        } : {}),
       };
       return callReviewAi({
         working, userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical',
@@ -382,11 +390,12 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
         (item) => item.code === 'V5' && item.message.startsWith('AI 판정')
           && item.message.includes('중단·감량 후 호전되지 않았는데 Probable 이상'),
       );
-    expect(recoveryErrors(await runLegacy('synth_fix_review_old_recovered', '회복됨', '회복되지 않음'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_old_recovered', '회복됨', '회복되지 않음'))).toHaveLength(0);
     expect(recoveryErrors(await runLegacy('synth_fix_review_kept_recovered', '회복됨', '모름'))).toHaveLength(0);
-    expect(recoveryErrors(await runLegacy('synth_fix_review_kept_unrecovered', '회복되지 않음', '모름'))).toHaveLength(1);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_kept_unrecovered', '회복되지 않음', '모름'))).toHaveLength(0);
     expect(recoveryErrors(await runLegacy('synth_fix_review_both_unknown', '모름', '모름'))).toHaveLength(0);
     expect(recoveryErrors(await runLegacy('synth_fix_review_new_recovered', '모름', '회복됨'))).toHaveLength(0);
+    expect(recoveryErrors(await runLegacy('synth_fix_review_answered_no', '회복됨', '회복되지 않음', true))).toHaveLength(1);
   });
 });
 
