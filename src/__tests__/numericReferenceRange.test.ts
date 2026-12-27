@@ -98,6 +98,31 @@ describe('자유서술 참고범위 쌍·출력 위치 검증', () => {
     expect(rangeViolations({ rawText: hrSource, opinion: 'HR 90~110' }).map((item) => item.severity)).toEqual(['warning']);
   });
 
+  test('단위 뒤에 적힌 참고범위도 관측값과 섞지 않고, 다음 칸·다음 줄의 기준 문구로 측정값을 빼지 않는다', () => {
+    const severities = (rawText: string, opinion: string) => rangeViolations({ rawText, opinion }).map((item) => item.severity);
+    for (const source of ['Hb 8.1 (12~16 g/dL 참고범위)', 'Hb 8.1, 12~16 g/dL 정상범위']) {
+      expect(severities(source, 'Hb 8.1~16 g/dL'), source).toEqual(['error']);
+      expect(severities(source, 'Hb 12~16 g/dL'), source).toEqual(['warning']);
+    }
+    for (const source of [
+      'AST 45 U/L\n검사\t결과\t단위\t판정\nAST\t120\tU/L\t상한 초과',
+      'AST 45 U/L\nAST\t120\tU/L\n참고범위 10~40',
+    ]) {
+      expect(severities(source, 'AST 120 U/L'), source).toEqual([]);
+      expect(severities(source, 'AST 130 U/L'), source).toEqual(['error']);
+    }
+    expect(severities('심전도 정상\nHb 8.3 g/dL', 'Hb 9.3 g/dL')).toEqual(['error']);
+  });
+
+  test('다른 뜻의 글자가 붙은 숫자로 만든 범위는 표시 없이 통과하지 않는다', () => {
+    for (const [source, opinion] of [
+      ['Hb 12.1 g/dL, 2~3tab 복용', 'Hb 2~3 g/dL'],
+      ['Hb 12.1 g/dL, 2~3hr 후 재검', 'Hb 2~3 g/dL'],
+      ['Hb 12.1 g/dL, 2tab 복용', 'Hb 2~12.1 g/dL'],
+      ['CRP 0.5 → 12.4~15.1bcf', 'CRP 12.4~15.1'],
+    ]) expect(rangeViolations({ rawText: source, opinion }).map((item) => item.severity), source).toEqual(['warning']);
+  });
+
   test('원문에 없는 범위는 기준·참고라는 말이 붙어 있어도 검사에서 빼지 않는다', () => {
     for (const opinion of ['심박수 150~170으로 기준보다 높음', 'HR 150~170 기준치 초과', 'HR 88~170 참고범위 초과']) {
       expect(rangeViolations({ rawText: 'HR 88', opinion }).map((item) => item.severity), opinion).toEqual(['error']);

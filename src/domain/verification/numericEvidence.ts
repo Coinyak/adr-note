@@ -53,11 +53,12 @@ export function normalizeAnalyteUnit(raw: string): string {
 export const compileUnitToken = (unit: string): string =>
   unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '[^\\S\\r\\n\\t]*\\/[^\\S\\r\\n\\t]*').replace(/1\\\.73m2/g, '1\\.73[^\\S\\r\\n\\t]*(?:m[2²]|㎡)');
 
-const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)[\s(:]*$/i;
+// 기준 문구는 같은 줄에서만 본다. 앞 칸의 '참고치'는 다음 칸 숫자를 꾸미지만, 뒤 칸의 '상한 초과'는 앞 칸 숫자의 판정이다.
+const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)(?:[^\S\r\n]|[(:])*$/i;
 const REF_AFTER_RE =
-  /^(?:은|는|이|가|로|으로|의|이란|라는)?\s*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
+  /^(?:은|는|이|가|로|으로|의|이란|라는)?[^\S\r\n\t]*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
 const REF_COORD_RE =
-  /^\s*(?:및|과|와)\s*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
+  /^[^\S\r\n\t]*(?:및|과|와)[^\S\r\n\t]*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
 
 /** 기준치·참고범위 문맥의 수치인지 판별한다. 관측값의 비교 방향은 별도로 보존한다. */
 export function isReferenceNumericContext(text: string, start: number, end: number): boolean {

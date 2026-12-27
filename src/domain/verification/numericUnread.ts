@@ -13,6 +13,8 @@ export const unreadNumericMessage = (fieldLabel: string, valueLabel: string): st
 export interface UnreadNumericIndex {
   hasAnalyteNumber(analyte: string, candidates: readonly string[], unit?: string): boolean;
   hasAnalyteRangeBound(analyte: string, value: string, unit?: string): boolean;
+  /** 모르는 단위가 바로 붙어(`2~3tab`) 이 검사의 값인지 확실하지 않은 숫자인가. */
+  hasUncertainRangeBound(analyte: string, value: string, unit?: string): boolean;
   /** 같은 검사·단위의 동일한 참고범위 쌍(`a~b`)으로 읽혔는가. 끝점을 섞어 만든 조합은 제외한다. */
   hasReferenceRangePair(analyte: string, bounds: readonly [string, string], unit?: string): boolean;
   hasDrugNumber(drug: string | undefined, amounts: readonly number[], rawUnit: string, identity?: DrugIdentityIndex): boolean;
@@ -54,11 +56,13 @@ interface NumberSpan extends Range {
   reference: boolean;
   inRange: boolean;
   /** 범위(`a~b`)의 양 끝이 모두 유효할 때 오른쪽 끝점의 경계·단위와 원래 쌍 정보. */
-  rangeTail?: { valueEnded: boolean; rawUnit: string; reference: boolean; bounds: readonly [string, string] };
+  rangeTail?: { valueEnded: boolean; foreignUnit: boolean; rawUnit: string; reference: boolean; bounds: readonly [string, string] };
   /** 숫자에 바로 붙은 글자는 단위다(`2회`, `60cc`). */
   unitAttached: boolean;
-  /** 검사값으로 끝나는 자리(`VALUE_END_SOURCE`)인지 여부. 한글이 아닌 글자가 바로 붙으면 모르는 단위를 띄어 쓴 값과 똑같이 본다. */
+  /** 검사값으로 끝나는 자리(`VALUE_END_SOURCE`)인지 여부. */
   valueEnded: boolean;
+  /** 한글이 아닌 글자가 바로 붙었다(`12.4bcf`, `2tab`). 이 검사의 값일 수도 있어 막지 않고 확인 표시를 남긴다. */
+  foreignUnit: boolean;
   /** 숫자 뒤에 붙은 검사 단위 원본 표기(없으면 빈 문자열). */
   rawUnit: string;
 }
@@ -73,6 +77,17 @@ const SYM_RUN_BEFORE_RE = /([^\s\p{L}\p{N}]+)\s*$/u;
 const POWER_OF_TEN_BEFORE_RE = /(?<![\d.,])10\^$/;
 const ANALYTE_VALUE_END_RE = new RegExp(`^${VALUE_END_SOURCE}`, 'iu');
 
+/** 겹치거나 맞닿은 구간을 합쳐 시작 순서로 돌려준다. */
+const mergeRanges = (ranges: readonly Range[]): Range[] => {
+  const out: Range[] = [];
+  for (const { start, end } of [...ranges].sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1];
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else out.push({ start, end });
+  }
+  return out;
+};
+
 const overlaps = (start: number, end: number, ranges: readonly Range[]) =>
   ranges.some((range) => start < range.end && end > range.start);
 
@@ -85,6 +100,12 @@ const lowerBound = (spans: readonly Range[], pos: number): number => {
     else hi = mid;
   }
   return lo;
+};
+
+/** `mergeRanges`로 합친 구간과 겹치는지 이분 탐색으로 확인한다. */
+const overlapsMerged = (start: number, end: number, merged: readonly Range[]): boolean => {
+  const idx = lowerBound(merged, end) - 1;
+  return idx >= 0 && merged[idx].end > start;
 };
 
 const lineIndexFor = (pos: number, lines: readonly TextLine[], hint: { idx: number }): number => {
@@ -142,7 +163,9 @@ function collectConsumedRanges(text: string, knownDrugs: readonly string[]): {
 }
 
 /** 2) 읽지 못한 숫자 찾기: 읽힌 범위와 비단독·배수·기간·참고 문맥을 뺀 숫자 토큰과 범위 끝 숫자. */
-function findUnreadNumbers(text: string, consumed: readonly Range[], dateRanges: readonly Range[], lines: readonly TextLine[]) {
+function findUnreadNumbers(text: string, consumedRanges: readonly Range[], dates: readonly Range[], lines: readonly TextLine[]) {
+  const consumed = mergeRanges(consumedRanges);
+  const dateRanges = mergeRanges(dates);
   const numHint = { idx: 0 };
   const allNumbers: NumberSpan[] = [];
   const spanLines: number[] = [];
@@ -156,8 +179,8 @@ function findUnreadNumbers(text: string, consumed: readonly Range[], dateRanges:
     const end = start + raw.length;
     const line = lineIndexFor(start, lines, numHint);
     lineHasAnyNumber.add(line);
-    const inRange = !overlaps(start, end, dateRanges) && !isClockNumberSpan(text, start, end) && rangeBoundsAt(text, start, end) !== null;
-    const excluded = overlaps(start, end, consumed)
+    const inRange = !overlapsMerged(start, end, dateRanges) && !isClockNumberSpan(text, start, end) && rangeBoundsAt(text, start, end) !== null;
+    const excluded = overlapsMerged(start, end, consumed)
       || isClockNumberSpan(text, start, end)
       || RELATIVE_TAIL_RE.test(text.slice(end, end + 16))
       || intervalLengthAt(text.slice(start, start + 24)) > 0;
@@ -168,10 +191,10 @@ function findUnreadNumbers(text: string, consumed: readonly Range[], dateRanges:
       : [normalizeNumberToken(raw)];
     const tail = text.slice(end, end + 28);
     const unitAttached = /^\p{L}/u.test(tail.slice(0, 1));
-    const valueEnded = ANALYTE_VALUE_END_RE.test(tail.slice(0, 16)) || /^[^\S\n]*\/[^\S\n]*\d/.test(tail)
-      || /^\/?(?!\p{Script=Hangul})\p{L}/u.test(tail);
+    const valueEnded = ANALYTE_VALUE_END_RE.test(tail.slice(0, 16)) || /^[^\S\n]*\/[^\S\n]*\d/.test(tail);
+    const foreignUnit = /^\/?(?!\p{Script=Hangul})\p{L}/u.test(tail);
     const rawUnit = tail.match(ALL_UNIT_TAIL_RE)?.[1] ?? '';
-    const span: NumberSpan = { start, end, candidates, unread: !taken, excluded, reference, inRange, unitAttached, valueEnded, rawUnit };
+    const span: NumberSpan = { start, end, candidates, unread: !taken, excluded, reference, inRange, unitAttached, valueEnded, foreignUnit, rawUnit };
     allNumbers.push(span);
     spanLines.push(line);
     if (!taken && !unitAttached) {
@@ -188,8 +211,11 @@ function findUnreadNumbers(text: string, consumed: readonly Range[], dateRanges:
         if (bounds) {
           const rangeTail = {
             valueEnded: members[1].valueEnded,
+            foreignUnit: members[1].foreignUnit,
             rawUnit: members[1].rawUnit,
-            reference: members.some((member) => member.reference),
+            // `12~16 g/dL 참고범위`처럼 단위 뒤에 적힌 기준 문구도 본다.
+            reference: members.some((member) => member.reference)
+              || isReferenceNumericContext(text, members[1].start, members[1].end + (text.slice(members[1].end, members[1].end + 28).match(ALL_UNIT_TAIL_RE)?.[0].length ?? 0)),
             bounds,
           };
           members[0].rangeTail = rangeTail;
@@ -234,6 +260,7 @@ function linkNumbersToMentions(
 
   const byAnalyte: AnalyteUnitMap = new Map();
   const byAnalyteRange: AnalyteUnitMap = new Map();
+  const byUncertainRange: AnalyteUnitMap = new Map();
   const byDrug = new Map<string, Set<string>>();
   const addValues = (targetMap: Map<string, Set<string>>, key: string, values: readonly string[]) => {
     if (!targetMap.has(key)) targetMap.set(key, new Set());
@@ -250,15 +277,12 @@ function linkNumbersToMentions(
         const target = span.rangeTail;
         const rangeUnit = target && analyteAcceptsUnit(mention.name, target.rawUnit) ? normalizeAnalyteUnit(target.rawUnit) : '';
         const rangeOwned = Boolean(target && (target.valueEnded || rangeUnit));
-        if (span.unread && owned) {
+        if (span.unread && (owned || span.foreignUnit)) {
           addAnalyteUnits(byAnalyte, mention.name, span.candidates, unit);
-          addAnalyteUnits(byAnalyteRange, mention.name, span.candidates, unit);
-        } else if (rangeOwned) {
-          if (target?.reference) {
-            addKeyUnit(referenceRangePairs, mention.name, rangePairKey(target.bounds), rangeUnit);
-          } else {
-            addAnalyteUnits(byAnalyteRange, mention.name, span.candidates, rangeUnit);
-          }
+          addAnalyteUnits(owned ? byAnalyteRange : byUncertainRange, mention.name, span.candidates, unit);
+        } else if (target && (rangeOwned || target.foreignUnit)) {
+          if (target.reference) addKeyUnit(referenceRangePairs, mention.name, rangePairKey(target.bounds), rangeUnit);
+          else addAnalyteUnits(rangeOwned ? byAnalyteRange : byUncertainRange, mention.name, span.candidates, rangeUnit);
         }
       } else if (span.unread && (!span.unitAttached || span === first)) {
         addValues(byDrug, mention.name, span.candidates);
@@ -310,7 +334,7 @@ function linkNumbersToMentions(
       i = j + 1;
     }
   }
-  return { byAnalyte, byAnalyteRange, byDrug };
+  return { byAnalyte, byAnalyteRange, byUncertainRange, byDrug };
 }
 
 /**
@@ -324,6 +348,7 @@ export function buildUnreadNumericIndex(
   const empty: UnreadNumericIndex = {
     hasAnalyteNumber: () => false,
     hasAnalyteRangeBound: () => false,
+    hasUncertainRangeBound: () => false,
     hasReferenceRangePair: () => false,
     hasDrugNumber: () => false,
   };
@@ -333,11 +358,12 @@ export function buildUnreadNumericIndex(
   const { all, dateRanges, analyteValues, referenceRangePairs } = collectConsumedRanges(text, knownDrugs);
   const { allNumbers, lineHasAnyNumber, bareUnreadValues, spansByLine } = findUnreadNumbers(text, all, dateRanges, lines);
   if (bareUnreadValues.size === 0 && spansByLine.size === 0 && analyteValues.size === 0 && referenceRangePairs.size === 0) return empty;
-  const { byAnalyte, byAnalyteRange, byDrug } = spansByLine.size > 0
+  const { byAnalyte, byAnalyteRange, byUncertainRange, byDrug } = spansByLine.size > 0
     ? linkNumbersToMentions(text, knownDrugs, lines, allNumbers, lineHasAnyNumber, spansByLine, referenceRangePairs)
     : {
       byAnalyte: new Map() as AnalyteUnitMap,
       byAnalyteRange: new Map() as AnalyteUnitMap,
+      byUncertainRange: new Map() as AnalyteUnitMap,
       byDrug: new Map<string, Set<string>>(),
     };
 
@@ -346,6 +372,7 @@ export function buildUnreadNumericIndex(
       candidates.some((value) => hasAnalyteUnit(byAnalyte, analyte, value, unit)),
     hasAnalyteRangeBound: (analyte, value, unit = '') =>
       hasAnalyteUnit(analyteValues, analyte, value, unit) || hasAnalyteUnit(byAnalyteRange, analyte, value, unit),
+    hasUncertainRangeBound: (analyte, value, unit = '') => hasAnalyteUnit(byUncertainRange, analyte, value, unit),
     hasReferenceRangePair: (analyte, bounds, unit = '') =>
       hasKeyUnit(referenceRangePairs, analyte, rangePairKey(bounds), unit),
     hasDrugNumber: (drug, amounts, rawUnit, identity) => {

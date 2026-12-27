@@ -1,6 +1,6 @@
 import { isReferenceNumericContext, type AnalyteEntry } from './numericEvidence';
 import type { OwnRowEvidence } from './numericOwnRow';
-import type { UnreadNumericIndex } from './numericUnread';
+import { unreadNumericMessage, type UnreadNumericIndex } from './numericUnread';
 import type { VerificationViolation } from './types';
 
 interface RangeCheckItem {
@@ -50,14 +50,18 @@ export function evaluateAnalyteRangeEntry({
   // 참고범위인지는 낱말로 짐작한 것이라 막지 않되, 같은 검사·단위의 동일 범위 쌍일 때만 경고로 낮춘다.
   const referenceHit = rangeIndex.hasReferenceRangePair(analyte, rangeBounds, rangeUnit);
   if (referenceHit && isReferenceNumericContext(item.text, entry.start, entry.rangeEnd ?? entry.end)) return null;
+  // 모르는 단위가 붙은 숫자(`2~3tab`)는 이 검사의 값인지 모른다. 막지 않되 표시 없이 넘기지도 않는다.
+  const unreadHit = !referenceHit
+    && rangeBounds.every((bound) => observed(bound) || rangeIndex.hasUncertainRangeBound(analyte, bound, rangeUnit));
   const ownHit = ownEvidence.hasRange(analyte, rangeBounds, rangeUnit);
   if (ownHit && usableSpanCount === 0) return null;
   const rangeText = `${rangeBounds[0]}~${rangeBounds[1]}${rangeUnit}`;
-  const advisory = ownHit || referenceHit || (item.kind === 'opinion' && usableSpanCount === 0);
+  const advisory = ownHit || referenceHit || unreadHit || (item.kind === 'opinion' && usableSpanCount === 0);
   const message = ownHit
     ? `${item.label}에 평가자가 적은 ${analyte} 범위(${rangeText})가 원문(${allowedLabels.join(', ')})과 다릅니다. 확인하세요.`
     : referenceHit
       ? `${fieldLabel}의 ${analyte} 범위(${rangeText})는 원문에 참고범위로 적힌 숫자로 보입니다. 환자의 값이 맞는지 확인해 주세요.`
+      : unreadHit ? unreadNumericMessage(fieldLabel, `${analyte} ${rangeText}`)
       : `${fieldLabel}의 ${analyte} 범위(${rangeText})${advisory ? '를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.' : '에 대한 원문 근거가 없습니다.'}`;
   return {
     key: `range|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${rangeText}`,
