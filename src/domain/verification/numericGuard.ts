@@ -345,7 +345,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const outputEntries = new Map<string, AnalyteEntry[]>();
       for (const [analyte, list] of extractAnalyteEntries(item.text)) {
         const filtered = skipReference
-          ? list.filter((entry) => !isReferenceNumericContext(item.text, entry.start, entry.rangeEnd ?? entry.end)
+          ? list.filter((entry) => !isReferenceNumericContext(item.text, entry.start, entry.end)
             && !(item.kind === 'opinion' && isGroundedExternalLiteratureClause(item.text, entry.start, entry.end, analyte, entry, externalAnalytes)))
           : list;
         if (filtered.length > 0) outputEntries.set(analyte, filtered);

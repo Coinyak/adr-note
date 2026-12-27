@@ -98,6 +98,13 @@ describe('자유서술 참고범위 쌍·출력 위치 검증', () => {
     expect(rangeViolations({ rawText: hrSource, opinion: 'HR 90~110' }).map((item) => item.severity)).toEqual(['warning']);
   });
 
+  test('원문에 없는 범위는 기준·참고라는 말이 붙어 있어도 검사에서 빼지 않는다', () => {
+    for (const opinion of ['심박수 150~170으로 기준보다 높음', 'HR 150~170 기준치 초과', 'HR 88~170 참고범위 초과']) {
+      expect(rangeViolations({ rawText: 'HR 88', opinion }).map((item) => item.severity), opinion).toEqual(['error']);
+      expect(rangeViolations({ rawText: 'HR 88', detail: opinion }).map((item) => item.severity), opinion).toEqual(['error']);
+    }
+  });
+
   test('실제 관측 스팬 조합과 단일값은 통과하고 표 참고치 열은 계속 제외한다', () => {
     const spans = [
       { spanId: 'S1', rawExcerpt: 'Hb 8.1 (참고범위 12~16 g/dL)' },
