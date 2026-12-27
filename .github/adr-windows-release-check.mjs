@@ -82,7 +82,7 @@ function fixture(t, channel, failure) {
     assert.equal(command, 'api');
     if (args.includes('--paginate')) return args.at(-1) === '.[].tag_name' ? 'personal-v1.0.9' : '42';
     if (path.includes('matching-refs')) return failure === 'tag' ? JSON.stringify([{ ref: 'refs/tags/' + tag }]) : '[]';
-    if (path.endsWith('/heads/main')) return JSON.stringify({ object: { sha: failure === 'moved' ? 'b'.repeat(40) : sha } });
+    if (path.endsWith('/heads/main')) return JSON.stringify({ object: { sha: failure === 'moved' || (failure === 'moved during upload' && calls.some(call => call[1] === 'create')) ? 'b'.repeat(40) : sha } });
     if (path.endsWith('/tags/' + tag)) return JSON.stringify({ object: { sha } });
     if (path.endsWith('/latest')) return '{"id":42}';
     assert.ok(path.endsWith('/releases/42'));
@@ -105,11 +105,11 @@ for (const channel of ['stable', 'preview']) {
     assert.equal(calls.some(args => args[1].endsWith('/latest')), channel === 'stable');
   });
 }
-for (const [failure, reason] of [['tag', /Tag already exists/], ['moved', /main moved/], ['digest', /digest changed/], ['pair', /uploaded/]]) {
+for (const [failure, reason] of [['tag', /Tag already exists/], ['moved', /main moved/], ['moved during upload', /main moved/], ['digest', /digest changed/], ['pair', /uploaded/]]) {
   test('stop before publication and preserve existing files on ' + failure, async t => {
     const { calls, run } = fixture(t, 'stable', failure);
     await assert.rejects(run, reason);
     assert.ok(!calls.some(args => args.includes('PATCH') || args.includes('DELETE')));
-    if (failure === 'tag') assert.ok(!calls.some(args => args.includes('create')));
+    assert.equal(calls.some(args => args.includes('create')), !['tag', 'moved'].includes(failure));
   });
 }
