@@ -33,7 +33,8 @@ function comparable(value: string): { compact: string; starts: number[]; ends: n
 
 /** 찾은 자리가 더 긴 숫자의 일부이면 같은 값이 아니다. */
 const cutsNumber = (text: string, start: number, end: number) =>
-  (isDigit(text[start]) && /[\d.]$/.test(text.slice(0, start))) || (isDigit(text[end - 1]) && /^(?:\d|\.\d)/.test(text.slice(end)));
+  (isDigit(text[start]) && /(?:[\d.]|\d[,:/\p{Pd}]|\d\s*[~∼～〜]\s*)$/u.test(text.slice(Math.max(0, start - 8), start)))
+  || (isDigit(text[end - 1]) && /^(?:\d|[.,:/\p{Pd}]\d|\s*[~∼～〜]\s*\d)/u.test(text.slice(end, end + 8)));
 
 /** 공백·따옴표·쉼표·줄표 모양을 다르게 옮긴 인용을 찾아 원문에 적힌 글자 그대로 돌려준다. 글자·숫자·부등호·부호가 다르면 null이다. */
 function sourceQuote(text: string, quote: string): string | null {
@@ -47,11 +48,12 @@ function sourceQuote(text: string, quote: string): string | null {
   const needle = comparable(quote);
   if (!needle.compact) return null;
   const target = comparable(text);
+  const last = needle.compact.length - 1;
   let pos = target.compact.indexOf(needle.compact);
-  while (pos >= 0 && cutsNumber(target.compact, pos, pos + needle.compact.length)) pos = target.compact.indexOf(needle.compact, pos + 1);
+  while (pos >= 0 && cutsNumber(text, target.starts[pos], target.ends[pos + last])) pos = target.compact.indexOf(needle.compact, pos + 1);
   if (pos < 0) return null;
   let start = target.starts[pos];
-  let end = target.ends[pos + needle.compact.length - 1];
+  let end = target.ends[pos + last];
   const lead = quote.slice(0, needle.starts[0]);
   const tail = quote.slice(needle.ends[needle.ends.length - 1]);
   if (lead && text.slice(Math.max(0, start - lead.length), start) === lead) start -= lead.length;

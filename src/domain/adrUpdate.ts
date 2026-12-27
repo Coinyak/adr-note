@@ -739,13 +739,14 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
   if (proposal.kind === 'split') return prev;
   if (proposal.kind === 'patient' && proposal.payload.patient) {
-    // 적어 둔 체중·키와 다른 값만 남겨 두고 나머지 환자 정보는 반영한다.
+    // 적어 둔 체중·키는 지키고 나머지 환자 정보는 반영한다. 반영할 것이 남지 않으면 보류로 둔다.
     const { rest, warning } = keepMeasures(prev.meta, proposal.payload.patient as ParsedPatientPatch);
     if (warning) {
-      const applied = Object.values(rest).some(Boolean) ? applyStructuredProposal(prev, { ...proposal, payload: { patient: rest } }) : prev;
-      const held = { ...proposal, applied: false, warning };
-      const others = (applied.pendingProposals || []).filter((item) => item.id !== proposal.id);
-      return { ...applied, pendingProposals: [...others, held] };
+      const applied = Object.values(rest).some(Boolean);
+      const next = applied ? applyStructuredProposal(prev, { ...proposal, payload: { patient: rest } }) : prev;
+      const card = { ...proposal, applied, warning };
+      const pending = next.pendingProposals || [];
+      return { ...next, pendingProposals: pending.some((item) => item.id === card.id) ? pending.map((item) => (item.id === card.id ? card : item)) : [...pending, card] };
     }
   }
   let next: AdrCase = { ...prev };

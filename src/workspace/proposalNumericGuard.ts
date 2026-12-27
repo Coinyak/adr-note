@@ -1,5 +1,6 @@
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpdate';
+import { keepMeasures } from '../domain/patientMeasures';
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
@@ -7,6 +8,7 @@ import { verifyNumericFormulationGuard } from '../domain/verification/numericGua
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
 import { keepTableValues } from '../domain/verification/previousRows';
 import type { SpanLike } from '../domain/verification/types';
+import type { ParsedPatientPatch } from '../utils/adrResponseParser';
 
 export interface GuardedProposalResult {
   proposal: StructuredProposal;
@@ -84,10 +86,11 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
     };
   }
   if (proposal.kind === 'patient') {
-    const [warning] = validatePatientNumericFields(
-      proposal.payload.patient as Record<string, unknown> | undefined, buildPatientMeasureGrounding(source, prev.meta), source,
-    ).warnings;
-    if (warning) return { proposal: { ...proposal, warning }, blocked: true, warning };
+    // 적어 둔 값과 달라 넣지 않는 체중·키는 빼고, 실제로 들어갈 값만 원문과 대조한다.
+    const kept = keepMeasures(prev.meta, (proposal.payload.patient ?? {}) as ParsedPatientPatch);
+    const missing = validatePatientNumericFields({ ...kept.rest }, buildPatientMeasureGrounding(source, prev.meta), source).warnings;
+    const warning = [kept.warning, ...missing].filter(Boolean).join(' ');
+    if (warning) return { proposal: { ...proposal, warning }, blocked: missing.length > 0, warning };
   }
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;

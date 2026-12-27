@@ -3,6 +3,8 @@ import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyProposalTarget } from '../workspace/chatProposals';
+import { runBulkApply } from '../workspace/proposalApplyActions';
+import { previewStructuredProposal } from '../workspace/proposalApplyPreview';
 import { applyAllStructuredProposalsGuarded, applyStructuredProposalGuarded } from '../workspace/proposalNumericGuard';
 import { kaersCopyWarnings } from '../workspace/kaersReportText';
 import { alignEvidenceRefs } from '../domain/verification/evidenceRefs';
@@ -62,7 +64,7 @@ describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
     const different = [
       ['합성약 A 15mg 투여', '합성약 A 1.5mg 투여'], ['합성약 A 1.5mg 투여', '합성약 A 15mg, 투여'], ['Hb 12~16 확인', 'Hb 1216, 확인'], ['Hb 12 ~ 16 확인', 'Hb 1216 확인'],
       ['ANC > 500/uL 확인', 'ANC < 500/uL 확인'], ['ANC > 500/uL 확인', 'ANC ≤ 500/uL 확인'], ['체중 +3kg 변화', '체중 -3kg 변화'],
-      ['재투여 (-)', '재투여 (+)'], ['HBsAg (-)', 'HBsAg'], ['합성약 A 1, 5일 투여', '합성약 A 15일 투여'], ['Cr 5 확인', 'Cr .5 확인'], ['합성약 A 150mg, 투여', '합성약 A 15'],
+      ['CRP 1,200 확인', 'CRP: 1'], ['CRP 1,200 확인', 'CRP (1)'], ['ANA 1:160 양성', 'ANA, 1'], ['Hb 12~16 확인', 'Hb: 12'], ['2026-01-10 시작', '2026-01, 시작'], ['재투여 (-)', '재투여 (+)'], ['HBsAg (-)', 'HBsAg'], ['합성약 A 1, 5일 투여', '합성약 A 15일 투여'], ['Cr 5 확인', 'Cr .5 확인'], ['합성약 A 150mg, 투여', '합성약 A 15'],
     ].filter(([text, quote]) => !text.includes(quote));
     for (const [text, quote] of different) {
       expect(quoted(text, quote), quote).toBe(quote);
@@ -97,13 +99,36 @@ describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
     expect(final.suspectRows[0].dose).toBe('50mg');
   });
 
-  test.each([['키', '170cm', { height: '165cm' }], ['체중', '60kg', { weight: '60 lb' }]])('평가자가 적은 %s는 지키고 나머지 환자 정보는 반영하며, 카드는 확인할 때까지 남긴다', (label, value, measure) => {
+  test.each([['키', '170cm', { height: '165cm' }], ['체중', '60kg', { weight: '60 lb' }]])('평가자가 적은 %s는 지키고 나머지 환자 정보는 반영하며, AI 값을 안내한다', (label, value, measure) => {
     const card = patientCard({ ...measure, dx: '합성 진단' });
     const next = applyStructuredProposalGuarded(caseWith({ meta: [{ k: label, v: value }], pendingProposals: [card] }), card);
     expect(next.meta.find((item) => item.k === label)?.v).toBe(value);
     expect(next.dx).toBe('합성 진단');
     expect(next.pendingProposals).toHaveLength(1);
-    expect(next.pendingProposals?.[0]).toMatchObject({ applied: false, warning: expect.stringContaining(Object.values(measure)[0]) });
+    expect(next.pendingProposals?.[0]).toMatchObject({ applied: true, warning: expect.stringContaining(Object.values(measure)[0]) });
+  });
+
+  test('일부만 반영한 환자 정보도 카드·채팅·일괄 적용에서 똑같이 반영으로 처리한다', () => {
+    const card = patientCard({ weight: '65kg', dept: '합성내과' });
+    const start = caseWith({ rawEmr: `체중 65kg. ${SOURCE}`, meta: [{ k: '체중', v: '70kg' }], pendingProposals: [card] });
+    const bulk = runBulkApply(start);
+    const chat = applyProposalTarget(start, { kind: 'structured', id: card.id });
+    const preview = previewStructuredProposal(start, card.id);
+    expect(bulk.summary).toMatchObject({ applied: 1, held: 0, message: expect.stringContaining('확인 안내') });
+    expect(chat).toMatchObject({ ok: true, warning: expect.stringContaining('65kg') });
+    expect(preview).toMatchObject({ applied: true, warning: expect.stringContaining('65kg') });
+    for (const next of [bulk.case, chat.ok ? chat.next : start]) {
+      expect(next.dept).toBe('합성내과');
+      expect(next.meta.find((item) => item.k === '체중')?.v).toBe('70kg');
+    }
+  });
+
+  test('다른 값이 체중뿐이면 아무것도 바꾸지 않고 보류로 센다', () => {
+    const start = caseWith({ rawEmr: `체중 65kg. ${SOURCE}`, meta: [{ k: '체중', v: '70kg' }], pendingProposals: [patientCard({ weight: '65kg' })] });
+    const { case: next, summary } = runBulkApply(start);
+    expect(summary).toMatchObject({ applied: 0, held: 1 });
+    expect(next.meta).toEqual(start.meta);
+    expect(next.pendingProposals?.[0]).toMatchObject({ applied: false, warning: expect.stringContaining('65kg') });
   });
 });
 
