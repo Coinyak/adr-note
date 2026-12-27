@@ -69,8 +69,8 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 
 ## CI 속도와 버전 고정
 
-- **Windows Rust 캐시:** `main` 푸시의 `windows-rust-cache`가 외부 의존성을 컴파일해 저장하고 PR의 `build-installers`는 읽기만 한다. PR이 저장한 캐시는 다른 PR에서 쓸 수 없기 때문이다. `Cargo.lock`·`Cargo.toml`의 의존성이나 Rust 버전이 바뀐 PR은 병합될 때까지 느릴 수 있다. 서명 빌드와 수동 빌드에는 캐시를 쓰지 않는다.
-- **Rust 버전:** [ci-release.yml](../../.github/workflows/ci-release.yml)의 `RUST_VERSION`으로 CI에서만 고정한다. 올릴 때는 별도 PR에서 이 값만 바꾸고 새 clippy 경고를 확인한다.
+- **Windows Rust 캐시:** `main` 푸시마다 [windows-rust-cache.yml](../../.github/workflows/windows-rust-cache.yml)이 맞는 캐시가 없을 때만 외부 의존성을 컴파일해 저장하고 PR의 `build-installers`는 읽기만 한다. 이어진 병합이 저장 전에 취소하지 않도록 CI와 분리했다. PR이 저장한 캐시는 다른 PR에서 쓸 수 없기 때문이다. `Cargo.lock`·`Cargo.toml`의 의존성이나 Rust 버전이 바뀐 PR은 병합될 때까지 느릴 수 있다. 서명 빌드와 수동 빌드에는 캐시를 쓰지 않는다.
+- **Rust 버전:** [ci-release.yml](../../.github/workflows/ci-release.yml)과 windows-rust-cache.yml의 `RUST_VERSION`으로 CI에서만 고정한다. 올릴 때는 별도 PR에서 두 값을 함께 바꾸고 새 clippy 경고를 확인한다.
 - **외부 액션:** 전체 커밋 SHA로 고정하고 뒤에 버전을 주석으로 적는다. 올릴 때는 릴리스 노트를 확인하고 SHA와 주석을 함께 바꾼다. [검사](../../.github/adr-windows-release-check.mjs)가 태그 참조와 서명 빌드의 캐시 사용을 막는다.
 
 ## 파일 크기 가드레일

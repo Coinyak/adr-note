@@ -27,18 +27,24 @@ test('releases are not cancelled by merges and never use cached or PR-only build
   const hosted = workflow('ci-release').replaceAll('\r\n', '\n');
   assert.match(hosted, /group: .*github\.event_name == 'workflow_dispatch' && 'manual' \|\| 'auto'/);
   assert.match(hosted, /cancel-in-progress: \$\{\{ github\.event_name != 'workflow_dispatch' && !startsWith\(github\.ref, 'refs\/tags\/'\) \}\}/);
-  const jobs = hosted.split(/\n(?= {2}[\w-]+:\n)/);
-  const cacheJobs = jobs.filter(job => job.includes('Swatinem/rust-cache@'));
-  assert.deepEqual(cacheJobs.map(job => job.match(/^ {2}([\w-]+):/)[1]), ['windows-rust-cache', 'build-installers']);
-  assert.match(cacheJobs[0], /\n {4}if: \$\{\{ github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' \}\}\n/);
-  const steps = cacheJobs[1].split(/\n(?= {6}- )/).filter(step => /rust-cache@|tauri-pr-build/.test(step));
+  const steps = hosted.split(/\n(?= {6}- )/).filter(step => /rust-cache@|tauri-pr-build/.test(step));
   assert.equal(steps.length, 2);
   for (const step of steps) assert.match(step, /\n {8}if: github\.event_name == 'pull_request'\n/);
   assert.match(steps[0], /save-if: false/);
 });
 
+test('only main saves the Windows cache, under the key PRs restore', () => {
+  const [ci, cache] = ['ci-release', 'windows-rust-cache'].map(name => workflow(name).replaceAll('\r\n', '\n'));
+  assert.match(cache, /\non:\n {2}push:\n {4}branches: \[main\]\n\n/);
+  assert.match(cache, /cancel-in-progress: false/);
+  for (const pattern of [/RUST_VERSION: \S+/, /shared-key: \S+/, /workspaces: \S+/, /rust-cache@\S+/, /--config \S+/]) {
+    assert.equal(cache.match(pattern)?.[0], ci.match(pattern)?.[0]);
+    assert.ok(cache.match(pattern));
+  }
+});
+
 test('every external action is pinned to a full commit', () => {
-  for (const name of ['ci-release', 'docs', 'personal-release-selfhosted']) {
+  for (const name of ['ci-release', 'docs', 'personal-release-selfhosted', 'windows-rust-cache']) {
     const uses = workflow(name).match(/uses: \S+/g);
     assert.ok(uses.length > 0);
     for (const use of uses) assert.match(use, /@[0-9a-f]{40}$/);
