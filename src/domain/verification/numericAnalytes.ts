@@ -28,7 +28,8 @@ export const SPACE_THOUSANDS_RE = /^[1-9]\d{0,2}(?:[ \u00A0]\d{3})+(?!\d)(?:\.\d
 const UNIT_TOKEN_SRC = BASE_LAB_UNIT_SRC;
 const unitSourceFor = (extraUnits?: readonly string[]) =>
   (extraUnits?.length ? buildLabUnitSource(extraUnits) : UNIT_TOKEN_SRC);
-const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:[^\S\r\n\t]*(${unitSourceFor(extraUnits)}))?`;
+/** 표에서는 단위가 값의 다음 칸(탭 뒤)에 온다. 줄은 넘지 않는다. */
+const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:[^\S\r\n]*(${unitSourceFor(extraUnits)}))?`;
 const makeScalarCellRe = (extraUnits?: readonly string[]) =>
   new RegExp(`^${CMP_BEFORE_SRC}${NUM_SRC}${CMP_AFTER_SRC}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER_SRC}$`, 'i');
 const BASE_SCALAR_CELL_RE = makeScalarCellRe();

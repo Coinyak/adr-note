@@ -125,16 +125,16 @@ describe('공용 검사 단위(g / dL, mg/L) 정규화와 일관성', () => {
     expect(checkOpinion(flaggedRangeTable, 'AST 52mg/dL').items.map((item) => item.severity)).toEqual(['error']);
   });
 
-  test('단위 매칭이 줄바꿈이나 탭 셀 경계를 넘지 않는다', () => {
+  test('단위는 줄을 넘거나 두 칸에 나뉘지 않으며, 표의 다음 칸에 온전히 적힌 단위는 읽는다', () => {
     for (const [text, analyte, expected] of [
       ['Hb 12.1\ng/dL', 'Hb', '12.1'],
       ['Hb 12.1\r\ng/dL', 'Hb', '12.1'],
-      ['Hb 12.1\tg/dL', 'Hb', '12.1'],
+      ['Hb 12.1\tg/dL', 'Hb', '12.1g/dl'],
       ['Hb 12.1 g\n/ dL', 'Hb', '12.1'],
       ['Hb 12.1 g/\ndL', 'Hb', '12.1'],
       ['Hb 12.1 g\t/\tdL', 'Hb', '12.1'],
       ['CRP 12.4\nmg/L', 'CRP', '12.4'],
-      ['CRP 12.4\tmg/L', 'CRP', '12.4'],
+      ['CRP 12.4\tmg/L', 'CRP', '12.4mg/l'],
       ['CRP 12.4 mg\n/L', 'CRP', '12.4'],
       ['CRP 12.4 mg/\tL', 'CRP', '12.4'],
     ] as const) {

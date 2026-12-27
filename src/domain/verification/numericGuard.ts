@@ -371,13 +371,19 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           if (entry.rangeBounds) {
             const rangeUnit = entry.rangeUnit ?? entry.unit;
             const idx = rangeIndexFor(item);
-            if (entry.rangeBounds.every((bound) => idx.hasAnalyteRangeBound(analyte, bound, rangeUnit))) continue;
+            const observed = (bound: string) => idx.hasAnalyteRangeBound(analyte, bound, rangeUnit);
+            if (entry.rangeBounds.every(observed)) continue;
+            // 참고범위인지는 낱말로 짐작한 것이라 막지 않는다. 의견도 참고범위라고 적었으면 환자 값이라는 주장이 아니다.
+            const referenceHit = entry.rangeBounds.every((bound) => observed(bound) || idx.hasReferenceRangeBound(analyte, bound, rangeUnit));
+            const written = referenceHit ? buildUnreadNumericIndex(item.text, knownDrugs) : null;
+            if (written && entry.rangeBounds.every((bound) => written.hasReferenceRangeBound(analyte, bound))) continue;
             const ownHit = ownEvidence.hasRange(analyte, entry.rangeBounds, rangeUnit);
             if (ownHit && usableSpans.length === 0) continue;
             const rangeText = `${entry.rangeBounds[0]}~${entry.rangeBounds[1]}${rangeUnit}`;
-            const advisory = ownHit || (item.kind === 'opinion' && usableSpans.length === 0);
+            const advisory = ownHit || referenceHit || (item.kind === 'opinion' && usableSpans.length === 0);
             const message = ownHit
               ? `${item.label}에 평가자가 적은 ${analyte} 범위(${rangeText})가 원문(${allowedLabels.join(', ')})과 다릅니다. 확인하세요.`
+              : referenceHit ? `${fieldLabel}의 ${analyte} 범위(${rangeText})는 원문에 참고범위로 적힌 숫자로 보입니다. 환자의 값이 맞는지 확인해 주세요.`
               : `${fieldLabel}의 ${analyte} 범위(${rangeText})${advisory ? '를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.' : '에 대한 원문 근거가 없습니다.'}`;
             pushViolation(`range|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${rangeText}`,
               { code: 'V3', severity: advisory ? 'warning' : 'error', message, rowKey: item.rowKey ?? item.label, details: { ...base, expected: ownHit ? allowedLabels : [], reason: usableSpans.length === 0 ? 'missing_evidence' : 'contradiction' } },

@@ -35,23 +35,51 @@ describe('numeric range evidence validation', () => {
     }
   });
 
-  it('rejects ranges when either endpoint is excluded by interval, relative, or reference context', () => {
+  it('rejects ranges when either endpoint is excluded by interval or relative context', () => {
     const cases: Array<[string, string]> = [
       ['Hb 12.1, 2~3일 후 재검', '2~3'],
       ['Hb 12.1, 2~3배 상승', '2~3'],
       ['Hb 12.1, 2~3 배 상승', '2~3'],
-      ['Hb 12.1, 참고 12~16 g/dL', '12~16'],
-      ['Hb 12.1, 12~16 참고범위', '12~16'],
-      ['Hb 12.1, 12~16은 정상 범위', '12~16'],
-      ['Hb 8.1. 참고범위 Hb 12~16 g/dL', '12~16'],
-      ['Hb 8.1 (참고범위 12~16)', '12~16'],
-      ['Hb 8.1 (참고범위 12~16 g/dL)', '12~16'],
     ];
 
     for (const [source, range] of cases) {
       const result = checkOpinion(source, `Hb ${range} g/dL`);
       expect(result.ok, source).toBe(false);
       expect(result.violations.some((v) => v.code === 'V3' && v.severity === 'error'), source).toBe(true);
+    }
+  });
+
+  it('flags a range that the source seems to give as a reference range, without blocking it', () => {
+    for (const source of [
+      'Hb 12.1, 참고 12~16 g/dL',
+      'Hb 12.1, 12~16 참고범위',
+      'Hb 12.1, 12~16은 정상 범위',
+      'Hb 8.1. 참고범위 Hb 12~16 g/dL',
+      'Hb 8.1 (참고범위 12~16)',
+      'Hb 8.1 (참고범위 12~16 g/dL)',
+    ]) {
+      const { ok, violations } = checkOpinion(source, 'Hb 12~16 g/dL');
+      expect(ok, source).toBe(true);
+      expect(violations.map((v) => [v.severity, v.message.includes('참고범위로 적힌 숫자')]), source).toEqual([['warning', true]]);
+      // 참고범위에도 없는 숫자는 계속 막는다.
+      expect(checkOpinion(source, 'Hb 11~16 g/dL').ok, source).toBe(false);
+      expect(checkOpinion(source, 'Hb 16 g/dL').ok, source).toBe(false);
+    }
+    // 표의 참고치 칸은 낱말이 아니라 열로 읽으므로 막는다.
+    expect(checkOpinion('검사\t결과\t참고치\nHb\t8.3\t12.0~16.0\nAST\t45\t10~40', 'Hb 12.0~16.0 g/dL').ok).toBe(false);
+  });
+
+  it('does not block observed ranges described with words such as 기준 or 범위, nor text copied from the source', () => {
+    for (const [source, opinion] of [
+      ['HR 88. 심박수 90~110으로 기준보다 높음', 'HR 90~110'],
+      ['HR 88. 심박수 90~110 기준치 초과', 'HR 90~110'],
+      ['BT 36.5℃. 체온 범위 36.7~37.2℃', 'BT 36.7~37.2℃'],
+      ['AST 30. AST 45~90 및 CTCAE 1등급', 'AST 45~90'],
+      ['Hb 8.3 g/dL. Hb 12.0~16.0 정상범위', 'Hb 8.3 g/dL이며 Hb 12.0~16.0 정상범위'],
+    ]) {
+      expect(checkOpinion(source, opinion).ok, source).toBe(true);
+      expect(checkOpinion(source, source).violations, source).toEqual([]);
+      expect(verifyNumericFormulationGuard({ sourceText: source, adrRows: [{ term: '반응', timeNote: source }] }).ok, source).toBe(true);
     }
   });
 
