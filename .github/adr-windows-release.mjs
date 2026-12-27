@@ -65,6 +65,9 @@ export async function publish({ channel, version, sha, files, gh }) {
   const refs = api(repo + '/git/matching-refs/tags/' + tag);
   assert.ok(!refs.some(item => item.ref === 'refs/tags/' + tag), 'Tag already exists');
   const expected = hashes(files);
+  const checkMain = () => assert.equal(api(repo + '/git/ref/heads/main').object.sha, sha, 'main moved before publication');
+  // Merges do not cancel this run, so stop before a stale draft blocks the next attempt at this version.
+  checkMain();
   const title = 'ADR Note ' + version + (stable ? '' : ' (Preview)');
   const notes = stable ? 'Windows 정식 업데이트입니다.' : 'Windows 시험판입니다. 자동 업데이트 대상에서 제외됩니다.';
   gh('release', 'create', tag, ...files, '--draft', ...(stable ? [] : ['--prerelease']), '--target', sha, '--title', title, '--notes', notes);
@@ -75,7 +78,7 @@ export async function publish({ channel, version, sha, files, gh }) {
   const draft = api(path);
   assert.ok(draft.draft && draft.tag_name === tag && draft.target_commitish === sha, 'Draft mismatch');
   checkAssets(draft.assets, expected);
-  assert.equal(api(repo + '/git/ref/heads/main').object.sha, sha, 'main moved before publication');
+  checkMain();
   const published = api(path, '--method', 'PATCH', '-F', 'draft=false', '-F', 'prerelease=' + !stable, '-f', 'make_latest=' + stable);
   assert.equal(published.draft, false);
   assert.equal(published.prerelease, !stable);

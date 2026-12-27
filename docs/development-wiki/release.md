@@ -12,6 +12,8 @@
 | 정식 배포 | `personal_release=true`, `release_channel=stable`(기본) | `personal-vX.Y.Z`를 정식 릴리스로 게시하고 GitHub Latest로 지정한다. |
 | 시험 배포 | `personal_release=true`, `release_channel=preview` | `preview-vX.Y.Z`를 시험판으로 게시한다. Latest와 앱 업데이트에 포함되지 않는다. |
 
+수동 실행은 `main` 푸시·PR과 별도 동시 실행 그룹을 쓴다. 릴리스 중에 PR을 병합해도 실행이 취소되지는 않지만, `main`이 빌드 커밋에서 바뀌므로 게시 단계에서 중단된다. 초안을 만들기 전에 확인하지만, 파일을 올리는 사이에 병합하면 초안이 남아 같은 버전의 재실행을 막는다. 게시가 끝날 때까지 병합하지 않는다. 서명 빌드와 수동 빌드는 Rust 캐시를 쓰지 않는다.
+
 앱은 GitHub의 시험판 표시와 관계없이 `personal-v` 태그를 찾는다. 기존 태그는 유지하고 새 시험판은 별도 접두사를 쓴다. 같은 버전의 시험판과 정식 릴리스는 각각 한 번 게시할 수 있다. 설치 검사가 없는 [자체 러너](../../.github/workflows/personal-release-selfhosted.yml)는 시험판만 게시한다.
 
 1. 버전과 변경 기록을 확정하고 `gh workflow run ci-release.yml --ref main -f personal_release=true -f release_channel=stable`을 실행한다.

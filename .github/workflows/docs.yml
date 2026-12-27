@@ -22,9 +22,10 @@ jobs:
     # 스케줄 실행에서는 외부 링크 검사만 한다.
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: 버전 일치 확인 (기존 검사 재사용)
@@ -39,7 +40,7 @@ jobs:
       - name: README 버전 하드코딩 · CHANGELOG Unreleased · 내부 링크 확인
         run: node scripts/check-docs.mjs
       - name: 내부 링크 검사 (오프라인, PR 차단)
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --offline --no-progress 'README.md' 'README.en.md' 'CHANGELOG.md' 'CONTRIBUTING.md' 'docs/**/*.md'
           fail: true
@@ -48,10 +49,11 @@ jobs:
     # 주간 스케줄 또는 수동 실행: 외부 링크 검사. 실패해도 PR을 막지 않는다.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 외부 링크 검사 (실패해도 차단하지 않음)
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           args: --no-progress 'README.md' 'README.en.md' 'CHANGELOG.md' 'CONTRIBUTING.md' 'docs/**/*.md'
           fail: false
