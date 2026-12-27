@@ -332,6 +332,7 @@ const blankLabelDates = createLabelDateBlanker({
   labelSource: ANALYTE_DEFS.map((def) => def.prefix).join('|'),
   slashValueLabelRe: new RegExp(`^(?:${ANALYTE_DEFS.filter((def) => def.compound).map((def) => def.prefix).join('|')})`, 'i'),
   comparatorSource: CMP_BEFORE,
+  numberSource: NUM,
   unitSource: UNIT_TOKEN_SOURCE,
 });
 

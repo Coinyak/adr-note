@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import { extractAnalyteEntries, formatAnalyteEntry } from '../domain/verification/numericEvidence';
+import { buildSourceSpanEntries, extractAnalyteEntries, formatAnalyteEntry } from '../domain/verification/numericEvidence';
 
 const read = (text: string, analyte: string, isSource = false) =>
   (extractAnalyteEntries(text, isSource).get(analyte) ?? []).map(formatAnalyteEntry);
@@ -60,6 +60,38 @@ describe('검사 이름과 값 사이에 적힌 날짜', () => {
     }
   });
 
+  test('시각의 초를 검사값이나 원문 근거로 읽지 않는다', () => {
+    for (const time of ['09:30', '09:30:15', '09:30:15.250', '9:30:15']) {
+      const source = `AST 2026-01-21 ${time} 47 U/L`;
+      expect(read(source, 'AST'), time).toEqual(['47u/l']);
+      expect(read(source, 'AST', true), time).toEqual(['47u/l']);
+      expect(v3('AST는 47 U/L였다.', source), time).toEqual([]);
+      expect(v3('AST는 15 U/L였다.', source).map((item) => item.severity), time).toEqual(['error']);
+      expect(v3(`AST는 2026-01-21 ${time} 15 U/L였다.`, source).map((item) => item.severity), time).toEqual(['error']);
+    }
+  });
+
+  test('날짜 뒤의 숫자가 값이 아니면 검사값이나 원문 근거로 읽지 않는다', () => {
+    for (const text of ['AST는 01-21 9시 47 U/L', 'AST는 01-21 2차 검사에서 47 U/L', 'AST 2026-01-21 3회 측정', 'AST 2026-01-21, 09:30 47 U/L', 'AST 2026-01-21 10^3']) {
+      expect(read(text, 'AST'), text).toEqual([]);
+      expect(read(text, 'AST', true), text).toEqual([]);
+    }
+    // 범위일 수 있는 표기는 뒤에 값이 없으면 전처럼 읽는다.
+    expect(read('Hb 10-11 2회 수혈', 'Hb')).toEqual(['10']);
+    expect(read('WBC 11-13 10^3/µL', 'WBC')).toEqual(['11']);
+  });
+
+  test.each(['47로 상승', '47이었다', '47였다', '47에서 감소', '47까지 상승', '47, 이후 감소', '47.', '47→38', '47 ALT 52', '47', '47 U/L', '47U/L', '47 (상승)', '47~52'])('날짜 뒤의 값 다음에 %s처럼 이어져도 값을 읽는다', (tail) => {
+    expect((extractAnalyteEntries(`AST는 01-21 ${tail}`).get('AST') ?? []).map((entry) => entry.value)).toEqual(['47']);
+  });
+
+  test('비교 표현과 배수 표기가 붙은 값도 날짜가 없는 글과 똑같이 읽는다', () => {
+    for (const [label, value, analyte] of [['WBC는', '5.2x10^3/µL', 'WBC'], ['WBC는', '5.2 ×10³/µL', 'WBC'], ['WBC는', '5.2K/µL', 'WBC'], ['PLT는', '50,000/µL 미만', 'PLT'], ['CRP는', '10초과', 'CRP'], ['체온은', '38.6℃', 'BT'], ['SpO2는', '92%', 'SpO2'], ['HR은', '105회/분', 'HR'], ['HR은', '105 bpm', 'HR']]) {
+      expect(read(`${label} 01-21 ${value}`, analyte), value).toEqual(read(`${label} ${value}`, analyte));
+      expect(read(`${label} ${value}`, analyte), value).toHaveLength(1);
+    }
+  });
+
   test('날짜만 있고 값이 없으면 날짜를 검사값으로 읽지 않는다', () => {
     for (const text of ['Hb는 2026-01-21 정상이었다.', 'Hb는 01-21 정상이었다.', 'Hb는 1/21 확인하였다.', 'Hb는 1월 21일에 정상이었다.', 'Hb는 2026-01-21 3일 뒤 재검하였다.', 'Hb 2026-01-21']) {
       expect(read(text, 'Hb'), text).toEqual([]);
@@ -81,6 +113,39 @@ describe('검사 이름과 값 사이에 적힌 날짜', () => {
     expect(read('BP 12/21', 'BP')).toEqual(['12/21']);
     expect(read('PLT 20260', 'PLT')).toEqual(['20260']);
     expect(read('ANC 420/µL', 'ANC')).toEqual(['420/ul']);
+  });
+
+  test('쌍으로 적은 검사 이름은 빗금 뒤 공백 길이와 관계없이 값을 날짜로 보지 않는다', () => {
+    for (const gap of ['', ' ', '   ', ' '.repeat(12)]) {
+      expect(read(`AST /${gap}ALT 10/20`, 'AST'), `공백 ${gap.length}`).toEqual(['10']);
+      expect(read(`AST /${gap}ALT 10/20`, 'ALT'), `공백 ${gap.length}`).toEqual(['20']);
+      expect(read(`AST /${gap}ALT 2026-01-21 10/20 U/L`, 'ALT'), `공백 ${gap.length}`).toEqual(['20u/l']);
+    }
+  });
+
+  test('날짜 뒤에 단위가 붙은 숫자는 둘째 날짜로 보지 않고, 날짜가 없는 글과 똑같이 읽는다', () => {
+    for (const [value, analyte] of [['10/20 U/L', 'AST'], ['10-12 U/L', 'AST'], ['12-16 g/dL', 'Hb']]) {
+      for (const day of ['2026-01-21', '01-21', '1월 21일']) expect(read(`${analyte} ${day} ${value}`, analyte), `${day} ${value}`).toEqual(read(`${analyte} ${value}`, analyte));
+    }
+    expect(read('AST 2026-01-21 01-22 47 U/L', 'AST')).toEqual(['47u/l']);
+  });
+
+  test('날짜와 값 사이의 공백이 길어도 값을 검증한다', () => {
+    for (const count of [1, 31, 32, 33, 200]) {
+      const text = `Hb는 2026-01-21${' '.repeat(count)}8.3 g/dL였다.`;
+      expect(read(text, 'Hb'), `공백 ${count}`).toEqual(['8.3g/dl']);
+      expect(v3(text).map((item) => item.severity), `공백 ${count}`).toEqual(['error']);
+    }
+  });
+
+  test('검사 이름과 다른 줄에 있는 날짜 뒤의 값은 그 이름의 근거로 읽지 않는다', () => {
+    const spans = [{ spanId: 'S1', rawExcerpt: '추적 검사 Hb\n' }, { spanId: 'S2', rawExcerpt: '2026-01-21 13.8 g/dL' }];
+    const entries = buildSourceSpanEntries(spans.map((span) => span.rawExcerpt).join(''), spans);
+    expect(entries.get('S1')?.get('Hb') ?? []).toEqual([]);
+    expect(read('Hb\n2026-01-21 13.8 g/dL', 'Hb', true)).toEqual([]);
+    // 같은 줄이면 그 스팬의 근거다.
+    const same = [{ spanId: 'S1', rawExcerpt: 'Hb 2026-01-21 13.8 g/dL\n' }, { spanId: 'S2', rawExcerpt: '이후 외래' }];
+    expect(buildSourceSpanEntries(same.map((span) => span.rawExcerpt).join(''), same).get('S1')?.get('Hb')?.map(formatAnalyteEntry)).toEqual(['13.8g/dl']);
   });
 
   test('값의 위치는 원래 글의 위치 그대로다', () => {
