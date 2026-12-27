@@ -50,7 +50,6 @@ describe('검토의견 V3 미발견 수치는 숨기지 않고 확인 안내만 
     });
     expect(output.repairCalls).toBe(0);
     expect(output.opinion).toBe(opinion);
-    expect(output.numericHold?.opinion).toBeUndefined();
     const opinionV3 = output.violations.filter((item) => item.code === 'V3' && item.details?.kind === 'opinion');
     expect(opinionV3.length).toBeGreaterThanOrEqual(2);
     expect(opinionV3.every((item) => item.severity === 'warning' && item.details?.reason === 'missing_evidence')).toBe(true);

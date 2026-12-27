@@ -154,7 +154,7 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
     expect(parsed.data.adrRows?.[0]?.evidenceSpans?.map((ref) => ref.spanId)).toEqual(['S0001', 'S0002']);
   });
 
-  test('long EMR pipeline drops V1-blocked rows before Step B, passes options, and propagates opinion failure', async () => {
+  test('long EMR pipeline keeps V1-flagged rows with warning, passes options, and propagates opinion failure', async () => {
     const raw = '합성약 A 10mg 투여 후 발진이 발생하였다. 중단 후 호전되었다.';
     const rows = {
       adrRows: [adr({ startDate: '2026-11-02', evidenceSpans: [{ spanId: 'S9999', quote: '없는 인용' }] })],
@@ -184,9 +184,9 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
       },
     });
     expect(fetchEvidence).not.toHaveBeenCalled();
-    expect(evaluatedRows).toEqual([]);
-    expect(output.rows.adrRows).toEqual([]);
-    expect(output.violations.some((item) => item.code === 'V1' && item.severity === 'error')).toBe(true);
+    expect(evaluatedRows).toHaveLength(1);
+    expect(output.rows.adrRows).toHaveLength(1);
+    expect(output.violations.some((item) => item.code === 'V1' && item.severity === 'warning')).toBe(true);
     expect(prompts.filter((prompt) => prompt.includes('중대성만 다시 확인해 주세요.')).length).toBeGreaterThanOrEqual(2);
     expect(prompts.some((prompt) => prompt.includes('추출 범위: 원문 포괄 보존'))).toBe(true);
 

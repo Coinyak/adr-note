@@ -133,7 +133,6 @@ function isGroundedExternalLiteratureClause(
 }
 
 export interface NumericFormulationResult extends VerificationResult {
-  needsTargetedRepair: boolean;
   tamperedTokens: string[];
 }
 
@@ -556,7 +555,6 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     ok: !violations.some((item) => item.severity === 'error'),
     violations,
     warnings: [],
-    needsTargetedRepair: violations.some((item) => item.severity === 'error'),
     tamperedTokens: Array.from(new Set(tamperedTokens)),
   };
 }

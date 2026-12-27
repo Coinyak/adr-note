@@ -63,19 +63,21 @@ describe('R01 — 원문 관측값의 비교 방향·단위 보존과 참고 기
     expect(english.data.opinion).toContain('ANC <500/µL');
   });
 
-  test('원문이 미만인 값을 정확히 그 수치로 확정하거나 방향을 바꾸면 보류한다', () => {
+  test('원문이 미만인 값을 정확히 그 수치로 확정하거나 방향을 바꾸면 값을 남기고 경고를 낸다', () => {
     const exact = holdUngroundedNumbers(observed, { opinion: 'ANC 500/µL 확인.' } as never);
-    expect(exact.data.opinion).toBeUndefined();
+    expect(exact.data.opinion).toBe('ANC 500/µL 확인.');
     expect(exact.warnings.length).toBeGreaterThan(0);
     const temp = holdUngroundedNumbers(observed, { opinion: '체온 39.0°C 확인.' } as never);
-    expect(temp.data.opinion).toBeUndefined();
+    expect(temp.data.opinion).toBe('체온 39.0°C 확인.');
+    expect(temp.warnings.length).toBeGreaterThan(0);
     const row = holdUngroundedNumbers(observed, {
       adrRows: [{ ...observed.adrRows[0], timeNote: 'ANC 500/µL' }],
     } as never);
-    expect(row.data.adrRows?.[0].timeNote).toBe('');
+    expect(row.data.adrRows?.[0].timeNote).toBe('ANC 500/µL');
+    expect(row.warnings.length).toBeGreaterThan(0);
   });
 
-  test('원문에 없는 한국어·영문 비교 표현과 무관한 비교어 옆의 수치가 검증을 통과하지 않는다', () => {
+  test('원문에 없는 한국어·영문 비교 표현과 무관한 비교어 옆의 수치는 경고를 남긴다', () => {
     const base = sourceCase('합성약 A 10mg 투여 후 발진. ANC 420/mm³ 확인.');
     for (const opinion of [
       '환자 ANC 500/mm³ 미만으로 확인됨.',
@@ -85,7 +87,7 @@ describe('R01 — 원문 관측값의 비교 방향·단위 보존과 참고 기
       'ANC below 500/µL 확인.',
     ]) {
       const guarded = holdUngroundedNumbers(base, { opinion } as never);
-      expect(guarded.data.opinion, opinion).toBeUndefined();
+      expect(guarded.data.opinion, opinion).toBe(opinion);
       expect(guarded.warnings.length, opinion).toBeGreaterThan(0);
     }
   });
@@ -102,7 +104,8 @@ describe('R01 — 원문 관측값의 비교 방향·단위 보존과 참고 기
     const row = holdUngroundedNumbers(referenceOnly, {
       adrRows: [{ ...referenceOnly.adrRows[0], timeNote: 'ANC <500/µL' }],
     } as never);
-    expect(row.data.adrRows?.[0].timeNote).toBe('');
+    expect(row.data.adrRows?.[0].timeNote).toBe('ANC <500/µL');
+    expect(row.warnings.length).toBeGreaterThan(0);
 
     const observation = sourceCase('합성약 A 10mg 투여 후 발진. ANC 420/mm³ 확인.');
     const mixed = holdUngroundedNumbers(observation, {
@@ -115,7 +118,8 @@ describe('R01 — 원문 관측값의 비교 방향·단위 보존과 참고 기
     const referenceRow = holdUngroundedNumbers(observation, {
       adrRows: [{ ...observation.adrRows[0], timeNote: 'ANC <500/µL' }],
     } as never);
-    expect(referenceRow.data.adrRows?.[0].timeNote).toBe('');
+    expect(referenceRow.data.adrRows?.[0].timeNote).toBe('ANC <500/µL');
+    expect(referenceRow.warnings.length).toBeGreaterThan(0);
   });
 });
 
@@ -123,13 +127,17 @@ describe('R01 후속 — 쉼표 소수·별도 참고범위·도구별 빈도 �
   test('쉼표가 있는 소수 수치를 구분하고 뒤에 별도로 적힌 참고범위가 앞 관측값을 가리지 않는다', () => {
     const decimal = sourceCase('합성약 A 10mg 투여 후 발진. ANC 1,000.5 확인.');
     expect(holdUngroundedNumbers(decimal, { opinion: 'ANC 1,000.5 확인.' } as never).warnings).toEqual([]);
-    expect(holdUngroundedNumbers(decimal, { opinion: 'ANC 1,000.9 확인.' } as never).data.opinion).toBeUndefined();
+    const wrongDecimal = holdUngroundedNumbers(decimal, { opinion: 'ANC 1,000.9 확인.' } as never);
+    expect(wrongDecimal.data.opinion).toBe('ANC 1,000.9 확인.');
+    expect(wrongDecimal.warnings.length).toBeGreaterThan(0);
 
     const rangeAfter = sourceCase('합성약 A 10mg 투여 후 발진. ANC 900, 정상 범위 1500 이상.');
     const kept = holdUngroundedNumbers(rangeAfter, { opinion: 'ANC 900 확인. 정상 범위 1500 이상은 참고 기준이다.' } as never);
     expect(kept.warnings).toEqual([]);
     expect(kept.data.opinion).toContain('ANC 900 확인');
-    expect(holdUngroundedNumbers(rangeAfter, { opinion: 'ANC 1500 이상 확인.' } as never).data.opinion).toBeUndefined();
+    const rangeWrong = holdUngroundedNumbers(rangeAfter, { opinion: 'ANC 1500 이상 확인.' } as never);
+    expect(rangeWrong.data.opinion).toBe('ANC 1500 이상 확인.');
+    expect(rangeWrong.warnings.length).toBeGreaterThan(0);
   });
 
   test('비교기호가 붙은 체중·신장 메타값은 정확한 수치를 근거로 보완하지 않고 표의 약물별 용량 교환을 막는다', () => {
@@ -138,7 +146,9 @@ describe('R01 후속 — 쉼표 소수·별도 참고범위·도구별 빈도 �
       detail: '합성약 A 10mg 투여 후 발진.',
       meta: [{ k: '체중', v: '<70 kg' }, { k: '신장', v: '>=165 cm' }],
     });
-    expect(holdUngroundedNumbers(metaCase, { patient: { weight: '70', height: '165' } } as never).data.patient).toBeUndefined();
+    const boundedMeta = holdUngroundedNumbers(metaCase, { patient: { weight: '70', height: '165' } } as never);
+    expect(boundedMeta.data.patient?.weight).toBe('70');
+    expect(boundedMeta.warnings.length).toBeGreaterThanOrEqual(2);
     const bareMeta = caseWith({
       rawEmr: '합성약 A 10mg 투여 후 발진.',
       detail: '합성약 A 10mg 투여 후 발진.',
@@ -184,7 +194,8 @@ describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
     expect(valid.warnings).toEqual([]);
     for (const opinion of ['합성약 A 80mg 복용 후 발진.', '합성약 A 90mg 복용 후 발진.', '합성약 B 20mg 복용 후 발진.']) {
       const guarded = holdUngroundedNumbers(working, { opinion } as never);
-      expect(guarded.data.opinion, opinion).toBeUndefined();
+      expect(guarded.data.opinion, opinion).toBe(opinion);
+      expect(guarded.warnings.length, opinion).toBeGreaterThan(0);
     }
     const bValid = holdUngroundedNumbers(working, { opinion: '합성약 B 80mg 복용 후 발진.' } as never);
     expect(bValid.warnings).toEqual([]);
@@ -192,7 +203,9 @@ describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
 
   test('약물 순서 변경과 표 필드·복수 회차에서도 같은 귀속 원칙을 쓴다', () => {
     const reordered = sourceCase('합성약 B 80mg과 합성약 A 20mg 복용 후 발진.', { suspectRows: drugs('합성약 A', '합성약 B') });
-    expect(holdUngroundedNumbers(reordered, { opinion: '합성약 A 80mg 복용.' } as never).data.opinion).toBeUndefined();
+    const wrongOrder = holdUngroundedNumbers(reordered, { opinion: '합성약 A 80mg 복용.' } as never);
+    expect(wrongOrder.data.opinion).toBe('합성약 A 80mg 복용.');
+    expect(wrongOrder.warnings.length).toBeGreaterThan(0);
     expect(holdUngroundedNumbers(reordered, { opinion: '합성약 A 20mg 복용.' } as never).warnings).toEqual([]);
 
     const rows = working.suspectRows.map((row) => ({ ...row })) as unknown[];
@@ -203,14 +216,17 @@ describe('U01 — 같은 문장·인용의 약물별 용량 귀속', () => {
       }),
     } as never);
     const heldRows = held.data.suspectRows ?? [];
-    expect(heldRows.find((row) => row.drug === '합성약 A')?.doseNote).not.toBe('80mg');
+    expect(heldRows.find((row) => row.drug === '합성약 A')?.doseNote).toBe('80mg');
     expect(heldRows.find((row) => row.drug === '합성약 B')?.doseNote).toBe('80mg');
+    expect(held.warnings.length).toBeGreaterThan(0);
 
     const rounds = sourceCase('합성약 A 20mg 2026-11-01 시작. 합성약 A 40mg 2026-11-10 시작.', {
       suspectRows: drugs('합성약 A'),
     });
     expect(holdUngroundedNumbers(rounds, { opinion: '합성약 A 20mg과 합성약 A 40mg 투여.' } as never).warnings).toEqual([]);
-    expect(holdUngroundedNumbers(rounds, { opinion: '합성약 A 70mg 투여.' } as never).data.opinion).toBeUndefined();
+    const wrongRound = holdUngroundedNumbers(rounds, { opinion: '합성약 A 70mg 투여.' } as never);
+    expect(wrongRound.data.opinion).toBe('합성약 A 70mg 투여.');
+    expect(wrongRound.warnings.length).toBeGreaterThan(0);
   });
 });
 
@@ -229,8 +245,8 @@ describe('U04 — B 사실 가드의 관측값·참고 수치·총량·빈도·�
   test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', () => {
     const coincidental = sourceCase('합성약 A 70mg 투여 후 발진. ANC 165 확인.');
     const blocked = holdUngroundedNumbers(coincidental, { patient: { weight: '70', height: '165' } } as never);
-    expect(blocked.data.patient?.weight).toBeUndefined();
-    expect(blocked.data.patient?.height).toBeUndefined();
+    expect(blocked.data.patient?.weight).toBe('70');
+    expect(blocked.data.patient?.height).toBe('165');
     expect(blocked.warnings.length).toBeGreaterThanOrEqual(2);
 
     const grounded = sourceCase('합성약 A 70mg 투여 후 발진. 체중 70kg, 신장 165cm.');

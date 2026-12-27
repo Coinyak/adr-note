@@ -98,8 +98,8 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
       opinion: '합성약 A 80mg 투여 후 발진.',
     });
     expect(applied.working.suspectRows[0].doseNote).toBe('50mg');
-    expect(applied.working.opinion).not.toContain('80mg');
-    expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
+    expect(applied.working.opinion).toContain('80mg');
+    expect(applied.confirmProposals.map((item) => item.kind)).toEqual(['suspect']);
   });
 
   test('두 약의 용량을 서로 바꾸거나 다른 약의 표 용량을 의견에 쓰면 되돌린다', async () => {
@@ -110,7 +110,7 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
       opinion: '합성약 A 20mg 투여 후 발진.',
     });
     expect(applied.working.suspectRows.map((row) => row.doseNote)).toEqual(['50mg', '20mg']);
-    expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
+    expect(applied.confirmProposals.map((item) => item.kind)).toEqual(['suspect']);
   });
 
   test('AI가 여러 값이 적힌 칸의 일부만 바꾸거나 두 회차 중 하나만 바꿔도 비우지 않고 되돌린다', async () => {
@@ -131,7 +131,8 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     const kept = await runPath(working, { opinion: '합성약 A 50mg으로 증량 후 발진. 합성약 B 40mg 병용.' });
     expect(kept.applied.confirmProposals).toEqual([]);
     const wrong = await runPath(working, { opinion: '합성약 B 50mg 복용 후 발진.' });
-    expect(wrong.applied.confirmProposals.map((item) => item.kind)).toEqual(['opinion']);
+    expect(wrong.applied.confirmProposals).toEqual([]);
+    expect(wrong.result.verification?.violations.some((item) => item.code === 'V3' && item.severity === 'error')).toBe(true);
   });
 
   test('계산값은 빈칸에만 넣고 평가자가 적은 용량을 바꾸지 않는다', async () => {

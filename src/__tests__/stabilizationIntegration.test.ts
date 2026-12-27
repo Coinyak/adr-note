@@ -107,7 +107,7 @@ describe('통합 회귀 검증 (#208 + #212 + #213 + #214 + #215)', () => {
 
     expect(blockedRes.parsed?.ok).toBe(true);
     if (!blockedRes.parsed?.ok) return;
-    expect(blockedRes.parsed.data.opinion).toBeUndefined();
+    expect(blockedRes.parsed.data.opinion).toBe('문헌에서 ALT 300. 입원 시 ALT 300 U/L로 보고됨.');
     expect(blockedRes.verification?.violations.some((v) => v.code === 'V3' && v.severity === 'error')).toBe(true);
   });
 

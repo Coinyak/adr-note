@@ -42,7 +42,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     };
     let calls = 0;
     const repaired = await runTargetedRepair<StepARows>({
-      input: { stage: 'A', violations: original, rows: { suspectRows: [candidate] }, spans: doc.spans },
+      input: { stage: 'C', violations: original, rows: { suspectRows: [candidate] }, spans: doc.spans },
       initial: { adrRows: [], suspectRows: [candidate], concomRows: [] },
       repair: async () => {
         calls += 1;
@@ -77,7 +77,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     }).violations.filter((item) => item.severity === 'error');
     expect(violationsTwo.length).toBeGreaterThanOrEqual(2);
     const reordered = await runTargetedRepair<StepARows>({
-      input: { stage: 'A', violations: violationsTwo, rows: { suspectRows: rowsA }, spans: docTwo.spans },
+      input: { stage: 'C', violations: violationsTwo, rows: { suspectRows: rowsA }, spans: docTwo.spans },
       initial: { adrRows: [], suspectRows: rowsA, concomRows: [] },
       repair: async () => ({
         adrRows: [],
@@ -104,7 +104,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     const candidate = suspiciousRow({ doseNote: '999mg', indication: 'ANC 999/µL' });
     const original = verify({ adrRows: [], suspectRows: [candidate], concomRows: [] });
     const rejected = await runTargetedRepair<StepARows>({
-      input: { stage: 'A', violations: original, rows: { suspectRows: [candidate] }, spans: doc.spans },
+      input: { stage: 'C', violations: original, rows: { suspectRows: [candidate] }, spans: doc.spans },
       initial: { adrRows: [], suspectRows: [candidate], concomRows: [] },
       repair: async () => ({
         adrRows: [],
@@ -117,7 +117,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     expect((rejected.result.suspectRows[0] as Record<string, unknown>).doseNote).toBe('999mg');
   });
 
-  test('같은 이름의 다른 회차로 옮긴 오류와 안정 식별이 안 되는 중복 행은 거절한다', async () => {
+  test('같은 이름의 다른 회차로 옮긴 오류는 새 오류로 거절한다', async () => {
     const original: VerificationViolation = {
       code: 'V3', severity: 'error', message: 'A ANC 240',
       details: {
@@ -131,7 +131,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     };
     const rejected = await runTargetedRepair<{ rows: string[] }>({
       input: {
-        stage: 'A',
+        stage: 'C',
         violations: [original],
         rows: {
           adrRows: [
@@ -146,44 +146,6 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     });
     expect(rejected.rejectedReason).toBe('new_error_introduced');
     expect(rejected.result).toEqual({ rows: ['A'] });
-
-    const ambiguous: VerificationViolation = {
-      code: 'V3', severity: 'error', message: '합성약 A 999mg',
-      details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A', field: 'doseNote', value: '999mg', reason: 'dosage' },
-    };
-    const unstable = await runTargetedRepair<StepARows>({
-      input: {
-        stage: 'A',
-        violations: [ambiguous],
-        rows: {
-          suspectRows: [
-            suspiciousRow({ doseNote: '999mg', startDate: '2026-09-01' }),
-            suspiciousRow({ doseNote: '50mg', startDate: '2026-09-02' }),
-          ],
-        },
-      },
-      initial: { adrRows: [], suspectRows: [suspiciousRow({ doseNote: '999mg', startDate: '2026-09-01' })], concomRows: [] },
-      repair: async () => ({ adrRows: [], suspectRows: [suspiciousRow({ doseNote: '50mg', startDate: '2026-09-01' })], concomRows: [] }),
-      verify: () => [],
-    });
-    expect(unstable.rejectedReason).toBeTruthy();
-    expect((unstable.result.suspectRows[0] as Record<string, unknown>).doseNote).toBe('999mg');
-
-    const sameSpanRows = [
-      { ...suspiciousRow({ doseNote: '999mg', startDate: '2026-09-01' }), evidenceSpans: [{ spanId: 'S1' }] },
-      { ...suspiciousRow({ doseNote: '50mg', startDate: '2026-09-02' }), evidenceSpans: [{ spanId: 'S1' }] },
-    ];
-    const sameSpanOriginal: VerificationViolation = {
-      ...ambiguous,
-      details: { ...ambiguous.details, citedSpanIds: ['S1'] },
-    };
-    const sameSpan = await runTargetedRepair<StepARows>({
-      input: { stage: 'A', violations: [sameSpanOriginal], rows: { suspectRows: sameSpanRows } },
-      initial: { adrRows: [], suspectRows: [sameSpanRows[0]], concomRows: [] },
-      repair: async () => ({ adrRows: [], suspectRows: [sameSpanRows[0]], concomRows: [] }),
-      verify: () => [],
-    });
-    expect(sameSpan.rejectedReason).toBe('unstable_row_identity');
   });
 });
 

@@ -28,7 +28,7 @@ Before updating, back up your entire `.adr-note/` folder. The default location i
 
 ![AI extracts facts and drafts an opinion together for records up to 8,000 characters and in separate steps for longer records. The app assesses causality for each drug–reaction pair. The pharmacist checks the record and makes the final judgment.](docs/guides/review-flow.en.svg)
 
-You can skip the literature search during review. The app compares lab values and doses in the opinion with the source: it holds the opinion when they do not match the source, and if no measurement for that lab test is found in the source it may only flag the opinion for confirmation instead of holding it. Doses that can be calculated from the source and numbers that could not be read with certainty are also flagged only. If you import a MedDRA file, the app also checks reactions against its standard terms and shows original / Korean LLT name (code) / English LLT name tables with hospital-entry copy actions in chat and review.
+You can skip the literature search during review. The app compares lab values, doses, and quotes written by AI against the source and flags discrepancies for confirmation without deleting or hiding them. Values already entered by the reviewer are not overwritten by different AI values. If you import a MedDRA file, the app also checks reactions against its standard terms and shows original / Korean LLT name (code) / English LLT name tables with hospital-entry copy actions in chat and review.
 
 ## Useful links
 

@@ -5,12 +5,9 @@ import { buildDoseGrounding } from '../domain/verification/numericDosing';
 import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { previousRowsFor } from '../domain/verification/previousRows';
-import { mergeStepARepairPatch } from '../workspace/ai/stepARepairMerge';
 import { preserveHeldRowEdits } from '../workspace/heldReviewPreservation';
 import { applyReviewResponse, formatChatReviewReply } from '../workspace/reviewResult';
 import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
-import type { EmrSpan } from '../types/emrIndex';
-import type { VerificationViolation } from '../domain/verification/types';
 import type { AdrCase } from '../types/adr';
 
 function requireFacts(c: AdrCase) {
@@ -18,23 +15,6 @@ function requireFacts(c: AdrCase) {
   expect(facts).not.toBeNull();
   if (!facts) throw new Error('expected derived clinical facts');
   return facts;
-}
-
-function makeSpan(spanId: string, rawExcerpt: string): EmrSpan {
-  return {
-    sourceId: 'src',
-    caseId: 'case_pr219',
-    spanId,
-    seq: 0,
-    nodeLevel: 2,
-    docType: 'note',
-    sectionKind: 'note',
-    charStart: 0,
-    charEnd: rawExcerpt.length,
-    lineStart: 1,
-    lineEnd: 1,
-    rawExcerpt,
-  };
 }
 
 function makeSuspect(over: Record<string, unknown> = {}) {
@@ -326,104 +306,7 @@ describe('PR #219 리뷰 회귀 — 시간·부정·중단 경과·대체원인'
   });
 });
 
-describe('PR #219 리뷰 회귀 — 수리 병합·보류 행·수동 의견 보존', () => {
-  test('같은 날 시각 충돌 인용 추가는 거부하고 같은 시각 인용은 허용한다', () => {
-    const spans = [
-      makeSpan('S0001', '2026-01-01 09:00 Alpha 25mg'),
-      makeSpan('S0002', '2026-01-01 14:00 Alpha 50mg'),
-      makeSpan('S0003', '2026-01-01 09:00 Alpha 50mg'),
-    ];
-    const initialRows = {
-      adrRows: [makeAdr({ evidenceSpans: [{ spanId: 'S0001', quote: '2026-01-01 09:00 Alpha 25mg' }] })] as never,
-      suspectRows: [makeSuspect({
-        drug: 'Alpha', startDate: '2026-01-01', startTime: '09:00', doseNote: '50mg',
-        evidenceSpans: [{ spanId: 'S0001', quote: '2026-01-01 09:00 Alpha 25mg' }],
-      })] as never,
-      concomRows: [] as never,
-      pairEvals: [{ term: '발진', drug: 'Alpha' }],
-    };
-    const v3: VerificationViolation = {
-      code: 'V3', severity: 'error', message: '용량 오류', rowKey: 'Alpha',
-      details: { kind: 'suspect', rowIndex: 0, rowKey: 'Alpha', field: 'doseNote', reason: 'dosage', value: '50mg' },
-    };
-    const conflict = mergeStepARepairPatch({
-      initialRows,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', evidenceSpans: [{ spanId: 'S0002', quote: '2026-01-01 14:00 Alpha 50mg' }] }] },
-      violations: [v3],
-      spans,
-    });
-    expect(conflict).toBeNull();
-
-    const sameClock = mergeStepARepairPatch({
-      initialRows,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', evidenceSpans: [{ spanId: 'S0003', quote: '2026-01-01 09:00 Alpha 50mg' }] }] },
-      violations: [v3],
-      spans,
-    });
-    expect(sameClock?.suspectRows[0].evidenceSpans?.map((r) => r.spanId)).toEqual(['S0001', 'S0003']);
-  });
-
-  test('V1 수리가 sae 보유 ADR의 term을 다른 증상으로 바꾸면 이전 sae 이식을 막고 패치를 거부한다', () => {
-    const spans = [makeSpan('S0001', '발진 확인, 아나필락시스 확인')];
-    const initialRows = {
-      adrRows: [makeAdr({
-        term: '발진', sae: '비중대',
-        evidenceSpans: [{ spanId: 'S9999', quote: '없음' }],
-      })] as never,
-      suspectRows: [makeSuspect({ evidenceSpans: [{ spanId: 'S0001', quote: '발진 확인' }] })] as never,
-      concomRows: [] as never,
-      pairEvals: [{ term: '발진', drug: 'Alpha' }],
-    };
-    const v1: VerificationViolation = {
-      code: 'V1', severity: 'error', message: '인용 오류', rowKey: '발진',
-      details: { kind: 'adr', rowIndex: 0, rowKey: '발진' },
-    };
-    const renamed = mergeStepARepairPatch({
-      initialRows,
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', term: '아나필락시스', sae: '중대 (입원/연장)', evidenceSpans: [{ spanId: 'S0001', quote: '아나필락시스 확인' }] }] },
-      violations: [v1],
-      spans,
-    });
-    expect(renamed).toBeNull();
-
-    const sameTerm = mergeStepARepairPatch({
-      initialRows,
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', term: '발진', evidenceSpans: [{ spanId: 'S0001', quote: '발진 확인' }] }] },
-      violations: [v1],
-      spans,
-    });
-    expect(sameTerm?.adrRows[0]).toMatchObject({ term: '발진', sae: '비중대' });
-    expect(sameTerm?.adrRows[0].evidenceSpans?.[0].spanId).toBe('S0001');
-  });
-
-  test('한 행 삭제와 동명 다른 회차 개명이 동시에 일어나면 고아 Alpha 쌍을 남기지 않는다', () => {
-    const spans = [makeSpan('S0001', 'Alpha 50mg Alpha 25mg Beta 25mg')];
-    const initialRows = {
-      adrRows: [makeAdr({ evidenceSpans: [{ spanId: 'S0001', quote: 'Alpha 50mg' }] })] as never,
-      suspectRows: [
-        makeSuspect({ drug: 'Alpha 50mg', evidenceSpans: [{ spanId: 'S0001', quote: 'Alpha 50mg' }] }),
-        makeSuspect({ drug: 'Alpha 25mg', evidenceSpans: [{ spanId: 'S0001', quote: 'Alpha 25mg' }] }),
-      ] as never,
-      concomRows: [] as never,
-      pairEvals: [{ term: '발진', drug: 'Alpha' }, { term: '발진', drug: 'Alpha 25mg' }],
-    };
-    const merged = mergeStepARepairPatch({
-      initialRows,
-      rawParsed: {
-        suspectRows: [
-          { _rowId: 'sus_0', delete: true },
-          { _rowId: 'sus_1', drug: 'Beta 25mg' },
-        ],
-      },
-      violations: [
-        { code: 'V1', severity: 'error', message: '오류', rowKey: 'Alpha 50mg', details: { kind: 'suspect', rowIndex: 0, rowKey: 'Alpha 50mg' } },
-        { code: 'V1', severity: 'error', message: '오류', rowKey: 'Alpha 25mg', details: { kind: 'suspect', rowIndex: 1, rowKey: 'Alpha 25mg' } },
-      ],
-      spans,
-    });
-    expect(merged?.pairEvals).toEqual([{ term: '발진', drug: 'Beta 25mg' }]);
-  });
-
+describe('PR #219 리뷰 회귀 — 보류 행·수동 의견 보존', () => {
   test('보류 스냅샷에서 삭제된 옛 회차는 신규 회차를 막지 않고, 날짜가 용량·횟수 교환보다 우선한다', () => {
     const deletedOld = {
       ...createBlankCase(),

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ConfirmProposalCard } from '../components/rightpanel/ConfirmProposalCard';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
@@ -63,11 +63,17 @@ test('문장 끝 출처를 남기고 뜻이 같은 어미만 바꾼다', () => {
   expect(applyDeterministicOpinionStyle('재투여는 없었다 (근거: S1).', rule)).toMatchObject({ text: '재투여는 없었다 (근거: S1).', needsAi: true });
 });
 
-test('적용할 수 없는 보류 의견에는 적용 보류라고 표시한다', () => {
+test('blocked 의견 카드도 확인 필요·경고를 표시하고 개별 적용 버튼이 눌린다', () => {
+  const onApply = vi.fn();
   const proposal = {
     id: 'p1', kind: 'opinion', label: '보류', summary: '', payload: { opinion: '체중 70kg 확인.' }, applied: false, blocked: true, warning: '근거 없음',
   } as StructuredProposal;
-  render(<ConfirmProposalCard proposal={proposal} onApplyProposal={vi.fn()} onRejectProposal={vi.fn()} />);
-  expect(screen.getByText('적용 보류')).toBeTruthy();
+  render(<ConfirmProposalCard proposal={proposal} onApplyProposal={onApply} onRejectProposal={vi.fn()} />);
+  expect(screen.getByText('확인 필요')).toBeTruthy();
+  expect(screen.getByText(/근거 없음/)).toBeTruthy();
   expect(screen.queryByText('선택 적용')).toBeNull();
+  const button = screen.getByRole('button', { name: '의견 적용' });
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  expect(onApply).toHaveBeenCalledWith('p1', { opinion: '체중 70kg 확인.' });
 });

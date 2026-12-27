@@ -276,7 +276,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     expect(result.violations.some((item) => item.message.includes('AST') && item.message.includes('120'))).toBe(true);
     expect(result.violations.some((item) => item.message.includes('2026-12-31'))).toBe(true);
     expect(result.violations.some((item) => /20mg|ER/.test(item.message))).toBe(true);
-    expect(result.needsTargetedRepair).toBe(true);
+    expect(result.violations.some((item) => item.severity === 'error')).toBe(true);
     // 같은 스팬에 존재하는 값은 통과한다.
     const ok = verifyNumericFormulationGuard({ spans, opinion: 'AST 412, ALT 538 확인.' });
     expect(ok.violations).toEqual([]);
@@ -389,7 +389,8 @@ describe('Phase 1/2 — lossless 100K EMR, ConText/MAR, repull, extract fixes, d
     expect(v1.violations).toHaveLength(1);
     expect(v1.violations[0].message).toContain('투약 여부: 합성약 A, 합성약 B.');
     const missing = verifySpanConTextGuard({ suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S9999' }] }], spans: doc.spans, annotations: doc.annotations });
-    expect(missing.violations[0]).toMatchObject({ severity: 'error', spanId: 'S9999' });
+    expect(missing.violations[0]).toMatchObject({ severity: 'warning', spanId: 'S9999' });
+    expect(missing.violations[0].message).toContain('인용 확인 필요');
   });
 
   test('emrExtract preserves Assessment(A]), non-date Plan lines, abnormal BP, prefix-distinct findings, and filters scheduled orders', () => {
@@ -484,9 +485,9 @@ P]
     expect(output.mode).toBe('decomposed');
     expect(output.mapCalls).toBe(splitEmrIntoChunks(raw).length);
     expect(extractCalls).toBe(1);
-    expect(output.repairCalls).toBe(1);
+    expect(output.repairCalls).toBe(0);
     expect(output.opinionCalls).toBe(1);
-    expect(output.llmCalls).toBe(output.mapCalls + 3);
+    expect(output.llmCalls).toBe(output.mapCalls + 2);
     expect(output.verification).toHaveLength(6);
     expect(output.ok).toBe(true);
     expect(output.compiledRules.priority).toEqual([

@@ -49,9 +49,9 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       detail: 'ANC 350/µL로 감소하였다.',
       adrRows: [{ term: '발진', timeNote: 'ANC <500/µL' }],
     } as never);
-    expect(forged.data.opinion).toBeUndefined();
-    expect(forged.data.detail).toBeUndefined();
-    expect(forged.data.adrRows?.[0].timeNote).toBe('');
+    expect(forged.data.opinion).toBe('ANC 350/µL로 감소하였다.');
+    expect(forged.data.detail).toBe('ANC 350/µL로 감소하였다.');
+    expect(forged.data.adrRows?.[0].timeNote).toBe('ANC <500/µL');
     expect(forged.warnings.length).toBeGreaterThanOrEqual(3);
 
     const referenceSource = caseWith({
@@ -66,15 +66,17 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     ]);
     expect(thresholdAsPatient.data.opinion).toBe('ANC 500/µL 확인.');
 
-    // 원문에서 나올 수 없는 용량과 비교기호로 위장한 환자 관측값은 차단한다.
+    // 원문에서 나올 수 없는 용량과 비교기호로 위장한 환자 관측값은 보존하되 경고를 남긴다.
     const forgedTotal = holdUngroundedNumbers(working, {
       opinion: '1일 총용량 37mg으로 요약한다.',
     } as never);
-    expect(forgedTotal.data.opinion).toBeUndefined();
+    expect(forgedTotal.data.opinion).toBe('1일 총용량 37mg으로 요약한다.');
+    expect(forgedTotal.warnings.length).toBeGreaterThan(0);
     const comparatorBypass = holdUngroundedNumbers(working, {
       opinion: 'ANC <500/mm³ 확인.',
     } as never);
-    expect(comparatorBypass.data.opinion).toBeUndefined();
+    expect(comparatorBypass.data.opinion).toBe('ANC <500/mm³ 확인.');
+    expect(comparatorBypass.warnings.length).toBeGreaterThan(0);
 
     // 원문 용량을 곱한 총용량은 계산식을 안내하며 유지하고, 참고 상한은 허용한다.
     const derivedSource = caseWith({
@@ -95,7 +97,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       detail: '합성약 A 10mg 투여 후 발진. HR 60 bpm. 보조제 60 mg 투여.',
     });
     const blocked = holdUngroundedNumbers(otherUnits, { patient: { weight: '60' } } as never);
-    expect(blocked.data.patient?.weight).toBeUndefined();
+    expect(blocked.data.patient?.weight).toBe('60');
     expect(blocked.warnings.some((item) => item.includes('체중'))).toBe(true);
 
     const grounded = caseWith({
@@ -247,8 +249,10 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       opinion: '합성약 A 999mg 투여 후 발진으로 판단합니다.',
     });
     expect(applied.working.suspectRows[0].doseNote).toBe('5mg');
-    expect(applied.working.detail).not.toContain('999mg');
-    expect(applied.working.opinion).not.toContain('999mg');
-    expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['detail', 'opinion', 'suspect']);
+    expect(applied.detailCandidate).toContain('999mg');
+    expect(applied.working.opinion).toContain('999mg');
+    expect(applied.confirmProposals.some((item) => item.id.startsWith('sp_numeric_detail'))).toBe(false);
+    expect(applied.confirmProposals.some((item) => item.id.startsWith('sp_numeric_opinion'))).toBe(false);
+    expect(applied.confirmProposals.some((item) => item.id.startsWith('sp_numeric_suspect'))).toBe(true);
   });
 });

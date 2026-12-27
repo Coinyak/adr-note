@@ -13,10 +13,9 @@ import type { ClinicalFactSources } from '../../domain/clinicalFactAuthority';
 import { deriveCaseFactsWithSources } from '../scopedFactAuthority';
 import { resolveSinglePairAiWho } from './stepCVerification';
 import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
-import { runCrossVerification, type VerificationViolation } from '../../domain/verification/crossVerify';
+import { runCrossVerification } from '../../domain/verification/crossVerify';
 import {
   buildFactsFromRows,
-  dropV1BlockedRows,
   applySinglePairSpecificTestLock,
   resolvePipelineAuthoritativeFacts,
   type PipelineRuleEval,
@@ -114,25 +113,6 @@ export async function evaluateRowsForReview(
       ctcae: remote.ctcaeSummary,
       emrBox: remote.emrLabelAdvice,
       dataSufficiency: remote.dataSufficiency,
-    },
-  };
-}
-
-function pruneV1BlockedRows(parsed: ParsedReview, violations: readonly VerificationViolation[]): ParsedReview {
-  const source = parsed.data;
-  const cleaned = dropV1BlockedRows({
-    adrRows: (source.adrRows ?? []) as StepAExtraction['adrRows'],
-    suspectRows: (source.suspectRows ?? []) as StepAExtraction['suspectRows'],
-    concomRows: (source.concomRows ?? []) as StepAExtraction['concomRows'],
-  }, violations);
-  if (!source.adrRows && !source.suspectRows && !source.concomRows) return parsed;
-  return {
-    ...parsed,
-    data: {
-      ...source,
-      ...(source.adrRows ? { adrRows: cleaned.adrRows as NonNullable<typeof source.adrRows> } : {}),
-      ...(source.suspectRows ? { suspectRows: cleaned.suspectRows as NonNullable<typeof source.suspectRows> } : {}),
-      ...(source.concomRows ? { concomRows: cleaned.concomRows as NonNullable<typeof source.concomRows> } : {}),
     },
   };
 }
@@ -258,8 +238,7 @@ async function verifySingleReview(
       item,
     ]),
   ).values());
-  const pruned = pruneV1BlockedRows(preSanitized, mergedViolations);
-  const sanitized = sanitizeNumericParsedReview(pruned, mergedViolations, previousRows);
+  const sanitized = sanitizeNumericParsedReview(preSanitized, mergedViolations, previousRows);
   if (sanitized.data.opinion) {
     const compiled = compileRules({
       reportConfig: opts.reportConfig,

@@ -75,27 +75,30 @@ describe('U04 — A 단독 리뷰 전체 경로의 V3·사실 가드 판정', ()
     });
     expect((result.verification?.violations ?? [])
       .filter((item) => item.code === 'V3' && /검토의견|상세내용/.test(item.message))).toEqual([]);
+    expect((result.verification?.violations ?? [])
+      .some((item) => item.code === 'V3' && item.details?.field === 'timeNote')).toBe(true);
     expect(applied.working.opinion).toContain('ANC 420/µL 확인');
-    expect(applied.working.adrRows[0].timeNote).not.toContain('<500');
+    expect(applied.working.adrRows[0].timeNote).toContain('<500');
   });
 
-  test('원문 용량을 곱한 총량은 유지하고 다른 약의 용량과 원문에 없는 용량은 보류한다', async () => {
+  test('원문 용량을 곱한 총량은 유지하고 다른 약의 용량과 원문에 없는 용량은 의견에 보존하되 V3 오류로 표시한다', async () => {
     const valid = await runPath(caseWith('합성약 A 50mg 1일 2회 복용 후 발진.'), { opinion: '합성약 A 1일 총용량 100mg으로 요약한다.' });
     expect(valid.applied.working.opinion).toContain('100mg');
 
     const twoDrugs = '합성약 A 50mg 1일 1회, 합성약 B 80mg 1일 2회 복용 후 발진.';
     for (const value of ['80mg', '170mg']) {
       const held = await runPath(caseWith(twoDrugs, ['합성약 A', '합성약 B']), { opinion: `합성약 A ${value} 투여.` });
-      expect(held.applied.working.opinion).not.toContain(value);
+      expect(held.applied.working.opinion).toContain(value);
+      expect((held.result.verification?.violations ?? []).some((item) => item.code === 'V3' && item.severity === 'error')).toBe(true);
     }
   });
 
-  test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', async () => {
+  test('숫자만 일치하는 체중·신장은 지우지 않고 경고만 남기며 실제 근거가 있으면 경고하지 않는다', async () => {
     const bad = await runPath(caseWith('합성약 A 70mg 투여 후 발진. ANC 165 확인.'), {
       patient: { weight: '70', height: '165' },
     });
-    expect(bad.applied.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(false);
-    expect(bad.applied.working.meta.some((field) => field.v.includes('165'))).toBe(false);
+    expect(bad.applied.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(true);
+    expect(bad.applied.working.meta.some((field) => field.v.includes('165'))).toBe(true);
     expect(bad.applied.guardrailWarnings.length).toBeGreaterThanOrEqual(2);
 
     const good = await runPath(caseWith('합성약 A 70mg 투여 후 발진. 체중 70kg, 신장 165cm.'), {

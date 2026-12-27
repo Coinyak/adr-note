@@ -94,7 +94,8 @@ describe('평가자가 표에 적은 용량을 지킨다', () => {
     expect(dosesOf(same.final.suspectRows)).toEqual(dosesOf(table.suspectRows));
 
     const swapped = await replay(working, { ...answer, suspectRows: change(() => otherDose), opinion: `${nameOf(first)} ${otherDose} 투여 후 발생하였다.` });
-    expect(swapped.heldKinds).toEqual(['opinion', 'suspect']);
+    expect(swapped.heldKinds).toEqual(['suspect']);
+    expect(swapped.violations.some((item) => item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'opinion')).toBe(true);
     expect(dosesOf(swapped.final.suspectRows)).toEqual(dosesOf(table.suspectRows));
 
     // 용량이 표에만 있을 때와 원문에도 있을 때(계산값으로 읽히는 때) 모두 되돌린다.

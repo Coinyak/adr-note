@@ -103,16 +103,23 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
 
 function summarizeNumericLabels(
   violations: readonly VerificationViolation[],
-  kind: 'opinion' | 'detail',
+  kind: 'opinion' | 'detail' | 'table',
 ): string {
+  const isTable = kind === 'table';
   const labels = Array.from(new Set(
     violations
-      .filter((item) => item.code === 'V3' && item.details?.kind === kind)
+      .filter((item) => {
+        if (item.code !== 'V3') return false;
+        const itemKind = item.details?.kind;
+        if (isTable) return item.severity === 'error' && (itemKind === 'adr' || itemKind === 'suspect' || itemKind === 'concom');
+        return itemKind === kind;
+      })
       .map((item) => {
+        const rowKey = isTable && typeof item.details?.rowKey === 'string' ? item.details.rowKey.trim() : '';
         const analyte = typeof item.details?.analyte === 'string' ? item.details.analyte.trim() : '';
         const value = typeof item.details?.value === 'string' ? item.details.value.trim() : '';
         const date = typeof item.details?.date === 'string' ? item.details.date.trim() : '';
-        return [analyte, value || date].filter(Boolean).join(' ');
+        return [rowKey, analyte, value || date].filter(Boolean).join(' ');
       })
       .filter(Boolean),
   ));
@@ -171,20 +178,33 @@ export function kaersCopyWarnings(
   const originText = resolveOriginText(curCase, 2);
   let opinionNumericSummary = '';
   let detailNumericSummary = '';
+  let tableNumericSummary = '';
   if (originText) {
+    const externalEvidenceTexts = externalEvidenceTextsFrom(curCase.evidence, userRefs);
+    const knownDrugs = deriveKnownDrugs([...curCase.suspectRows, ...curCase.concomRows]);
     const detailToCheck = curCase.detail.trim() && curCase.detail.trim() !== originText.trim()
       ? curCase.detail
       : undefined;
     const v3 = verifyNumericFormulationGuard({
       rawText: originText,
       confirmed: curCase,
-      externalEvidenceTexts: externalEvidenceTextsFrom(curCase.evidence, userRefs),
+      externalEvidenceTexts,
       opinion: curCase.opinion || undefined,
       detail: detailToCheck,
-      knownDrugs: deriveKnownDrugs([...curCase.suspectRows, ...curCase.concomRows]),
+      knownDrugs,
+    });
+    const tableV3 = verifyNumericFormulationGuard({
+      rawText: originText,
+      confirmed: undefined,
+      externalEvidenceTexts,
+      adrRows: curCase.adrRows,
+      suspectRows: curCase.suspectRows,
+      concomRows: curCase.concomRows,
+      knownDrugs,
     });
     opinionNumericSummary = summarizeNumericLabels(v3.violations, 'opinion');
     detailNumericSummary = summarizeNumericLabels(v3.violations, 'detail');
+    tableNumericSummary = summarizeNumericLabels(tableV3.violations, 'table');
   }
   const hasV5Fatal = hasCurrentV5Fatal(curCase, activePairs);
   const opinionWhoMismatch = Boolean(
@@ -202,6 +222,7 @@ export function kaersCopyWarnings(
     opinionWhoMismatch ? '검토의견의 WHO-UMC 등급이 평가표 등급과 다릅니다' : '',
     opinionNumericSummary ? `검토의견에 원문 대조가 필요한 수치가 있습니다(${opinionNumericSummary})` : '',
     detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
+    tableNumericSummary ? `표에 원문 대조가 필요한 수치가 있습니다(${tableNumericSummary})` : '',
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

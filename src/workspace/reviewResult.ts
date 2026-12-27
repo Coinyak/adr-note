@@ -233,11 +233,7 @@ export function applyParsedReview(args: {
     const patient = { ...(args.parsed.data.patient as Record<string, unknown>) };
     const measureSource = [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n');
     const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(measureSource, working.meta), measureSource);
-    if (checked.cleared) {
-      heldWarnings.push(...checked.warnings);
-      const kept = Object.keys(patient).length > 0 ? patient as typeof parsedForApply.data.patient : undefined;
-      parsedForApply = { ...parsedForApply, data: { ...parsedForApply.data, patient: kept } };
-    }
+    if (checked.warnings.length > 0) heldWarnings.push(...checked.warnings);
   }
   const scored = dropUnsupportedScores(parsedForApply.data);
   if (scored !== parsedForApply.data) heldWarnings.push('유효하지 않은 한국형·Naranjo 점수 요약은 비웠습니다.');
@@ -285,33 +281,7 @@ export function applyParsedReview(args: {
         },
         applied: false,
         confirmOnly: true,
-        warning: '원문과 다른 수치·함량·날짜가 있어 해당 필드를 비우거나 기존 값으로 되돌렸습니다. 후보를 확인한 뒤 적용하거나 거절해 주세요.',
-      });
-    }
-    if (numericHold.opinion) {
-      confirmProposals.push({
-        id: `sp_numeric_opinion_${stamp}`,
-        kind: 'opinion',
-        label: '수치·날짜 보류 확인 (검토의견 제안)',
-        summary: '원문과 다른 수치·날짜가 포함된 검토의견 제안을 보류했습니다.',
-        payload: { opinion: numericHold.opinion },
-        applied: false,
-        confirmOnly: true,
-        blocked: true,
-        warning: '원문과 다른 수치·날짜가 있어 검토의견 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
-      });
-    }
-    if (numericHold.detail) {
-      confirmProposals.push({
-        id: `sp_numeric_detail_${stamp}`,
-        kind: 'detail',
-        label: '수치·날짜 보류 확인 (상세내용 제안)',
-        summary: '원문과 다른 수치·날짜가 포함된 상세내용 제안을 보류했습니다.',
-        payload: { revisedDetail: numericHold.detail },
-        applied: false,
-        confirmOnly: true,
-        blocked: true,
-        warning: '원문과 다른 수치·날짜가 있어 상세내용 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+        warning: '원문과 다른 수치·함량·날짜가 있어 평가자가 적어 둔 기존 값을 남겼습니다. 의심되는 AI 값을 확인해 주세요.',
       });
     }
   }

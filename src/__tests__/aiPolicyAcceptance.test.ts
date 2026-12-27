@@ -73,7 +73,8 @@ describe('합성 인수 테스트 1~10: P1·P2·표 역전·같은 날 보호', 
       expect([pair.kor, pair.naranjo, pair.who, pair.whoBlocked, pair.gradeConflict]).toEqual([
         '9점 (Probable)', '5점 (Probable)', 'Probable (상당히 확실함)', undefined, undefined,
       ]);
-      expect(kaersCopyWarnings({ ...c, evalSummary: { ...c.evalSummary, who: pair.who, pairEvals: [pair] } })).toEqual([]);
+      expect(kaersCopyWarnings({ ...c, evalSummary: { ...c.evalSummary, who: pair.who, pairEvals: [pair] } })
+        .filter((w) => !w.includes('표에 원문 대조가 필요한 수치가 있습니다'))).toEqual([]);
     }
   });
 
@@ -263,7 +264,7 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     });
     expect(k5Self.repairCalls).toBe(1);
 
-    // #15 V3 수치 수리 + 남은 표 역전 V5: 정상 수치 교정 채택, 수리 응답의 aiWho/aiPairs 변경 무시.
+    // #15 V3 수치 위반은 AI에게 재시도(국소 수리)하지 않고 원문 의견을 보존하며 위반으로 보고한다.
     const rawRev = '2026-01-10 합성약 A 10mg 투여 후 2026-01-07 설사 발생. CK 100 U/L.';
     const origPairs = [{ term: '설사', drug: '합성약 A', who: 'Probable (상당히 확실함)', korItems: baseKor() }];
     const numericRepair = await runCase({
@@ -271,9 +272,9 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
       pairs: origPairs,
       repairReply: JSON.stringify({ opinion: 'CK 100 U/L이며 WHO-UMC Probable로 판단함.', causality: { who: 'Unlikely (가능성 적음)', pairs: [{ term: '설사', drug: '합성약 A', who: 'Unlikely (가능성 적음)' }] } }),
     });
-    expect(numericRepair.repairCalls).toBe(1);
-    expect(seenPrompts[seenPrompts.length - 1]).not.toContain('"causality"');
-    expect(numericRepair.out.opinion).toContain('CK 100 U/L');
+    expect(numericRepair.repairCalls).toBe(0);
+    expect(numericRepair.out.opinion).toContain('CK 999 U/L');
+    expect(numericRepair.out.violations.some((v) => v.code === 'V3' && v.severity === 'error')).toBe(true);
     expect(numericRepair.out.aiPairs?.[0].who).toBe('Probable (상당히 확실함)');
   });
 

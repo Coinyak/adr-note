@@ -12,7 +12,7 @@ const expectSingleWarning = (rawText: string, opinion: string, label?: string) =
   const result = check(rawText, opinion);
   expect(result.violations, label).toHaveLength(1);
   expect(result.violations[0].severity, label).toBe('warning');
-  expect(result.needsTargetedRepair, label).toBe(false);
+  expect(result.violations.some((v) => v.severity === 'error'), label).toBe(false);
 };
 
 const isClockToken = (text: string, token: string) => {

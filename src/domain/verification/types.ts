@@ -189,5 +189,4 @@ export interface CrossVerificationOutput {
   isolatedRowKeys: string[];
   questions: EditQuestionItem[];
   badges: CitationBadge[];
-  needsTargetedRepair: boolean;
 }

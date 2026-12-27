@@ -10,11 +10,7 @@ import { verifyNumericFormulationGuard } from '../domain/verification/numericGua
 import { verifyFullTemporalGuard } from '../domain/verification/temporalGuard';
 import { decomposedReviewCall } from '../workspace/ai/decomposedReviewExecution';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { mergeStepARepairPatch } from '../workspace/ai/stepARepairMerge';
-import { runTargetedRepair } from '../workspace/ai/targetedRepair';
 import { clarificationAnswerMatchesCase } from '../workspace/reviewSnapshot';
-import type { EmrSpan } from '../types/emrIndex';
-import type { VerificationViolation } from '../domain/verification/types';
 import type { AdrCase } from '../types/adr';
 
 function requireFacts(c: AdrCase) {
@@ -22,23 +18,6 @@ function requireFacts(c: AdrCase) {
   expect(facts).not.toBeNull();
   if (!facts) throw new Error('expected derived clinical facts');
   return facts;
-}
-
-function makeSpan(spanId: string, rawExcerpt: string): EmrSpan {
-  return {
-    sourceId: 'src',
-    caseId: 'case_pr219_add',
-    spanId,
-    seq: 0,
-    nodeLevel: 2,
-    docType: 'note',
-    sectionKind: 'note',
-    charStart: 0,
-    charEnd: rawExcerpt.length,
-    lineStart: 1,
-    lineEnd: 1,
-    rawExcerpt,
-  };
 }
 
 function makeSuspect(over: Record<string, unknown> = {}) {
@@ -166,128 +145,6 @@ describe('PR #219 추가 리뷰 — 파이프라인·교정·스냅샷', () => {
     });
     expect(out503.opinionMissing).toBe(true);
     expect(opinionAttempts).toBe(1);
-  });
-
-  test('동명 두 회차의 동일 틀린 인용을 rowIndex로 고치면 두 행 모두 유지되고, rowIndex 없는 모호 위반은 계속 차단한다', async () => {
-    const initialRows = {
-      adrRows: [],
-      suspectRows: [
-        { _rowId: 'sus_0', ...makeSuspect({ dose: '50mg', evidenceSpans: [{ spanId: 'S9999', quote: '틀림' }] }) },
-        { _rowId: 'sus_1', ...makeSuspect({ dose: '100mg', evidenceSpans: [{ spanId: 'S9999', quote: '틀림' }] }) },
-      ],
-      concomRows: [],
-    };
-    const fatal: VerificationViolation[] = [
-      { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 A', details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A' } },
-      { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 A', details: { kind: 'suspect', rowIndex: 1, rowKey: '합성약 A' } },
-    ];
-    const repaired = await runTargetedRepair({
-      input: { stage: 'A', violations: fatal, rows: initialRows, spans: [] },
-      initial: initialRows,
-      repair: async () => ({
-        ...initialRows,
-        suspectRows: [
-          { ...makeSuspect({ dose: '50mg', evidenceSpans: [{ spanId: 'S0001', quote: '50mg' }] }) },
-          { ...makeSuspect({ dose: '100mg', evidenceSpans: [{ spanId: 'S0002', quote: '100mg' }] }) },
-        ],
-      }),
-      verify: () => [],
-    });
-    expect(repaired.rejectedReason).toBeUndefined();
-    expect(repaired.result.suspectRows).toHaveLength(2);
-
-    const ambiguousFatal: VerificationViolation[] = [
-      { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 A', details: { kind: 'suspect', rowKey: '합성약 A' } },
-    ];
-    const rejected = await runTargetedRepair({
-      input: { stage: 'A', violations: ambiguousFatal, rows: initialRows, spans: [] },
-      initial: initialRows,
-      repair: async () => initialRows,
-      verify: () => [],
-    });
-    expect(rejected.rejectedReason).toBe('unstable_row_identity');
-  });
-
-  test('용량·검사값 교정 시 교정된 값을 직접 입증하는 추가 인용만 허용하고 약명 변경 시 kpicQuery/meddra 오염을 막는다', () => {
-    const spans = [
-      makeSpan('S0001', '합성약 A 투여 시작'),
-      makeSpan('S0002', '합성약 A 50mg 투여함'),
-      makeSpan('S0003', '다른약 B 50mg 투여함'),
-      makeSpan('S0004', 'ANC 480 확인'),
-    ];
-    const doseInitial = {
-      adrRows: [makeAdr({ term: '호중구 감소', meddra: 'Neutropenia', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A 투여 시작' }] })] as never,
-      suspectRows: [makeSuspect({
-        drug: '합성약 A', kpicQuery: '합성약 A', dose: '500mg',
-        evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A 투여 시작' }],
-      })] as never,
-      concomRows: [] as never,
-      pairEvals: [{ term: '호중구 감소', drug: '합성약 A' }],
-    };
-    const v3Dose: VerificationViolation = {
-      code: 'V3', severity: 'error', message: '용량 오류', rowKey: '합성약 A',
-      details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A', field: 'dose', reason: 'dosage', value: '500mg' },
-    };
-    const fixedDose = mergeStepARepairPatch({
-      initialRows: doseInitial,
-      rawParsed: {
-        suspectRows: [{
-          _rowId: 'sus_0', dose: '50mg',
-          evidenceSpans: [{ spanId: 'S0002', quote: '합성약 A 50mg 투여함' }],
-        }],
-      },
-      violations: [v3Dose],
-      spans,
-    });
-    expect(fixedDose?.suspectRows[0].dose).toBe('50mg');
-    expect(fixedDose?.suspectRows[0].evidenceSpans?.map((r) => r.spanId)).toEqual(['S0001', 'S0002']);
-
-    const wrongDrugQuote = mergeStepARepairPatch({
-      initialRows: doseInitial,
-      rawParsed: {
-        suspectRows: [{
-          _rowId: 'sus_0', dose: '50mg',
-          evidenceSpans: [{ spanId: 'S0003', quote: '다른약 B 50mg 투여함' }],
-        }],
-      },
-      violations: [v3Dose],
-      spans,
-    });
-    expect(wrongDrugQuote?.suspectRows[0].evidenceSpans?.map((r) => r.spanId)).toEqual(['S0001']);
-
-    const v3Lab: VerificationViolation = {
-      code: 'V3', severity: 'error', message: '검사값 근거 누락', rowKey: '호중구 감소',
-      details: { kind: 'adr', rowIndex: 0, rowKey: '호중구 감소', field: 'term', reason: 'missing_evidence', analyte: 'ANC', value: '480' },
-    };
-    const fixedLab = mergeStepARepairPatch({
-      initialRows: doseInitial,
-      rawParsed: {
-        adrRows: [{
-          _rowId: 'adr_0',
-          evidenceSpans: [{ spanId: 'S0004', quote: 'ANC 480 확인' }],
-        }],
-      },
-      violations: [v3Lab],
-      spans,
-    });
-    expect(fixedLab?.adrRows[0].evidenceSpans?.map((r) => r.spanId)).toEqual(['S0001', 'S0004']);
-
-    const renamed = mergeStepARepairPatch({
-      initialRows: {
-        ...doseInitial,
-        suspectRows: [makeSuspect({ drug: '엉뚱약 Z', kpicQuery: '엉뚱약 Z', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A 투여 시작' }] })] as never,
-      },
-      rawParsed: {
-        suspectRows: [{ _rowId: 'sus_0', drug: '합성약 A', kpicQuery: '합성약 A' }],
-        adrRows: [{ _rowId: 'adr_0', term: '발진', meddra: '' }],
-      },
-      violations: [
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '엉뚱약 Z', details: { kind: 'suspect', rowIndex: 0, rowKey: '엉뚱약 Z' } },
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '호중구 감소', details: { kind: 'adr', rowIndex: 0, rowKey: '호중구 감소' } },
-      ],
-      spans,
-    });
-    expect(renamed?.suspectRows[0]).toMatchObject({ drug: '합성약 A', kpicQuery: '합성약 A' });
   });
 
   test('reviewSnapshot 중단 후 경과 답변 확인은 대상 증상 범위와 중단 부정을 공유한다', () => {

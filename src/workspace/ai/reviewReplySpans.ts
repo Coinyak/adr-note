@@ -2,12 +2,11 @@ import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import type { CausalityChecklistItem } from '../../types/adr';
 import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
-import { dropV1BlockedRows, extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
+import { extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
 import type { VerificationViolation } from '../../domain/verification/types';
 import {
   NUMERIC_ROW_COLLECTION_BY_KIND,
   quarantineStructuredRows,
-  quarantinedTextKinds,
   type NumericHoldInfo,
   type NumericHoldRow,
   type NumericRowKind,
@@ -31,19 +30,6 @@ interface ReviewPair {
   ctcae?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
-}
-
-function blockInvalidSpanRows(output: LongEmrPipelineOutput): {
-  adrRows: LongEmrPipelineOutput['rows']['adrRows'];
-  suspectRows: LongEmrPipelineOutput['rows']['suspectRows'];
-  concomRows: LongEmrPipelineOutput['rows']['concomRows'];
-} {
-  const cleaned = dropV1BlockedRows(output.rows, output.violations);
-  return {
-    adrRows: cleaned.adrRows,
-    suspectRows: cleaned.suspectRows,
-    concomRows: cleaned.concomRows,
-  };
 }
 
 function reviewPairKey(term: string, drug: string): string {
@@ -88,7 +74,7 @@ function mergeAiCausality(base: ReviewPair, ai: StepCAiPair | undefined): Review
 
 function buildReviewPairs(
   output: LongEmrPipelineOutput,
-  rows: ReturnType<typeof blockInvalidSpanRows>,
+  rows: Pick<LongEmrPipelineOutput['rows'], 'adrRows' | 'suspectRows' | 'concomRows'>,
 ): ReviewPair[] {
   const survivingTerms = new Set(rows.adrRows.map((row) => String(row.term ?? '').trim()).filter(Boolean));
   const survivingDrugs = rows.suspectRows.map((row) => String(row.drug ?? '').trim()).filter(Boolean);
@@ -153,7 +139,7 @@ function buildReviewPairs(
 
 /** 분해 파이프라인 추출 결과와 규칙 판정·쌍 연결을 `adr-update` 응답 형식으로 조립한다. */
 export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview | null {
-  const rows = blockInvalidSpanRows(output);
+  const rows = output.rows;
   const opinionMissing = Boolean(output.opinionMissing);
   const pairs = opinionMissing ? [] : buildReviewPairs(output, rows);
   const aiWho = output.aiWho?.trim() || '';
@@ -275,8 +261,8 @@ export function attachReplyEvidenceSpans(parsed: ParsedReview, reply: string): v
 }
 
 /**
- * V3 수치·함량·날짜 위반이 있는 행 필드만 보류하고, 위반된 검토의견·상세내용 제안은 비운다.
- * 같은 행의 정상 필드와 정상 행, 기존 문서의 확정 필드 값은 보존한다.
+ * V3 위반이 있는 칸 중 평가자가 값을 적어 둔 칸만 남기고, AI 값은 지우지 않고 확인 카드용으로 기록한다.
+ * 검토의견·상세내용은 바꾸지 않는다. 위반은 검증 요약과 리뷰 안내에 남는다.
  */
 export function sanitizeNumericParsedReview(
   parsed: ParsedReview,
@@ -295,27 +281,12 @@ export function sanitizeNumericParsedReview(
     previous,
   );
   const quarantined = cleaned.rows;
-  const textKinds = quarantinedTextKinds(violations);
   const nextData: typeof data = {
     ...data,
     ...(data.adrRows ? { adrRows: quarantined.adrRows } : {}),
     ...(data.suspectRows ? { suspectRows: quarantined.suspectRows } : {}),
     ...(data.concomRows ? { concomRows: quarantined.concomRows } : {}),
   };
-  const heldOpinion = textKinds.has('opinion') && typeof data.opinion === 'string' ? data.opinion : undefined;
-  const detailViolations = violations.filter((item) =>
-    item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail');
-  const detailFieldViolated = detailViolations.some((item) =>
-    !item.details?.field || item.details?.field === 'detail');
-  const revisedFieldViolated = detailViolations.some((item) => item.details?.field === 'revisedDetail');
-  let heldDetail: string | undefined;
-  if (detailFieldViolated && typeof data.detail === 'string' && data.detail) heldDetail = data.detail;
-  if (revisedFieldViolated && typeof data.revisedDetail === 'string' && data.revisedDetail && !heldDetail) {
-    heldDetail = data.revisedDetail;
-  }
-  if (textKinds.has('opinion')) delete nextData.opinion;
-  if (detailFieldViolated) delete nextData.detail;
-  if (revisedFieldViolated) delete nextData.revisedDetail;
   const newRows: NumericHoldRow[] = cleaned.quarantined.map((record) => ({
     rowKind: record.rowKind,
     rowKey: record.rowKey,
@@ -329,23 +300,18 @@ export function sanitizeNumericParsedReview(
       && candidate.rowKey === row.rowKey
       && candidate.field === row.field
       && candidate.reason === row.reason) === index);
-  const opinion = heldOpinion ?? priorHold?.opinion;
-  const detail = heldDetail ?? priorHold?.detail;
   const sanitized = {
     ...(priorHold?.sanitized ?? {}),
     ...(data.adrRows ? { adrRows: quarantined.adrRows as unknown[] } : {}),
     ...(data.suspectRows ? { suspectRows: quarantined.suspectRows as unknown[] } : {}),
     ...(data.concomRows ? { concomRows: quarantined.concomRows as unknown[] } : {}),
   };
-  const hasHold = rows.length > 0 || Boolean(opinion) || Boolean(detail);
-  if (!hasHold) return { ...parsed, data: nextData };
+  if (rows.length === 0) return { ...parsed, data: nextData };
   return {
     ...parsed,
     data: nextData,
     numericHold: {
       rows,
-      ...(opinion ? { opinion } : {}),
-      ...(detail ? { detail } : {}),
       sanitized,
     },
   };

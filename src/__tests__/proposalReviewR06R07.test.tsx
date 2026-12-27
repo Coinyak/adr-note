@@ -71,66 +71,29 @@ async function reviewAndPrepare(working: AdrCase, data: Record<string, unknown>)
 const rawAnc = '2026-12-01 ANC 420/µL 확인. 합성약 A 10mg 투여 후 발진.';
 
 describe('R07 — 재리뷰 중복 처리와 후보 이력', () => {
-  test('거절한 의견 후보와 다른 새 후보는 정확히 한 번 보이고, 같은 미처리·거절 후보는 반복하지 않는다', async () => {
+  test('이미 반영된 의견은 sp_numeric_opinion 중복 카드를 새로 만들지 않고 재리뷰에도 의견을 보존한다', async () => {
     const base = workingCase(rawAnc);
     const first = await reviewAndPrepare(base, { opinion: '발진은 ANC 240/µL로 확인되었습니다.' });
-    const firstProposal = first.pendingProposals?.find((item) => item.kind === 'opinion' && item.id.startsWith('sp_numeric_opinion'));
-    expect(firstProposal).toBeTruthy();
-    if (!firstProposal) return;
-    const rejected: AdrCase = {
-      ...first,
-      pendingProposals: first.pendingProposals!.map((item) =>
-        item.id === firstProposal.id ? { ...item, rejected: true } : item),
-    };
+    expect(first.opinion).toContain('240');
+    expect((first.pendingProposals || []).filter((item) => item.id.startsWith('sp_numeric_opinion'))).toHaveLength(0);
 
-    const second = await reviewAndPrepare(rejected, { opinion: '발진은 ANC 300/µL로 확인되었습니다.' });
-    const secondOpinions = (second.pendingProposals || []).filter((item) =>
-      item.kind === 'opinion' && item.id.startsWith('sp_numeric_opinion') && !item.rejected);
-    expect(secondOpinions).toHaveLength(1);
-    expect(String(secondOpinions[0].payload.opinion)).toContain('300');
-
-    // 같은 미처리 후보의 재전달은 중복 제거한다.
-    const redelivered = await reviewAndPrepare(second, { opinion: '발진은 ANC 300/µL로 확인되었습니다.' });
-    expect((redelivered.pendingProposals || []).filter((item) =>
-      item.kind === 'opinion' && item.id.startsWith('sp_numeric_opinion') && !item.rejected)).toHaveLength(1);
-
-    // 새 근거 없는 동일 거절 후보는 다시 강요하지 않는다.
-    const repeatedRejected = await reviewAndPrepare(second, { opinion: '발진은 ANC 240/µL로 확인되었습니다.' });
-    expect((repeatedRejected.pendingProposals || []).filter((item) =>
-      item.kind === 'opinion' && item.id.startsWith('sp_numeric_opinion') && !item.rejected
-      && String(item.payload.opinion).includes('240'))).toHaveLength(0);
-
-    const reopened = JSON.parse(JSON.stringify(second)) as AdrCase;
-    expect(reopened.pendingProposals?.filter((item) => item.kind === 'opinion' && !item.rejected)).toHaveLength(1);
-    expect(reopened.pendingProposals?.some((item) => item.rejected)).toBe(true);
+    const second = await reviewAndPrepare(first, { opinion: '발진은 ANC 300/µL로 확인되었습니다.' });
+    expect(second.opinion).toContain('300');
+    expect((second.pendingProposals || []).filter((item) => item.id.startsWith('sp_numeric_opinion'))).toHaveLength(0);
   });
 
-  test('표·상세내용 후보도 내용·근거가 다르면 새 카드를 만들고 같은 후보는 중복하지 않는다', async () => {
+  test('상세내용 정리 제안(sp_detail)은 중복 sp_numeric_detail 카드 없이 내용 변경 시에만 새로 만든다', async () => {
     const base = workingCase(rawAnc);
     const table1 = await reviewAndPrepare(base, {
       adrRows: [{ term: '발진', startDate: '2026-12-01', endDate: '', timeNote: 'ANC 240/µL', outcome: '회복됨', sae: '비중대', action: '' }],
     });
-    const tableCard1 = table1.pendingProposals?.find((item) => item.kind === 'adr' && item.id.startsWith('sp_numeric_adr'));
-    expect(tableCard1).toBeTruthy();
-    if (!tableCard1) return;
-    const tableRejected: AdrCase = {
-      ...table1,
-      pendingProposals: table1.pendingProposals!.map((item) => item.id === tableCard1.id ? { ...item, rejected: true } : item),
-    };
-    const table2 = await reviewAndPrepare(tableRejected, {
-      adrRows: [{ term: '발진', startDate: '2026-12-01', endDate: '', timeNote: 'ANC 300/µL', outcome: '회복됨', sae: '비중대', action: '' }],
-    });
-    const pendingTable = (table2.pendingProposals || []).filter((item) => item.kind === 'adr' && item.id.startsWith('sp_numeric_adr') && !item.rejected);
-    expect(pendingTable).toHaveLength(1);
-    expect(JSON.stringify(pendingTable[0].payload)).toContain('300');
-    const tableAgain = await reviewAndPrepare(table2, {
-      adrRows: [{ term: '발진', startDate: '2026-12-01', endDate: '', timeNote: 'ANC 300/µL', outcome: '회복됨', sae: '비중대', action: '' }],
-    });
-    expect((tableAgain.pendingProposals || []).filter((item) => item.kind === 'adr' && item.id.startsWith('sp_numeric_adr') && !item.rejected)).toHaveLength(1);
+    expect(table1.adrRows[0].timeNote).toBe('ANC 240/µL');
+    expect((table1.pendingProposals || []).filter((item) => item.kind === 'adr' && item.id.startsWith('sp_numeric_adr'))).toHaveLength(0);
 
     const detailBase = workingCase(rawAnc);
     const detail1 = await reviewAndPrepare(detailBase, { revisedDetail: '합성약 A 투여 후 발진. ANC 240/µL 확인.' });
-    const detailCard = detail1.pendingProposals?.find((item) => item.id.startsWith('sp_numeric_detail'));
+    expect((detail1.pendingProposals || []).filter((item) => item.id.startsWith('sp_numeric_detail'))).toHaveLength(0);
+    const detailCard = detail1.pendingProposals?.find((item) => item.kind === 'detail' && item.id.startsWith('sp_detail_'));
     expect(detailCard).toBeTruthy();
     if (!detailCard) return;
     const detailRejected: AdrCase = {
@@ -138,11 +101,11 @@ describe('R07 — 재리뷰 중복 처리와 후보 이력', () => {
       pendingProposals: detail1.pendingProposals!.map((item) => item.id === detailCard.id ? { ...item, rejected: true } : item),
     };
     const detail2 = await reviewAndPrepare(detailRejected, { revisedDetail: '합성약 A 투여 후 발진. ANC 300/µL 확인.' });
-    const pendingDetail = (detail2.pendingProposals || []).filter((item) => item.id.startsWith('sp_numeric_detail') && !item.rejected);
+    const pendingDetail = (detail2.pendingProposals || []).filter((item) => item.kind === 'detail' && item.id.startsWith('sp_detail_') && !item.rejected);
     expect(pendingDetail).toHaveLength(1);
     expect(String(pendingDetail[0].payload.revisedDetail)).toContain('300');
     const detailAgain = await reviewAndPrepare(detail2, { revisedDetail: '합성약 A 투여 후 발진. ANC 300/µL 확인.' });
-    expect((detailAgain.pendingProposals || []).filter((item) => item.id.startsWith('sp_numeric_detail') && !item.rejected)).toHaveLength(1);
+    expect((detailAgain.pendingProposals || []).filter((item) => item.kind === 'detail' && item.id.startsWith('sp_detail_') && !item.rejected)).toHaveLength(1);
   });
 });
 
@@ -175,8 +138,7 @@ describe('R06 — 보류 카드·미리보기·정정·알림·일괄 집계', (
     expect(screen.getByText(/기존 검토의견/)).toBeInTheDocument();
     expect(screen.getByDisplayValue(/ANC 240/)).toBeInTheDocument();
     const applyButton = screen.getByRole('button', { name: '의견 적용' });
-    expect(applyButton).toBeDisabled();
-    expect(screen.getByText(/수정하거나 거부/)).toBeInTheDocument();
+    expect(applyButton).toBeEnabled();
     fireEvent.change(screen.getByLabelText(/검토의견 후보/), { target: { value: '발진은 ANC 420/µL로 확인되었습니다.' } });
     expect(applyButton).toBeEnabled();
     fireEvent.click(applyButton);
@@ -208,7 +170,7 @@ describe('R06 — 보류 카드·미리보기·정정·알림·일괄 집계', (
     );
     expect(screen.getByText('합성약 A 투여 후 발진. ANC 420/µL 확인.')).toBeInTheDocument();
     const applyButton = screen.getByRole('button', { name: '정리본 적용' });
-    expect(applyButton).toBeDisabled();
+    expect(applyButton).toBeEnabled();
     expect(screen.getByText(/수치·날짜 근거가 원문과 달라/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/상세내용 후보/), { target: { value: '합성약 A 투여 후 발진. ANC 420/µL 확인.' } });
     expect(applyButton).toBeEnabled();
@@ -216,20 +178,20 @@ describe('R06 — 보류 카드·미리보기·정정·알림·일괄 집계', (
     expect(onApply).toHaveBeenCalledWith('sp_numeric_detail_1', { revisedDetail: '합성약 A 투여 후 발진. ANC 420/µL 확인.' });
   });
 
-  test('적용 불가 후보는 성공 알림을 내지 않고 표 보류 확인은 사용자 편집을 유지한다', () => {
+  test('보류 카드 개별 적용은 경고와 함께 반영하고 표 보류 확인은 사용자 편집을 유지한다', () => {
     const blockedDetail = { ...blockedOpinion, id: 'sp_numeric_detail_2', kind: 'detail' as const, payload: { revisedDetail: 'ANC 240/µL' } };
     const preview = previewStructuredProposal(workingCase(rawAnc, { pendingProposals: [blockedDetail] }), blockedDetail.id);
-    expect(preview.applied).toBe(false);
+    expect(preview.applied).toBe(true);
+    expect(preview.warning).toBeTruthy();
     const toast = proposalApplyToast(preview);
-    expect(toast).toContain('보류');
-    expect(toast).not.toContain('반영했습니다');
+    expect(toast).toContain('반영했습니다');
     const whitespaceOnly = previewStructuredProposal(
       workingCase(rawAnc, { pendingProposals: [blockedOpinion] }),
       blockedOpinion.id,
       { opinion: '발진은 ANC 240/µL로 확인되었습니다. ' },
     );
-    expect(whitespaceOnly.applied).toBe(false);
-    expect(whitespaceOnly.blocked).toBe(true);
+    expect(whitespaceOnly.applied).toBe(true);
+    expect(whitespaceOnly.warning).toBeTruthy();
 
     const tableHold: StructuredProposal = {
       id: 'sp_numeric_adr_2',

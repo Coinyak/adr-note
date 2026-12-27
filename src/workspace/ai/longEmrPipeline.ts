@@ -34,7 +34,6 @@ import { keepTableValues } from '../../domain/verification/previousRows';
 import { ignoreUnrequestedClears } from '../../utils/clearedCells';
 import {
   quarantineStructuredRows,
-  quarantinedTextKinds,
   type NumericHoldInfo,
   type NumericHoldRow,
 } from '../../domain/verification/numericQuarantine';
@@ -47,7 +46,6 @@ import {
 } from '../../utils/promptStages';
 import { buildUserRefsPromptBlock } from '../../utils/userRefsPrompt';
 import { runTargetedRepair } from './targetedRepair';
-import { attachRepairRowIds, mergeStepARepairPatch } from './stepARepairMerge';
 import { appendStepCRetryNotice, buildOpinionMissingOutput } from './stepCOpinionRecovery';
 import { repullEmrSpansForRows } from './emrRepull';
 import { resolveStepBEvidence } from './reviewLiterature';
@@ -57,7 +55,6 @@ import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { emptyFailure } from './longEmrPipelineFailure';
 import {
   applySinglePairSpecificTestLock, buildFactsFromRows, collectStepACitedContext,
-  dropV1BlockedRows,
   extractJsonFromReply,
   normalizeStepAExtraction,
   pageIndexPaths,
@@ -249,38 +246,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
 
   let stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
-  const fatal = stage.violations.filter((item) => item.severity === 'error');
-  if (fatal.length > 0) {
-    const initialRows = rows;
-    const repairInput = {
-      stage: 'A' as const,
-      violations: fatal,
-      rows: attachRepairRowIds(initialRows),
-      spans,
-      reasoning: initialRows.clinicalReasoning,
-    };
-    const repaired = await runTargetedRepair<StepAExtraction>({
-      input: repairInput,
-      initial: initialRows,
-      repair: async (prompt) => {
-        repairCalls += 1;
-        const reply = await input.callAi(prompt, { stage: 'repair' });
-        const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-        if (!parsed) return null;
-        return mergeStepARepairPatch({
-          initialRows,
-          rawParsed: parsed,
-          violations: fatal,
-          spans,
-        });
-      },
-      verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
-    });
-    rows = repaired.result;
-    stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
-  }
-  rows = dropV1BlockedRows(rows, stage.violations);
-  // V3로 확인된 필드는 파생 계산·의견·저장에 쓰기 전에 그 필드만 보류한다.
+  // V1·V3를 이유로 행을 지우거나 AI에게 국소 수리를 다시 시키지 않는다.
+  // 평가자가 적어 둔 칸만 기존 값으로 남기고, 평가자 값이 없던 칸은 AI 값을 그대로 둔다.
   const rowQuarantine = quarantineStructuredRows(rows, stage.violations, input.previousRows);
   rows = keepTableValues(ignoreUnrequestedClears(rowQuarantine.rows, input.reviewInstruction), input.previousRows);
   // 보류 후 남은 행으로 V1을 다시 확인한다. 평가자의 기존 행은 AI에게 보내지 않은 구간을 근거로 가질 수 있어 원문 전체에서 찾는다.
@@ -295,9 +262,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
       `${item.code}|${item.severity}|${String(item.details?.kind ?? '')}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${String(item.details?.rowSignature ?? item.details?.quote ?? '')}|${item.message}`;
-    const droppedErrors = stage.violations.filter((item) => item.code === 'V1' && item.severity === 'error');
+    const priorV1Warnings = stage.violations.filter((item) => item.code === 'V1' && item.severity === 'warning');
     const finalV1Violations = Array.from(
-      new Map([...finalV1.violations, ...droppedErrors].map((item) => [violationKey(item), item])).values(),
+      new Map([...finalV1.violations, ...priorV1Warnings].map((item) => [violationKey(item), item])).values(),
     );
     const nonV1 = stage.violations.filter((item) => item.code !== 'V1');
     stage = {
@@ -350,9 +317,12 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   // 규칙 등급을 미리 알려 주면 AI가 따라간다. 짧은 원문처럼 답을 받은 뒤에만 대조한다.
   const officialContext = buildStepBContext({ evidence });
   const validatedPatient = sanitizePatientForStepC(rows.patient, rawEmr, input.previousRows?.meta);
+  const patientWarnings: VerificationViolation[] = validatedPatient.warnings.map((message) => ({
+    code: 'V3' as const, severity: 'warning' as const, message,
+  }));
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
-    patient: validatedPatient,
+    patient: validatedPatient.patient,
     pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,
@@ -498,7 +468,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
   const { repairable, hasGradeRepair } = selectOpinionRepairInput(fatalC);
   if (repairable.length > 0 && (!opinionRecovered || repairCalls === 0)) {
-    // V3·V4·V6 및 단일 쌍 AI 자기모순 V5만 같은 승인 게이트로 최대 1회 국소 수리한다.
+    // V4·V6 및 단일 쌍 AI 자기모순 V5만 같은 승인 게이트로 최대 1회 국소 수리한다.
     const repaired = await runTargetedRepair<{ opinion: string; detail: string; aiWho: string; aiPairs: StepCAiPair[] }>({
       input: {
         stage: 'C',
@@ -531,19 +501,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       opinionStage = verifyOpinionStage(opinion, aiWho, aiDetail, aiPairs);
     }
   }
-  // 의견·상세내용에 치명 V3 수치 오류가 남으면 해당 텍스트만 보류하고 표·검증 결과는 유지한다.
-  const textQuarantine = quarantinedTextKinds(opinionStage.violations);
-  const heldOpinion = textQuarantine.has('opinion') && opinion ? opinion : undefined;
-  const heldDetail = textQuarantine.has('detail') && aiDetail ? aiDetail : undefined;
-  if (textQuarantine.has('opinion')) opinion = '';
-  if (textQuarantine.has('detail')) aiDetail = '';
   // V5 교차검증과 수리가 끝난 최종 의견에만 결정론적 평가 도구 명칭 생략 규칙을 적용한다.
   if (opinion) opinion = applyDeterministicOpinionToolRules(opinion, compiledRules);
-  const numericHold: NumericHoldInfo | undefined = holdRows.length > 0 || heldOpinion || heldDetail
+  const numericHold: NumericHoldInfo | undefined = holdRows.length > 0
     ? {
         rows: holdRows,
-        ...(heldOpinion ? { opinion: heldOpinion } : {}),
-        ...(heldDetail ? { detail: heldDetail } : {}),
         sanitized: {
           adrRows: rows.adrRows,
           suspectRows: rows.suspectRows,
@@ -558,7 +520,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   });
   if (!results.some((result) => result.code === 'V3')) results.push(opinionStage.v3);
   results.push(...opinionStage.results);
-  const violations = results.flatMap((result) => result.violations);
+  const violations = [...results.flatMap((result) => result.violations), ...patientWarnings];
   // 화면에서 원문을 열어 볼 근거다. 앱이 고른 구간을 AI에게 확인된 근거로 보내지 않도록 모든 호출이 끝난 뒤에 붙인다.
   attachFallbackEvidenceSpans(doc, rows);
   return {

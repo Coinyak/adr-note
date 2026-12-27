@@ -500,22 +500,20 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     };
     const guarded = holdUngroundedNumbers(working, parsed.data as never);
     expect(guarded.warnings.length).toBeGreaterThan(0);
-    expect(guarded.data.patient?.weight).toBeUndefined();
-    expect(guarded.data.adrRows?.[0].timeNote).toBe('');
+    expect(guarded.data.patient?.weight).toBe('60kg');
+    expect(guarded.data.adrRows?.[0].timeNote).toBe('ANC 350/µL');
     expect(guarded.data.adrRows?.[1].timeNote).toBe('ANC 420/µL');
     expect(guarded.data.suspectRows?.[0].doseNote).toBe('10mg');
-    expect(guarded.data.detail).toBeUndefined();
-    expect(guarded.data.opinion).toBeUndefined();
+    expect(guarded.data.detail).toContain('ANC 350/µL');
+    expect(guarded.data.opinion).toContain('ANC 350/µL');
     expect(guarded.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
     expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
     expect(guarded.data.causality?.pairs?.[0].who).toBe('Possible (가능함)');
 
     const { applied } = await runReviewPath(working, parsed.data);
-    expect(applied.working.patientName).not.toContain('60');
-    expect(applied.working.detail).not.toContain('ANC 350');
-    expect(applied.working.opinion).not.toContain('ANC 350');
-    expect(JSON.stringify(applied.working)).not.toContain('60kg');
-    expect(JSON.stringify(applied.working.meta)).not.toContain('60kg');
+    expect(applied.detailCandidate).toContain('ANC 350');
+    expect(applied.working.opinion).toContain('ANC 350');
+    expect(JSON.stringify(applied.working.meta)).toContain('60kg');
     expect(applied.guardrailWarnings.length).toBeGreaterThan(0);
   });
 

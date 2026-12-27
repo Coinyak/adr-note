@@ -114,24 +114,26 @@ describe('같은 이름의 행이 여럿일 때 되돌릴 행', () => {
     expect(doses(await review(working, { suspectRows: suspectRows.map((row, index) => ({ ...row, doseNote: ['80mg', '25mg'][index] })) }))).toEqual(['50mg', '25mg']);
   });
 
-  test('AI가 새로 추가한 회차에 이미 있는 행의 용량을 옮겨 적지 않는다', async () => {
+  test('AI가 새로 추가한 회차는 이전 값이 없으므로 AI 값을 유지한다', async () => {
     const existing = drugRow('합성약 A', '50mg', { startDate: '2026-12-01', ...cites('S0001') });
     const added = drugRow('합성약 A', '80mg', { startDate: '2026-12-05', ...cites('S0002') });
-    expect(doses(await review(caseOf(source, { suspectRows: [existing], adrRows: [adrRow('발진', '')] }), { suspectRows: [existing, added] }))).toEqual(['50mg', '']);
+    expect(doses(await review(caseOf(source, { suspectRows: [existing], adrRows: [adrRow('발진', '')] }), { suspectRows: [existing, added] }))).toEqual(['50mg', '80mg']);
   });
 });
 
-test('어느 회차의 값인지 가를 수 없으면 계산값도 그냥 받지 않는다', async () => {
+test('어느 회차의 값인지 가를 수 없으면 AI 값을 유지하고 V3 경고를 남긴다', async () => {
   const suspectRows = [drugRow('합성약 A', '50mg'), drugRow('합성약 A', '25mg')];
   const working = caseOf('합성약 A 10mg 투여 후 발진.', { suspectRows, adrRows: [adrRow('발진', '')] });
   const result = await review(working, { suspectRows: [drugRow('합성약 A', '30mg')] });
-  expect(result.working.suspectRows[0].doseNote).toBe('');
-  expect(result.held).toEqual(['suspect']);
+  expect(result.working.suspectRows[0].doseNote).toBe('30mg');
+  expect(result.v3.some((item) => item.includes('30mg'))).toBe(true);
 });
 
 test('옆 칸에 적힌 다른 약 이름을 이 칸 용량의 주인으로 읽지 않는다', async () => {
   const table = { suspectRows: [drugRow('합성약 A', '20mg')], concomRows: [{ note: '합성약 A 투여', ...drugRow('합성약 B', '50mg'), dose: '50mg' }], adrRows: [adrRow('발진', '')] };
   const working = caseOf('합성약 A와 합성약 B 투여 후 발진.', table);
   expect((await review(working, { ...table, opinion: '합성약 B 50mg 병용 중 발진이 발생하였다.' })).held).toEqual([]);
-  expect((await review(working, { ...table, opinion: '합성약 A 50mg 투여 후 발진이 발생하였다.' })).held).toEqual(['opinion']);
+  const wrongOpinion = await review(working, { ...table, opinion: '합성약 A 50mg 투여 후 발진이 발생하였다.' });
+  expect(wrongOpinion.held).toEqual([]);
+  expect(wrongOpinion.v3.some((item) => item.startsWith('error:opinion:50mg'))).toBe(true);
 });

@@ -116,7 +116,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       details: { kind: 'adr', rowIndex: 0, field: 'timeNote', analyte: 'ANC', value, reason: 'contradiction' },
     }];
     const rejected = await runTargetedRepair({
-      input: { stage: 'A', violations: original, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }] } },
+      input: { stage: 'C', violations: original, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }] } },
       initial: { timeNote: 'ANC 240' },
       repair: async () => ({ timeNote: 'ANC 999' }),
       verify: verifyWith('999') as never,
@@ -129,7 +129,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       { code: 'V3' as const, severity: 'error' as const, message: 'CK 999', details: { kind: 'adr', rowIndex: 1, field: 'timeNote', analyte: 'CK', value: '999', reason: 'contradiction' } },
     ];
     const fewerButNew = await runTargetedRepair({
-      input: { stage: 'A', violations: twoOriginal, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }, { term: '두통', timeNote: 'CK 999' }] } },
+      input: { stage: 'C', violations: twoOriginal, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }, { term: '두통', timeNote: 'CK 999' }] } },
       initial: { timeNote: 'ANC 240' },
       repair: async () => ({ timeNote: 'ANC 300' }),
       verify: verifyWith('300') as never,
@@ -138,7 +138,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(fewerButNew.rejectedReason).toBe('new_error_introduced');
 
     const accepted = await runTargetedRepair({
-      input: { stage: 'A', violations: original, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }] } },
+      input: { stage: 'C', violations: original, rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240' }] } },
       initial: { timeNote: 'ANC 240' },
       repair: async () => ({ timeNote: 'ANC 420' }),
       verify: (() => []) as never,
@@ -163,9 +163,9 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       concomRows: [],
     };
     const first = quarantineStructuredRows(rows, violations);
-    expect(first.rows.adrRows[0]).toMatchObject({ term: '발진', timeNote: '', action: '투여중지', outcome: '회복됨' });
+    expect(first.rows.adrRows[0]).toMatchObject({ term: '발진', timeNote: 'ANC 240/µL', action: '투여중지', outcome: '회복됨' });
     expect(first.rows.adrRows[1].timeNote).toBe('ANC 420/µL');
-    expect(first.quarantined[0]).toMatchObject({ field: 'timeNote', restoredFromPrevious: false });
+    expect(first.quarantined).toEqual([]);
 
     const restored = quarantineStructuredRows(rows, violations, {
       adrRows: [{ term: '발진', timeNote: 'ANC 420/µL 사용자 확정' }],
@@ -203,7 +203,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(result.live.ok).toBe(true);
     expect(result.parsed?.ok).toBe(true);
     if (!result.parsed?.ok) return;
-    expect(result.parsed.data.adrRows?.[0]).toMatchObject({ term: '발진', timeNote: '', outcome: '회복됨' });
+    expect(result.parsed.data.adrRows?.[0]).toMatchObject({ term: '발진', timeNote: 'ANC 240/µL', outcome: '회복됨' });
     expect(result.parsed.data.adrRows?.[1]).toMatchObject({ term: '두통', outcome: '회복중' });
     const v3 = result.verification?.violations.filter((item) => item.code === 'V3') ?? [];
     expect(v3.some((item) => item.details?.field === 'timeNote' && item.message.includes('ANC'))).toBe(true);
@@ -277,9 +277,8 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       evaluateRules: () => ({ who: 'Possible (가능함)', kor: '4점', naranjo: '4점', ctcae: '미평가' }),
     });
     const opinionPrompt = prompts.find((item) => item.stage === 'opinion')?.prompt ?? '';
-    expect(opinionPrompt).not.toContain('ANC 240');
     expect(opinionPrompt).toContain('발진');
-    expect(output.rows.adrRows[0].timeNote).not.toContain('240');
+    expect(output.rows.adrRows[0].timeNote).toBe('ANC 240/µL');
     expect(output.rows.adrRows[0].term).toBe('발진');
     expect(output.rows.adrRows[1].term).toBe('두통');
     expect(output.violations.some((item) => item.code === 'V3' && item.details?.field === 'timeNote')).toBe(true);
@@ -312,8 +311,9 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(sendChatRequest).toHaveBeenCalled();
     expect(result.parsed?.ok).toBe(true);
     if (!result.parsed?.ok) return;
-    expect(result.parsed.data.adrRows?.[0].timeNote).not.toContain('240');
+    expect(result.parsed.data.adrRows?.[0].timeNote).toBe('ANC 240/µL');
     expect(result.parsed.data.adrRows?.[0].term).toBe('발진');
+    expect(result.verification?.violations.some((item) => item.code === 'V3' && item.details?.field === 'timeNote')).toBe(true);
   });
 
   test('낡은 확인 제안·일괄 적용·의견/상세 제안이 잘못된 수치를 다시 들여오지 못한다', () => {
@@ -351,14 +351,14 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(single.adrRows[1].term).toBe('두통');
     expect(single.pendingProposals?.find((item) => item.id === adrProposal.id)).toMatchObject({
       applied: true,
-      warning: expect.stringContaining('보류'),
+      warning: expect.stringContaining('유지'),
     });
     const all = applyAllStructuredProposalsGuarded(pendingPrev);
     expect(all.adrRows[0].timeNote).toBe('ANC 420/µL (사용자 확인)');
     expect(all.opinion).toBe('기존 검토의견 ANC 420/µL.');
     const blockedOpinion = all.pendingProposals?.find((item) => item.id === opinionProposal.id);
     expect(blockedOpinion?.applied).not.toBe(true);
-    expect(blockedOpinion?.warning).toContain('보류');
+    expect(blockedOpinion?.warning).toContain('원문과 다릅니다');
 
     const detailProposal: StructuredProposal = {
       id: 'sp_detail_stale',
@@ -368,9 +368,10 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       payload: { revisedDetail: 'ANC 240/µL로 재검사 예정.' },
       applied: false,
     };
-    const detailBlocked = applyStructuredProposalGuarded({ ...prev, pendingProposals: [detailProposal] }, detailProposal);
-    expect(detailBlocked.detail).toBe(prev.detail);
-    expect(detailBlocked.pendingProposals?.[0].applied).not.toBe(true);
+    const detailSingle = applyStructuredProposalGuarded({ ...prev, pendingProposals: [detailProposal] }, detailProposal);
+    expect(detailSingle.detail).toBe('ANC 240/µL로 재검사 예정.');
+    expect(detailSingle.pendingProposals?.[0].applied).toBe(true);
+    expect(detailSingle.pendingProposals?.[0].warning).toBeTruthy();
   });
 
   test('확인 질문 적용은 timeNote 필드를 지원하고 변경 전 값이 다르면 적용하지 않는다', () => {
@@ -402,8 +403,8 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       const result = verifyNumericFormulationGuard({ rawText: item.source, adrRows: rows.adrRows });
       expect(result.violations.length, item.value).toBeGreaterThan(0);
       const held = quarantineStructuredRows(rows, result.violations);
-      expect(held.quarantined.length, item.value).toBeGreaterThan(0);
-      expect(held.rows.adrRows[0], item.value).toMatchObject({ timeNote: '', outcome: '회복중' });
+      expect(held.quarantined, item.value).toEqual([]);
+      expect(held.rows.adrRows[0], item.value).toMatchObject({ timeNote: item.value, outcome: '회복중' });
     }
 
     const equivalent = verifyNumericFormulationGuard({
@@ -448,9 +449,9 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       { adrRows: [badA, goodA, wrongCitation], suspectRows: [], concomRows: [] },
       result.violations,
     );
-    expect(held.rows.adrRows[0].timeNote).toBe('');
+    expect(held.rows.adrRows[0].timeNote).toBe('합성약 A 80mg');
     expect(held.rows.adrRows[1].timeNote).toBe('합성약 A 20mg');
-    expect(held.rows.adrRows[2].timeNote).toBe('');
+    expect(held.rows.adrRows[2].timeNote).toBe('합성약 B 80mg');
 
     const suspectBad = verifyNumericFormulationGuard({
       rawText, spans,
@@ -488,7 +489,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       { adrRows: reordered, suspectRows: [], concomRows: [] },
       violations,
     );
-    expect(held.rows.adrRows[1].timeNote).toBe('');
+    expect(held.rows.adrRows[1].timeNote).toBe('ANC 240/µL');
     expect(held.rows.adrRows[0].timeNote).toBe('ANC 240/µL');
 
     const mixed = [
@@ -500,7 +501,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       { adrRows: mixed, suspectRows: [], concomRows: [] },
       result2.violations.filter((item) => item.details?.kind === 'adr'),
     );
-    expect(held2.rows.adrRows[0].timeNote).toBe('');
+    expect(held2.rows.adrRows[0].timeNote).toBe('ANC 240/µL');
     expect(held2.rows.adrRows[1].timeNote).toBe('ANC 420/µL');
   });
 
@@ -531,7 +532,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     });
     expect(result.parsed?.ok).toBe(true);
     if (!result.parsed?.ok) return;
-    expect(result.parsed.data.detail).toBeUndefined();
+    expect(result.parsed.data.detail).toBe('합성약 A 투여 후 발진. ANC 240/µL 확인.');
     expect(result.parsed.data.adrRows?.[0].timeNote).toBe('ANC 420/µL');
     expect(result.verification?.violations.some((item) =>
       item.code === 'V3' && item.details?.kind === 'detail')).toBe(true);
@@ -559,7 +560,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     expect(sendChatRequest).toHaveBeenCalled();
     expect(fallback.parsed?.ok).toBe(true);
     if (!fallback.parsed?.ok) return;
-    expect(fallback.parsed.data.detail).toBeUndefined();
+    expect(fallback.parsed.data.detail).toBe('합성약 A 투여 후 발진. ANC 240/µL 확인.');
     expect(fallback.parsed.data.adrRows?.[0].timeNote).toBe('ANC 420/µL');
     expect(fallback.verification?.violations.some((item) =>
       item.code === 'V3' && item.details?.kind === 'detail')).toBe(true);
@@ -590,8 +591,8 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     });
     expect(revised.parsed?.ok).toBe(true);
     if (!revised.parsed?.ok) return;
-    expect(revised.parsed.data.revisedDetail).toBeUndefined();
-    expect(revised.parsed.data.adrRows?.[0].timeNote).toBe('');
+    expect(revised.parsed.data.revisedDetail).toBe('합성약 A 투여 후 발진. ANC 240/µL 확인.');
+    expect(revised.parsed.data.adrRows?.[0].timeNote).toBe('ANC 240/µL');
     expect(revised.verification?.violations.some((item) =>
       item.code === 'V3' && item.details?.kind === 'detail')).toBe(true);
     const fallbackApplied = applyParsedReview({
@@ -601,24 +602,23 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       sourceRawEmr: longRaw,
       reportProgress: vi.fn(),
     });
-    expect(fallbackApplied.confirmProposals.length).toBeGreaterThan(0);
+    expect(fallbackApplied.confirmProposals.some((item) => item.id.startsWith('sp_numeric_detail'))).toBe(false);
     const fallbackPrepared = prepareReviewedCase(fallbackApplied.working, fallbackApplied.confirmProposals, '2026-12-21T00:00:00.000Z');
-    const heldProposal = fallbackPrepared.pendingProposals?.find((item) =>
-      item.kind === 'detail' && item.label.includes('수치·날짜 보류 확인'));
-    expect(heldProposal).toBeTruthy();
+    const detailProposal = fallbackPrepared.pendingProposals?.find((item) => item.kind === 'detail' && item.id.startsWith('sp_detail_'));
+    expect(detailProposal).toBeTruthy();
     const rejected = {
       ...fallbackPrepared,
       pendingProposals: (fallbackPrepared.pendingProposals || []).map((item) =>
-        item.id === heldProposal?.id ? { ...item, rejected: true } : item),
+        item.id === detailProposal?.id ? { ...item, rejected: true } : item),
     };
     const reopened = JSON.parse(JSON.stringify(rejected)) as AdrCase;
     expect(reopened.adrRows[0].timeNote).toBe('ANC 420/µL');
-    expect(reopened.detail).not.toContain('ANC 240');
+    expect(String(reopened.pendingProposals?.find((item) => item.id === detailProposal?.id)?.payload.revisedDetail ?? '')).toContain('ANC 240');
     expect(reopened.adrRows[0].outcome).toBe('회복됨');
-    expect(reopened.pendingProposals?.find((item) => item.id === heldProposal?.id)?.rejected).toBe(true);
+    expect(reopened.pendingProposals?.find((item) => item.id === detailProposal?.id)?.rejected).toBe(true);
   });
 
-  test('보류된 필드·텍스트는 비어 있어도 확인 제안이 남아 개별 적용·거절할 수 있고 재유입되지 않는다', async () => {
+  test('의견·상세내용·표는 이미 반영된 AI 값을 유지하고 sp_numeric 중복 카드를 새로 만들지 않는다', async () => {
     const reply = '```adr-update\n' + JSON.stringify({
       adrRows: [{ term: '발진', startDate: '2026-12-01', endDate: '', timeNote: 'ANC 240/µL', outcome: '회복됨', sae: '비중대', action: '' }],
       detail: '합성약 A 투여 후 발진. ANC 240/µL 확인.',
@@ -653,37 +653,16 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       sourceRawEmr: working.rawEmr,
       reportProgress: vi.fn(),
     });
-    expect(applied.confirmProposals.length).toBeGreaterThan(0);
+    expect(applied.confirmProposals.some((item) => item.id.startsWith('sp_numeric_opinion') || item.id.startsWith('sp_numeric_detail'))).toBe(false);
+    expect(result.verification?.violations.some((item) => item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'opinion')).toBe(true);
+    expect(result.verification?.violations.some((item) => item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail')).toBe(true);
     const prepared = prepareReviewedCase(applied.working, applied.confirmProposals, '2026-12-21T00:00:00.000Z');
-    expect(prepared.pendingProposals?.length ?? 0).toBeGreaterThan(0);
-    expect(prepared.adrRows[0].timeNote).toBe('');
-    expect(prepared.detail).not.toContain('ANC 240');
-    expect(prepared.opinion).not.toContain('ANC 240');
-
-    const detailProposal = prepared.pendingProposals?.find((item) => item.kind === 'detail' && item.id.startsWith('sp_numeric_detail'));
-    expect(detailProposal).toBeTruthy();
-    const opinionProposal = prepared.pendingProposals?.find((item) => item.kind === 'opinion' && item.id.startsWith('sp_numeric_opinion'));
-    expect(opinionProposal).toBeTruthy();
-    if (detailProposal) {
-      const blockedDetail = applyStructuredProposalGuarded(prepared, detailProposal);
-      expect(blockedDetail.detail).not.toContain('ANC 240');
-      expect(blockedDetail.pendingProposals?.find((item) => item.id === detailProposal.id)?.applied).not.toBe(true);
-    }
-    if (opinionProposal) {
-      const blockedOpinion = applyStructuredProposalGuarded(prepared, opinionProposal);
-      expect(blockedOpinion.opinion).not.toContain('ANC 240');
-      expect(blockedOpinion.pendingProposals?.find((item) => item.id === opinionProposal.id)?.applied).not.toBe(true);
-    }
-    const rejected = {
-      ...prepared,
-      pendingProposals: (prepared.pendingProposals || []).map((item) =>
-        item.id === detailProposal?.id ? { ...item, rejected: true } : item),
-    };
-    expect(rejected.pendingProposals?.find((item) => item.id === detailProposal?.id)?.rejected).toBe(true);
+    expect(prepared.adrRows[0].timeNote).toBe('ANC 240/µL');
+    expect(prepared.opinion).toContain('ANC 240');
+    expect(applied.detailCandidate).toContain('ANC 240');
     const reopened = JSON.parse(JSON.stringify(prepared)) as AdrCase;
-    expect(reopened.adrRows[0].timeNote).toBe('');
-    expect(reopened.detail).not.toContain('ANC 240');
-    expect(reopened.opinion).not.toContain('ANC 240');
+    expect(reopened.adrRows[0].timeNote).toBe('ANC 240/µL');
+    expect(reopened.opinion).toContain('ANC 240');
   });
 
   test('8,000자 단문과 8,001자 장문 분해 경로의 경계에서 V3 보류가 유지된다', async () => {
@@ -715,7 +694,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
     });
     expect(single.parsed?.ok).toBe(true);
     if (!single.parsed?.ok) return;
-    expect(single.parsed.data.adrRows?.[0].timeNote).toBe('');
+    expect(single.parsed.data.adrRows?.[0].timeNote).toBe('ANC 240/µL');
     expect(single.verification?.violations.some((item) =>
       item.code === 'V3' && item.details?.field === 'timeNote')).toBe(true);
     const singleApplied = applyParsedReview({
@@ -725,7 +704,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       sourceRawEmr: raw8000,
       reportProgress: vi.fn(),
     });
-    expect(singleApplied.confirmProposals.length).toBeGreaterThan(0);
+    expect(singleApplied.working.adrRows[0].timeNote).toBe('ANC 240/µL');
 
     const doc = indexEmrLocal(raw8001, 'case_long_8001', { referenceDate: '2026-12-16' });
     const span = doc.spans.find((item) => item.rawExcerpt.includes('ANC 420')) ?? doc.spans[doc.spans.length - 1];
@@ -764,10 +743,9 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       evaluateRules: () => ({ who: 'Possible (가능함)', kor: '4점', naranjo: '4점', ctcae: '미평가' }),
     });
     expect(output.rows.adrRows[0].timeNote).toBe('ANC 420/µL');
-    expect(output.detail || '').not.toContain('ANC 240');
+    expect(output.detail || '').toContain('ANC 240');
     expect(output.violations.some((item) =>
-      item.code === 'V3' && item.details?.kind === 'detail')).toBe(true);
-    expect(output.numericHold?.detail).toBeTruthy();
+      item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail')).toBe(true);
     const parsed = await import('../workspace/ai/reviewReplySpans').then((mod) => mod.buildParsedReview(output));
     expect(parsed?.ok).toBe(true);
     if (!parsed?.ok) return;
@@ -778,7 +756,7 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       sourceRawEmr: raw8001,
       reportProgress: vi.fn(),
     });
-    expect(applied.confirmProposals.some((proposal) => proposal.kind === 'detail')).toBe(true);
-    expect(applied.confirmProposals.length).toBeGreaterThan(0);
+    expect(applied.detailCandidate).toContain('ANC 240');
+    expect(applied.confirmProposals.some((proposal) => proposal.id.startsWith('sp_numeric_detail'))).toBe(false);
   });
 });

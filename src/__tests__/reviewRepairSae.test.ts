@@ -2,8 +2,6 @@ import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
-import { mergeStepARepairPatch } from '../workspace/ai/stepARepairMerge';
-import type { VerificationViolation } from '../domain/verification/types';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { applyParsedReview } from '../workspace/reviewResult';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
@@ -121,7 +119,7 @@ describe('Step A repair 중대성(sae) 보존 회귀', () => {
       repairedAdrRows: [baseAdr({ sae: '' })],
     });
     expect(output.extractCalls).toBe(1);
-    expect(output.repairCalls).toBe(1);
+    expect(output.repairCalls).toBe(0);
     expect(output.opinionCalls).toBe(1);
     expect(output.rows.adrRows[0].sae).toBe('중대 (입원/연장)');
     expect(finalCase?.adrRows[0].sae).toBe('중대 (입원/연장)');
@@ -224,8 +222,7 @@ describe('Step A repair 중대성(sae) 보존 회귀', () => {
     expect(nonStringIgnored.output.rows.adrRows[0].sae).toBe('중대 (입원/연장)');
   });
 
-  test('실제 Step A 수리 경로에서 표적·비표적 행, 중복 반응, wholeRow 수리, 수동 잠금 호환을 검증한다', async () => {
-    const baseSuspect = suspectRow('50mg');
+  test('불완전 근거·종료일/시각이 다른 형제 중복 행에 중대성을 오이식하지 않는다', async () => {
     const prevAdr = baseAdr({
       endDate: '2026-03-05',
       endTime: '12:00',
@@ -233,60 +230,6 @@ describe('Step A repair 중대성(sae) 보존 회귀', () => {
       outcome: '회복됨',
       sae: '중대 (입원/연장)',
     });
-    const wholeRowAdrError: VerificationViolation = {
-      code: 'V3',
-      severity: 'error',
-      message: '이상반응 행 전체 확인 필요',
-      rowKey: '전신 발진',
-      details: { kind: 'adr', rowIndex: 0, rowKey: '전신 발진' },
-    };
-    const blankBlocked = mergeStepARepairPatch({
-      initialRows: { adrRows: [prevAdr], suspectRows: [baseSuspect], concomRows: [] },
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', sae: '' }] },
-      violations: [wholeRowAdrError],
-      spans: DOC.spans,
-    });
-    expect(blankBlocked).toBeNull();
-
-    const changedAllowed = mergeStepARepairPatch({
-      initialRows: { adrRows: [prevAdr], suspectRows: [baseSuspect], concomRows: [] },
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', sae: '비중대' }] },
-      violations: [wholeRowAdrError],
-      spans: DOC.spans,
-    });
-    expect(changedAllowed?.adrRows[0].sae).toBe('비중대');
-
-    // 표적 sae 필드 오류는 실제 빈값 변경을 허용하되, 비표적·구조화 field 없는 V1 인용 오류는 sae를 보호한다.
-    const saeFieldError: VerificationViolation = {
-      code: 'V3',
-      severity: 'error',
-      message: '이상반응 전신 발진.sae 확인 필요',
-      rowKey: '전신 발진',
-      details: { kind: 'adr', rowIndex: 0, rowKey: '전신 발진', field: 'sae', reason: 'numeric' },
-    };
-    const saeCleared = mergeStepARepairPatch({
-      initialRows: { adrRows: [prevAdr], suspectRows: [baseSuspect], concomRows: [] },
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', sae: '' }] },
-      violations: [saeFieldError],
-      spans: DOC.spans,
-    });
-    expect(saeCleared?.adrRows[0].sae).toBe('');
-
-    const v1AdrOnly: VerificationViolation = {
-      code: 'V1',
-      severity: 'error',
-      message: '이상반응 행 근거 확인 필요',
-      rowKey: '전신 발진',
-      details: { kind: 'adr', rowIndex: 0, rowKey: '전신 발진' },
-    };
-    expect(mergeStepARepairPatch({
-      initialRows: { adrRows: [prevAdr], suspectRows: [baseSuspect], concomRows: [] },
-      rawParsed: { adrRows: [{ _rowId: 'adr_0', sae: '', endDate: '2026-03-06', endTime: '15:00' }] },
-      violations: [v1AdrOnly],
-      spans: DOC.spans,
-    })).toBeNull();
-
-    // 불완전 근거·종료일/시각이 다른 형제 중복 행에 중대성을 오이식하지 않는다.
     const siblingNoSpan = baseAdr({ startDate: '2026-03-05', sae: '', evidenceSpans: [] });
     const dupPreserved = await runStepARepairScenario({
       initialAdrRows: [prevAdr, siblingNoSpan],

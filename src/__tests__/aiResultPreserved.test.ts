@@ -1,0 +1,136 @@
+import { describe, expect, test } from 'vitest';
+import { runReview } from '../../evals/seriousness/harness';
+import { createBlankCase } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import { applyAllStructuredProposalsGuarded } from '../workspace/proposalNumericGuard';
+import { kaersCopyWarnings } from '../workspace/kaersReportText';
+import { alignEvidenceRefs } from '../domain/verification/evidenceRefs';
+
+/**
+ * 앱은 AI가 쓴 값을 지우거나 바꾸거나 숨기지 않는다. 의심스러우면 표시만 한다.
+ * 예외는 평가자가 이미 적어 둔 값이다. 아래 입력은 모두 합성이며 AI 호출 없이 실제 리뷰 경로를 지난다.
+ */
+type Fields = Record<string, unknown>;
+const SOURCE = '2026-03-01 합성약 A 50mg 1일 2회 시작. 2026-03-04 전신 발진 발생하여 합성약 A 중단함. 2026-03-08 발진 회복됨.';
+const suspect = (fields: Fields = {}) => ({
+  drug: '합성약 A', dose: '50mg', freq: '1일 2회', startDate: '2026-03-01', endDate: '2026-03-04', action: '투여중지', rechallenge: '모름', ...fields,
+});
+const adr = (fields: Fields = {}) => ({ term: '발진', startDate: '2026-03-04', endDate: '', outcome: '회복됨', sae: '비중대', action: '', ...fields });
+const answer = (fields: Fields = {}) => ({
+  opinion: '합성약 A 투여 후 발진이 발생하였고 중단 후 회복되었다.', adrRows: [adr()], suspectRows: [suspect()], concomRows: [], ...fields,
+});
+
+async function review(source: string, reply: object, table: Partial<AdrCase> = {}) {
+  const prompts: string[] = [];
+  const working = { ...createBlankCase(), id: 'preserved', isBlank: false, detail: source, rawEmr: source, ...table } as AdrCase;
+  const result = await runReview(working, async ({ systemPrompt, userPrompt }) => {
+    prompts.push(`${systemPrompt}\n${userPrompt}`);
+    return `\`\`\`adr-update\n${JSON.stringify(reply)}\n\`\`\``;
+  });
+  return { ...result!, prompts };
+}
+const flagged = (violations: ReadonlyArray<{ code: string; message: string }>, code: string) => violations.filter((item) => item.code === code);
+
+describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
+  test.each([
+    ['단위를 바꿔 적은 키', `키 1.70m. ${SOURCE}`, '키 170cm 환자로 합성약 A 투여 후 발진이 발생하였다.'],
+    ['계산한 총량', '2026-03-01 합성약 A 50mg 1일 2회 5일 처방. 2026-03-04 발진.', '합성약 A 50mg을 1일 2회 5일간 총 500mg 투여하였다.'],
+    ['반올림한 검사값', `eGFR 59.8 mL/min. ${SOURCE}`, 'eGFR 60 mL/min 환자에서 합성약 A 투여 후 발진이 발생하였다.'],
+    ['원문과 다른 용량', SOURCE, '합성약 A 5000mg 투여 후 발진이 발생하였다.'],
+  ])('의견: %s', async (_name, source, opinion) => {
+    const { final, violations } = await review(source, answer({ opinion }));
+    expect(final.opinion).toBe(opinion);
+    expect(flagged(violations, 'V3').length).toBeGreaterThan(0);
+  });
+
+  test('인용 문구의 구두점이 달라도 행을 남긴다', async () => {
+    const { final } = await review(SOURCE, answer({
+      adrRows: [adr({ evidenceSpans: [{ spanId: 'S0001', quote: '전신 발진, 발생하여' }] })],
+      suspectRows: [suspect({ evidenceSpans: [{ spanId: 'S0001', quote: '2026-03-01, 합성약 A 50mg 1일 2회 시작' }] })],
+    }));
+    expect(final.adrRows.map((row) => row.term)).toEqual(['발진']);
+    expect(final.suspectRows.map((row) => row.drug)).toEqual(['합성약 A']);
+  });
+
+  test('인용의 구두점과 줄표 모양은 무시하되 숫자가 다르면 같은 인용으로 보지 않는다', () => {
+    const quoted = (text: string, quote: string) => alignEvidenceRefs([{ evidenceSpans: [{ spanId: 'S0001', quote }] }], [{ spanId: 'S0001', rawExcerpt: text }])[0].evidenceSpans[0].quote;
+    expect(quoted('TMP-SMX DS started 01/10.', 'TMP\u2011SMX DS, started 01/10')).toBe('TMP-SMX DS started 01/10');
+    expect(quoted('2026-01-10 합성약 A 시작', '2026\u201101\u201110: 합성약 A 시작')).toBe('2026-01-10 합성약 A 시작');
+    for (const [text, quote] of [['합성약 A 15mg 투여', '합성약 A 1.5mg 투여'], ['합성약 A 1.5mg 투여', '합성약 A 15mg, 투여'], ['Hb 12~16 확인', 'Hb 1216, 확인']]) {
+      expect(quoted(text, quote), quote).toBe(quote);
+    }
+  });
+
+  test('원문에 없는 인용이면 행을 남기고 확인 표시를 한다', async () => {
+    const { final, violations } = await review(SOURCE, answer({
+      suspectRows: [suspect({ evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A를 세 차례 증량하였다' }] })],
+    }));
+    expect(final.suspectRows.map((row) => row.drug)).toEqual(['합성약 A']);
+    expect(flagged(violations, 'V1').length).toBeGreaterThan(0);
+  });
+
+  test('원문과 표기가 다른 제형과 원문과 다른 용량도 칸에 남기고 표시한다', async () => {
+    const form = await review(SOURCE.replace('합성약 A 50mg', '합성약 A extended-release 50mg'), answer({ suspectRows: [suspect({ drug: '합성약 A ER 50mg' })] }));
+    expect(form.final.suspectRows.map((row) => row.drug)).toEqual(['합성약 A ER 50mg']);
+    const dose = await review(SOURCE, answer({ suspectRows: [suspect({ dose: '500mg' })] }));
+    expect(dose.final.suspectRows[0].dose).toBe('500mg');
+    expect(flagged(dose.violations, 'V3').length).toBeGreaterThan(0);
+  });
+
+  test('환산해 적은 키와 체중을 지우지 않는다', async () => {
+    const { final } = await review(`신장 1.68m, 몸무게 60 킬로그램. ${SOURCE}`, answer({ patient: { height: '168cm', weight: '60kg' } }));
+    const meta = JSON.stringify(final.meta);
+    expect(meta).toContain('168');
+    expect(meta).toContain('60');
+  });
+
+  test('평가자가 적어 둔 값은 AI의 다른 값으로 바꾸지 않는다', async () => {
+    const { final } = await review(SOURCE, answer({ suspectRows: [suspect({ dose: '500mg' })] }), { suspectRows: [suspect()] as unknown as AdrCase['suspectRows'] });
+    expect(final.suspectRows[0].dose).toBe('50mg');
+  });
+});
+
+describe('막지 않는 대신 표시가 빠지지 않는다', () => {
+  test('수치나 인용을 이유로 AI에게 고치라고 다시 시키지 않는다', async () => {
+    const visits = Array.from({ length: 130 }, (_, index) => `2024-0${(index % 9) + 1}-10 외래경과\n${index}번째 정기 방문. 식사와 수면 양호하고 규칙적으로 걷기 운동 중임. 저염식을 지속하도록 설명함.`).join('\n\n');
+    const { prompts, final } = await review(`${visits}\n\n${SOURCE}`, answer({ opinion: '합성약 A 5000mg 투여 후 발진이 발생하였다.', suspectRows: [suspect({ dose: '5000mg' })] }));
+    expect(prompts.length).toBeGreaterThan(1);
+    expect(prompts.filter((prompt) => prompt.includes('국소 수리기'))).toEqual([]);
+    expect(final.opinion).toContain('5000mg');
+  });
+
+  test('KAERS로 복사할 때 원문과 다른 표의 용량을 알린다', async () => {
+    const { final } = await review(SOURCE, answer({ suspectRows: [suspect({ dose: '500mg' })] }));
+    expect(kaersCopyWarnings(final).join('\n')).toContain('500mg');
+    const clean = await review(SOURCE, answer());
+    expect(kaersCopyWarnings(clean.final).filter((line) => /용량|수치/.test(line))).toEqual([]);
+  });
+
+  test('원문과 다른 용량이 든 제안은 일괄 적용에서 빼고 따로 남긴다', () => {
+    const current = { ...createBlankCase(), id: 'bulk', isBlank: false, detail: SOURCE, rawEmr: SOURCE } as AdrCase;
+    const next = applyAllStructuredProposalsGuarded({
+      ...current,
+      pendingProposals: [{ id: 'sp_1', kind: 'suspect', label: '의심약', summary: '', payload: { suspectRows: [suspect({ dose: '500mg' })] }, applied: false }],
+    } as unknown as AdrCase);
+    expect(next.suspectRows.map((row) => row.dose)).not.toContain('500mg');
+    expect(next.pendingProposals?.find((item) => item.id === 'sp_1')).toMatchObject({ applied: false });
+  });
+});
+
+test('긴 원문에서 U+2011 하이픈과 앞에 날짜가 덧붙은 인용이 나와도 의심약과 이상반응 행이 남는다', async () => {
+  const core = 'TMP-SMX DS 1 tab bid started 01/10. Generalized rash developed 01/14. TMP-SMX stopped 01/15.';
+  const visits = Array.from({ length: 120 }, (_, index) => `2024-0${(index % 9) + 1}-10 외래경과\n${index}번째 정기 방문. 식사와 수면 양호하고 규칙적으로 걷기 운동 중임. 저염식을 지속하도록 설명함.`).join('\n\n');
+  const longSource = `${visits}\n\n${core}`;
+  expect(longSource.length).toBeGreaterThan(8_000);
+  const { prompts, final, violations } = await review(longSource, answer({
+    opinion: 'TMP\u2011SMX DS 투여 후 발진이 발생하여 중단하였다.',
+    suspectRows: [suspect({ drug: 'TMP\u2011SMX DS', dose: '1 tab', freq: 'bid', startDate: '01/10', endDate: '01/15', evidenceSpans: [{ spanId: 'S0001', quote: '01/10 TMP\u2011SMX DS 1 tab bid started 01/10.' }] })],
+    adrRows: [adr({ term: 'rash', startDate: '01/14', evidenceSpans: [{ spanId: 'S0001', quote: '01/14 Generalized rash developed 01/14.' }] })],
+  }));
+  expect(prompts.length).toBeGreaterThan(1);
+  expect(final.suspectRows.map((row) => row.drug)).toEqual(['TMP-SMX DS']);
+  expect(final.adrRows.map((row) => row.term)).toEqual(['rash']);
+  expect(violations.some((item) => item.code === 'V1' && item.severity === 'warning')).toBe(true);
+  const [aligned] = alignEvidenceRefs([{ drug: 'TMP\u2011SMX DS', evidenceSpans: [{ spanId: 'S0001', quote: 'TMP\u2011SMX DS 1 tab bid started 01/10.' }] }], [{ spanId: 'S0001', rawExcerpt: core }]);
+  expect(aligned.evidenceSpans).toEqual([{ spanId: 'S0001', quote: 'TMP-SMX DS 1 tab bid started 01/10.' }]);
+});

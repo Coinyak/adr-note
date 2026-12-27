@@ -16,7 +16,7 @@ const checkOpinion = (rawText: string, opinion: string) => {
   const result = verifyNumericFormulationGuard({ rawText, opinion });
   return {
     ok: result.ok,
-    needsTargetedRepair: result.needsTargetedRepair,
+    hasError: result.violations.some((item) => item.severity === 'error'),
     items: result.violations.filter((item) => item.code === 'V3' && item.details?.analyte),
   };
 };
@@ -26,7 +26,7 @@ describe('공용 검사 단위(g / dL, mg/L) 정규화와 일관성', () => {
     const hbSource = 'Hb 12.1 → 8.3 g / dL';
     const hbWrongUnit = checkOpinion(hbSource, 'Hb 8.3 mg/dL');
     expect(hbWrongUnit.ok).toBe(false);
-    expect(hbWrongUnit.needsTargetedRepair).toBe(true);
+    expect(hbWrongUnit.hasError).toBe(true);
     expect(hbWrongUnit.items.map((item) => [item.severity, item.details?.reason, item.details?.value])).toEqual([
       ['error', 'contradiction', '8.3mg/dl'],
     ]);
@@ -34,7 +34,7 @@ describe('공용 검사 단위(g / dL, mg/L) 정규화와 일관성', () => {
     for (const sameOpinion of ['Hb 8.3 g/dL', 'Hb 8.3 g / dL', 'Hb 8.3']) {
       const res = checkOpinion(hbSource, sameOpinion);
       expect(res.ok, sameOpinion).toBe(true);
-      expect(res.needsTargetedRepair, sameOpinion).toBe(false);
+      expect(res.hasError, sameOpinion).toBe(false);
       expect(res.items.map((item) => item.severity), sameOpinion).toEqual(['warning']);
     }
     expect(checkOpinion(hbSource, 'Hb 9.1 g/dL').items.map((item) => item.severity)).toEqual(['error']);
@@ -44,7 +44,7 @@ describe('공용 검사 단위(g / dL, mg/L) 정규화와 일관성', () => {
     for (const sameOpinion of ['CRP 12.4mg/L', 'CRP 12.4 mg / L']) {
       const res = checkOpinion(crpSource, sameOpinion);
       expect(res.ok, sameOpinion).toBe(true);
-      expect(res.needsTargetedRepair, sameOpinion).toBe(false);
+      expect(res.hasError, sameOpinion).toBe(false);
       expect(res.items.map((item) => item.severity), sameOpinion).toEqual(['warning']);
     }
     expect(checkOpinion(crpSource, 'CRP 12.4mg/dL').items.map((item) => item.severity)).toEqual(['error']);

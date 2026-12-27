@@ -54,7 +54,8 @@ export function normalizeVerificationQuestions(
 export function collectBlockedRowKeys(violations: readonly VerificationViolation[]): string[] {
   return Array.from(new Set(
     violations
-      .filter((item) => item.code === 'V1' && item.severity === 'error')
+      // 인용을 원문에서 찾지 못한 행. 투약 여부·부정을 짐작한 안내에는 스팬이 없다.
+      .filter((item) => item.code === 'V1' && Boolean(item.spanId))
       .map((item) => item.rowKey?.trim() || '')
       .filter(Boolean),
   ));

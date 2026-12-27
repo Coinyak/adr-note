@@ -103,8 +103,8 @@ describe('P0-3 한영·성분/상품명·제형·1-hop 용량 귀속 및 경고 
       },
       result.violations,
     );
-    expect(cleaned.rows.suspectRows[0]).toMatchObject({ drug: '아세트아미노펜', doseNote: '', startDate: '2026-11-01' });
-    expect(cleaned.rows.suspectRows[1]).toMatchObject({ drug: '로수바스타틴', doseNote: '', startDate: '2026-11-02' });
+    expect(cleaned.rows.suspectRows[0]).toMatchObject({ drug: '아세트아미노펜', doseNote: '10mg', startDate: '2026-11-01' });
+    expect(cleaned.rows.suspectRows[1]).toMatchObject({ drug: '로수바스타틴', doseNote: '99mg', startDate: '2026-11-02' });
   });
 
   test('인접 약명이 없는 미귀속 용량 경고는 계산값으로 오해되어 quarantine이 값을 비우거나 롤백하지 않는다', () => {
