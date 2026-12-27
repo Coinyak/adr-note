@@ -1,8 +1,9 @@
 import { drugNameMatches } from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
 import { derivePairFactsWithSources } from './scopedFactAuthority';
-import { effectiveTemporalOk } from '../domain/causalityRules';
+import { computeKorGrade, computeNaranjoGrade, effectiveTemporalOk } from '../domain/causalityRules';
 import { parseOutcomeState } from '../domain/dechallengeFacts';
+import { hasExplicitRecoveryEvidence, selectPairScopedDetail } from '../domain/temporalFacts';
 
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
@@ -269,6 +270,7 @@ export async function buildPairEvalsForCase(
       // 평가자가 확인 질문에 직접 답한 '중단 후 호전'과 '대체원인'은 AI 문항보다 우선한다.
       const recoveryAnswered = sources.dechallenge === 'user_answer' && authoritativeFacts.dechallengeImproved === true;
       const evaluatorDechallengeNo = sources.dechallenge === 'user_answer' && authoritativeFacts.dechallengeImproved === false;
+      const evaluatorDechallengeAnswered = recoveryAnswered || evaluatorDechallengeNo;
       const alternativeCauseAnswered = sources.concom === 'user_answer' || sources.nonDrug === 'user_answer';
       const sliceCase: AdrCase = {
         ...c,
@@ -350,14 +352,37 @@ export async function buildPairEvalsForCase(
         const found = items?.find((item) => item.label.trim().startsWith(`${slot}.`));
         return typeof found?.score === 'number' ? found.score : null;
       };
-      const hasRecoveryEvidence = isPositiveRecoveryOutcome(adr.outcome);
+      const outcomeState = parseOutcomeState(adr.outcome);
+      // 표가 미회복이 아닐 때만 본문 호전 기록을 '호전 여부 미상' 안내 생략용으로 참고한다(점수·등급·차단 미사용).
+      const hasRecoveryEvidence =
+        isPositiveRecoveryOutcome(adr.outcome)
+        || (outcomeState !== false
+          && facts.dechallengeImproved !== false
+          && (facts.dechallengeImproved === true || hasExplicitRecoveryEvidence(selectPairScopedDetail(c, adr.term, suspect?.drug))));
       const specificTestPositive = hasPairSpecificTestPositive(c, authoritativeFacts, existingLocked.korItems, singlePairCase);
       const aiKorItemsRejected = hasAiKorItems && !sanitizedKor;
       const aiNaranjoItemsRejected = hasAiNaranjoItems && !sanitizedNaranjo;
-      const aiKor = !unassessablePair && !aiKorItemsRejected && !hasAiKorItems && isValidScaleSummary(inputKorSummary, 'kor') ? inputKorSummary! : '';
-      const aiNaranjo = !unassessablePair && !aiNaranjoItemsRejected && !hasAiNaranjoItems && isValidScaleSummary(inputNaranjoSummary, 'naranjo') ? inputNaranjoSummary! : '';
-      const korOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiKorItems && !aiKor && !aiKorItemsRejected;
-      const naranjoOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiNaranjoItems && !aiNaranjo && !aiNaranjoItemsRejected;
+      const hasConfirmedNegative =
+        authoritativeFacts.temporalOk === false
+        || evaluatorDechallengeNo
+        || authoritativeFacts.concomCanExplain === true
+        || authoritativeFacts.nonDrugExplain === true;
+      const isHighSummaryContradicted = (summary: string, kind: 'kor' | 'naranjo') => {
+        if (!hasConfirmedNegative) return false;
+        const score = Number.parseInt(summary, 10);
+        const grade = kind === 'kor' ? computeKorGrade(score) : computeNaranjoGrade(score);
+        return grade === 'Probable' || grade === 'Certain' || grade === 'Definite';
+      };
+      const korLocked = Boolean(existingLocked.korItems?.some((item) => item.locked));
+      const naranjoLocked = Boolean(existingLocked.naranjoItems?.some((item) => item.locked));
+      const validKorSummary = !hasAiKorItems && isValidScaleSummary(inputKorSummary, 'kor');
+      const validNaranjoSummary = !hasAiNaranjoItems && isValidScaleSummary(inputNaranjoSummary, 'naranjo');
+      const korSummaryRejected = Boolean(suspect && !unassessablePair && !aiKorItemsRejected && validKorSummary && !korLocked && isHighSummaryContradicted(inputKorSummary!, 'kor'));
+      const naranjoSummaryRejected = Boolean(suspect && !unassessablePair && !aiNaranjoItemsRejected && validNaranjoSummary && !naranjoLocked && isHighSummaryContradicted(inputNaranjoSummary!, 'naranjo'));
+      const aiKor = !unassessablePair && !aiKorItemsRejected && validKorSummary && !korSummaryRejected ? inputKorSummary! : '';
+      const aiNaranjo = !unassessablePair && !aiNaranjoItemsRejected && validNaranjoSummary && !naranjoSummaryRejected ? inputNaranjoSummary! : '';
+      const korOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiKorItems && !aiKor && !aiKorItemsRejected && !korSummaryRejected;
+      const naranjoOmitted = hasAiPairResponse && Boolean(suspect) && !hasAiNaranjoItems && !aiNaranjo && !aiNaranjoItemsRejected && !naranjoSummaryRejected;
       // 표·AI 불일치 안내(a~d)는 등급이 Possible 이하이거나 본문 회복 문장이 있어도 유지한다.
       const pairConflicts: string[] = [];
       if (hasAiPairResponse && suspect) {
@@ -365,8 +390,8 @@ export async function buildPairEvalsForCase(
         const aiK2 = slotScoreOf(sanitizedKor?.aiAuthoredItems, 2);
         const aiN2 = slotScoreOf(sanitizedNaranjo?.aiAuthoredItems, 2);
         const aiN3 = slotScoreOf(sanitizedNaranjo?.aiAuthoredItems, 3);
-        if (!evaluatorDechallengeNo && ((aiK2 !== null && aiK2 > 0) || (aiN3 !== null && aiN3 > 0))) {
-          if (parseOutcomeState(adr.outcome) === false) {
+        if (!evaluatorDechallengeAnswered && ((aiK2 !== null && aiK2 > 0) || (aiN3 !== null && aiN3 > 0))) {
+          if (outcomeState === false) {
             pairConflicts.push('표 결과(미회복)와 AI 호전 점수 충돌 — 확인 필요');
           } else if (!adr.outcome.trim() && facts.dechallengeImproved === false) {
             pairConflicts.push('결과 미입력·본문 호전 없음 단서와 AI 호전 점수 충돌 — 확인 필요');
@@ -375,10 +400,14 @@ export async function buildPairEvalsForCase(
         if (authoritativeFacts.temporalOk === true && (aiK1 === -3 || aiN2 === -1)) {
           pairConflicts.push('표 날짜(정순)와 AI 시간 역전 점수 충돌 — 확인 필요');
         }
-        if (korOmitted) pairConflicts.push('한국형 척도 미응답');
+        if (korSummaryRejected) pairConflicts.push('한국형: 확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
+        else if (korOmitted) pairConflicts.push('한국형 척도 미응답');
         else if (missingKorCount > 0) pairConflicts.push(`한국형 개별 문항 미응답 ${missingKorCount}건`);
-        if (naranjoOmitted) pairConflicts.push('Naranjo 척도 미응답');
+        else if (aiKor && !korLocked) pairConflicts.push('한국형: 문항 없이 총점만 제시됨');
+        if (naranjoSummaryRejected) pairConflicts.push('Naranjo: 확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
+        else if (naranjoOmitted) pairConflicts.push('Naranjo 척도 미응답');
         else if (missingNaranjoCount > 0) pairConflicts.push(`Naranjo 개별 문항 미응답 ${missingNaranjoCount}건`);
+        else if (aiNaranjo && !naranjoLocked) pairConflicts.push('Naranjo: 문항 없이 총점만 제시됨');
       }
       const temporalConfirmedInFullFacts =
         effectiveTemporalOk(facts) === true
@@ -412,8 +441,8 @@ export async function buildPairEvalsForCase(
       const useAiNaranjoItems = Boolean(suspect && !unassessablePair && sanitizedNaranjo);
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       const acceptedAiWho = aiWho;
-      const acceptedAiKor = existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
-      const acceptedAiNaranjo = existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
+      const acceptedAiKor = korLocked ? '' : aiKor;
+      const acceptedAiNaranjo = naranjoLocked ? '' : aiNaranjo;
       // 척도 전체 누락은 '미평가'·빈 목록(잠금만 보존), 일부 기각·전부 기각·차단은 정순 가점 없이 미응답(0)으로 채운다.
       const omittedKor = suspect && authoritativeComputed && !useAiKorItems && !acceptedAiKor && !aiKorItemsRejected
         ? buildScaleOmittedFallback('kor', existingLocked.korItems)

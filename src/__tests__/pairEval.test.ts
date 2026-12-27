@@ -271,10 +271,12 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     const blocked = await buildPairEvalsForCase(answeredNo, 'clinical', [aiProbable]);
     expect(blocked[0].who).toContain('Possible');
     expect(blocked[0].who).not.toMatch(/Probable|Certain/);
-    expect(blocked[0].kor).toBe('7점 (Probable)');
-    expect(blocked[0].naranjo).toBe('5점 (Probable)');
-    expect(blocked[0].source).toBe('ai');
+    expect(blocked[0].kor).toBe('미평가');
+    expect(blocked[0].naranjo).toBe('미평가');
+    expect(blocked[0].source).toBe('rule');
     expect(blocked[0].gradeConflict).toContain('중단 후 호전 없음');
+    expect(blocked[0].gradeConflict).toContain('확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
+    expect(blocked[0].gradeConflict).not.toContain('척도 미응답');
   });
 
   test('중단 후 호전 여부가 미상이면 AI의 Probable을 남기고 확인하지 못한 기준과 규칙 등급을 함께 알린다', async () => {
@@ -325,7 +327,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       },
     ]);
     expect(probable[0].who).toBe('Probable (상당히 확실함)');
-    expect(probable[0].gradeConflict).toBeUndefined();
+    expect(probable[0].whoBlocked).toBeUndefined();
+    expect(probable[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
 
     const certain = await buildPairEvalsForCase(c, 'clinical', [
       {
@@ -361,7 +364,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       },
     ]);
     expect(confirmedCertain[0].who).toBe('Certain (확실함)');
-    expect(confirmedCertain[0].gradeConflict).toBeUndefined();
+    expect(confirmedCertain[0].whoBlocked).toBeUndefined();
+    expect(confirmedCertain[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
   });
 
   test('AI 쌍의 약물명이 등록된 의심약과 맞지 않으면 그 쌍은 규칙 계산값을 쓴다', async () => {
@@ -411,7 +415,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(result[0].kor).toBe('3점 (Possible)');
     expect(result[0].naranjo).toBe('4점 (Possible)');
     expect(result[0].source).toBe('ai');
-    expect(result[0].gradeConflict).toBeUndefined();
+    expect(result[0].whoBlocked).toBeUndefined();
+    expect(result[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
   });
 });
 

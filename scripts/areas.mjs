@@ -68,7 +68,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'stepARepairMerge', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance']],
+  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'stepARepairMerge', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',
@@ -137,7 +137,7 @@ export const areas = Object.fromEntries(Object.entries({
     '보고서 분리 · 증상 묶기 제안',
     'KAERS / ICH E2B(R3) 보고 완성도 감사',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra', 'aiFactAuthority', 'aiPolicyAcceptance']],
+  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
   timeline: [[
     '타임라인과 문헌',
     '동시 투여 묶음과 문헌 매칭',

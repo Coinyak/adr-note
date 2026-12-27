@@ -17,6 +17,8 @@ import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { isPositiveRecoveryOutcome, isValidScaleSummary } from '../domain/causalityScoring';
+import { parseOutcomeState } from '../domain/dechallengeFacts';
+import { hasExplicitRecoveryEvidence } from '../domain/temporalFacts';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
@@ -99,13 +101,23 @@ export function applyReviewResponse(
         ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, facts?.dechallengeImproved),
       ];
     }
-    // AI 평가에서는 본문 추정 호전 여부를 경고 근거로 쓰지 않고 평가자 답변·표 회복 결과만 참고한다.
+    // AI 평가에서는 본문 추정 호전 여부를 점수·차단·모순 경고 근거로 쓰지 않고,
+    // 표가 미회복이 아닐 때만 본문 호전 기록으로 '근거가 없습니다' 경고 생략에만 참고한다.
     const authDechallenge = deriveCaseFactsWithSources(working)?.authoritativeFacts.dechallengeImproved ?? null;
     const allRecovered = working.adrRows.length > 0 && working.adrRows.every((row) => isPositiveRecoveryOutcome(row.outcome));
+    const hasUnrecoveredRow = working.adrRows.some((row) => parseOutcomeState(row.outcome) === false);
     const effective = authDechallenge !== null ? authDechallenge : (allRecovered ? true : undefined);
+    const narrativeFacts = effective === undefined && !hasUnrecoveredRow ? deriveClinicalFacts(working) : null;
+    const narrativeRecoveredForNotice = Boolean(
+      narrativeFacts && (
+        narrativeFacts.dechallengeImproved === true
+        || (narrativeFacts.dechallengeImproved !== false && hasExplicitRecoveryEvidence(working.detail || working.rawEmr))
+      ),
+    );
+    const claimDechallenge = effective === true || narrativeRecoveredForNotice ? true : effective;
     return [
       ...(effective !== undefined ? checkRecoveryContradiction(parsed.data.opinion, effective) : []),
-      ...(effective === true ? [] : checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, effective)),
+      ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, claimDechallenge),
     ];
   })();
   const cleared = clearedCellLabels(parsed.data);
