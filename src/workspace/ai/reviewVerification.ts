@@ -18,6 +18,8 @@ export interface ReviewVerificationSummary {
   repullHits: EmrSpanSearchHit[];
   blockedRowKeys: string[];
   causalityConflicts: OpinionCausalityConflict[];
+  opinionMissing?: boolean;
+  opinionError?: string;
 }
 
 export function normalizeVerificationQuestions(
@@ -89,6 +91,8 @@ export function buildReviewVerificationSummary(params: {
   verificationQuestions?: readonly EditQuestionItem[];
   repullHits?: readonly EmrSpanSearchHit[];
   causalityConflicts?: readonly OpinionCausalityConflict[];
+  opinionMissing?: boolean;
+  opinionError?: string;
 }): ReviewVerificationSummary {
   return {
     caseId: params.caseId,
@@ -99,6 +103,8 @@ export function buildReviewVerificationSummary(params: {
     repullHits: [...(params.repullHits ?? [])],
     blockedRowKeys: collectBlockedRowKeys(params.violations),
     causalityConflicts: [...(params.causalityConflicts ?? [])],
+    ...(params.opinionMissing ? { opinionMissing: true } : {}),
+    ...(params.opinionError ? { opinionError: params.opinionError } : {}),
   };
 }
 

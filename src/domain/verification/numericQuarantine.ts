@@ -72,7 +72,10 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
   const seen = new Set<string>();
   for (const violation of violations) {
     const details = violation.details;
-    const calculated = violation.severity === 'warning' && details?.reason === 'dosage';
+    const calculated = violation.severity === 'warning'
+      && details?.reason === 'dosage'
+      && (details.dosageKind === 'calculated'
+        || (!details.dosageKind && violation.message.includes('계산값')));
     if (violation.code !== 'V3' || !details || (violation.severity !== 'error' && !calculated)) continue;
     const kind = details.kind;
     if (kind !== 'adr' && kind !== 'suspect' && kind !== 'concom') continue;

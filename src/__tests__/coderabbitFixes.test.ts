@@ -200,8 +200,13 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
         throw new Error('의견 합성 실패');
       },
     });
+    // P0-2 계약: 유효한 Step A 표가 있는 상태에서 Step C 의견만 실패하면 error로 표를 버리지 않고
+    // opinionMissing/opinionError로 실패 사유를 전파하며 검증된 표(suspectRows)를 보존한다.
     expect(failed.ok).toBe(false);
-    expect(failed.error).toContain('의견 합성 실패');
+    expect(failed.error).toBeUndefined();
+    expect(failed.opinionMissing).toBe(true);
+    expect(failed.opinionError).toContain('의견 합성 실패');
+    expect(failed.rows.suspectRows).toHaveLength(1);
     expect(failed.opinionCalls).toBe(1);
     expect(failed.llmCalls).toBeGreaterThanOrEqual(2);
   });

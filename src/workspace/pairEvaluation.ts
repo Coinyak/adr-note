@@ -155,7 +155,7 @@ export { drugNameMatches } from '../utils/drugNameMatch';
 function deriveScopedPairFacts(
   c: AdrCase,
   adr: AdrRow,
-  suspect: Pick<SuspectRow, 'drug' | 'startDate' | 'action' | 'rechallenge'> | null,
+  suspect: Pick<SuspectRow, 'drug' | 'startDate' | 'startTime' | 'action' | 'rechallenge'> | null,
 ): ClinicalFactsPayload {
   return applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
 }
@@ -243,10 +243,14 @@ export async function buildPairEvalsForCase(
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const facts = deriveScopedPairFacts(c, adr, suspect);
       const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
-      // 평가자가 확인 질문에 직접 답한 '중단 후 호전'은 AI 문항보다 우선한다.
+      // 평가자가 확인 질문에 직접 답한 '중단 후 호전'과 '대체원인'은 AI 문항보다 우선한다.
       const recoveryAnswered = applyScopedAnswers(
         c, suspect?.drug || '', adr.term, { dechallengeImproved: null as boolean | null },
       ).dechallengeImproved === true;
+      const altAnswered = applyScopedAnswers(
+        c, suspect?.drug || '', adr.term, { concomCanExplain: null as boolean | null, nonDrugExplain: null as boolean | null },
+      );
+      const alternativeCauseAnswered = altAnswered.concomCanExplain !== null || altAnswered.nonDrugExplain !== null;
       const sliceCase: AdrCase = {
         ...c,
         suspectRows: suspect ? [suspect] : [],
@@ -283,14 +287,15 @@ export async function buildPairEvalsForCase(
       const rawAiWho = givenWho && givenWho !== '미평가' ? givenWho : '';
       // 확정된 공통 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다.
       const validKorItems = aiPair?.korItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems, recoveryAnswered)
+        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems, recoveryAnswered, alternativeCauseAnswered)
         : [];
       const validNaranjoItems = aiPair?.naranjoItems?.length
-        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems, recoveryAnswered)
+        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems, recoveryAnswered, alternativeCauseAnswered)
         : [];
       const sanitizedKor = validKorItems.length
         ? sanitizeAndScoreAiChecklist(
-            validKorItems, 'kor', existingLocked.korItems, fallbackChecklistItems(computed.korItems, 'kor', facts, recoveryAnswered),
+            validKorItems, 'kor', existingLocked.korItems,
+            fallbackChecklistItems(computed.korItems, 'kor', facts, recoveryAnswered, alternativeCauseAnswered),
           )
         : null;
       const sanitizedNaranjo = validNaranjoItems.length
@@ -298,7 +303,7 @@ export async function buildPairEvalsForCase(
             validNaranjoItems,
             'naranjo',
             existingLocked.naranjoItems,
-            fallbackChecklistItems(computed.naranjoItems, 'naranjo', facts, recoveryAnswered),
+            fallbackChecklistItems(computed.naranjoItems, 'naranjo', facts, recoveryAnswered, alternativeCauseAnswered),
           )
         : null;
       const hasRecoveryEvidence = hasExplicitRecoveryEvidence(

@@ -73,6 +73,8 @@ export type ReviewAiCallResult = AdrJsonRetryResult & {
   rewrittenExcluded?: string[];
   /** 분해 리뷰 Step B에서 새로 조회한 문헌 결과. */
   literatureFetch?: EvidenceFetchResult;
+  /** Step A 표 추출·검증은 유지하고 Step C 검토의견만 실패했을 때의 사유. */
+  opinionError?: string;
 };
 
 /**

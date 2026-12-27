@@ -12,7 +12,6 @@ import {
   buildSourceSpanEntries,
   confirmedCaseText,
   deriveKnownDrugs,
-  drugKeyForRow,
   extractAnalyteEntries,
   formatAnalyteEntry,
   formulationClaimsIn,
@@ -21,7 +20,7 @@ import {
   type AnalyteEntry,
   type ConfirmedCase,
 } from './numericEvidence';
-import { buildDoseGrounding, validateDoseText } from './numericDosing';
+import { buildDoseGrounding, isDirectlySupportedByRowQuote, validateDoseAgainstRowQuotes, validateDoseText } from './numericDosing';
 import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
@@ -155,6 +154,7 @@ interface OutputSource {
   rowSignature?: string;
   field?: string;
   citedSpanIds: string[];
+  citedQuotes: Array<{ spanId: string; quote: string }>;
   /** 평가자가 적어 둔 같은 행. 그 행의 값은 원문에 없어도 이 행의 근거다. */
   previous?: RowRecord;
   /** 평가자의 행 중 이 행일 수 있는 것 모두. 하나로 정해지면 previous와 같다. */
@@ -193,6 +193,14 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind, ta
         rowSignature,
         field,
         citedSpanIds: citedSpanIdsOf(record),
+        citedQuotes: (Array.isArray(record.evidenceSpans) ? record.evidenceSpans : [])
+          .flatMap((ref) => {
+            if (!ref || typeof ref !== 'object') return [];
+            const r = ref as { spanId?: unknown; span_id?: unknown; quote?: unknown };
+            const spanId = String(r.spanId ?? r.span_id ?? '').trim();
+            const quote = typeof r.quote === 'string' ? r.quote.trim() : '';
+            return spanId && quote ? [{ spanId, quote }] : [];
+          }),
       });
     }
   });
@@ -306,11 +314,11 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const skipJsonOutput = hasStructuredRows && Boolean(input.outputText && /^\s*\{/.test(input.outputText));
   const sources: OutputSource[] = [
     ...(!skipJsonOutput && input.outputText
-      ? [{ label: '출력', text: input.outputText, kind: 'output' as const, citedSpanIds: [] }]
+      ? [{ label: '출력', text: input.outputText, kind: 'output' as const, citedSpanIds: [], citedQuotes: [] }]
       : []),
-    ...(input.opinion ? [{ label: '검토의견', text: input.opinion, kind: 'opinion' as const, field: 'opinion', citedSpanIds: [] }] : []),
-    ...(input.detail ? [{ label: '상세내용', text: input.detail, kind: 'detail' as const, field: 'detail', citedSpanIds: [] }] : []),
-    ...(input.revisedDetail ? [{ label: '정리본', text: input.revisedDetail, kind: 'detail' as const, field: 'revisedDetail', citedSpanIds: [] }] : []),
+    ...(input.opinion ? [{ label: '검토의견', text: input.opinion, kind: 'opinion' as const, field: 'opinion', citedSpanIds: [], citedQuotes: [] }] : []),
+    ...(input.detail ? [{ label: '상세내용', text: input.detail, kind: 'detail' as const, field: 'detail', citedSpanIds: [], citedQuotes: [] }] : []),
+    ...(input.revisedDetail ? [{ label: '정리본', text: input.revisedDetail, kind: 'detail' as const, field: 'revisedDetail', citedSpanIds: [], citedQuotes: [] }] : []),
     ...rowSources(input.adrRows, 'adr', table),
     ...rowSources(input.suspectRows, 'suspect', table),
     ...rowSources(input.concomRows, 'concom', table),
@@ -425,12 +433,17 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
     const tableDrugs = [...(table.suspectRows ?? []), ...(table.concomRows ?? [])] as Array<{ drug?: string }>;
-    const knownDrugs = deriveKnownDrugs([
-      ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
-      ...tableDrugs,
-      ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
-      ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
-    ]);
+    const knownDrugs = Array.from(new Set([
+      ...deriveKnownDrugs([
+        ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
+        ...tableDrugs,
+        ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
+        ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
+      ]),
+      ...[...tableDrugs, ...(input.suspectRows ?? []), ...(input.concomRows ?? [])]
+        .map((row) => String(row.drug ?? '').trim())
+        .filter(Boolean),
+    ]));
     const rawDoseText = [original, ...(input.spans ?? []).map(spanText)].filter(Boolean).join('\n');
     const doseText = [rawDoseText, confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
     const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs);
@@ -445,7 +458,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
       const detailsBase = outputTargetOf(item);
       const rowDrug = item.kind === 'suspect' || item.kind === 'concom'
-        ? drugKeyForRow(item.rowKey ?? '')
+        ? (item.rowKey ?? '').trim() || undefined
         : undefined;
       const skipReference = isNarrativeKind(item.kind) || item.kind === 'output';
       // 행은 원문과 평가자가 적은 그 행만 근거로 삼는다. 다른 회차나 다른 약의 행은 근거가 아니다.
@@ -454,22 +467,50 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         : scoped || item.previous
           ? buildDoseGrounding(scoped ? allowedText : doseText, knownDrugs, item.previous ? [item.previous] : [])
           : wholeGrounding;
-      for (const { fact, calculation } of validateDoseText(item.text, allowed, isAdrAction ? allowed : wholeGrounding, {
+      const spanFindings = validateDoseText(item.text, allowed, isAdrAction ? allowed : wholeGrounding, {
         skipReference,
         ...(rowDrug ? { rowDrug } : {}),
-      })) {
+      });
+      const verifiedQuotes = scoped && (item.kind === 'suspect' || item.kind === 'concom')
+        && (item.field === 'dose' || item.field === 'doseNote' || item.field === 'drug')
+        ? item.citedQuotes.filter(({ spanId, quote }) => Boolean(spanTexts.get(spanId)?.includes(quote))).map((ref) => ref.quote)
+        : [];
+      const quoteFindings = verifiedQuotes.length > 0
+        ? validateDoseAgainstRowQuotes(item.text, verifiedQuotes, allowed, {
+            knownDrugs,
+            ...(rowDrug ? { rowDrug } : {}),
+            ...(item.previous ? { previousGrounding: buildDoseGrounding('', knownDrugs, [item.previous]) } : {}),
+            skipReference,
+          })
+        : [];
+      const filteredSpanFindings = verifiedQuotes.length > 0
+        ? spanFindings.filter((finding) => !(finding.ambiguousAttribution && isDirectlySupportedByRowQuote(
+            finding.fact, verifiedQuotes, allowed, { knownDrugs, ...(rowDrug ? { rowDrug } : {}) },
+          )))
+        : spanFindings;
+      for (const { fact, calculation, ambiguousAttribution } of [...filteredSpanFindings, ...quoteFindings]) {
+        const advisory = Boolean(calculation || ambiguousAttribution);
+        const dosageKind = calculation ? 'calculated' : ambiguousAttribution ? 'ambiguous_attribution' : undefined;
         pushViolation(
           `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${fact.normalized}`,
           {
             code: 'V3',
-            severity: calculation ? 'warning' : 'error',
+            severity: advisory ? 'warning' : 'error',
             message: calculation
               ? `${fieldLabel}의 용량('${fact.raw}')은 원문에 없는 계산값입니다(${calculation}). 계산이 맞는지 확인하세요.`
-              : `${fieldLabel}의 용량·함량 표기('${fact.raw}', ${fact.normalized})가 원문 인용에 없거나 다릅니다.`,
+              : ambiguousAttribution
+                ? `${fieldLabel}의 용량('${fact.raw}')은 원문에 있으나 같은 문맥의 다른 약물과 혼동될 수 있습니다. 값을 유지했으니 귀속을 확인하세요.`
+                : `${fieldLabel}의 용량·함량 표기('${fact.raw}', ${fact.normalized})가 원문 인용에 없거나 다릅니다.`,
             rowKey: item.rowKey ?? item.label,
-            details: { ...detailsBase, value: fact.normalized, reason: 'dosage' },
+            details: {
+              ...detailsBase,
+              value: fact.normalized,
+              reason: 'dosage',
+              ...(dosageKind ? { dosageKind } : {}),
+              ...(calculation ? { calculation } : {}),
+            },
           },
-          calculation ? undefined : fact.normalized,
+          advisory ? undefined : fact.normalized,
         );
       }
       const allowedFormulations = formulationMentionsIn(`${allowedText}\n${rowText(item.previous)}`);

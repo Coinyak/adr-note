@@ -384,7 +384,7 @@ describe('Step B — review workflow and callReviewAi literature wiring', () => 
       send: vi.fn(async (opts) => {
         sessionCalls.push(opts.systemPrompt);
         if (opts.userPrompt.includes('검토의견 합성기')) {
-          return { ok: false as const, offlinePreview: false, error: '분해 의견 호출 오류' };
+          return { ok: false as const, offlinePreview: true as const };
         }
         if (opts.userPrompt.includes('추론 원칙')) {
           return { ok: true as const, data: { reply: JSON.stringify(extractReply), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
@@ -430,6 +430,78 @@ describe('Step B — review workflow and callReviewAi literature wiring', () => 
     expect(fetchEvidenceForCase).toHaveBeenCalledTimes(1);
     expect(sessionCalls[sessionCalls.length - 1]).toContain('Synthetic evidence B PMID 22222222');
     expect(res.literatureFetch?.items).toEqual([litB]);
+  });
+
+  test('S2b: callReviewAi preserves Step A rows and Step B literature when Step C opinion call errors', async () => {
+    const raw = makeLongEmrWithDrugs('OPINION_ERR_CARRY');
+    const working = makeCase({
+      id: 'case_call_review_ai_opinion_err',
+      rawEmr: raw,
+      detail: raw,
+      suspectRows: [makeSuspect('합성약 A 10mg')],
+      adrRows: [],
+      evidence: [litA],
+    });
+    const { reply: extractReply } = makeDecomposedExtractReply(raw, working.id, ['합성약 A 10mg', '합성약 B 50mg']);
+    const fetchEvidenceForCase = vi.fn(async (target: AdrCase) => ({
+      items: [litB],
+      caseId: target.id,
+      requestId: 13,
+      queriedKeys: ['합성약 b 50mg::'],
+      failedTargets: [],
+    }));
+    const userPrompts: string[] = [];
+    const systemPrompts: string[] = [];
+    const session: PreparedChatSession = {
+      send: vi.fn(async (opts) => {
+        userPrompts.push(opts.userPrompt);
+        systemPrompts.push(opts.systemPrompt);
+        if (opts.userPrompt.includes('검토의견 합성기')) {
+          return { ok: false as const, offlinePreview: false, error: '분해 의견 호출 오류' };
+        }
+        if (opts.userPrompt.includes('추론 원칙')) {
+          return { ok: true as const, data: { reply: JSON.stringify(extractReply), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+        }
+        if (opts.userPrompt.includes('사건표') && !opts.systemPrompt.includes('adr-update')) {
+          return { ok: true as const, data: { reply: '{"events":[]}', providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+        }
+        return {
+          ok: true as const,
+          data: { reply: '```adr-update\n{"opinion":"단일 폴백 검토의견입니다."}\n```', providerUsed: 'stub', modelUsed: 'm', phiMasked: false },
+        };
+      }),
+    };
+
+    const res = await callReviewAi({
+      working,
+      userPrompt: '리뷰',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      writingSettings: DEFAULT_WRITING_SETTINGS,
+      caseRules: [],
+      policy: 'clinical',
+      userRefs: [],
+      pathBCases: [],
+      evidence: [litA],
+      queriedLiteratureKeys: new Set(['합성약 a 10mg::']),
+      confirmedAnswers: [],
+      llmConfig: baseLlmConfig,
+      providerStatuses: [],
+      signal: new AbortController().signal,
+      reportProgress: vi.fn(),
+      onAttempt: vi.fn(),
+      callAiWithAdrJsonRetry: vi.fn(async () => ({ live: { ok: false, offlinePreview: true }, parsed: null } as unknown as AdrJsonRetryResult)),
+      prepareChatSession: vi.fn(async () => session),
+      sendChatRequest: vi.fn(),
+      fetchEvidenceForCase,
+    });
+
+    expect(fetchEvidenceForCase).toHaveBeenCalledTimes(1);
+    expect(userPrompts.some((p) => p.includes('검토의견 합성기') && p.includes('Synthetic evidence B PMID 22222222'))).toBe(true);
+    expect(systemPrompts.some((p) => p.includes('adr-update'))).toBe(false);
+    expect(res.opinionError).toContain('분해 의견 호출 오류');
+    expect(res.verification?.opinionMissing).toBe(true);
+    expect(res.literatureFetch?.items).toEqual([litB]);
+    expect(res.parsed?.ok && res.parsed.data.suspectRows?.length).toBeGreaterThan(0);
   });
 
   test('preserves completed Step B evidence when user aborts remaining literature during Step C', async () => {

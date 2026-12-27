@@ -45,6 +45,29 @@ export function rowLabel(row: RowWithSpans): string {
   return String(row.drug ?? row.term ?? '');
 }
 
+/** 행의 인용 스팬(spanId+quote) 정규화 시그니처. 행 제거 후 인덱스가 당겨져도 같은 행을 멱등 식별한다. */
+export function rowSpanSignature(row: RowWithSpans): string {
+  return refsOfRow(row)
+    .map((ref) => `${refId(ref).trim()}\u0000${(ref.quote ?? '').trim()}`)
+    .filter((entry) => entry !== '\u0000')
+    .sort()
+    .join('\u0001');
+}
+
+/** 행 인용 목록에 지정한 (spanId, quote) 근거가 실제로 들어 있는지 확인한다. */
+export function rowHasSpanQuote(row: RowWithSpans, spanId: string, quote: string): boolean {
+  const wantId = spanId.trim();
+  const wantQuote = quote.trim();
+  return refsOfRow(row).some((ref) => (
+    (!wantId || refId(ref).trim() === wantId)
+    && (!wantQuote || (ref.quote ?? '').trim() === wantQuote)
+  ));
+}
+
+export function rowHasAnySpanRef(row: RowWithSpans): boolean {
+  return refsOfRow(row).length > 0;
+}
+
 export interface SpanContextInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
@@ -137,7 +160,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
   const annotations = annotationMap(input.annotations);
   const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>(), uncited: new Set<string>() };
 
-  const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[]) => {
+  const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[], rowIndex: number) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
     if (!rowKey.trim()) return;
     if (refs.length === 0) {
@@ -149,17 +172,21 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     const missing: VerificationViolation[] = [];
     // 문구를 하나라도 적은 행에서는 번호만 적은 인용을 근거로 세지 않는다.
     const quoted = refs.filter((ref) => (ref.quote ?? '').trim());
-    for (const ref of quoted.length > 0 ? quoted : refs) {
+    const activeRefs = quoted.length > 0 ? quoted : refs;
+    const citedSpanIds = Array.from(new Set(activeRefs.map((ref) => refId(ref).trim()).filter(Boolean))).sort();
+    const rowSignature = rowSpanSignature(row);
+    for (const ref of activeRefs) {
       const spanId = refId(ref);
       if (!spanId) continue;
       const span = spans.get(spanId);
       const text = span ? spanText(span) : '';
       const quote = (ref.quote ?? '').trim();
+      const details = { kind, rowIndex, rowKey, quote, citedSpanIds, ...(rowSignature ? { rowSignature } : {}) };
       if (hasSpanPool && !span) {
-        missing.push({ code: 'V1', severity: 'error', message: `인용한 원문 스팬 ${spanId}이(가) 인덱스에 존재하지 않습니다.`, rowKey, spanId });
+        missing.push({ code: 'V1', severity: 'error', message: `인용한 원문 스팬 ${spanId}이(가) 인덱스에 존재하지 않습니다.`, rowKey, spanId, details });
       } else if (span && !text.includes(quote)) {
         missing.push({
-          code: 'V1', severity: 'error', message: `${rowKey}의 인용 근거가 스팬 ${spanId} 원문과 일치하지 않습니다.`, rowKey, spanId, details: { quote },
+          code: 'V1', severity: 'error', message: `${rowKey}의 인용 근거가 스팬 ${spanId} 원문과 일치하지 않습니다.`, rowKey, spanId, details,
         });
       } else {
         const lines = citedLines(text, quote);
@@ -186,9 +213,9 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (hasSpanPool && !gradeIsCited(rowKey, cited.map(({ text }) => text))) unsure.grade.add(rowKey);
   };
 
-  for (const row of input.adrRows ?? []) checkRefs('adr', row, refsOfRow(row));
-  for (const row of input.suspectRows ?? []) checkRefs('suspect', row, refsOfRow(row));
-  for (const row of input.concomRows ?? []) checkRefs('concom', row, refsOfRow(row));
+  (input.adrRows ?? []).forEach((row, idx) => checkRefs('adr', row, refsOfRow(row), idx));
+  (input.suspectRows ?? []).forEach((row, idx) => checkRefs('suspect', row, refsOfRow(row), idx));
+  (input.concomRows ?? []).forEach((row, idx) => checkRefs('concom', row, refsOfRow(row), idx));
   for (const ref of input.spanRefs ?? []) {
     const spanId = refId(ref);
     if (hasSpanPool && spanId && !spans.has(spanId)) {
@@ -198,6 +225,11 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
         message: `인용한 원문 스팬 ${spanId}을(를) 찾을 수 없습니다.`,
         rowKey: ref.rowKey,
         spanId,
+        details: {
+          ...(ref.rowKind ? { kind: ref.rowKind } : {}),
+          ...(ref.rowKey ? { rowKey: ref.rowKey } : {}),
+          ...(ref.quote ? { quote: ref.quote } : {}),
+        },
       });
     }
   }

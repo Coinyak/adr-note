@@ -45,6 +45,8 @@ import {
 } from '../../utils/promptStages';
 import { buildUserRefsPromptBlock } from '../../utils/userRefsPrompt';
 import { runTargetedRepair } from './targetedRepair';
+import { attachRepairRowIds, mergeStepARepairPatch } from './stepARepairMerge';
+import { appendStepCRetryNotice, buildOpinionMissingOutput } from './stepCOpinionRecovery';
 import { repullEmrSpansForRows } from './emrRepull';
 import { resolveStepBEvidence } from './reviewLiterature';
 import { collectEventTimeline, formatTimeline, type TimelineEvent } from './eventTimeline';
@@ -58,7 +60,6 @@ import {
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
-  preserveStepARepairSae,
   sanitizePatientForStepC,
   spansForExtraction,
   verifyExtractionStage,
@@ -85,6 +86,10 @@ export interface LongEmrPipelineInput {
   queriedLiteratureKeys?: ReadonlySet<string>;
   /** 요청 시점에 선택된 사용자 참고자료. 검토의견 합성 단계(Step C)에만 전달한다. */
   userRefs?: readonly UserRefItem[];
+  /** 같은 문서의 기존 수동 의견. Step C 의견 실패 시 검증된 표와의 모순을 읽기 전용으로 확인한다. */
+  existingOpinion?: string;
+  /** 중단·전송 취소·오프라인·상한 거부 등 재시도·부분 보존하면 안 되는 오류 판별기. */
+  isNonRecoverableError?: (error: unknown) => boolean;
   /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
   previousRows?: {
     adrRows?: readonly unknown[];
@@ -138,6 +143,9 @@ export interface LongEmrPipelineOutput {
   verification: VerificationResult[];
   repullContext: string;
   repullHits: EmrSpanSearchHit[];
+  /** Step C 의견만 실패해 검증된 표를 유지하고 기존 의견·평가를 보존한 상태. */
+  opinionMissing?: boolean;
+  opinionError?: string;
   /** V3 보류로 비워진 행 필드·텍스트와 사유(사용자 확인·거절용). */
   numericHold?: NumericHoldInfo;
 }
@@ -243,7 +251,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const repairInput = {
       stage: 'A' as const,
       violations: fatal,
-      rows: { adrRows: initialRows.adrRows, suspectRows: initialRows.suspectRows, concomRows: initialRows.concomRows },
+      rows: attachRepairRowIds(initialRows),
       spans,
       reasoning: initialRows.clinicalReasoning,
     };
@@ -255,18 +263,12 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
         if (!parsed) return null;
-        const next = normalizeStepAExtraction(parsed, spans);
-        return {
-          ...initialRows,
-          ...next,
-          adrRows: preserveStepARepairSae(
-            initialRows.adrRows,
-            next.adrRows,
-            fatal,
-            [...(initialRows.clearedCells ?? []), ...(next.clearedCells ?? [])],
-            parsed.adrRows,
-          ),
-        };
+        return mergeStepARepairPatch({
+          initialRows,
+          rawParsed: parsed,
+          violations: fatal,
+          spans,
+        });
       },
       verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
     });
@@ -288,7 +290,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   });
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
-      `${item.code}|${item.severity}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${item.message}`;
+      `${item.code}|${item.severity}|${String(item.details?.kind ?? '')}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${String(item.details?.rowSignature ?? item.details?.quote ?? '')}|${item.message}`;
     const droppedErrors = stage.violations.filter((item) => item.code === 'V1' && item.severity === 'error');
     const finalV1Violations = Array.from(
       new Map([...finalV1.violations, ...droppedErrors].map((item) => [violationKey(item), item])).values(),
@@ -355,23 +357,64 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,
   });
-  let opinion: string;
+  const hasValidatedRows = rows.adrRows.length > 0 || rows.suspectRows.length > 0 || rows.concomRows.length > 0;
+  let opinion = '';
   let aiDetail = '';
   let aiWho = '';
   let aiPairs: StepCAiPair[] = [];
-  try {
+  let opinionMissing = false;
+  let opinionError = '';
+  let opinionRecovered = false;
+  const askOpinionOnce = async (prompt: string) => {
     opinionCalls += 1;
-    const reply = await input.callAi(stepCPrompt, { stage: 'opinion', wholeSourceChars });
+    const reply = await input.callAi(prompt, { stage: 'opinion', wholeSourceChars });
     const parsed = parseStepCReply(reply);
-    // 의견이 없는 답은 결과로 쓰지 않고 호출부의 대체 경로로 넘긴다.
-    if (!parsed.opinion) throw new Error('AI 답에 검토의견이 없습니다.');
-    opinion = parsed.opinion;
-    aiDetail = parsed.detail;
-    aiWho = parsed.aiWho;
-    aiPairs = parsed.aiPairs;
+    return parsed.opinion
+      ? { ok: true as const, parsed }
+      : { ok: false as const, error: 'AI 답에 검토의견이 없습니다.' };
+  };
+  try {
+    const first = await askOpinionOnce(stepCPrompt);
+    if (first.ok) {
+      ({ opinion, detail: aiDetail, aiWho, aiPairs } = first.parsed);
+    } else if (hasValidatedRows) {
+      const retry = await askOpinionOnce(appendStepCRetryNotice(stepCPrompt, first.error));
+      if (retry.ok) {
+        ({ opinion, detail: aiDetail, aiWho, aiPairs } = retry.parsed);
+        opinionRecovered = true;
+      } else {
+        opinionMissing = true;
+        opinionError = retry.error;
+      }
+    } else {
+      return emptyFailure(first.error, mode, compiledRules, allSpans, allAnnotations, doc, {
+        timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+      });
+    }
   } catch (error) {
-    return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
-      timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+    const message = error instanceof Error ? error.message : String(error);
+    if (input.isNonRecoverableError?.(error) || !hasValidatedRows) {
+      return emptyFailure(message, mode, compiledRules, allSpans, allAnnotations, doc, {
+        timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+      });
+    }
+    opinionMissing = true;
+    opinionError = message;
+  }
+  const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
+    rowKind: record.rowKind,
+    rowKey: record.rowKey,
+    field: record.field,
+    reason: record.reason ?? 'numeric',
+    message: record.message ?? '',
+  }));
+  if (opinionMissing) {
+    attachFallbackEvidenceSpans(doc, rows);
+    return buildOpinionMissingOutput({
+      mode, rows, existingOpinion: input.existingOpinion, facts, ruleEval, policy: input.policy,
+      opinionError, stageResults: stage.results, holdRows, timeline,
+      mapCalls, extractCalls, repairCalls, opinionCalls, spans: allSpans, annotations: allAnnotations,
+      doc, compiledRules, evidence, repullContext, repullHits,
     });
   }
   const meddraDictionary = await collectMeddraDictionaryForRows([
@@ -419,7 +462,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   };
   let opinionStage = verifyOpinionStage(opinion, aiWho);
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
-  if (fatalC.length > 0) {
+  if (fatalC.length > 0 && (!opinionRecovered || repairCalls === 0)) {
     // V4~V6 치명 위반은 같은 승인 게이트로 최대 1회 국소 수리한다.
     const repaired = await runTargetedRepair<{ opinion: string; detail: string; aiWho: string; aiPairs: StepCAiPair[] }>({
       input: {
@@ -458,13 +501,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   if (textQuarantine.has('detail')) aiDetail = '';
   // V5 교차검증과 수리가 끝난 최종 의견에만 결정론적 평가 도구 명칭 생략 규칙을 적용한다.
   if (opinion) opinion = applyDeterministicOpinionToolRules(opinion, compiledRules);
-  const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
-    rowKind: record.rowKind,
-    rowKey: record.rowKey,
-    field: record.field,
-    reason: record.reason ?? 'numeric',
-    message: record.message ?? '',
-  }));
   const numericHold: NumericHoldInfo | undefined = holdRows.length > 0 || heldOpinion || heldDetail
     ? {
         rows: holdRows,

@@ -133,6 +133,8 @@ export async function decomposedReviewCall(
       evidence: opts.evidence,
       queriedLiteratureKeys: opts.queriedLiteratureKeys,
       userRefs: opts.userRefs,
+      existingOpinion: opts.working.opinion,
+      isNonRecoverableError: () => opts.signal.aborted || cancelled || offline || limit.refused(),
       previousRows: {
         adrRows: opts.working.adrRows,
         suspectRows: opts.working.suspectRows,
@@ -161,7 +163,7 @@ export async function decomposedReviewCall(
   if (cancelled) {
     return { live: { ok: false, offlinePreview: false, error: lastError, phiCancelled: true }, parsed: null };
   }
-  if (offline || output.error || !lastOk) { if (output.error) onError?.(output.error); return null; }
+  if (offline || limit.refused() || output.error || !lastOk) { if (output.error) onError?.(output.error); return null; }
   const parsed = buildParsedReview(output);
   if (!parsed) return null;
   const v2 = output.verification.find((item) => item.code === 'V2') as
@@ -175,6 +177,7 @@ export async function decomposedReviewCall(
     questions: output.rows.questions,
     verificationQuestions: v2?.questions,
     repullHits: output.repullHits,
+    ...(output.opinionMissing ? { opinionMissing: true, opinionError: output.opinionError } : {}),
   });
   const meddraExtraction = {
     rawTerms: output.rows.meddraTerms ?? [],
@@ -184,5 +187,12 @@ export async function decomposedReviewCall(
       sourceLabel: '원시 EMR',
     })),
   };
-  return { live: lastOk, parsed, verification, meddraExtraction, ...(stepBFetch ? { literatureFetch: stepBFetch } : {}) };
+  return {
+    live: lastOk,
+    parsed,
+    verification,
+    meddraExtraction,
+    ...(output.opinionMissing ? { opinionError: output.opinionError || 'AI 검토의견 생성에 실패했습니다.' } : {}),
+    ...(stepBFetch ? { literatureFetch: stepBFetch } : {}),
+  };
 }

@@ -7,7 +7,19 @@ import {
   hasSevereLabForTerm,
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
-import { comparePartialDates, isDatePlaceholderValue, parseKoreanDateValue } from '../utils/dateValidation';
+import { CONTRAST_SPLIT_RE, deriveDechallengeImproved } from './dechallengeFacts';
+export { deriveDechallengeImproved } from './dechallengeFacts';
+import {
+  combineDateAndClock,
+  compareTemporalValues,
+  extractTimeNoteDates,
+  hasClockToken,
+  hasPriorExposureOrAggravationOrConflict,
+  hasSameDayNarrativeClockOrder,
+  sharedDayOf,
+  type SameDayPairContext,
+} from './temporalCompare';
+import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 
 function isExplicitNonStopAction(action?: string): boolean {
@@ -50,86 +62,11 @@ export function hasExplicitRecoveryEvidence(detail: string): boolean {
     .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
 }
 
-/**
- * 중단/감량 여부와 이상반응 회복 결과·본문 경과를 분리해
- * 호전 확인(true), 호전 없음 확인(false), 미상/해당 없음(null) 3상태로 도출한다.
- */
-export function deriveDechallengeImproved(
-  hasStopped: boolean,
-  outcome?: string,
-  detail?: string,
-): boolean | null {
-  if (!hasStopped) return null;
-  const o = (outcome || '').trim();
-  if (o) {
-    if (
-      /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) ||
-      /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)
-    ) {
-      return null;
-    }
-    if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) {
-      return false;
-    }
-    if (/(?:회복됨|회복중|호전)/.test(o)) {
-      return true;
-    }
-    return null;
-  }
-
-  const detailText = (detail || '').trim();
-  if (!detailText) return null;
-  if (/(?:호전|회복)\s*여부\s*(?:미상|불명|모름)|경과\s*(?:미상|불명|모름)/.test(detailText)) {
-    return null;
-  }
-  if (
-    /(?:중단|중지|감량)\s*후(?:에도)?[^.\n]{0,24}(?:호전\s*없|호전\s*되지\s*않|호전되지\s*않|회복\s*없|회복\s*되지\s*않|회복되지\s*않|변화\s*없|지속|악화)/.test(
-      detailText,
-    )
-  ) {
-    return false;
-  }
-  if (/(?:중단|중지|감량)\s*후[^.\n]{0,30}(?:호전|회복|소실|완화|감소)/.test(detailText)) {
-    return true;
-  }
-  return null;
-}
-
 const TEMPORAL_NARRATIVE_RE =
   /(?:투여|투약|복용|주입|주사|사용|접종|처방|추가|개시|시작|변경|전환)(?:받은|한|된)?\s*(?:직후|후|뒤|중|이내|이후|개시(?:\s*\d+[^.\n]{0,16})?후|종료(?:\s*\d+[^.\n]{0,16})?후|다음\s*날|이튿날|당일|\d+(?:\.\d+)?\s*(?:초|분|시간|일|주|개월)\s*(?:후|뒤|만에|경|이내)|수일\s*(?:후|뒤|내|이내))|(?:after\s+(?:taking|infusion|dose|administration|starting))/i;
 
 const TEMPORAL_UNCERTAIN_CLAUSE_RE =
   /(?:선후\s*관계|시간(?:적)?\s*(?:선후)?\s*관계)[^.\n]{0,16}(?:불명|미상|미확인|확인되지\s*않|확정되지\s*않|불일치|모름)|(?:투여|투약|복용|발현)\s*시점[^.\n]{0,16}(?:불명|미상|미확인|불일치)/;
-
-const TIME_NOTE_IGNORE_RE = /(?:예정|희망일|이전|계획|scheduled|planned)/i;
-const TIME_NOTE_DATE_RE =
-  /\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{2}:\d{2})?)\b|(\d{4}\s*년\s*\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)/g;
-
-/** `adr.timeNote`에서 미래 예정·과거 기준 문구가 아닌 관찰/발현 날짜를 추출한다. */
-export function extractTimeNoteDates(timeNote?: string): string[] {
-  const text = (timeNote || '').trim();
-  if (!text) return [];
-  const out: string[] = [];
-  for (const clause of text.split(CLAUSE_SPLIT_RE)) {
-    const clean = clause.trim();
-    if (!clean || TIME_NOTE_IGNORE_RE.test(clean)) continue;
-    for (const match of clean.matchAll(TIME_NOTE_DATE_RE)) {
-      const raw = (match[1] || match[2] || '').trim();
-      if (!raw) continue;
-      if (match[1]) {
-        const [datePart, timePart] = raw.split(/[ T]/);
-        const parts = datePart.split(/[-/.]/);
-        if (parts.length === 3) {
-          const iso = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-          out.push(timePart ? `${iso} ${timePart}` : iso);
-        }
-      } else {
-        out.push(raw);
-      }
-    }
-  }
-  return out;
-}
 
 function hasPlausibleTemporalNarrative(detail: string): boolean {
   const text = (detail || '').trim();
@@ -142,7 +79,7 @@ function hasPlausibleTemporalNarrative(detail: string): boolean {
 }
 
 const EXCLUSION_NOT_RULED_OUT_RE =
-  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요/;
+  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요|배제(?:를)?\s*위해|배제\s*목적|(?:언급|기록|기재|기술|정보|평가|자료)\s*(?:없|미기재|미상|부족)|확인하지\s*못|확인되지\s*않|확인\s*불가|확인\s*안\s*됨|미확인|미상|불명|모름|알\s*수\s*없|단정\s*(?:어려|불가)|확실하지\s*않|확정되지\s*않|여부|(?:검사|배양|배양검사|확인)\s*(?:예정|계획|시행|진행|대기|필요|중)|\br\/o\b/i;
 
 const BENIGN_DISCHARGE_CLAUSE_RE =
   /(?:호전|회복|완화|정상화|소실|안정)\s*(?:되어|되고|후)?\s*퇴원|무사히\s*퇴원|정상\s*퇴원|퇴원\s*(?:함|했다|하였다|됨|예정)$/;
@@ -152,14 +89,17 @@ function cleanDateValue(value?: string): string {
   return !trimmed || isDatePlaceholderValue(trimmed) ? '' : trimmed;
 }
 
+const STOP_NEGATED_TAIL_RE =
+  /^\s*(?:[을를은는이가도]\s*)?(?:하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했)|불가|하지\s*마)/;
+
 function detailIndicatesStop(detail: string): boolean {
   return (detail || '')
     .split(CLAUSE_SPLIT_RE)
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) =>
-      /(?:중단|중지|감량)/.test(clause) &&
-      !/(?:중단|중지|감량)[^.\n]{0,12}(?:하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했|함)|불가|하지\s*마)/.test(clause),
+      [...clause.matchAll(/(?:중단|중지|감량)/g)]
+        .some((match) => !STOP_NEGATED_TAIL_RE.test(clause.slice((match.index ?? 0) + match[0].length))),
     );
 }
 
@@ -189,54 +129,61 @@ export interface TemporalEvidenceResult {
  * `missing_supplementable`은 추가 차트·질의로 보완 가능한 공백(Conditional),
  * `missing_unverifiable`은 타원 전언·기록 부재로 보완 불가(Unassessable)다.
  */
-function fullIsoDateValue(raw: string): string | null {
-  const text = (raw || '').normalize('NFKC').trim();
-  if (!text) return null;
-  const match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
-  if (match) {
-    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}${match[4] ? ` ${match[4]}:${match[5]}${match[6] ? `:${match[6]}` : ''}` : ''}`;
-  }
-  const korean = parseKoreanDateValue(text);
-  if (korean?.year && korean.day !== undefined) {
-    return `${korean.year}-${String(korean.month).padStart(2, '0')}-${String(korean.day).padStart(2, '0')}`;
-  }
-  return null;
-}
-
-function compareTemporalDates(a: string, b: string): number | null {
-  const cmp = comparePartialDates(a, b);
-  if (cmp === null || cmp !== 0) return cmp;
-  const fa = fullIsoDateValue(a);
-  const fb = fullIsoDateValue(b);
-  return fa && fb && fa === fb ? 0 : null;
-}
-
 export function deriveTemporalEvidence(
   suspectDates: string[],
   adrDates: string[],
   detail: string,
   hearsayOnly: boolean,
   observationDates: string[] = [],
+  pairContext?: SameDayPairContext,
 ): TemporalEvidenceResult {
   if (hearsayOnly) return { temporalOk: null, temporalState: 'missing_unverifiable' };
   let hasValidAfterOrSame = false;
-  let hasInvalidBefore = false;
+  let hasDiffDayInvalidBefore = false;
+  let hasSameDayInvalidBefore = false;
+  let hasSameDayOverlap = false;
+  const unclockedSameDays = new Set<string>();
   for (const sDate of suspectDates) {
     for (const aDate of adrDates) {
-      const cmp = compareTemporalDates(sDate, aDate);
-      if (cmp === null) continue;
-      if (cmp <= 0) hasValidAfterOrSame = true;
-      else hasInvalidBefore = true;
+      const { cmp, sameDayClock } = compareTemporalValues(sDate, aDate);
+      if (cmp === null) {
+        const day = sharedDayOf(sDate, aDate);
+        if (day) {
+          hasSameDayOverlap = true;
+          if (!hasClockToken(sDate) && !hasClockToken(aDate)) unclockedSameDays.add(day);
+        }
+        continue;
+      }
+      if (cmp < 0) hasValidAfterOrSame = true;
+      else if (sameDayClock) hasSameDayInvalidBefore = true;
+      else hasDiffDayInvalidBefore = true;
     }
   }
   if (hasValidAfterOrSame) return { temporalOk: true, temporalState: 'plausible_dated' };
-  if (hasInvalidBefore) return { temporalOk: false, temporalState: 'contradictory' };
+  if (hasDiffDayInvalidBefore) return { temporalOk: false, temporalState: 'contradictory' };
+  if (hasSameDayInvalidBefore) {
+    return hasPriorExposureOrAggravationOrConflict(detail)
+      ? { temporalOk: null, temporalState: 'missing_supplementable' }
+      : { temporalOk: false, temporalState: 'contradictory' };
+  }
+  if (hasSameDayOverlap) {
+    if (hasPriorExposureOrAggravationOrConflict(detail)) {
+      return { temporalOk: null, temporalState: 'missing_supplementable' };
+    }
+    const narrativeOrdered = [...unclockedSameDays].some((day) =>
+      hasSameDayNarrativeClockOrder(detail, day, pairContext))
+      || (unclockedSameDays.size > 0 && !pairContext?.structuredClockBlocked
+        && !hasClockToken(detail) && hasPlausibleTemporalNarrative(detail));
+    return narrativeOrdered
+      ? { temporalOk: true, temporalState: 'plausible_narrative' }
+      : { temporalOk: null, temporalState: 'missing_supplementable' };
+  }
   if (suspectDates.length > 0 && adrDates.length === 0 && observationDates.length > 0) {
     let obsAfterOrSame = false;
     let obsBefore = false;
     for (const sDate of suspectDates) {
       for (const oDate of observationDates) {
-        const cmp = compareTemporalDates(sDate, oDate);
+        const cmp = comparePartialDates(sDate, oDate);
         if (cmp === null) continue;
         if (cmp <= 0) obsAfterOrSame = true;
         else obsBefore = true;
@@ -271,8 +218,6 @@ const NON_DRUG_EXCLUDE_RE =
   /(?:기저\s*질환|비약물\s*요인|수반\s*질환|감염|질병|대체\s*원인|다른\s*원인|타\s*원인)[^.\n]{0,28}(?:없음|없다|없었|배제|제외|아님|가능성\s*(?:낮|적|없)|설명\s*(?:불가|어려|되지\s*않)|무관|음성)/;
 const NON_DRUG_IMPLY_RE =
   /(?:기저\s*질환|비약물\s*요인|수반\s*질환|동반\s*감염|패혈증|감염\s*증)[^.\n]{0,24}(?:악화|진행|원인(?:으로|임|이다|일\s*수|가능)|가능성\s*(?:있|높|배제\s*어려)|설명\s*가능)/;
-
-const CONTRAST_SPLIT_RE = /(?:,\s*|으나|지만|는데|반면|\b(?:while|but|although|however)\b)/i;
 
 const NON_PERFORMED_EXAM_RE =
   /(?:미시행|시행\s*(?:안|하지\s*않|전|예정|계획|고려|필요|권고|보류|취소|거부)|검사\s*(?:예정|계획|고려|필요|권고|보류|취소|거부|없|미시행|생략)|촬영\s*(?:예정|계획|고려|필요|안|미시행|생략)|측정\s*(?:안|하지\s*않|예정|필요|미시행)|(?:예정|계획|생략|불필요|거부|취소)(?:\s*(?:임|이다|됨|함))?$|not\s+(?:performed|done|obtained|checked)|(?:planned|scheduled)\b)/i;
@@ -449,8 +394,9 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   }
   const firstSuspect = realSuspects[0] || c.suspectRows[0];
   const hasStopped = deriveHasStopped(firstSuspect?.action, c.detail);
+  const allowGenericSubject = new Set(realAdrs.map((a) => a.term.trim().toLowerCase())).size <= 1;
   const dechallengeStates = realAdrs.map((a) =>
-    deriveDechallengeImproved(hasStopped, a.outcome, c.detail),
+    deriveDechallengeImproved(hasStopped, a.outcome, c.detail, a.term, allowGenericSubject),
   );
   const dechallengeImproved =
     realAdrs.length === 0
@@ -466,11 +412,22 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const saeMedImp =
     saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
     realAdrs.some((row) => hasSevereLabForTerm(c.detail, row.term));
-  const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
-  const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
+  const suspectDates = realSuspects
+    .map((s) => combineDateAndClock(cleanDateValue(s.startDate), s.startTime, 'admin'))
+    .filter(Boolean);
+  const adrDates = realAdrs
+    .map((a) => combineDateAndClock(cleanDateValue(a.startDate), (a as { startTime?: string }).startTime || a.timeNote, 'onset'))
+    .filter(Boolean);
   const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));
   const hearsayOnly = hasNoLocalTreatmentRecord(c.detail);
-  const temporal = deriveTemporalEvidence(suspectDates, adrDates, c.detail, hearsayOnly, observationDates);
+  const singleClockBlocked = realSuspects.some((s) => hasClockToken(s.startTime))
+    || realAdrs.some((a) => hasClockToken((a as { startTime?: string }).startTime || a.timeNote));
+  const temporal = deriveTemporalEvidence(
+    suspectDates, adrDates, c.detail, hearsayOnly, observationDates,
+    realSuspects.length === 1 && realAdrs.length === 1
+      ? { drug: realSuspects[0].drug, term: realAdrs[0].term, structuredClockBlocked: singleClockBlocked }
+      : { structuredClockBlocked: singleClockBlocked },
+  );
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
@@ -496,8 +453,8 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
 /** 이상반응 행 1건과 그에 짝지은 의심약 1건에 대한 인과성 팩트를 뽑는다. */
 export function deriveClinicalFactsForPair(
   c: AdrCase,
-  adr: { term: string; startDate: string; timeNote?: string; sae: string; outcome: string },
-  suspect?: { drug: string; startDate: string; action: string; rechallenge: string } | null,
+  adr: { term: string; startDate: string; startTime?: string; timeNote?: string; sae: string; outcome: string },
+  suspect?: { drug: string; startDate: string; startTime?: string; action: string; rechallenge: string } | null,
 ): ClinicalFactsPayload {
   const pairDetail = selectPairScopedDetail(c, adr.term, suspect?.drug);
   const pairAdrRows = c.adrRows.filter((row) => !isPlaceholderText(row.term) && row.term.trim() === adr.term.trim());
@@ -506,11 +463,15 @@ export function deriveClinicalFactsForPair(
     detail: pairDetail,
     adrRows: pairAdrRows.length > 0 ? pairAdrRows : c.adrRows.filter((row) => !isPlaceholderText(row.term)),
   };
+  // pairAdrRows로 좁히기 전 본래 사례의 고유 실제 ADR 수가 1건일 때만 일반·생략 주어를 허용한다.
+  const allowGenericSubject = new Set(
+    c.adrRows.filter((row) => !isPlaceholderText(row.term)).map((row) => row.term.trim().toLowerCase()),
+  ).size <= 1;
   const hasStopped = deriveHasStopped(suspect?.action, pairDetail);
-  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail);
+  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail, adr.term, allowGenericSubject);
   const rechallengeRecurred = deriveRechallengeRecurred(suspect?.rechallenge);
-  const startS = cleanDateValue(suspect?.startDate);
-  const startA = cleanDateValue(adr.startDate);
+  const startS = combineDateAndClock(cleanDateValue(suspect?.startDate), suspect?.startTime, 'admin');
+  const startA = combineDateAndClock(cleanDateValue(adr.startDate), adr.startTime || adr.timeNote, 'onset');
   const observationDates = extractTimeNoteDates(adr.timeNote);
   const hearsayOnly = hasNoLocalTreatmentRecord(pairDetail);
   const temporal = deriveTemporalEvidence(
@@ -519,6 +480,11 @@ export function deriveClinicalFactsForPair(
     pairDetail,
     hearsayOnly,
     observationDates,
+    {
+      drug: suspect?.drug,
+      term: adr.term,
+      structuredClockBlocked: hasClockToken(suspect?.startTime) || hasClockToken(adr.startTime || adr.timeNote),
+    },
   );
   const objectiveEvidence = hasObjectiveClinicalEvidence(scopedCase, hearsayOnly);
   const sae = adr.sae || '';

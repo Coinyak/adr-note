@@ -217,18 +217,23 @@ export function fallbackChecklistItems(
   kind: 'kor' | 'naranjo',
   facts: ClinicalFactsPayload,
   recoveryAnswered = false,
+  alternativeCauseAnswered = false,
 ): CausalityChecklistItem[] {
-  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered);
+  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered, alternativeCauseAnswered);
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
   return ruleItems.filter((item) => item.locked || confirmed.has(resolveSlot(item.label, specs) ?? 0));
 }
 
 /**
  * 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다.
- * 표의 '투여중지'와 '회복'만으로는 회복이 중단 덕분인지 스테로이드 같은 다른 치료 덕분인지 알 수 없다.
- * 그래서 중단 후 호전은 평가자가 직접 답했을 때만 확정하고, 호전되지 않았다는 기록은 그대로 확정한다.
+ * 중단 후 호전과 병용·비약물 대체원인 배제는 본문 문장 추측으로 AI 점수를 덮지 않고 평가자 직접 답변(또는 호전 없음 기록)만 확정한다.
  */
-function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo', recoveryAnswered: boolean): Set<number> {
+function confirmedFactSlots(
+  facts: ClinicalFactsPayload,
+  kind: 'kor' | 'naranjo',
+  recoveryAnswered: boolean,
+  alternativeCauseAnswered = false,
+): Set<number> {
   const known = (value: boolean | null | undefined) => value === true || value === false;
   const temporalKnown = effectiveTemporalOk(facts) !== null;
   const dechallengeKnown = facts.dechallengeImproved === false || recoveryAnswered;
@@ -237,16 +242,16 @@ function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'
     if (temporalKnown) slots.add(1);
     if (dechallengeKnown) slots.add(2);
     if (known(facts.priorExposureAdr)) slots.add(3);
-    if (known(facts.concomCanExplain)) slots.add(4);
-    if (known(facts.nonDrugExplain)) slots.add(5);
+    if (alternativeCauseAnswered && known(facts.concomCanExplain)) slots.add(4);
+    if (alternativeCauseAnswered && known(facts.nonDrugExplain)) slots.add(5);
     if (known(facts.rechallengeRecurred)) slots.add(7);
     if (known(facts.specificTestPositive)) slots.add(8);
   } else {
     if (temporalKnown) slots.add(2);
     if (dechallengeKnown) slots.add(3);
     if (known(facts.rechallengeRecurred)) slots.add(4);
-    if (facts.concomCanExplain === true || facts.nonDrugExplain === true
-      || (facts.concomCanExplain === false && facts.nonDrugExplain === false)) slots.add(5);
+    if (alternativeCauseAnswered && (facts.concomCanExplain === true || facts.nonDrugExplain === true
+      || (facts.concomCanExplain === false && facts.nonDrugExplain === false))) slots.add(5);
     if (known(facts.placeboRecurred)) slots.add(6);
     if (known(facts.toxicLevelDetected)) slots.add(7);
     if (known(facts.doseDependent)) slots.add(8);
@@ -267,6 +272,7 @@ export function filterAiChecklistAgainstFacts(
   facts: ClinicalFactsPayload,
   existingLocked?: CausalityChecklistItem[],
   recoveryAnswered = false,
+  alternativeCauseAnswered = false,
 ): CausalityChecklistItem[] {
   if (!rawItems.length) return [];
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
@@ -275,7 +281,7 @@ export function filterAiChecklistAgainstFacts(
     kind === 'kor' ? buildDefaultKorItems(facts) : buildDefaultNaranjoItems(facts),
     specs,
   );
-  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered);
+  const confirmed = confirmedFactSlots(facts, kind, recoveryAnswered, alternativeCauseAnswered);
   const lockedSlots = new Set<number>();
   for (const item of existingLocked ?? []) {
     if (!item.locked) continue;

@@ -219,6 +219,7 @@ export function useReviewWorkflow({
       let aiFormatError = false;
       let aiOfflinePreview = false;
       let aiConnError = '';
+      let aiOpinionError = '';
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let reviewMeddraExtraction: ReviewMeddraExtractionPayload | undefined;
@@ -326,6 +327,11 @@ export function useReviewWorkflow({
           });
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
+            if (reviewAiResult.opinionError) {
+              aiOpinionError = reviewAiResult.opinionError;
+              guardrailWarnings.add(`검토의견 생성 실패로 검증된 표와 기존 의견·평가만 유지했습니다: ${aiOpinionError}`);
+              setReviewError(`표 추출·검증은 완료했지만 검토의견 생성에 실패했습니다(${aiOpinionError}). 기존 의견과 평가표는 유지했습니다.`);
+            }
             const applied = applyParsedReview({
               working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
             });
@@ -334,7 +340,11 @@ export function useReviewWorkflow({
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
             if (reviewAiResult.rewrittenExcluded?.length) guardrailWarnings.add(REWRITTEN_EXCLUDED_SENT);
-            verification?.violations.forEach((item) => item.code === 'V1' && item.severity === 'warning' && guardrailWarnings.add(item.message));
+            verification?.violations.forEach((item) => {
+              if (item.severity === 'warning' && (item.code === 'V1' || (aiOpinionError && (item.code === 'V4' || item.code === 'V5')))) {
+                guardrailWarnings.add(item.message);
+              }
+            });
             changedCount += applied.changedCount;
             reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;
@@ -406,23 +416,25 @@ export function useReviewWorkflow({
       }
 
       reportProgress('규칙으로 인과성 평가 중');
-      const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
-      const prevWho = working.evalSummary.who;
-      const ruleStarted = performance.now();
-      working = await applyCaseCausalityFromFacts(working, policy, undefined, {
-        recomputePairs: !hasNewAiPairs,
-        onProgress: reportProgress,
-      });
-      if (signal.aborted) return abortedResult();
-      if (!isLatestReviewRequest()) return supersededResult();
-      recordTime('규칙 판정', ruleStarted);
-      if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
-        changedCount += 1;
+      if (!aiOpinionError) {
+        const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
+        const prevWho = working.evalSummary.who;
+        const ruleStarted = performance.now();
+        working = await applyCaseCausalityFromFacts(working, policy, undefined, {
+          recomputePairs: !hasNewAiPairs,
+          onProgress: reportProgress,
+        });
+        if (signal.aborted) return abortedResult();
+        if (!isLatestReviewRequest()) return supersededResult();
+        recordTime('규칙 판정', ruleStarted);
+        if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
+          changedCount += 1;
+        }
+        ({ working, conflicts: reviewCausalityConflicts } = applyReviewCausalityGuardrails(
+          working, aiPairsBeforeRules, guardrailWarnings,
+        ));
       }
-      ({ working, conflicts: reviewCausalityConflicts } = applyReviewCausalityGuardrails(
-        working, aiPairsBeforeRules, guardrailWarnings,
-      ));
-      if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
+      if (!aiOpinionError && !working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
         const localOpinion = buildLocalProseOpinion(working, reportConfig, {
           caseRules: reviewCaseRulesSnapshot,
           writingSettings,
@@ -537,12 +549,12 @@ export function useReviewWorkflow({
       }
       showToast(toastMessage);
       return {
-        ok: !aiConnError && !aiFormatError,
+        ok: !aiConnError && !aiFormatError && !aiOpinionError,
         summary: reviewSummary,
         meta: reviewMeta,
         failedTargets: failedTargets.length > 0 ? failedTargets : undefined,
         formatError: aiFormatError,
-        error: aiConnError || undefined,
+        error: aiConnError || aiOpinionError || undefined,
         offlinePreview: aiOfflinePreview,
         verification: finalVerification ?? verificationSummary,
       };

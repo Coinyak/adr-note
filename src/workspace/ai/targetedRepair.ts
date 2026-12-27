@@ -1,9 +1,11 @@
-import type { VerificationViolation } from '../../domain/verification/types';
+import type { RowWithSpans, VerificationViolation } from '../../domain/verification/types';
+import { rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spanGuard';
 import { KAERS_VALUE_RULE } from '../../constants/kaers';
 import type { EmrSpan } from '../../types/emrIndex';
 import { formatSpanBlock } from '../../utils/promptStages';
 
 export const MAX_REPAIR_CALLS = 1;
+export const MAX_REPAIR_VIOLATIONS = 12;
 
 export interface TargetedRepairInput {
   stage: 'A' | 'C';
@@ -25,7 +27,7 @@ export interface TargetedRepairInput {
 export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
   const violations = input.violations
     .filter((item) => item.severity === 'error')
-    .slice(0, 12)
+    .slice(0, MAX_REPAIR_VIOLATIONS)
     .map((item, idx) =>
       `${idx + 1}. [${item.code}] ${item.message}${item.rowKey ? ` (대상: ${item.rowKey})` : ''}${item.spanId ? ` [${item.spanId}]` : ''}`,
     );
@@ -53,7 +55,10 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',
     '- 원문 스팬에 존재하는 spanId와 quote만 사용하고, 수치·날짜·함량·제형을 원문과 일치시킨다.',
     KAERS_VALUE_RULE,
-    '- 위반이 없는 행은 그대로 두고, 활성 사용자 규칙·유효한 문헌 근거·문체를 훼손하지 않는다. 동일한 JSON 구조와 필드를 유지해 반환한다.',
+    '- 위반이 없는 행은 그대로 두고, 활성 사용자 규칙·유효한 문헌 근거·문체를 훼손하지 않는다.',
+    ...(input.stage === 'A'
+      ? ['- 수정할 행은 입력의 _rowId를 그대로 유지해 바꿀 필드만 반환한다. 생략한 표·행·필드는 삭제되지 않고 유지되며, V1 오류 행을 삭제할 때만 해당 행에 "delete": true를 명시한다.']
+      : ['- 동일한 JSON 구조와 필드를 유지해 반환한다.']),
   ].join('\n\n');
 }
 
@@ -162,7 +167,15 @@ function hasUnstableRowIdentity(
     if (sameKeyRows.length <= 1) return false;
     const cited = citedSpanIdsOfViolation(violation);
     if (cited.length === 0) return true;
-    const matches = sameKeyRows.filter((row) => sameStringSet(rowCitedSpanIds(row), cited));
+    let matches = sameKeyRows.filter((row) => sameStringSet(rowCitedSpanIds(row), cited));
+    if (matches.length !== 1 && violation.code === 'V1') {
+      const signature = typeof violation.details?.rowSignature === 'string' ? violation.details.rowSignature : '';
+      const quote = typeof violation.details?.quote === 'string' ? violation.details.quote.trim() : '';
+      if (signature) matches = sameKeyRows.filter((row) => rowSpanSignature(row as RowWithSpans) === signature);
+      else if (violation.spanId && quote) {
+        matches = sameKeyRows.filter((row) => rowHasSpanQuote(row as RowWithSpans, violation.spanId!, quote));
+      }
+    }
     return matches.length !== 1;
   });
 }

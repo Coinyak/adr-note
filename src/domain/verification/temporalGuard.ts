@@ -1,5 +1,6 @@
 import type { EditQuestionItem } from '../../types/adr';
 import { comparePartialDates, isDatePlaceholderValue } from '../../utils/dateValidation';
+import { extractAdminClock, extractOnsetClock, dayKeyOf } from '../temporalCompare';
 import { rowLabel } from './spanGuard';
 import type {
   AnnotationLike,
@@ -54,8 +55,8 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     if (!start || !onset || isDatePlaceholderValue(start) || isDatePlaceholderValue(onset)) return;
     const cmp = comparePartialDates(start, onset);
     if (cmp === null) return;
-    const drugTime = timeFrom(String(drugRow.startTime ?? drugRow.timeNote ?? '')) || timeFrom(start);
-    const onsetTime = timeFrom(String(adrRow.startTime ?? adrRow.timeNote ?? '')) || timeFrom(onset);
+    const drugTime = extractAdminClock(String(drugRow.startTime ?? drugRow.timeNote ?? ''), dayKeyOf(start)) || timeFrom(start);
+    const onsetTime = extractOnsetClock(String(adrRow.startTime ?? adrRow.timeNote ?? ''), dayKeyOf(onset)) || timeFrom(onset);
     let reversed = cmp > 0;
     if (!reversed && cmp === 0 && drugTime && onsetTime) {
       const clock = compareClock(drugTime, onsetTime);
