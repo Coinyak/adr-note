@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase } from '../data/seedCases';
-import type { AdrCase } from '../types/adr';
-import { applyAllStructuredProposalsGuarded } from '../workspace/proposalNumericGuard';
+import type { AdrCase, StructuredProposal } from '../types/adr';
+import { applyProposalTarget } from '../workspace/chatProposals';
+import { applyAllStructuredProposalsGuarded, applyStructuredProposalGuarded } from '../workspace/proposalNumericGuard';
 import { kaersCopyWarnings } from '../workspace/kaersReportText';
 import { alignEvidenceRefs } from '../domain/verification/evidenceRefs';
 
@@ -29,6 +30,8 @@ async function review(source: string, reply: object, table: Partial<AdrCase> = {
   });
   return { ...result!, prompts };
 }
+const caseWith = (fields: Partial<AdrCase>) => ({ ...createBlankCase(), id: 'card', isBlank: false, detail: SOURCE, rawEmr: SOURCE, ...fields }) as AdrCase;
+const patientCard = (patient: Fields) => ({ id: 'sp_patient', kind: 'patient', label: '환자 정보', summary: '', payload: { patient }, applied: false }) as unknown as StructuredProposal;
 const flagged = (violations: ReadonlyArray<{ code: string; message: string }>, code: string) => violations.filter((item) => item.code === code);
 
 describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
@@ -56,7 +59,12 @@ describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
     const quoted = (text: string, quote: string) => alignEvidenceRefs([{ evidenceSpans: [{ spanId: 'S0001', quote }] }], [{ spanId: 'S0001', rawExcerpt: text }])[0].evidenceSpans[0].quote;
     expect(quoted('TMP-SMX DS started 01/10.', 'TMP\u2011SMX DS, started 01/10')).toBe('TMP-SMX DS started 01/10');
     expect(quoted('2026-01-10 합성약 A 시작', '2026\u201101\u201110: 합성약 A 시작')).toBe('2026-01-10 합성약 A 시작');
-    for (const [text, quote] of [['합성약 A 15mg 투여', '합성약 A 1.5mg 투여'], ['합성약 A 1.5mg 투여', '합성약 A 15mg, 투여'], ['Hb 12~16 확인', 'Hb 1216, 확인']]) {
+    const different = [
+      ['합성약 A 15mg 투여', '합성약 A 1.5mg 투여'], ['합성약 A 1.5mg 투여', '합성약 A 15mg, 투여'], ['Hb 12~16 확인', 'Hb 1216, 확인'], ['Hb 12 ~ 16 확인', 'Hb 1216 확인'],
+      ['ANC > 500/uL 확인', 'ANC < 500/uL 확인'], ['ANC > 500/uL 확인', 'ANC ≤ 500/uL 확인'], ['체중 +3kg 변화', '체중 -3kg 변화'],
+      ['재투여 (-)', '재투여 (+)'], ['HBsAg (-)', 'HBsAg'], ['합성약 A 1, 5일 투여', '합성약 A 15일 투여'], ['Cr 5 확인', 'Cr .5 확인'], ['합성약 A 150mg, 투여', '합성약 A 15'],
+    ].filter(([text, quote]) => !text.includes(quote));
+    for (const [text, quote] of different) {
       expect(quoted(text, quote), quote).toBe(quote);
     }
   });
@@ -88,6 +96,15 @@ describe('AI가 쓴 결과를 앱이 지우거나 숨기지 않는다', () => {
     const { final } = await review(SOURCE, answer({ suspectRows: [suspect({ dose: '500mg' })] }), { suspectRows: [suspect()] as unknown as AdrCase['suspectRows'] });
     expect(final.suspectRows[0].dose).toBe('50mg');
   });
+
+  test.each([['키', '170cm', { height: '165cm' }], ['체중', '60kg', { weight: '60 lb' }]])('평가자가 적은 %s는 지키고 나머지 환자 정보는 반영하며, 카드는 확인할 때까지 남긴다', (label, value, measure) => {
+    const card = patientCard({ ...measure, dx: '합성 진단' });
+    const next = applyStructuredProposalGuarded(caseWith({ meta: [{ k: label, v: value }], pendingProposals: [card] }), card);
+    expect(next.meta.find((item) => item.k === label)?.v).toBe(value);
+    expect(next.dx).toBe('합성 진단');
+    expect(next.pendingProposals).toHaveLength(1);
+    expect(next.pendingProposals?.[0]).toMatchObject({ applied: false, warning: expect.stringContaining(Object.values(measure)[0]) });
+  });
 });
 
 describe('막지 않는 대신 표시가 빠지지 않는다', () => {
@@ -106,12 +123,33 @@ describe('막지 않는 대신 표시가 빠지지 않는다', () => {
     expect(kaersCopyWarnings(clean.final).filter((line) => /용량|수치/.test(line))).toEqual([]);
   });
 
+  test('KAERS로 복사할 때 원문에 없는 키와 체중을 알린다', () => {
+    const warnings = (meta: AdrCase['meta']) => kaersCopyWarnings(caseWith({ meta, rawEmr: `체중 60kg. ${SOURCE}` })).filter((line) => /키|신장|체중/.test(line));
+    expect(warnings([{ k: '체중', v: '90kg' }]).join()).toContain('90kg');
+    expect(warnings([{ k: '체중', v: '60kg' }])).toEqual([]);
+  });
+
+  test('원문에 없는 환자 측정값은 일괄 적용에서 빼고, 하나씩 적용하면 경고와 함께 반영한다', () => {
+    const card = patientCard({ height: '185cm' });
+    const start = caseWith({ pendingProposals: [card] });
+    const bulk = applyAllStructuredProposalsGuarded(start);
+    expect(bulk.meta.some((item) => item.v === '185cm')).toBe(false);
+    expect(bulk.pendingProposals?.[0]).toMatchObject({ applied: false, blocked: true });
+    const single = applyStructuredProposalGuarded(start, card);
+    expect(single.meta.find((item) => item.k === '키')?.v).toBe('185cm');
+    expect(single.pendingProposals?.[0]).toMatchObject({ applied: true, warning: expect.stringContaining('185cm') });
+  });
+
+  test('채팅에서 적용해도 원문과 다른 값의 경고를 돌려준다', () => {
+    const card = { id: 'sp_chat', kind: 'suspect', label: '의심약', summary: '', payload: { suspectRows: [suspect({ dose: '500mg' })] }, applied: false } as unknown as StructuredProposal;
+    const result = applyProposalTarget(caseWith({ pendingProposals: [card] }), { kind: 'structured', id: 'sp_chat' });
+    expect(result).toMatchObject({ ok: true, warning: expect.stringContaining('원문과') });
+  });
+
   test('원문과 다른 용량이 든 제안은 일괄 적용에서 빼고 따로 남긴다', () => {
-    const current = { ...createBlankCase(), id: 'bulk', isBlank: false, detail: SOURCE, rawEmr: SOURCE } as AdrCase;
-    const next = applyAllStructuredProposalsGuarded({
-      ...current,
-      pendingProposals: [{ id: 'sp_1', kind: 'suspect', label: '의심약', summary: '', payload: { suspectRows: [suspect({ dose: '500mg' })] }, applied: false }],
-    } as unknown as AdrCase);
+    const next = applyAllStructuredProposalsGuarded(caseWith({
+      pendingProposals: [{ id: 'sp_1', kind: 'suspect', label: '의심약', summary: '', payload: { suspectRows: [suspect({ dose: '500mg' })] }, applied: false }] as unknown as StructuredProposal[],
+    }));
     expect(next.suspectRows.map((row) => row.dose)).not.toContain('500mg');
     expect(next.pendingProposals?.find((item) => item.id === 'sp_1')).toMatchObject({ applied: false });
   });

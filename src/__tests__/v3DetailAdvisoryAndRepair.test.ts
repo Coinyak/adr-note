@@ -140,14 +140,12 @@ describe('합의된 파서 결함 5종: 정상값 인정 + 참고범위·허구�
     const lesionOnly = '피부 병변 2cm 관찰됨.';
     const patientBad: Record<string, unknown> = { height: '2cm' };
     const checkedBad = validatePatientNumericFields(patientBad, buildPatientMeasureGrounding(lesionOnly), lesionOnly);
-    expect(checkedBad.cleared).toBe(false);
     expect(checkedBad.warnings.length).toBeGreaterThan(0);
     expect(patientBad.height).toBe('2cm');
 
     const heightOk = '체중 62kg, 신장 165cm.';
     const patientGood: Record<string, unknown> = { height: '165cm' };
-    const checkedGood = validatePatientNumericFields(patientGood, buildPatientMeasureGrounding(heightOk), heightOk);
-    expect(checkedGood.cleared).toBe(false);
+    expect(validatePatientNumericFields(patientGood, buildPatientMeasureGrounding(heightOk), heightOk).warnings).toEqual([]);
     expect(patientGood.height).toBe('165cm');
   });
 });

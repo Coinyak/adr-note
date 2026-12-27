@@ -115,7 +115,7 @@ export function useChatProposalActions({
       {
         id: `a_${Date.now()}`,
         sender: 'ai',
-        text: `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
+        text: `‘${result.label}’ 한 건을 적용했어요.${result.warning ? ` 확인 필요: ${result.warning}` : ''} 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
         meta: '제안 적용',
         undoAction: { caseId: targetCase.id, label: result.label },
       },

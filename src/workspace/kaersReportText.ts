@@ -3,7 +3,7 @@ import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklis
 import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
-import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
+import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { VerificationViolation } from '../domain/verification/types';
 import { normalizeClarificationQuestions } from './clarification';
@@ -179,6 +179,7 @@ export function kaersCopyWarnings(
   let opinionNumericSummary = '';
   let detailNumericSummary = '';
   let tableNumericSummary = '';
+  let measureSummary = '';
   if (originText) {
     const externalEvidenceTexts = externalEvidenceTextsFrom(curCase.evidence, userRefs);
     const knownDrugs = deriveKnownDrugs([...curCase.suspectRows, ...curCase.concomRows]);
@@ -205,6 +206,10 @@ export function kaersCopyWarnings(
     opinionNumericSummary = summarizeNumericLabels(v3.violations, 'opinion');
     detailNumericSummary = summarizeNumericLabels(v3.violations, 'detail');
     tableNumericSummary = summarizeNumericLabels(tableV3.violations, 'table');
+    const metaValue = (key: string) => curCase.meta.find((item) => item.k === key)?.v;
+    measureSummary = validatePatientNumericFields(
+      { weight: metaValue('체중'), height: metaValue('키') }, buildPatientMeasureGrounding(originText), originText,
+    ).warnings.join(' ');
   }
   const hasV5Fatal = hasCurrentV5Fatal(curCase, activePairs);
   const opinionWhoMismatch = Boolean(
@@ -223,6 +228,7 @@ export function kaersCopyWarnings(
     opinionNumericSummary ? `검토의견에 원문 대조가 필요한 수치가 있습니다(${opinionNumericSummary})` : '',
     detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     tableNumericSummary ? `표에 원문 대조가 필요한 수치가 있습니다(${tableNumericSummary})` : '',
+    measureSummary,
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

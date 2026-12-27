@@ -453,7 +453,7 @@ export function collectStepACitedContext(
 
 /**
  * 10× 초장문 EMR 분해 리뷰 파이프라인:
- * (Pass1 청크 Map) → Step A 추출·추론 → V1~V3 → Targeted Repair(최대 1회) →
+ * (Pass1 청크 Map) → Step A 추출·추론 → V1~V3(표시만) →
  * Step B 공식 문헌·규칙 → Step C RuleCompiler 의견 합성 → V4~V6.
  * 8K 이하 사례는 청크 Map 없이 패스트패스로 실행한다.
  */

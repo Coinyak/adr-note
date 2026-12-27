@@ -131,12 +131,10 @@ describe('PR A3: 병변 크기 cm와 환자 신장 cm를 직접 연결 맥락으
       const grounding = buildPatientMeasureGrounding(rawText);
       const patientBad: Record<string, unknown> = { height: badHeight };
       const checkedBad = validatePatientNumericFields(patientBad, grounding, rawText);
-      expect(checkedBad.cleared, `${rawText} patient bad cleared`).toBe(false);
       expect(checkedBad.warnings.length, `${rawText} patient bad warnings`).toBeGreaterThan(0);
       expect(patientBad.height, `${rawText} patient bad kept`).toBe(badHeight);
       const patientGood: Record<string, unknown> = { height: goodHeight };
       const checkedGood = validatePatientNumericFields(patientGood, grounding, rawText);
-      expect(checkedGood.cleared, `${rawText} patient good`).toBe(false);
       expect(checkedGood.warnings, `${rawText} patient good warnings`).toEqual([]);
     }
 

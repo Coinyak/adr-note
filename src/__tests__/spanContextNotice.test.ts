@@ -100,14 +100,14 @@ describe('인용 바로잡기', () => {
     expect(row.evidenceSpans).toEqual([{ spanId: 'S0002', quote: '합성약 A 투여함' }]);
   });
 
-  test('공백·구두점·기호 차이만 있는 인용은 원문 글자로 되돌리고 글자·숫자가 다른 인용은 경고로 남긴다', () => {
+  test('공백·구두점 차이만 있는 인용은 원문 글자로 되돌리고 글자·숫자가 다른 인용은 경고로 남긴다', () => {
     const order = [{ spanId: 'S0001', rawExcerpt: '합성약 A 25mg\t투약함. 합성약 B 80mg' }];
-    for (const quote of ['합성약 A 2 5mg 투약함', '합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {
+    for (const quote of ['합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {
       const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote }] }], order);
       expect(row.evidenceSpans, quote).toEqual([{ spanId: 'S0001', quote: '합성약 A 25mg\t투약함' }]);
       expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok, quote).toBe(true);
     }
-    for (const quote of ['합성약 A 50mg 투약함', '합성약 A 80mg']) {
+    for (const quote of ['합성약 A 50mg 투약함', '합성약 A 80mg', '합성약 A 2 5mg 투약함']) {
       const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote }] }], order);
       expect(row.evidenceSpans, quote).toEqual([{ spanId: 'S0001', quote }]);
       const checked = verifySpanConTextGuard({ suspectRows: [row], spans: order });

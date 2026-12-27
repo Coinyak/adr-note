@@ -2,6 +2,7 @@ import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
+import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
 import { keepTableValues } from '../domain/verification/previousRows';
@@ -82,6 +83,12 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
       warning,
     };
   }
+  if (proposal.kind === 'patient') {
+    const [warning] = validatePatientNumericFields(
+      proposal.payload.patient as Record<string, unknown> | undefined, buildPatientMeasureGrounding(source, prev.meta), source,
+    ).warnings;
+    if (warning) return { proposal: { ...proposal, warning }, blocked: true, warning };
+  }
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;
     const detail = typeof proposal.payload.revisedDetail === 'string' ? proposal.payload.revisedDetail : undefined;
@@ -116,8 +123,9 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
   return {
     ...next,
     pendingProposals: (next.pendingProposals || []).map((item) =>
+      // 적용 단계가 이유를 남기고 보류한 제안은 적용된 것으로 바꾸지 않는다.
       item.id === proposal.id
-        ? { ...item, payload: proposal.payload, applied: true, rejected: false, blocked: false, warning }
+        ? { ...item, payload: proposal.payload, blocked: false, ...(item.applied ? { rejected: false, warning } : {}) }
         : item),
   };
 }

@@ -1,0 +1,26 @@
+import type { MetaField } from '../types/adr';
+import type { ParsedPatientPatch } from '../utils/adrResponseParser';
+
+const FIELDS = [['체중', 'weight'], ['키', 'height']] as const;
+
+const read = (value = '') => ({
+  amount: value.match(/\d+(?:\.\d+)?/)?.[0],
+  unit: value.match(/kg|cm|lb|킬로|센티|m(?![a-z])/i)?.[0].toLowerCase(),
+});
+
+/** 평가자가 적은 체중·키와 숫자나 단위가 다른 AI 값을 빼고, 어떤 값을 지켰는지 알려 준다. */
+export function keepMeasures(existing: readonly MetaField[], patch: ParsedPatientPatch): { rest: ParsedPatientPatch; warning?: string } {
+  const rest = { ...patch };
+  const kept: string[] = [];
+  for (const [label, field] of FIELDS) {
+    const value = existing.find((item) => item.k === label)?.v;
+    const [mine, incoming] = [read(value), read(patch[field])];
+    if (!mine.amount || !incoming.amount) continue;
+    if (Number(mine.amount) === Number(incoming.amount) && (!mine.unit || !incoming.unit || mine.unit === incoming.unit)) continue;
+    kept.push(`${label} ${value}(AI 값 ${patch[field]?.trim()})`);
+    delete rest[field];
+  }
+  return kept.length > 0
+    ? { rest, warning: `적어 둔 값을 유지했습니다: ${kept.join(', ')}. 어느 값이 맞는지 확인해 주세요.` }
+    : { rest };
+}

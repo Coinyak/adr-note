@@ -147,7 +147,7 @@ export interface LongEmrPipelineOutput {
   /** Step C 의견만 실패해 검증된 표를 유지하고 기존 의견·평가를 보존한 상태. */
   opinionMissing?: boolean;
   opinionError?: string;
-  /** V3 보류로 비워진 행 필드·텍스트와 사유(사용자 확인·거절용). */
+  /** 평가자가 적은 값을 남긴 칸에서 AI가 다르게 적은 값(사용자 확인용). */
   numericHold?: NumericHoldInfo;
 }
 
