@@ -20,7 +20,7 @@ describe('AI에게 쓰기 전에 알려 주는 내용', () => {
 
   test('중단 뒤 반응을 볼 수 없으면 Probable이 아니라고 알려 준다', () => {
     const probable = WHO_UMC_CRITERIA_RULE.split('\n').find((line) => line.includes('Probable (상당히 확실함)'));
-    expect(probable).toContain('의심약을 계속 썼거나, 끊었다는 기록이 없거나, 끊은 뒤의 경과를 모르면');
+    expect(probable).toContain('의심약을 같은 용량으로 계속 썼거나, 중단·감량 기록이 없거나, 중단·감량 뒤의 경과를 모르면');
   });
 
   test('이름은 기록의 표기를 쓰고, 계속 쓴 약의 조치는 용량변경없음이라고 알려 준다', () => {
