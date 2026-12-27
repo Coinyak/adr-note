@@ -195,6 +195,26 @@ export function unitFromCell(cellText: string, deps: LabTableDeps, extraUnits?: 
   return match ? deps.normalizeAnalyteUnit(match[1]) : '';
 }
 
+/** 값 끝(`pos`) 바로 뒤가 단일 탭 구분자이고 다음 칸 전체가 명시적 단위일 때만 읽는다. 줄·빈 칸·다음 칸은 넘지 않는다. */
+export function adjacentUnitCell(
+  text: string,
+  pos: number,
+  deps: LabTableDeps,
+  extraUnits?: readonly string[],
+): { unit: string; end: number } | null {
+  let cursor = pos;
+  while (cursor < text.length && (text[cursor] === ' ' || text[cursor] === '\u00A0')) cursor += 1;
+  if (text[cursor] !== '\t') return null;
+  const cellStart = cursor + 1;
+  let cellEnd = cellStart;
+  while (cellEnd < text.length && text[cellEnd] !== '\t' && text[cellEnd] !== '\r' && text[cellEnd] !== '\n') cellEnd += 1;
+  let trimmedEnd = cellEnd;
+  while (trimmedEnd > cellStart && /\s/.test(text[trimmedEnd - 1])) trimmedEnd -= 1;
+  if (trimmedEnd <= cellStart) return null;
+  const unit = unitFromCell(text.slice(cellStart, trimmedEnd), deps, extraUnits);
+  return unit ? { unit, end: trimmedEnd } : null;
+}
+
 export function hasDateCell(cell: TableCell, colHeaderText?: string): boolean {
   return cell.hasDate && !(cell.compactDateOnly && colHeaderText && isIdentifierLabel(colHeaderText));
 }

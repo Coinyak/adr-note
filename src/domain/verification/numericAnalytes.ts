@@ -15,6 +15,7 @@ import { BASE_LAB_UNIT_SRC, buildLabUnitSource } from './numericUnits';
 import { intervalLengthAt } from './numericDates';
 import { createLabelDateBlanker, VALUE_END_SOURCE } from './numericLabelDates';
 import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
+import { adjacentUnitCell } from './numericLabTableCells';
 import { extractVitalReadings } from './numericVitalTable';
 
 export { buildSourceSpanEntries } from './numericSpanEntries';
@@ -28,8 +29,7 @@ export const SPACE_THOUSANDS_RE = /^[1-9]\d{0,2}(?:[ \u00A0]\d{3})+(?!\d)(?:\.\d
 const UNIT_TOKEN_SRC = BASE_LAB_UNIT_SRC;
 const unitSourceFor = (extraUnits?: readonly string[]) =>
   (extraUnits?.length ? buildLabUnitSource(extraUnits) : UNIT_TOKEN_SRC);
-/** 표에서는 단위가 값의 다음 칸(탭 뒤)에 온다. 줄은 넘지 않는다. */
-const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:[^\S\r\n]*(${unitSourceFor(extraUnits)}))?`;
+const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:[^\S\r\n\t]*(${unitSourceFor(extraUnits)}))?`;
 const makeScalarCellRe = (extraUnits?: readonly string[]) =>
   new RegExp(`^${CMP_BEFORE_SRC}${NUM_SRC}${CMP_AFTER_SRC}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER_SRC}$`, 'i');
 const BASE_SCALAR_CELL_RE = makeScalarCellRe();
@@ -357,13 +357,14 @@ export function extractAnalyteEntriesWithSuppressed(
     for (const match of readable.matchAll(regex)) {
       const start = match.index ?? 0;
       if (isSuppressed(start)) continue;
-      const end = start + match[0].trimEnd().length;
+      let end = start + match[0].trimEnd().length;
       if (compound) {
         push(analyte, { raw: text.slice(start, end), value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end });
         continue;
       }
       const matchWithIndices = match as MatchWithIndices;
       const [numStart, numEnd] = matchWithIndices.indices![2]!;
+      const extraUnits = LAB_TABLE_DEPS.specs.find((spec) => spec.analyte === analyte)?.extraUnits;
       if (isClockNumberSpan(text, numStart, numEnd)) continue;
       if (match[1] && /^[^\s\p{L}\p{N}]+$/u.test(match[1])) {
         const symRun = text.slice(Math.max(0, numStart - 16), numStart).match(/([^\s\p{L}\p{N}]+)\s*$/u)?.[1] ?? '';
@@ -372,6 +373,7 @@ export function extractAnalyteEntriesWithSuppressed(
       if (RELATIVE_TAIL_RE.test(text.slice(numEnd, numEnd + 16))) continue;
       const rangeBounds = rangeBoundsAt(readable, numStart, numEnd);
       let rangeUnit = '';
+      let rangeEndPos: number | undefined;
       if (rangeBounds) {
         const rangeTail = readable.slice(numEnd, numEnd + 40).match(RANGE_END_RE);
         if (!rangeTail) continue;
@@ -379,24 +381,25 @@ export function extractAnalyteEntriesWithSuppressed(
         const tail = text.slice(rangeEnd, rangeEnd + 28);
         const secondStart = rangeEnd - rangeTail[1].length;
         const unitTail = tail.match(ALL_UNIT_TAIL_RE);
+        const adjacent = !unitTail ? adjacentUnitCell(text, rangeEnd, LAB_TABLE_DEPS, extraUnits) : null;
         const unitRaw = unitTail && analyteAcceptsUnit(analyte, unitTail[1]) ? unitTail[1] : '';
         const invalidRange = isClockNumberSpan(text, secondStart, rangeEnd)
           || RELATIVE_TAIL_RE.test(tail.slice(0, 16))
           || intervalLengthAt(text.slice(secondStart, secondStart + 24)) > 0
-          || (!unitRaw && !RANGE_VALUE_END_RE.test(tail.slice(0, 16)));
+          || (!unitRaw && !adjacent && !RANGE_VALUE_END_RE.test(tail.slice(0, 16)));
         if (invalidRange) continue;
-        rangeUnit = unitRaw ? normalizeAnalyteUnit(unitRaw) : '';
+        rangeUnit = unitRaw ? normalizeAnalyteUnit(unitRaw) : (adjacent?.unit ?? '');
+        rangeEndPos = adjacent ? adjacent.end : rangeEnd + (unitRaw ? unitTail![0].length : 0);
         if (isSource) {
-          const fullEnd = rangeEnd + (unitRaw ? unitTail![0].length : 0);
           push(analyte, {
-            raw: text.slice(start, fullEnd),
+            raw: text.slice(start, rangeEndPos),
             value: `${rangeBounds[0]}~${rangeBounds[1]}`,
             readings: rangeBounds,
             rangeBounds,
             comparator: normalizeComparator(match[1] ?? ''),
             unit: rangeUnit,
             start,
-            end: fullEnd,
+            end: rangeEndPos,
           });
           continue;
         }
@@ -406,14 +409,17 @@ export function extractAnalyteEntriesWithSuppressed(
       const comparator = normalizeComparator(match[1] ?? '')
         || normalizeComparator(match[3] ?? '')
         || normalizeComparator(match[5] ?? '');
+      const scalarEnd = matchWithIndices.indices?.[3]?.[1] ?? numEnd;
+      const adjacentUnit = !match[4] && !rangeBounds ? adjacentUnitCell(text, scalarEnd, LAB_TABLE_DEPS, extraUnits) : null;
+      if (adjacentUnit) end = Math.max(end, adjacentUnit.end);
       push(analyte, {
         raw: text.slice(start, end),
         value,
         ...(readings ? { readings } : {}),
-        ...(rangeBounds ? { rangeBounds } : {}),
+        ...(rangeBounds ? { rangeBounds, rangeEnd: rangeEndPos } : {}),
         ...(rangeBounds && rangeUnit ? { rangeUnit } : {}),
         comparator,
-        unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
+        unit: match[4] ? normalizeAnalyteUnit(match[4]) : (adjacentUnit?.unit ?? ''),
         start,
         end,
       });

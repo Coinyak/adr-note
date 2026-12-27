@@ -11,6 +11,8 @@ export interface AnalyteEntry {
   rangeBounds?: readonly [string, string];
   /** 출력 범위 표기 뒤에서 읽힌 단위(정규화된 문자열). 첫 값만 담는 스칼라 `unit`과 분리한다. */
   rangeUnit?: string;
+  /** 출력 범위 표기 전체의 끝 위치(단위 포함). `end`는 첫 값 스칼라 끝을 유지한다. */
+  rangeEnd?: number;
   comparator: EvidenceComparator;
   unit: string;
   start: number;
@@ -89,10 +91,16 @@ export function comparatorAround(text: string, start: number, end: number): Evid
   return comparatorBefore(text, start) || comparatorAfter(text, end);
 }
 
-/** 시각(`08:30`, `14:20:05`)의 일부인 숫자인지 확인한다. */
+const TWELVE_HOUR_RE = /^(?:0?[1-9]|1[0-2])$/;
+const MERIDIEM_AFTER_RE = /^[^\S\r\n\t]*(?:[ap]m|[ap]\.m\.)(?![A-Za-z0-9_]|[^\S\r\n\t]*\/[^\S\r\n\t]*[A-Za-z])/i;
+
+/** 시각(`08:30`, `14:20:05`, `9am`, `9 am`, `12 PM`, `9 a.m.`)의 일부인 숫자인지 확인한다. */
 export function isClockNumberSpan(text: string, start: number, end: number): boolean {
-  return (start >= 2 && /\d:/.test(text.slice(start - 2, start)))
-    || (end + 1 < text.length && /:\d/.test(text.slice(end, end + 2)));
+  if ((start >= 2 && /\d:/.test(text.slice(start - 2, start)))
+    || (end + 1 < text.length && /:\d/.test(text.slice(end, end + 2)))) return true;
+  if (!TWELVE_HOUR_RE.test(text.slice(start, end))) return false;
+  if (start > 0 && /[A-Za-z0-9._]/.test(text[start - 1])) return false;
+  return MERIDIEM_AFTER_RE.test(text.slice(end, end + 24));
 }
 
 export const RANGE_VALUE_RE = /(?<=\d)[^\S\n]*(?:~|–|—|-)[^\S\n]*(?=\d)/;
