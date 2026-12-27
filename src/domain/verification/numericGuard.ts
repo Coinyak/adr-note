@@ -22,6 +22,7 @@ import {
 } from './numericEvidence';
 import { buildDoseGrounding, fieldContainsDoseToken, isDirectlySupportedByRowQuote, validateDoseAgainstRowQuotes, validateDoseText } from './numericDosing';
 import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
+import { createOwnRowEvidence, rowText } from './numericOwnRow';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 export interface NumericFormulationInput {
@@ -210,8 +211,6 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind, ta
 const isNarrativeKind = (kind: OutputSource['kind']): boolean =>
   kind === 'opinion' || kind === 'detail';
 
-const rowText = (row: RowRecord | undefined) => Object.values(row ?? {}).filter((value) => typeof value === 'string').join('\n');
-
 export interface NumericFieldViolationDetails {
   reason?: unknown;
   analyte?: unknown;
@@ -302,11 +301,14 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const rangeIndexFor = (item: OutputSource) => item.rowKey
     ? (rawWholeRangeIndex ??= buildUnreadNumericIndex([...spanTexts.entries()].filter(([id]) => id !== 'confirmed').map(([, t]) => t).join('\n'), knownDrugs))
     : (wholeRangeIndex ??= buildUnreadNumericIndex([...spanTexts.values()].join('\n'), knownDrugs));
-  const unreadFor = (item: OutputSource, scoped: boolean, skipConfirmed = false) =>
-    (scoped ? item.citedSpanIds.filter((id) => spanTexts.has(id)) : [...spanTexts.keys()].filter((id) => !(skipConfirmed || item.rowKey) || id !== 'confirmed')).map((id) => {
+  const unreadFor = (item: OutputSource, scoped: boolean, skipConfirmed = false) => {
+    const skip = skipConfirmed || Boolean(item.rowKey);
+    const pool = scoped ? item.citedSpanIds : [...spanTexts.keys()];
+    return pool.filter((id) => spanTexts.has(id) && (!skip || id !== 'confirmed')).map((id) => {
       if (!unreadCache.has(id)) unreadCache.set(id, buildUnreadNumericIndex(spanTexts.get(id) ?? '', knownDrugs));
       return unreadCache.get(id)!;
     });
+  };
   const hasStructuredRows = Boolean(input.adrRows?.length || input.suspectRows?.length || input.concomRows?.length);
   const skipJsonOutput = hasStructuredRows && Boolean(input.outputText && /^\s*\{/.test(input.outputText));
   const sources: OutputSource[] = [
@@ -349,7 +351,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       }
       if (outputEntries.size === 0) continue;
       // 어느 행의 값인지 갈려도 평가자가 적은 값이면 지우지 않고 알리기만 한다.
-      const own = extractAnalyteEntries((item.candidates ?? []).map(rowText).join('\n'));
+      const ownEvidence = createOwnRowEvidence(item.candidates, knownDrugs);
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
       const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
@@ -362,28 +364,27 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           ? citedWithAnalyte
           : citedWithAnalyte.length > 0 ? citedWithAnalyte : allSpansWithAnalyte;
         for (const entry of entries) {
-          const evaluators = (own.get(analyte) ?? []).some((allowed) => analyteEntriesMatch(entry, allowed));
           const entryLabel = formatAnalyteEntry(entry);
-          const base = {
-            kind: item.kind,
-            ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-            ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-            ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
-            ...(item.field ? { field: item.field } : {}),
-            citedSpanIds: item.citedSpanIds,
-            analyte,
-            value: entryLabel,
-          };
+          const base = { ...outputTargetOf(item), analyte, value: entryLabel };
+          const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
+          const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           if (entry.rangeBounds) {
+            const rangeUnit = entry.rangeUnit ?? entry.unit;
             const idx = rangeIndexFor(item);
-            if (entry.rangeBounds.every((bound) => idx.hasAnalyteRangeBound(analyte, bound))) continue;
-            const rangeText = `${entry.rangeBounds[0]}~${entry.rangeBounds[1]}${entry.unit}`;
-            const advisory = item.kind === 'opinion' && usableSpans.length === 0;
+            if (entry.rangeBounds.every((bound) => idx.hasAnalyteRangeBound(analyte, bound, rangeUnit))) continue;
+            const ownHit = ownEvidence.hasRange(analyte, entry.rangeBounds, rangeUnit);
+            if (ownHit && usableSpans.length === 0) continue;
+            const rangeText = `${entry.rangeBounds[0]}~${entry.rangeBounds[1]}${rangeUnit}`;
+            const advisory = ownHit || (item.kind === 'opinion' && usableSpans.length === 0);
+            const message = ownHit
+              ? `${item.label}에 평가자가 적은 ${analyte} 범위(${rangeText})가 원문(${allowedLabels.join(', ')})과 다릅니다. 확인하세요.`
+              : `${fieldLabel}의 ${analyte} 범위(${rangeText})${advisory ? '를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.' : '에 대한 원문 근거가 없습니다.'}`;
             pushViolation(`range|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${rangeText}`,
-              { code: 'V3', severity: advisory ? 'warning' : 'error', message: `${fieldLabel}의 ${analyte} 범위(${rangeText})${advisory ? '를 원문에서 찾지 못했습니다. 맞는지 확인해 주세요.' : '에 대한 원문 근거가 없습니다.'}`, rowKey: item.rowKey ?? item.label, details: { ...base, expected: [], reason: usableSpans.length === 0 ? 'missing_evidence' : 'contradiction' } },
+              { code: 'V3', severity: advisory ? 'warning' : 'error', message, rowKey: item.rowKey ?? item.label, details: { ...base, expected: ownHit ? allowedLabels : [], reason: usableSpans.length === 0 ? 'missing_evidence' : 'contradiction' } },
               advisory ? undefined : rangeText);
             continue;
           }
+          const evaluators = ownEvidence.hasScalar(analyte, entry);
           const unreadCheck = () => unreadFor(item, scopedToCitations).some((idx) => idx.hasAnalyteNumber(analyte, entryValueCandidates(entry), entry.unit));
           if (usableSpans.length === 0) {
             if (evaluators) continue;
@@ -402,11 +403,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             );
             continue;
           }
-          const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
           if (allowedEntries.some((allowed) => analyteEntriesMatch(entry, allowed))) continue;
           const unreadHit = !evaluators && unreadCheck();
           const advisory = evaluators || unreadHit;
-          const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           const message = evaluators
             ? `${item.label}에 평가자가 적은 ${analyte} 수치(${entryLabel})가 원문(${allowedLabels.join(', ')})과 다릅니다. 확인하세요.`
             : unreadHit ? unreadNumericMessage(fieldLabel, entryLabel) : `${fieldLabel}의 ${analyte} 수치(${entryLabel})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`;

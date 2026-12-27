@@ -1,6 +1,5 @@
 import { findCompoundStrengths, findSingleDosages } from '../../utils/clinicalInvariantRules.mjs';
 import {
-  compileUnitToken,
   formulationMentionsIn,
   isClockNumberSpan,
   isReferenceNumericContext,
@@ -12,7 +11,9 @@ import {
   type AnalyteEntry,
   type EvidenceComparator,
 } from './numericEvidence';
-import { createLabelDateBlanker } from './numericLabelDates';
+import { BASE_LAB_UNIT_SRC, buildLabUnitSource } from './numericUnits';
+import { intervalLengthAt } from './numericDates';
+import { createLabelDateBlanker, VALUE_END_SOURCE } from './numericLabelDates';
 import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
 import { extractVitalReadings } from './numericVitalTable';
 
@@ -20,16 +21,14 @@ export { buildSourceSpanEntries } from './numericSpanEntries';
 export type { AnalyteEntry };
 
 const CMP_BEFORE_SRC = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|less\s+than|lower\s+than|below|under|greater\s+than|higher\s+than|above|over|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)[^\S\n]*)?`;
-const CMP_AFTER_SRC = String.raw`(?:[^\S\n]*[을를](?=[^\S\n]*초과))?[^\S\n]*(이하|미만|이상|초과)?`;
+const CMP_AFTER_SRC = String.raw`(?:[^\S\r\n\t]*[을를](?=[^\S\r\n\t]*초과))?[^\S\r\n\t]*(이하|미만|이상|초과)?`;
 const CMP_UNIT_AFTER_SRC = String.raw`(?:[^\S\n]*[을를](?=[^\S\n]*초과))?[^\S\n]*(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
 export const NUM_SRC = String.raw`([1-9]\d{0,2}(?:[ \u00A0]\d{3})+(?!\d)(?:\.\d+)?(?![^\S\n]*(?:~|–|—|-)[^\S\n]*\d)|(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
 export const SPACE_THOUSANDS_RE = /^[1-9]\d{0,2}(?:[ \u00A0]\d{3})+(?!\d)(?:\.\d+)?$/;
-const UNIT_TOKEN_SRC = String.raw`\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C`;
-
-const unitSourceFor = (extraUnits?: readonly string[]) => (extraUnits?.length
-  ? `${[...extraUnits].sort((a, b) => b.length - a.length).map(compileUnitToken).join('|')}|${UNIT_TOKEN_SRC}`
-  : UNIT_TOKEN_SRC);
-const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:\s*(${unitSourceFor(extraUnits)}))?`;
+const UNIT_TOKEN_SRC = BASE_LAB_UNIT_SRC;
+const unitSourceFor = (extraUnits?: readonly string[]) =>
+  (extraUnits?.length ? buildLabUnitSource(extraUnits) : UNIT_TOKEN_SRC);
+const unitPatternFor = (extraUnits?: readonly string[]) => String.raw`(?:[^\S\r\n\t]*(${unitSourceFor(extraUnits)}))?`;
 const makeScalarCellRe = (extraUnits?: readonly string[]) =>
   new RegExp(`^${CMP_BEFORE_SRC}${NUM_SRC}${CMP_AFTER_SRC}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER_SRC}$`, 'i');
 const BASE_SCALAR_CELL_RE = makeScalarCellRe();
@@ -69,13 +68,11 @@ const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: 
 ];
 
 const ALL_EXTRA_UNITS = [...new Set(ANALYTE_DEFS.flatMap((def) => def.extraUnits ?? []))];
-export const ALL_UNIT_TAIL_RE = new RegExp(
-  `^[^\\S\\n]*(${[...new Set([...ALL_EXTRA_UNITS.map(compileUnitToken), ...UNIT_TOKEN_SRC.split('|')])].sort((a, b) => b.length - a.length).join('|')})`,
-  'i',
-);
+export const ALL_UNIT_TAIL_RE = new RegExp(`^[^\\S\\r\\n\\t]*(${buildLabUnitSource(ALL_EXTRA_UNITS)})`, 'i');
 const BARE_IU_UNIT_RE = /^[^\S\n]*(?:IU|U)(?:\/L)?(?![A-Za-z0-9_])/i;
 /** 상대 단위: 붙은 배, 띄어 쓴 독립 배, fold/-fold, ×+글자, 숫자에 붙은 x(+공백)+글자. */
 export const RELATIVE_TAIL_RE = /^(?:배|[ \u00A0]+배(?=$|[^가-힣])|[ \u00A0]*-?fold\b|[ \u00A0]*×[ \u00A0]*[A-Za-z가-힣]|x[ \u00A0]*[A-Za-z가-힣])/i;
+const RANGE_VALUE_END_RE = new RegExp(`^${VALUE_END_SOURCE}`, 'iu');
 
 const UNIT_EXACT_BY_ANALYTE = new Map(
   ANALYTE_DEFS.map((def) => [def.analyte, new RegExp(`^(?:${unitSourceFor(def.extraUnits)})$`, 'i')]),
@@ -252,20 +249,21 @@ function findSlashAnalyteGroups(text: string, readable = blankLabelDates(text)):
       }
     }
 
-    const hasNonLabDoseUnit = !hasLabOrIuUnit && (() => {
-      const valueSlice = text.slice(valStart, Math.min(text.length, end + 16));
+    const allKnown = names.every((name): name is string => name !== null);
+    const valueSlice = text.slice(valStart, Math.min(text.length, end + 16));
+    // 모든 이름이 검사로 확인되지 않았고 공용 복합제 파서가 단위를 읽으면 약물 농도로 보고 용량 검증을 막지 않는다.
+    const hasDoseUnit = (() => {
       const compoundHit = findCompoundStrengths(valueSlice).find((item) => item.index === 0);
       if (compoundHit) return Boolean(compoundHit.unit);
-      return findSingleDosages(valueSlice).some((item) => item.index === 0);
+      return !hasLabOrIuUnit && findSingleDosages(valueSlice).some((item) => item.index === 0);
     })();
-    const suppressDose = hasLabOrIuUnit || !hasNonLabDoseUnit;
+    const suppressDose = hasDoseUnit ? (hasLabOrIuUnit && allKnown) : true;
 
     const resolvedValues = parsed.values.map((item, idx) => ({
       comparator: item.comparator,
       ...parseNumberToken(item.rawNum, idx < parsed.values.length - 1 || hasLabOrIuUnit),
     }));
 
-    const allKnown = names.every((name): name is string => name !== null);
     const distinct = allKnown && new Set(names).size === names.length;
     const hasRelative = !unitRaw && parsed.values.some((item) => RELATIVE_TAIL_RE.test(text.slice(item.numEnd, item.numEnd + 16)));
     lastGroupEnd = end;
@@ -339,13 +337,11 @@ export function extractAnalyteEntriesWithSuppressed(
     if (!out.has(analyte)) out.set(analyte, []);
     out.get(analyte)!.push(entry);
   };
-  let suppressedRanges: Array<{ start: number; end: number }> = [];
-  let tableSuppressedRanges: Array<{ start: number; end: number }> = [];
+  const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
+  const tableSuppressedRanges = [...table.suppressedRanges];
+  const suppressedRanges = [...table.suppressedRanges];
+  for (const item of table.entries) push(item.analyte, item.entry);
   if (isSource) {
-    const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
-    tableSuppressedRanges = [...table.suppressedRanges];
-    suppressedRanges = table.suppressedRanges;
-    for (const item of table.entries) push(item.analyte, item.entry);
     for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
   }
   const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
@@ -374,12 +370,22 @@ export function extractAnalyteEntriesWithSuppressed(
       }
       if (RELATIVE_TAIL_RE.test(text.slice(numEnd, numEnd + 16))) continue;
       const rangeBounds = rangeBoundsAt(readable, numStart, numEnd);
-      if (isSource && rangeBounds) {
+      let rangeUnit = '';
+      if (rangeBounds) {
         const rangeTail = readable.slice(numEnd, numEnd + 40).match(RANGE_END_RE);
-        if (rangeTail) {
-          const rangeEnd = numEnd + rangeTail[0].length;
-          const unitTail = text.slice(rangeEnd, rangeEnd + 28).match(ALL_UNIT_TAIL_RE);
-          const unitRaw = unitTail && analyteAcceptsUnit(analyte, unitTail[1]) ? unitTail[1] : '';
+        if (!rangeTail) continue;
+        const rangeEnd = numEnd + rangeTail[0].length;
+        const tail = text.slice(rangeEnd, rangeEnd + 28);
+        const secondStart = rangeEnd - rangeTail[1].length;
+        const unitTail = tail.match(ALL_UNIT_TAIL_RE);
+        const unitRaw = unitTail && analyteAcceptsUnit(analyte, unitTail[1]) ? unitTail[1] : '';
+        const invalidRange = isClockNumberSpan(text, secondStart, rangeEnd)
+          || RELATIVE_TAIL_RE.test(tail.slice(0, 16))
+          || intervalLengthAt(text.slice(secondStart, secondStart + 24)) > 0
+          || (!unitRaw && !RANGE_VALUE_END_RE.test(tail.slice(0, 16)));
+        if (invalidRange) continue;
+        rangeUnit = unitRaw ? normalizeAnalyteUnit(unitRaw) : '';
+        if (isSource) {
           const fullEnd = rangeEnd + (unitRaw ? unitTail![0].length : 0);
           push(analyte, {
             raw: text.slice(start, fullEnd),
@@ -387,12 +393,12 @@ export function extractAnalyteEntriesWithSuppressed(
             readings: rangeBounds,
             rangeBounds,
             comparator: normalizeComparator(match[1] ?? ''),
-            unit: unitRaw ? normalizeAnalyteUnit(unitRaw) : '',
+            unit: rangeUnit,
             start,
             end: fullEnd,
           });
+          continue;
         }
-        continue;
       }
       // 산문 공백 천단위는 단위가 붙어도 확정하지 않고 항상 두 후보를 둔다.
       const { value, readings } = parseNumberToken(match[2], false);
@@ -404,6 +410,7 @@ export function extractAnalyteEntriesWithSuppressed(
         value,
         ...(readings ? { readings } : {}),
         ...(rangeBounds ? { rangeBounds } : {}),
+        ...(rangeBounds && rangeUnit ? { rangeUnit } : {}),
         comparator,
         unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
         start,

@@ -55,7 +55,7 @@ export interface LabTableExtractionResult {
 const MARKDOWN_DIVIDER_RE = /^\|?[\s:|-]+\|?$/;
 const LEADING_FLAG_RE = /^(?:critical|high|low|\((?:H|L|HH|LL|Critical)\)|[▲▼↑↓*])\s*/i;
 const TRAILING_FLAG_RE = /\s*(?:\((?:H|L|HH|LL|Critical)\)|(?<=\s)(?:HH|LL|H|L|Critical)|[▲▼↑↓*])+$/i;
-const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp }>();
+const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp; tail: RegExp }>();
 
 function unitRegexes(deps: LabTableDeps, extraUnits?: readonly string[]) {
   const source = extraUnits?.length ? `${deps.unitTokenSource}|${extraUnits.map(compileUnitToken).join('|')}` : deps.unitTokenSource;
@@ -65,6 +65,7 @@ function unitRegexes(deps: LabTableDeps, extraUnits?: readonly string[]) {
       pure: new RegExp(`^\\(?\\s*(${source})\\s*\\)?$`, 'i'),
       suffix: new RegExp(`\\s+(${source})$`, 'i'),
       paren: new RegExp(`[(\\[]\\s*(${source})\\s*[)\\]]`, 'i'),
+      tail: new RegExp(`(?:^|[^A-Za-z])(?:${source})$`, 'i'),
     };
     UNIT_RE_CACHE.set(source, compiled);
   }
@@ -232,8 +233,11 @@ export function alignCellToHeader(row: TableRow, header: TableRow, targetCol: nu
   return bestCell;
 }
 
-export function stripAbnormalFlags(raw: string): string {
-  return raw.trim().replace(LEADING_FLAG_RE, '').replace(TRAILING_FLAG_RE, '').trim();
+export function stripAbnormalFlags(raw: string, deps?: LabTableDeps, extraUnits?: readonly string[]): string {
+  const value = raw.trim().replace(LEADING_FLAG_RE, '').trim();
+  const tailUnitRe = deps ? unitRegexes(deps, extraUnits).tail : null;
+  if (tailUnitRe?.test(value)) return value;
+  return value.replace(TRAILING_FLAG_RE, '').trim();
 }
 
 export function isRangeCell(cell: TableCell): boolean {
@@ -245,7 +249,7 @@ export function isNumericOrPlaceholderCell(cell: TableCell, deps: LabTableDeps, 
   const raw = cell.text.trim();
   const extraUnits = spec ? spec.extraUnits : deps.allExtraUnits;
   if (!raw || /^[-–—]+$/.test(raw) || unitFromCell(raw, deps, extraUnits)) return true;
-  const cleaned = stripAbnormalFlags(raw);
+  const cleaned = stripAbnormalFlags(raw, deps, extraUnits);
   if (!cleaned) return true;
   if (RANGE_VALUE_RE.test(cleaned) && /^[\d.,\s~–—-]+$/.test(cleaned)) return true;
   const scalarRe = spec ? spec.scalarCellRe : deps.allScalarCellRe;
@@ -260,7 +264,7 @@ export function parseLabCellValue(
 ): AnalyteEntry | null {
   const raw = cell.text.trim();
   if (!raw || /^[-–—]+$/.test(raw)) return null;
-  const cleaned = stripAbnormalFlags(raw);
+  const cleaned = stripAbnormalFlags(raw, deps, spec.extraUnits);
   if (!cleaned) return null;
   if (spec.compound) {
     const match = cleaned.match(deps.compoundCellRe);
@@ -283,7 +287,7 @@ export function rowUnitHint(cells: readonly TableCell[], skipCols: ReadonlySet<n
   const suffixRe = unitRegexes(deps, extraUnits).suffix;
   for (let i = 0; i < cells.length; i += 1) {
     if (skipCols.has(i) || !isRangeCell(cells[i])) continue;
-    const unit = stripAbnormalFlags(cells[i].text).match(suffixRe)?.[1];
+    const unit = stripAbnormalFlags(cells[i].text, deps, extraUnits).match(suffixRe)?.[1];
     if (unit) return deps.normalizeAnalyteUnit(unit);
   }
   return '';

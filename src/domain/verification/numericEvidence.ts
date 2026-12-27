@@ -9,6 +9,8 @@ export interface AnalyteEntry {
   readings?: readonly string[];
   /** 범위(a~b, a-b)로 읽힌 경우의 양 끝 숫자(정규화된 문자열). */
   rangeBounds?: readonly [string, string];
+  /** 출력 범위 표기 뒤에서 읽힌 단위(정규화된 문자열). 첫 값만 담는 스칼라 `unit`과 분리한다. */
+  rangeUnit?: string;
   comparator: EvidenceComparator;
   unit: string;
   start: number;
@@ -34,21 +36,20 @@ export function normalizeComparator(raw: string): EvidenceComparator {
 }
 
 export function normalizeAnalyteUnit(raw: string): string {
-  const unit = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  const compact = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3').replace(/\s+/g, '');
   // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
-  if (unit === '/mm3' || unit === 'mm3') return '/ul';
-  if (unit === 'iu/l') return 'u/l';
-  if (unit === 'ug/l') return 'mcg/l';
-  if (unit === '℃' || unit === '°c' || unit === '도') return '°c';
-  const compact = unit.replace(/\s+/g, '');
+  if (compact === '/mm3' || compact === 'mm3') return '/ul';
+  if (compact === 'iu/l') return 'u/l';
+  if (compact === 'ug/l') return 'mcg/l';
+  if (compact === '℃' || compact === '°c' || compact === '도') return '°c';
   if (compact === 'ml/min' || compact === 'ml/분') return 'ml/min';
   if (/^ml\/min\/1\.73(?:m2|m²|㎡)$/.test(compact)) return 'ml/min/1.73m2';
-  return unit;
+  return compact;
 }
 
-/** 단위 문자열을 슬래시 양쪽 공백과 eGFR 면적 보정 위첨자 변형까지 허용하는 정규식 소스로 변환한다. */
+/** 단위 문자열을 슬래시 양쪽 수평 공백(줄·탭 제외)과 eGFR 면적 보정 위첨자 변형까지 허용하는 정규식 소스로 변환한다. */
 export const compileUnitToken = (unit: string): string =>
-  unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '\\s*\\/\\s*').replace(/1\\\.73m2/g, '1\\.73\\s*(?:m[2²]|㎡)');
+  unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '[^\\S\\r\\n\\t]*\\/[^\\S\\r\\n\\t]*').replace(/1\\\.73m2/g, '1\\.73[^\\S\\r\\n\\t]*(?:m[2²]|㎡)');
 
 const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)[\s(:]*$/i;
 const REF_AFTER_RE =
@@ -94,18 +95,18 @@ export function isClockNumberSpan(text: string, start: number, end: number): boo
     || (end + 1 < text.length && /:\d/.test(text.slice(end, end + 2)));
 }
 
-export const RANGE_VALUE_RE = /(?<=\d)\s*(?:~|–|—|-)\s*(?=\d)/;
-export const RANGE_END_RE = /^\s*(?:~|–|—|-)\s*([1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?/;
-const RANGE_START_RE = /((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?:~|–|—|-)\s*$/;
+export const RANGE_VALUE_RE = /(?<=\d)[^\S\n]*(?:~|–|—|-)[^\S\n]*(?=\d)/;
+export const RANGE_END_RE = /^[^\S\n]*(?:~|–|—|-)[^\S\n]*((?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?)/;
+const RANGE_START_RE = /((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[^\S\n]*(?:~|–|—|-)[^\S\n]*$/;
 
 /** 숫자 `[start, end)`가 범위(`a~b`, `a-b`)의 한쪽 끝이면 정규화된 양 끝 `[a, b]`를 돌려준다. */
 export function rangeBoundsAt(text: string, start: number, end: number): [string, string] | null {
   if (RANGE_VALUE_RE.test(text.slice(Math.max(0, end - 1), Math.min(text.length, end + 6)))) {
-    const other = text.slice(end, end + 24).match(RANGE_END_RE)?.[0].replace(/^\s*(?:~|–|—|-)\s*/, '');
+    const other = text.slice(end, end + 24).match(RANGE_END_RE)?.[1];
     if (other) return [normalizeNumberToken(text.slice(start, end)), normalizeNumberToken(other)];
   }
   if (RANGE_VALUE_RE.test(text.slice(Math.max(0, start - 6), start + 1))) {
-    const other = text.slice(Math.max(0, start - 24), start).match(RANGE_START_RE)?.[0].replace(/\s*(?:~|–|—|-)\s*$/, '');
+    const other = text.slice(Math.max(0, start - 24), start).match(RANGE_START_RE)?.[1];
     if (other) return [normalizeNumberToken(other), normalizeNumberToken(text.slice(start, end))];
   }
   return null;
