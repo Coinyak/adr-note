@@ -57,7 +57,7 @@ const RANGE_VALUE_RE = /(?<=\d)\s*(?:~|–|—|-)\s*(?=\d)/;
 const LEADING_FLAG_RE = /^(?:critical|high|low|\((?:H|L|HH|LL|Critical)\)|[▲▼↑↓*])\s*/i;
 const TRAILING_FLAG_RE = /\s*(?:\((?:H|L|HH|LL|Critical)\)|(?<=\s)(?:HH|LL|H|L|Critical)|[▲▼↑↓*])+$/i;
 const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp }>();
-const escapeRegex = (raw: string) => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegex = (raw: string) => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '\\s*\\/\\s*');
 
 function unitRegexes(deps: LabTableDeps, extraUnits?: readonly string[]) {
   const source = extraUnits?.length ? `${deps.unitTokenSource}|${extraUnits.map(escapeRegex).join('|')}` : deps.unitTokenSource;

@@ -1,34 +1,23 @@
 import { BUILTIN_KO_EN_GENERIC_MAP } from '../../utils/drugQuery';
 import { drugNameMatches } from '../../utils/drugNameMatch';
-import { normalizeDrugName } from './numericEvidence';
+import { canonicalDrugModifiers, DRUG_MODIFIER_RE, normalizeDrugName } from './numericEvidence';
+
+export { canonicalDrugModifiers as canonicalModifiers };
 
 const STRENGTH_RE =
   /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))(?:\/(?:\d+(?:[.,]\d+)?\s*)?[A-Za-z]+)?/gi;
 const FORM_RE =
   /(?:(?<=^|\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|바이알|앰플|시린지|프리필드|주사(?:제|액)?|캡슐|정제?|주)(?=\s|$)|(?<=[가-힣]{2})(?:서방정|서방|정|캡슐|주사제|주사액|주사|주|액|시럽)$)/gi;
 const ROUTE_RE = /\b(?:PO|IV|IM|SC|SQ|PR|oral)\b|(?:경구|정맥|피하|근육|주입)\s*(?:투여|주사)?/gi;
-const MODIFIER_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?<=^|[\s-])(?:서방정?|이알|세미|주니어|포르테)(?=$|[\s-]|정|(?:서방정?)$)|(?<=[가-힣]{2})(?:서방정?|이알|세미|주니어|포르테)(?=$|\s|정|(?:서방정?)$)/gi;
 const TRAILING_PAREN_LEFT_RE = /([\p{L}][\p{L}\p{N}\s-]{1,36}?)\s*$/u;
-
-/** 제형·함량 접미사를 정규화한다. 한쪽에만 있어도 별도 허가 품목으로 구분한다. */
-export function canonicalModifiers(raw: string): string[] {
-  const mods = new Set<string>();
-  for (const match of String(raw || '').matchAll(MODIFIER_RE)) {
-    const low = match[0].toLowerCase();
-    if (low === '서방' || low === '서방정' || low === '이알' || low === 'er' || low === 'sr' || low === 'xr' || low === 'cr') mods.add('er');
-    else if (low === '세미' || low === 'semi') mods.add('semi');
-    else if (low === '주니어' || low === 'jr') mods.add('jr');
-    else if (low === '포르테' || low === 'forte') mods.add('forte');
-  }
-  return Array.from(mods).sort();
-}
+const canonicalModifiers = canonicalDrugModifiers;
 
 function stripToBaseName(raw: string): string {
   const outside = String(raw || '').normalize('NFKC').replace(/[(\uff08][^()\uff08\uff09]*[)\uff09]/g, ' ');
   const cleaned = outside
     .replace(STRENGTH_RE, ' ')
     .replace(ROUTE_RE, ' ')
-    .replace(MODIFIER_RE, ' ')
+    .replace(new RegExp(DRUG_MODIFIER_RE.source, DRUG_MODIFIER_RE.flags), ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(FORM_RE, ' ')

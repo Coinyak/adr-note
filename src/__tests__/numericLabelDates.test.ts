@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import { buildSourceSpanEntries, extractAnalyteEntries, formatAnalyteEntry } from '../domain/verification/numericEvidence';
+import { buildSourceSpanEntries, extractAnalyteEntries, formatAnalyteEntry } from '../domain/verification/numericAnalytes';
 
 const read = (text: string, analyte: string, isSource = false) =>
   (extractAnalyteEntries(text, isSource).get(analyte) ?? []).map(formatAnalyteEntry);

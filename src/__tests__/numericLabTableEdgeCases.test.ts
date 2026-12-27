@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { dateMarkersIn, isWrittenDate } from '../domain/verification/numericDates';
-import { extractAnalyteEntries } from '../domain/verification/numericEvidence';
+import { extractAnalyteEntries } from '../domain/verification/numericAnalytes';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 
 const v3Errors = (input: Parameters<typeof verifyNumericFormulationGuard>[0]) =>

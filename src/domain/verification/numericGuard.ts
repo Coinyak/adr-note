@@ -1,26 +1,23 @@
-import {
-  findCompoundStrengths,
-  findSingleDosages,
-  normalizeDosageToken,
-} from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { isReachableDate, isWrittenDate, normalizedDatesIn, readSourceDates, unmatchedIntervals } from './numericDates';
 import {
   analyteEntriesMatch,
   buildAnalyteMap,
-  buildPatientMeasureGrounding,
   buildSourceSpanEntries,
-  confirmedCaseText,
-  deriveKnownDrugs,
   extractAnalyteEntries,
   formatAnalyteEntry,
+  type AnalyteEntry,
+} from './numericAnalytes';
+import {
+  buildPatientMeasureGrounding,
+  confirmedCaseText,
+  deriveKnownDrugs,
   formulationClaimsIn,
   formulationMentionsIn,
   isReferenceNumericContext,
-  type AnalyteEntry,
   type ConfirmedCase,
 } from './numericEvidence';
-import { buildDoseGrounding, isDirectlySupportedByRowQuote, validateDoseAgainstRowQuotes, validateDoseText } from './numericDosing';
+import { buildDoseGrounding, doseTokensIn, isDirectlySupportedByRowQuote, validateDoseAgainstRowQuotes, validateDoseText } from './numericDosing';
 import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
@@ -212,19 +209,6 @@ const isNarrativeKind = (kind: OutputSource['kind']): boolean =>
 
 const rowText = (row: RowRecord | undefined) => Object.values(row ?? {}).filter((value) => typeof value === 'string').join('\n');
 
-/** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
-function dosageTokensOf(text: string): string[] {
-  const tokens = new Set<string>();
-  for (const compound of findCompoundStrengths(text)) {
-    const token = normalizeDosageToken(compound.raw);
-    if (token) tokens.add(token);
-  }
-  for (const single of findSingleDosages(text)) {
-    if (single.token) tokens.add(single.token);
-  }
-  return Array.from(tokens);
-}
-
 export interface NumericFieldViolationDetails {
   reason?: unknown;
   analyte?: unknown;
@@ -254,7 +238,7 @@ export function fieldContainsNumericViolation(
   }
   if (reason === 'dosage') {
     const expected = String(details.value ?? '');
-    return Boolean(expected) && dosageTokensOf(text).includes(expected);
+    return Boolean(expected) && doseTokensIn(text).includes(expected);
   }
   if (reason === 'formulation') {
     const expected = String(details.value ?? '').toLowerCase();

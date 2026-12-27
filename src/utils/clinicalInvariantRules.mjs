@@ -1,8 +1,12 @@
 // 천 단위 쉼표(1,200mg)와 공백 표기(500 mg)를 같은 함량으로 정규화한다.
 const COMPOUND_CANDIDATE_RE =
   /\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*\/\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
-const SINGLE_DOSAGE_RE =
-  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_/]))(?:\s*\/\s*(?:ml|l|mg|g))?(?![A-Za-z0-9_])/gi;
+const RATE_TIME_SOURCE =
+  '(?:hrs?|hours?|h|mins?|minutes?|secs?|seconds?|s|(?:시간|분|초)(?=$|[^A-Za-z0-9_가-힣]|(?:으?로|에|에서|부터|까지|씩|은|는|이|가|을|를|의|도|만)(?![가-힣])))';
+const SINGLE_DOSAGE_RE = new RegExp(
+  `\\b((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*(mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_/])|u(?=\\s*\\/\\s*(?:kg\\s*\\/\\s*)?${RATE_TIME_SOURCE}(?![A-Za-z0-9_])))(?:\\s*\\/\\s*(?:kg\\s*\\/\\s*${RATE_TIME_SOURCE}|${RATE_TIME_SOURCE}|ml|l|mg|g))?(?![A-Za-z0-9_])`,
+  'gi',
+);
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;

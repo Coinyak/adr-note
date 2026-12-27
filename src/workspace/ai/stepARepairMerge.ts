@@ -5,7 +5,8 @@ import { rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spa
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { normalizedDatesIn } from '../../domain/verification/numericDates';
 import { hasDirectOwnedDoseFact } from '../../domain/verification/numericDosing';
-import { drugKeyForRow, extractAnalyteEntries, formatAnalyteEntry, hasConflictingDosageForm } from '../../domain/verification/numericEvidence';
+import { drugKeyForRow, hasConflictingDosageForm } from '../../domain/verification/numericEvidence';
+import { extractAnalyteEntries, formatAnalyteEntry } from '../../domain/verification/numericAnalytes';
 import { combineDateAndClock } from '../../domain/temporalCompare';
 import { normalizeModelText, readRowCells } from '../../utils/adrResponseParser';
 import { isPlaceholderText } from '../../utils/casePlaceholder';

@@ -1,7 +1,8 @@
 import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
 import { dateMarkersIn } from './numericDates';
 import { buildDrugIdentityIndex, drugIdentityKey, type DrugIdentityIndex } from './drugIdentity';
-import { extractAnalyteEntries, isReferenceNumericContext, normalizeDrugName, pairedAnalyteRangesIn } from './numericEvidence';
+import { extractAnalyteEntries, pairedAnalyteRangesIn } from './numericAnalytes';
+import { DRUG_MODIFIER_SUFFIXES, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
 import { stripAbnormalFlags } from './numericLabTableCells';
 
 /**
@@ -11,8 +12,15 @@ import { stripAbnormalFlags } from './numericLabTableCells';
 const IN_BASE_UNIT: Record<string, [factor: number, unit: string]> = {
   g: [1000, 'mg'],
   mcg: [0.001, 'mg'],
+  l: [1000, 'ml'],
   'g/ml': [1000, 'mg/ml'],
   'mcg/ml': [0.001, 'mg/ml'],
+};
+const RATE_SUFFIX_RE = /^(.*?)\/(?:(kg)\/)?(hrs?|hours?|h|mins?|minutes?|secs?|seconds?|s|시간|분|초)$/i;
+const RATE_TIME_TO_HOUR: Record<string, number> = {
+  h: 1, hr: 1, hrs: 1, hour: 1, hours: 1, 시간: 1,
+  min: 60, mins: 60, minute: 60, minutes: 60, 분: 60,
+  s: 3600, sec: 3600, secs: 3600, second: 3600, seconds: 3600, 초: 3600,
 };
 /** 정 수·횟수를 곱한 값으로 볼 배수. */
 const MULTIPLES = [0.5, 2, 3, 4, 5, 6, 7, 8, 9, 12];
@@ -27,10 +35,39 @@ interface DoseFact {
   unit: string;
   /** 분수 바이알·정제 등 원문 용량에서 산출된 실투여 파생값. */
   derived?: boolean;
+  /** 실제 주입속도(시간분모 포함). 일반 용량 배수 규칙과 일반 용량과 구분한다. */
+  isRate?: boolean;
 }
 
 const tidy = (value: number) => Number(value.toPrecision(10));
 const keyOf = (amounts: readonly number[]) => [...amounts].sort((a, b) => a - b).join('/');
+
+function parseDoseAmountAndUnit(normalized: string): { amounts: number[]; unit: string; canonical: string; isRate: boolean } {
+  const [, numbers = '', suffix = ''] = normalized.match(/^([\d./]*\d)(\D*)/) ?? [];
+  const rateMatch = suffix.match(RATE_SUFFIX_RE);
+  if (rateMatch) {
+    const [, rawNumUnit, kg, rawTime] = rateMatch;
+    const [numFactor, baseNumUnit] = IN_BASE_UNIT[rawNumUnit] ?? [1, rawNumUnit];
+    const timeFactor = RATE_TIME_TO_HOUR[rawTime.toLowerCase()] ?? 1;
+    const unit = `${baseNumUnit}${kg ? '/kg' : ''}/hr`;
+    const amounts = numbers.split('/').map((value) => tidy(Number(value) * numFactor * timeFactor));
+    return { amounts, unit, canonical: `${amounts.join('/')}${unit}`, isRate: true };
+  }
+  const [factor, unit] = IN_BASE_UNIT[suffix] ?? [1, suffix];
+  const amounts = numbers.split('/').map((value) => tidy(Number(value) * factor));
+  return { amounts, unit, canonical: normalized, isRate: false };
+}
+
+/** 단일 용량·복합제 함량·환산된 주입속도를 같은 정규화 토큰으로 반환한다(eGFR·슬래시 검사 억제 공유, 단독 U 유지). */
+export function doseTokensIn(text: string): string[] {
+  const tokens = new Set<string>();
+  for (const fact of doseFactsIn(text, false, [], { allowStandaloneU: true })) {
+    const rawToken = normalizeDosageToken(fact.raw);
+    if (rawToken) tokens.add(rawToken);
+    if (fact.normalized) tokens.add(fact.normalized);
+  }
+  return Array.from(tokens);
+}
 
 const RANGE_BEFORE_CONC_RE = /(?:^|[^\p{L}\d/])\d+(?:,\d{3})*(?:\.\d+)?\s*(?:~|–|—|-)\s*$/u;
 const STANDALONE_U_RAW_RE = /\d\s*u\s*$/i;
@@ -40,7 +77,7 @@ function doseFactsIn(
   text: string,
   skipReference: boolean,
   suppressedRanges: ReadonlyArray<{ start: number; end: number }> = [],
-  opts: { drugs?: readonly string[]; owner?: string } = {},
+  opts: { drugs?: readonly string[]; owner?: string; allowStandaloneU?: boolean } = {},
 ): DoseFact[] {
   const found = [
     ...findCompoundStrengths(text).map((item) => ({ raw: item.raw, start: item.index, end: item.end })),
@@ -48,13 +85,13 @@ function doseFactsIn(
   ].sort((a, b) => a.start - b.start);
   if (found.length === 0) return [];
   const excludedRanges = [...suppressedRanges, ...pairedAnalyteRangesIn(text)];
-  // 전체 검사값 파싱은 100K+ 원문에서 비용이 크므로 IU/U/단위 후보가 실제로 있을 때만 1회 지연 계산한다.
-  let analyteRanges: Array<{ start: number; end: number }> | null = null;
+  // 전체 검사값 파싱은 100K+ 원문에서 비용이 크므로 IU/U/mL 단위 후보가 실제로 있을 때만 1회 지연 계산한다.
+  let analyteRanges: Array<{ analyte: string; start: number; end: number }> | null = null;
   const getAnalyteRanges = () => {
     if (analyteRanges === null) {
       analyteRanges = [];
-      for (const list of extractAnalyteEntries(text, skipReference).values()) {
-        for (const entry of list) analyteRanges.push({ start: entry.start, end: entry.end });
+      for (const [analyte, list] of extractAnalyteEntries(text, skipReference)) {
+        for (const entry of list) analyteRanges.push({ analyte, start: entry.start, end: entry.end });
       }
     }
     return analyteRanges;
@@ -67,12 +104,12 @@ function doseFactsIn(
     if (/\/l$/.test(normalized) || /^\s*\/\s*(?:dl|l)\b/i.test(text.slice(end, end + 8))) return [];
     // 산문 속 농도 참고범위('10~20 ug/mL')의 상한을 근거 용량으로 읽지 않는다.
     if (skipReference && normalized.endsWith('/ml') && RANGE_BEFORE_CONC_RE.test(text.slice(Math.max(0, start - 24), start))) return [];
-    const [, numbers = '', suffix = ''] = normalized.match(/^([\d./]*\d)(\D*)/) ?? [];
-    const [factor, unit] = IN_BASE_UNIT[suffix] ?? [1, suffix];
+    const { amounts, unit, canonical, isRate } = parseDoseAmountAndUnit(normalized);
     if (unit === 'iu' && getAnalyteRanges().some((range) => start >= range.start && start < range.end)) return [];
-    const fact: DoseFact = { normalized, raw: raw.trim(), start, end, amounts: numbers.split('/').map((value) => tidy(Number(value) * factor)), unit };
-    // 독립 'U' 표기는 표 칸(owner), 알려진 약물 인접, 또는 명시적 투여 문맥이 있을 때만 용량으로 인정한다.
-    if (STANDALONE_U_RAW_RE.test(fact.raw)) {
+    if ((unit === 'ml' || unit === 'ml/hr') && getAnalyteRanges().some((range) => range.analyte === 'eGFR' && start >= range.start && end <= range.end)) return [];
+    const fact: DoseFact = { normalized: isRate ? canonical : normalized, raw: raw.trim(), start, end, amounts, unit, ...(isRate ? { isRate: true } : {}) };
+    // 독립 'U' 표기는 표 칸(owner), 알려진 약물 인접, 명시적 투여 문맥, 또는 기존 위반 토큰 대조에서만 용량으로 인정한다.
+    if (STANDALONE_U_RAW_RE.test(fact.raw) && !opts.allowStandaloneU) {
       const hasOwner = Boolean(opts.owner);
       const hasDrug = Boolean(opts.drugs?.length && drugAt(text, fact, opts.drugs));
       const localBefore = text.slice(Math.max(0, start - 16), start).split(/[.!?。\n;]/).pop() ?? '';
@@ -265,7 +302,6 @@ function tabularConcentrationFacts(
   return { facts, suppressedRanges };
 }
 
-const DOSE_MODIFIER_SUFFIXES = ['ER', 'SR', 'XR', 'CR', 'SEMI', 'JR', 'FORTE', '서방정', '서방', '세미', '주니어', '포르테'] as const;
 const DOSE_STRENGTH_STRIP_RE = /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))/gi;
 
 /** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
@@ -293,7 +329,7 @@ export function buildDoseGrounding(
     seenBases.add(base);
     const normBase = normalizeDrugName(base);
     if (!normBase || !compact.includes(normBase)) continue;
-    for (const suffix of DOSE_MODIFIER_SUFFIXES) {
+    for (const suffix of DRUG_MODIFIER_SUFFIXES) {
       const candidate = `${base} ${suffix}`;
       if (seenModifier.has(candidate)) continue;
       const normCandidate = normalizeDrugName(candidate);
@@ -359,15 +395,21 @@ export function buildDoseGrounding(
   };
 }
 
-/** 같은 양이 적혀 있는지 본다. 복합제는 성분 하나의 양이나 합계로도 적는다(500/125mg = 625mg). */
-function recordedIn(facts: readonly DoseFact[], { amounts, unit }: DoseFact): boolean {
-  return facts.some((item) => (item.unit === unit || !item.unit || !unit) && (keyOf(item.amounts) === keyOf(amounts)
-    || (amounts.length === 1 && [...item.amounts, tidy(item.amounts.reduce((sum, value) => sum + value, 0))].includes(amounts[0]))));
+/** 같은 양이 적혀 있는지 본다. 복합제는 성분 하나의 양이나 합계로도 적는다(500/125mg = 625mg). 주입속도는 시간분모와 환산값을 일치시킨다. */
+function recordedIn(facts: readonly DoseFact[], { amounts, unit, isRate }: DoseFact): boolean {
+  return facts.some((item) => {
+    if (Boolean(item.isRate) !== Boolean(isRate)) return false;
+    if (isRate) return item.unit === unit && keyOf(item.amounts) === keyOf(amounts);
+    if (item.unit && unit && item.unit !== unit) return false;
+    return keyOf(item.amounts) === keyOf(amounts)
+      || (amounts.length === 1 && [...item.amounts, tidy(item.amounts.reduce((sum, value) => sum + value, 0))].includes(amounts[0]));
+  });
 }
 
 /** 같은 약의 용량을 정 수·횟수만큼 곱한 값이면 계산식을 돌려준다. 같은 약의 용량이 없을 때만 다른 용량을 본다. */
-function calculationOf({ amounts, unit }: DoseFact, own: readonly DoseFact[], usable: readonly DoseFact[]): string | undefined {
-  const bases = (own.length > 0 ? own : usable).filter((item) => !item.derived && item.unit === unit && item.amounts.length === 1);
+function calculationOf({ amounts, unit, isRate }: DoseFact, own: readonly DoseFact[], usable: readonly DoseFact[]): string | undefined {
+  if (isRate) return undefined;
+  const bases = (own.length > 0 ? own : usable).filter((item) => !item.derived && !item.isRate && item.unit === unit && item.amounts.length === 1);
   const isTimes = (item: DoseFact, times: number) => amounts.length === 1 && tidy(item.amounts[0] * times) === amounts[0];
   // 10배는 자릿수를 틀린 값과 구분할 수 없다.
   if (bases.some((item) => isTimes(item, 10))) return undefined;
