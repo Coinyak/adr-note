@@ -41,8 +41,15 @@ describe('중단 후 호전 점수', () => {
     expect(await scoresOf(caseOf('회복됨', [answered('no')]), { kor: 3, naranjo: 1 })).toEqual([-2, 0]);
   });
 
-  test('표에 회복되지 않았다고 적혀 있으면 AI가 호전으로 올리지 못한다', async () => {
-    expect(await scoresOf(caseOf('회복되지 않음'), { kor: 3, naranjo: 1 })).toEqual([-2, 0]);
+  test('표에 회복되지 않았다고만 적혀 있으면 AI +3을 보존하고 안내하며, 평가자가 아니오로 답하면 -2/0으로 내린다', async () => {
+    const [preserved] = await buildPairEvalsForCase(caseOf('회복되지 않음'), 'clinical', [{
+      id: 'ai', term: '발진', drug: '합성약 A', who: 'Possible (가능함)', kor: '미평가', naranjo: '미평가', ctcae: '미평가',
+      sae: '비중대', outcome: '회복되지 않음',
+      korItems: itemsWith(KOR_CHECKLIST_LABELS, 1, 3), naranjoItems: itemsWith(NARANJO_CHECKLIST_LABELS, 2, 1),
+    }]);
+    expect([preserved.korItems?.[1].score, preserved.naranjoItems?.[2].score]).toEqual([3, 1]);
+    expect(preserved.gradeConflict).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+    expect(await scoresOf(caseOf('회복되지 않음', [answered('no')]), { kor: 3, naranjo: 1 })).toEqual([-2, 0]);
   });
 
   test('AI 문항이 없으면 기존 규칙 계산을 쓴다', async () => {

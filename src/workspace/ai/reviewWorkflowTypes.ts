@@ -14,6 +14,7 @@ export interface ReviewRunResult {
   meta: string;
   failedTargets?: FailedLiteratureTarget[];
   formatError?: boolean;
+  opinionError?: string;
   error?: string;
   offlinePreview?: boolean;
   superseded?: boolean;

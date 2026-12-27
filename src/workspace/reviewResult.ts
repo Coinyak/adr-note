@@ -16,7 +16,11 @@ import {
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
+import { isPositiveRecoveryOutcome, isValidScaleSummary } from '../domain/causalityScoring';
+import { parseOutcomeState } from '../domain/dechallengeFacts';
+import { hasExplicitRecoveryEvidence } from '../domain/temporalFacts';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
+import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
@@ -28,7 +32,11 @@ import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificat
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
 
-export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
+export function applyReviewResponse(
+  source: AdrCase,
+  parsed: Extract<ParseAdrUpdateResult, { ok: true }>,
+  opts?: { preserveOpinion?: boolean },
+) {
   let working = source;
   let changedCount = 0;
   const sourceText = [source.rawEmr, source.detail].join('\n');
@@ -80,16 +88,38 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
       },
     };
   }
-  if (working.opinion) {
+  if (working.opinion && !opts?.preserveOpinion) {
     working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
-  const facts = deriveClinicalFacts(working);
-  const opinionWarnings = parsed.data.opinion
-    ? [
+  const hasNewAiPairs = Boolean(causality?.pairs?.length);
+  const opinionWarnings = (() => {
+    if (!parsed.data.opinion) return [];
+    if (!hasNewAiPairs) {
+      const facts = deriveClinicalFacts(working);
+      return [
         ...checkRecoveryContradiction(parsed.data.opinion, facts?.dechallengeImproved),
         ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, facts?.dechallengeImproved),
-      ]
-    : [];
+      ];
+    }
+    // AI 평가에서는 본문 추정 호전 여부를 점수·차단·모순 경고 근거로 쓰지 않고,
+    // 표가 미회복이 아닐 때만 본문 호전 기록으로 '근거가 없습니다' 경고 생략에만 참고한다.
+    const authDechallenge = deriveCaseFactsWithSources(working)?.authoritativeFacts.dechallengeImproved ?? null;
+    const allRecovered = working.adrRows.length > 0 && working.adrRows.every((row) => isPositiveRecoveryOutcome(row.outcome));
+    const hasUnrecoveredRow = working.adrRows.some((row) => parseOutcomeState(row.outcome) === false);
+    const effective = authDechallenge !== null ? authDechallenge : (allRecovered ? true : undefined);
+    const narrativeFacts = effective === undefined && !hasUnrecoveredRow ? deriveClinicalFacts(working) : null;
+    const narrativeRecoveredForNotice = Boolean(
+      narrativeFacts && (
+        narrativeFacts.dechallengeImproved === true
+        || (narrativeFacts.dechallengeImproved !== false && hasExplicitRecoveryEvidence(working.detail || working.rawEmr))
+      ),
+    );
+    const claimDechallenge = effective === true || narrativeRecoveredForNotice ? true : effective;
+    return [
+      ...(effective !== undefined ? checkRecoveryContradiction(parsed.data.opinion, effective) : []),
+      ...checkUnverifiedClinicalClaims(sourceText, parsed.data.opinion, claimDechallenge),
+    ];
+  })();
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
   const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
@@ -140,22 +170,37 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   };
 }
 
-/** 문항 없이 점수 요약만 온 쌍은 규칙 설정과 무관하게 자동 확정하지 않는다. */
+/** 문항 없이 온 척도 요약 중 공식 배점 범위를 벗어난 무효 문자열만 비우고 정상 요약(예: `5점 (Probable)`)은 유지한다. */
 export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
-  const unsupported = (score?: string, items?: readonly unknown[]) => Boolean(score) && !items?.length;
+  const unsupported = (score: string | undefined, items: readonly unknown[] | undefined, kind: 'kor' | 'naranjo') =>
+    Boolean(score && score !== '미평가') && !items?.length && !isValidScaleSummary(score, kind);
   const pairs = data.causality?.pairs;
-  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems) || unsupported(pair.naranjo, pair.naranjoItems))) return data;
+  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems, 'kor') || unsupported(pair.naranjo, pair.naranjoItems, 'naranjo'))) return data;
   return {
     ...data,
     causality: {
       ...data.causality,
       pairs: pairs.map((pair) => ({
         ...pair,
-        ...(unsupported(pair.kor, pair.korItems) ? { kor: '' } : {}),
-        ...(unsupported(pair.naranjo, pair.naranjoItems) ? { naranjo: '' } : {}),
+        ...(unsupported(pair.kor, pair.korItems, 'kor') ? { kor: '' } : {}),
+        ...(unsupported(pair.naranjo, pair.naranjoItems, 'naranjo') ? { naranjo: '' } : {}),
       })),
     },
   };
+}
+
+export function formatChatReviewReply(res: {
+  offlinePreview?: boolean;
+  formatError?: boolean;
+  opinionError?: string;
+  error?: string;
+  summary: string;
+}): string {
+  if (res.offlinePreview) return '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.';
+  if (res.formatError) return 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.';
+  if (res.opinionError) return `표 추출·검증은 완료했지만 검토의견 생성에 실패해(${res.opinionError}) 기존 의견과 평가표는 유지했습니다. 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.`;
+  if (res.error) return `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`;
+  return res.summary;
 }
 
 /** Applies the AI review payload and returns the review-only bookkeeping it changed. */
@@ -165,6 +210,7 @@ export function applyParsedReview(args: {
   sourceDetail: string;
   sourceRawEmr: string;
   reportProgress: (message: string) => void;
+  preserveOpinion?: boolean;
 }) {
   const opinionLine = args.parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
   if (opinionLine) args.reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
@@ -194,12 +240,12 @@ export function applyParsedReview(args: {
     }
   }
   const scored = dropUnsupportedScores(parsedForApply.data);
-  if (scored !== parsedForApply.data) heldWarnings.push('문항 근거 없이 제시된 한국형·Naranjo 점수 요약은 규칙 계산으로 대체했습니다.');
+  if (scored !== parsedForApply.data) heldWarnings.push('유효하지 않은 한국형·Naranjo 점수 요약은 비웠습니다.');
   const preservedParsed = {
     ...parsedForApply,
     data: preserveHeldRowEdits(working, scored),
   };
-  const review = applyReviewResponse(working, preservedParsed);
+  const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];

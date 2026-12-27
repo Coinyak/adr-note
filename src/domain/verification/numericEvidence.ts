@@ -75,19 +75,55 @@ export function normalizeDrugName(raw: string): string {
   return normalizeModelText(String(raw || '')).toLowerCase().replace(/\s+/g, '').trim();
 }
 
+const STRENGTH_IN_DRUG_RE =
+  /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))(?:\/(?:\d+(?:[.,]\d+)?\s*)?[A-Za-z]+)?/gi;
+const DOSAGE_FORM_IN_DRUG_RE =
+  /(?<=^|\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|바이알|앰플|시린지|프리필드|주사(?:제|액)?|캡슐|정제?|주)(?=\s|$)/gi;
+
 function stripStrengthFromDrug(raw: string): string {
-  return String(raw || '')
+  return normalizeModelText(String(raw || ''))
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu)(?:\/[A-Za-z]+)?/gi, ' ')
+    .replace(STRENGTH_IN_DRUG_RE, ' ')
     .replace(/\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi, ' ')
     .replace(/\b(?:PO|IV|IM|SC|SQ|PR|oral)\b/gi, ' ')
     .replace(/(?:경구|정맥|피하|근육)\s*(?:투여|주사)?/g, ' ')
+    .replace(DOSAGE_FORM_IN_DRUG_RE, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function drugKeyForRow(raw: string): string {
   return normalizeDrugName(stripStrengthFromDrug(raw) || raw);
+}
+
+const CANONICAL_FORM_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(?:vials?|바이알)$/i, 'vial'],
+  [/^(?:amp(?:ule|oule)?s?|앰플)$/i, 'amp'],
+  [/^(?:tab(?:let)?s?|정제?)$/i, 'tab'],
+  [/^(?:cap(?:sule)?s?|캡슐)$/i, 'cap'],
+  [/^(?:inj(?:ection)?|주사(?:제|액)?|주)$/i, 'inj'],
+  [/^(?:syr(?:inge)?s?|시린지)$/i, 'syr'],
+  [/^(?:pens?|펜)$/i, 'pen'],
+  [/^(?:bags?|백)$/i, 'bag'],
+  [/^(?:bottles?|병)$/i, 'bottle'],
+  [/^(?:sol(?:ution)?|액)$/i, 'sol'],
+  [/^(?:susp(?:ension)?)$/i, 'susp'],
+];
+
+function canonicalDosageForm(raw: string): string {
+  const tokens = normalizeModelText(String(raw || '')).replace(/\([^)]*\)/g, ' ').match(new RegExp(DOSAGE_FORM_IN_DRUG_RE.source, 'gi')) ?? [];
+  for (const token of tokens) {
+    const match = CANONICAL_FORM_RULES.find(([re]) => re.test(token));
+    if (match) return match[1];
+  }
+  return '';
+}
+
+/** 양쪽에 명시된 제형이 서로 다르면(vial vs tab 등) 동일 행으로 매칭하지 않는다. */
+export function hasConflictingDosageForm(left: string, right: string): boolean {
+  const formL = canonicalDosageForm(left);
+  const formR = canonicalDosageForm(right);
+  return Boolean(formL && formR && formL !== formR);
 }
 
 export function deriveKnownDrugs(rows: ReadonlyArray<{ drug?: string }> | undefined): string[] {

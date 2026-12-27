@@ -154,22 +154,25 @@ function buildReviewPairs(
 /** 분해 파이프라인 추출 결과와 규칙 판정·쌍 연결을 `adr-update` 응답 형식으로 조립한다. */
 export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview | null {
   const rows = blockInvalidSpanRows(output);
-  const pairs = buildReviewPairs(output, rows);
+  const opinionMissing = Boolean(output.opinionMissing);
+  const pairs = opinionMissing ? [] : buildReviewPairs(output, rows);
   const aiWho = output.aiWho?.trim() || '';
   const ruleEval = output.ruleEval;
-  const who = aiWho || ruleEval?.who;
-  const causality = {
-    ...(ruleEval || who ? {
-      ...(who ? { who } : {}),
-      ...(ruleEval ? {
-        kor: ruleEval.kor,
-        naranjo: ruleEval.naranjo,
-        ctcae: ruleEval.ctcae,
-        emrBox: ruleEval.emrBox,
-      } : {}),
-    } : {}),
-    ...(pairs.length > 0 ? { pairs } : {}),
-  };
+  const who = opinionMissing ? '' : (aiWho || ruleEval?.who);
+  const causality = opinionMissing
+    ? {}
+    : {
+        ...(ruleEval || who ? {
+          ...(who ? { who } : {}),
+          ...(ruleEval ? {
+            kor: ruleEval.kor,
+            naranjo: ruleEval.naranjo,
+            ctcae: ruleEval.ctcae,
+            emrBox: ruleEval.emrBox,
+          } : {}),
+        } : {}),
+        ...(pairs.length > 0 ? { pairs } : {}),
+      };
   const payload = {
     ...(output.rows.patient ? { patient: output.rows.patient } : {}),
     adrRows: rows.adrRows,

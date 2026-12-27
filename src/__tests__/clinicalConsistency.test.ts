@@ -370,7 +370,7 @@ describe('임상 판정 일관성 가드', () => {
     expect(result.naranjo).toBe('1점 (Possible)');
   });
 
-  test('평가 불가 쌍에서도 AI 상향 등급은 규칙 등급을 유지한 채 불일치로 표시한다', async () => {
+  test('본문 전언만 있는 평가 불가 사례에서도 AI 상향 등급을 보존하고 전언 안내 없이 규칙 등급과 대조한다', async () => {
     const c = caseWith({
       detail: '환자가 과거 타병원에서 합성약 A 복용 후 두드러기가 발생했다고 진술하였다. 본원 처방 및 투약 기록은 없다.',
       adrRows: [{ term: '두드러기', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' }],
@@ -389,9 +389,20 @@ describe('임상 판정 일관성 가드', () => {
       },
     ]);
     expect(pairs).toHaveLength(1);
-    expect(pairs[0].who).toBe('Unassessable (평가불가)');
+    expect(pairs[0].who).toBe('Probable (상당히 확실함)');
+    expect(pairs[0].kor).toBe('7점 (Probable)');
+    expect(pairs[0].naranjo).toBe('5점 (Probable)');
+    expect(pairs[0].whoBlocked).toBeUndefined();
+    expect(pairs[0].source).toBe('ai');
+    expect(pairs[0].ruleWho).toBe('Unassessable (평가불가)');
     expect(pairs[0].gradeConflict).toContain('시간적 선후관계 미확인');
-    expect(pairs[0].source).toBe('rule');
+    expect(pairs[0].gradeConflict).not.toContain('전언');
+
+    // AI가 없는 규칙 전용 평가는 기존처럼 평가불가로 남는다.
+    const ruleOnly = await buildPairEvalsForCase(c, 'clinical');
+    expect(ruleOnly).toHaveLength(1);
+    expect(ruleOnly[0].who).toBe('Unassessable (평가불가)');
+    expect(ruleOnly[0].source).toBe('rule');
   });
 
   test('쌍 키는 전각·공백·대소문자 차이를 정규화해 같은 쌍으로 묶는다', () => {

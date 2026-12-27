@@ -66,6 +66,10 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
   const v5 = input.facts
     ? verifyTier1GuidelineAudit({
         facts: input.facts,
+        authoritativeFacts: input.authoritativeFacts,
+        aiKorItems: input.aiKorItems,
+        lockedKorItems: input.lockedKorItems,
+        alternativeCauseAnswered: input.alternativeCauseAnswered,
         ruleWho: input.ruleEval?.who,
         aiWho: input.aiEval?.who,
         opinion,

@@ -99,7 +99,11 @@ describe('평가자가 고른 등급', () => {
     const text = buildKaersReportText(chosen).allText;
     expect(text).toContain(`WHO-UMC: ${CONDITIONAL}`);
     expect(text).toContain(`WHO-UMC ${CONDITIONAL}`);
-    expect(kaersCopyWarnings(chosen).join()).not.toContain('WHO-UMC');
+    const afterChoice = kaersCopyWarnings(chosen).join();
+    expect(afterChoice).not.toContain('WHO-UMC 등급을 확인할 쌍');
+    expect(afterChoice).toContain('검토의견의 WHO-UMC 등급이 평가표 등급과 다릅니다');
+    const aligned = { ...chosen, opinion: `WHO-UMC ${CONDITIONAL}로 판단한다.` };
+    expect(kaersCopyWarnings(aligned).join()).not.toContain('WHO-UMC');
   });
 
   test('평가 방식을 바꿔도 AI 등급이 규칙 등급으로 바뀌지 않는다', async () => {

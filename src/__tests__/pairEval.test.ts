@@ -234,7 +234,7 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[1].naranjo).toBe('2점 (Possible)');
   });
 
-  test('중단 후 호전 없음이 확인되면 AI의 Probable 상향을 확정하지 않고 규칙 등급을 유지한다', async () => {
+  test('평가자 답변 없이 표만 미회복이면 AI Probable을 보존·안내하고, 평가자가 아니오로 답하면 차단한다', async () => {
     const c = {
       ...createBlankCase(),
       id: 'guard_not_improved',
@@ -242,23 +242,41 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       adrRows: [adrRow({ term: '발진', startDate: '2026-01-02', outcome: '회복되지 않음' })],
       suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-01-01', action: '투여중지' })],
     };
-    const result = await buildPairEvalsForCase(c, 'clinical', [
-      {
-        id: 'ai_probable',
-        term: '발진',
-        drug: '합성약 A',
-        who: 'Probable (상당히 확실함)',
-        kor: '7점 (Probable)',
-        naranjo: '5점 (Probable)',
-        ctcae: 'CTCAE G2 · 비중대',
-        sae: '비중대',
-        outcome: '회복되지 않음',
-      },
-    ]);
-    expect(result[0].who).toContain('Possible');
-    expect(result[0].who).not.toMatch(/Probable|Certain/);
-    expect(result[0].source).toBe('rule');
-    expect(result[0].gradeConflict).toContain('중단 후 호전 없음');
+    const aiProbable = {
+      id: 'ai_probable',
+      term: '발진',
+      drug: '합성약 A',
+      who: 'Probable (상당히 확실함)',
+      kor: '7점 (Probable)',
+      naranjo: '5점 (Probable)',
+      ctcae: 'CTCAE G2 · 비중대',
+      sae: '비중대',
+      outcome: '회복되지 않음',
+    };
+    const preserved = await buildPairEvalsForCase(c, 'clinical', [aiProbable]);
+    expect(preserved[0].who).toBe('Probable (상당히 확실함)');
+    expect(preserved[0].whoBlocked).toBeUndefined();
+    expect(preserved[0].source).toBe('ai');
+    expect(preserved[0].gradeConflict).toContain('중단 후 호전 여부 미상');
+
+    const answeredNo = {
+      ...c,
+      editQuestionItems: [{
+        id: 'q_no', question: '중단 후 호전?', slot: 'dechallenge', status: 'answered' as const,
+        targetDrug: '합성약 A', targetAdr: '발진', selectedOption: '아니오',
+        answerValue: { kind: 'dechallenge' as const, value: 'no' as const },
+        options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge' as const, value: 'no' as const } }],
+      }],
+    };
+    const blocked = await buildPairEvalsForCase(answeredNo, 'clinical', [aiProbable]);
+    expect(blocked[0].who).toContain('Possible');
+    expect(blocked[0].who).not.toMatch(/Probable|Certain/);
+    expect(blocked[0].kor).toBe('미평가');
+    expect(blocked[0].naranjo).toBe('미평가');
+    expect(blocked[0].source).toBe('rule');
+    expect(blocked[0].gradeConflict).toContain('중단 후 호전 없음');
+    expect(blocked[0].gradeConflict).toContain('확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
+    expect(blocked[0].gradeConflict).not.toContain('척도 미응답');
   });
 
   test('중단 후 호전 여부가 미상이면 AI의 Probable을 남기고 확인하지 못한 기준과 규칙 등급을 함께 알린다', async () => {
@@ -309,7 +327,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       },
     ]);
     expect(probable[0].who).toBe('Probable (상당히 확실함)');
-    expect(probable[0].gradeConflict).toBeUndefined();
+    expect(probable[0].whoBlocked).toBeUndefined();
+    expect(probable[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
 
     const certain = await buildPairEvalsForCase(c, 'clinical', [
       {
@@ -338,14 +357,15 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
         drug: '합성약 A',
         who: 'Certain (확실함)',
         kor: '12점 (Certain)',
-        naranjo: '8점 (Definite)',
+        naranjo: '9점 (Definite)',
         ctcae: 'CTCAE G2 · 비중대',
         sae: '비중대',
         outcome: '회복됨',
       },
     ]);
     expect(confirmedCertain[0].who).toBe('Certain (확실함)');
-    expect(confirmedCertain[0].gradeConflict).toBeUndefined();
+    expect(confirmedCertain[0].whoBlocked).toBeUndefined();
+    expect(confirmedCertain[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
   });
 
   test('AI 쌍의 약물명이 등록된 의심약과 맞지 않으면 그 쌍은 규칙 계산값을 쓴다', async () => {
@@ -395,7 +415,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(result[0].kor).toBe('3점 (Possible)');
     expect(result[0].naranjo).toBe('4점 (Possible)');
     expect(result[0].source).toBe('ai');
-    expect(result[0].gradeConflict).toBeUndefined();
+    expect(result[0].whoBlocked).toBeUndefined();
+    expect(result[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
   });
 });
 
@@ -454,6 +475,10 @@ test('preserves locked pair items without leaking them to another drug pair', as
   expect(pairA?.naranjoItems?.[9]).toMatchObject({ score: 1, note: 'A 나란조 잠금', locked: true });
   expect(pairB?.korItems?.[0]).toMatchObject({ score: 3, note: 'B 잠금 메모', locked: true });
   expect(pairB?.naranjoItems?.[9]).toMatchObject({ score: 0, note: 'B 나란조 잠금', locked: true });
+  expect(pairA?.naranjoItems?.[1]).toMatchObject({ score: 2, locked: false });
+  expect(pairB?.naranjoItems?.[1]).toMatchObject({ score: 2, locked: false });
+  expect(pairA?.korItems?.[1].locked).toBe(false);
+  expect(pairB?.korItems?.[1].locked).toBe(false);
 
   expect(pairA?.korItems?.some((item) => item.note.includes('B 잠금'))).toBe(false);
   expect(pairB?.korItems?.some((item) => item.note.includes('A 잠금'))).toBe(false);

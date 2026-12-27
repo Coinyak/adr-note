@@ -1,11 +1,13 @@
 import type {
-  CausalityChecklistItem, LiteratureItem,
+  CausalityChecklistItem, EditQuestionItem, LiteratureItem,
   PolicyMode,
   ReportConfig,
   UserRefItem,
   WritingSettings,
 } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
+import { isSinglePairCase } from '../../domain/causalityScoring';
+import { maskNonGradeRepairFields, resolveSinglePairAiWho, selectOpinionRepairInput } from './stepCVerification';
 import type {
   EmrIndexDocument,
   EmrPageIndexNode,
@@ -45,6 +47,8 @@ import {
 } from '../../utils/promptStages';
 import { buildUserRefsPromptBlock } from '../../utils/userRefsPrompt';
 import { runTargetedRepair } from './targetedRepair';
+import { attachRepairRowIds, mergeStepARepairPatch } from './stepARepairMerge';
+import { appendStepCRetryNotice, buildOpinionMissingOutput } from './stepCOpinionRecovery';
 import { repullEmrSpansForRows } from './emrRepull';
 import { resolveStepBEvidence } from './reviewLiterature';
 import { collectEventTimeline, formatTimeline, type TimelineEvent } from './eventTimeline';
@@ -58,6 +62,7 @@ import {
   normalizeStepAExtraction,
   pageIndexPaths,
   parseStepCReply,
+  resolvePipelineAuthoritativeFacts,
   sanitizePatientForStepC,
   spansForExtraction,
   verifyExtractionStage,
@@ -84,6 +89,10 @@ export interface LongEmrPipelineInput {
   queriedLiteratureKeys?: ReadonlySet<string>;
   /** 요청 시점에 선택된 사용자 참고자료. 검토의견 합성 단계(Step C)에만 전달한다. */
   userRefs?: readonly UserRefItem[];
+  /** 같은 문서의 기존 수동 의견. Step C 의견 실패 시 검증된 표와의 모순을 읽기 전용으로 확인한다. */
+  existingOpinion?: string;
+  /** 중단·전송 취소·오프라인·상한 거부 등 재시도·부분 보존하면 안 되는 오류 판별기. */
+  isNonRecoverableError?: (error: unknown) => boolean;
   /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
   previousRows?: {
     adrRows?: readonly unknown[];
@@ -92,6 +101,7 @@ export interface LongEmrPipelineInput {
     meta?: ReadonlyArray<{ k: string; v: string }>;
   };
   facts?: ClinicalFactsPayload; lockedKorItems?: readonly CausalityChecklistItem[];
+  editQuestionItems?: readonly EditQuestionItem[];
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
   enableChunkMap?: boolean;
@@ -137,6 +147,9 @@ export interface LongEmrPipelineOutput {
   verification: VerificationResult[];
   repullContext: string;
   repullHits: EmrSpanSearchHit[];
+  /** Step C 의견만 실패해 검증된 표를 유지하고 기존 의견·평가를 보존한 상태. */
+  opinionMissing?: boolean;
+  opinionError?: string;
   /** V3 보류로 비워진 행 필드·텍스트와 사유(사용자 확인·거절용). */
   numericHold?: NumericHoldInfo;
 }
@@ -238,23 +251,28 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   const fatal = stage.violations.filter((item) => item.severity === 'error');
   if (fatal.length > 0) {
+    const initialRows = rows;
     const repairInput = {
       stage: 'A' as const,
       violations: fatal,
-      rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+      rows: attachRepairRowIds(initialRows),
       spans,
-      reasoning: rows.clinicalReasoning,
+      reasoning: initialRows.clinicalReasoning,
     };
     const repaired = await runTargetedRepair<StepAExtraction>({
       input: repairInput,
-      initial: rows,
+      initial: initialRows,
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
         if (!parsed) return null;
-        const next = normalizeStepAExtraction(parsed, spans);
-        return { ...rows, ...next };
+        return mergeStepARepairPatch({
+          initialRows,
+          rawParsed: parsed,
+          violations: fatal,
+          spans,
+        });
       },
       verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
     });
@@ -276,7 +294,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   });
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
-      `${item.code}|${item.severity}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${item.message}`;
+      `${item.code}|${item.severity}|${String(item.details?.kind ?? '')}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${String(item.details?.rowSignature ?? item.details?.quote ?? '')}|${item.message}`;
     const droppedErrors = stage.violations.filter((item) => item.code === 'V1' && item.severity === 'error');
     const finalV1Violations = Array.from(
       new Map([...finalV1.violations, ...droppedErrors].map((item) => [violationKey(item), item])).values(),
@@ -294,8 +312,13 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
-  const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
+  const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy, input.editQuestionItems);
   const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
+  const authoritativeFacts = applySinglePairSpecificTestLock(
+    input.facts ?? fallbackRule.authoritativeFacts,
+    input.lockedKorItems,
+    rows,
+  );
   const [evidence, ruleEval] = await Promise.all([
     resolveStepBEvidence({
       rows,
@@ -343,29 +366,76 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,
   });
-  let opinion: string;
+  const hasValidatedRows = rows.adrRows.length > 0 || rows.suspectRows.length > 0 || rows.concomRows.length > 0;
+  let opinion = '';
   let aiDetail = '';
   let aiWho = '';
   let aiPairs: StepCAiPair[] = [];
-  try {
+  let opinionMissing = false;
+  let opinionError = '';
+  let opinionRecovered = false;
+  const askOpinionOnce = async (prompt: string) => {
     opinionCalls += 1;
-    const reply = await input.callAi(stepCPrompt, { stage: 'opinion', wholeSourceChars });
+    const reply = await input.callAi(prompt, { stage: 'opinion', wholeSourceChars });
     const parsed = parseStepCReply(reply);
-    // 의견이 없는 답은 결과로 쓰지 않고 호출부의 대체 경로로 넘긴다.
-    if (!parsed.opinion) throw new Error('AI 답에 검토의견이 없습니다.');
-    opinion = parsed.opinion;
-    aiDetail = parsed.detail;
-    aiWho = parsed.aiWho;
-    aiPairs = parsed.aiPairs;
+    return parsed.opinion
+      ? { ok: true as const, parsed }
+      : { ok: false as const, error: 'AI 답에 검토의견이 없습니다.' };
+  };
+  try {
+    const first = await askOpinionOnce(stepCPrompt);
+    if (first.ok) {
+      ({ opinion, detail: aiDetail, aiWho, aiPairs } = first.parsed);
+    } else if (hasValidatedRows) {
+      const retry = await askOpinionOnce(appendStepCRetryNotice(stepCPrompt, first.error));
+      if (retry.ok) {
+        ({ opinion, detail: aiDetail, aiWho, aiPairs } = retry.parsed);
+        opinionRecovered = true;
+      } else {
+        opinionMissing = true;
+        opinionError = retry.error;
+      }
+    } else {
+      return emptyFailure(first.error, mode, compiledRules, allSpans, allAnnotations, doc, {
+        timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+      });
+    }
   } catch (error) {
-    return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
-      timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+    const message = error instanceof Error ? error.message : String(error);
+    if (input.isNonRecoverableError?.(error) || !hasValidatedRows) {
+      return emptyFailure(message, mode, compiledRules, allSpans, allAnnotations, doc, {
+        timeline, mapCalls, extractCalls, repairCalls, opinionCalls,
+      });
+    }
+    opinionMissing = true;
+    opinionError = message;
+  }
+  const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
+    rowKind: record.rowKind,
+    rowKey: record.rowKey,
+    field: record.field,
+    reason: record.reason ?? 'numeric',
+    message: record.message ?? '',
+  }));
+  if (opinionMissing) {
+    attachFallbackEvidenceSpans(doc, rows);
+    return buildOpinionMissingOutput({
+      mode, rows, existingOpinion: input.existingOpinion, facts, authoritativeFacts,
+      ruleEval, policy: input.policy,
+      opinionError, stageResults: stage.results, holdRows, timeline,
+      mapCalls, extractCalls, repairCalls, opinionCalls, spans: allSpans, annotations: allAnnotations,
+      doc, compiledRules, evidence, repullContext, repullHits,
     });
   }
   const meddraDictionary = await collectMeddraDictionaryForRows([
     ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
   ]);
-  const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string, candidateDetail = aiDetail) => {
+  const verifyOpinionStage = (
+    candidateOpinion: string,
+    candidateAiWho: string,
+    candidateDetail = aiDetail,
+    candidatePairs: readonly StepCAiPair[] = aiPairs,
+  ) => {
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
       confirmed: input.previousRows,
@@ -385,10 +455,29 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       concomRows: rows.concomRows as unknown as Parameters<typeof verifyParity>[0]['concomRows'],
       opinion: candidateOpinion,
     });
+    const effectiveAiWho = resolveSinglePairAiWho(candidateAiWho, candidatePairs);
+    const opinionPairs = (candidatePairs ?? []).map((pair) => (
+      !pair.who && candidatePairs?.length === 1 && effectiveAiWho ? { ...pair, who: effectiveAiWho } : pair
+    ));
+    const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: opinionPairs });
+    const singlePairAiKorItems = singlePair && opinionPairs.length === 1 ? opinionPairs[0].korItems : undefined;
+    const altCauseAnswered = fallbackRule.sources.concom === 'user_answer' || fallbackRule.sources.nonDrug === 'user_answer';
+    const pairAuthFacts = input.facts
+      ? authoritativeFacts
+      : resolvePipelineAuthoritativeFacts({
+          caseLike: fallbackRule.caseLike,
+          pairs: opinionPairs,
+          lockedKorItems: input.lockedKorItems,
+          fallbackAuthoritativeFacts: authoritativeFacts,
+        });
     const v5 = verifyTier1GuidelineAudit({
       facts,
+      authoritativeFacts: pairAuthFacts,
+      aiKorItems: singlePairAiKorItems,
+      lockedKorItems: singlePair ? input.lockedKorItems : undefined,
+      alternativeCauseAnswered: altCauseAnswered,
       ruleWho: ruleEval.who,
-      aiWho: candidateAiWho || undefined,
+      aiWho: effectiveAiWho || undefined,
       opinion: candidateOpinion,
       policy: input.policy,
     });
@@ -407,16 +496,19 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   };
   let opinionStage = verifyOpinionStage(opinion, aiWho);
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
-  if (fatalC.length > 0) {
-    // V4~V6 치명 위반은 같은 승인 게이트로 최대 1회 국소 수리한다.
+  const { repairable, hasGradeRepair } = selectOpinionRepairInput(fatalC);
+  if (repairable.length > 0 && (!opinionRecovered || repairCalls === 0)) {
+    // V3·V4·V6 및 단일 쌍 AI 자기모순 V5만 같은 승인 게이트로 최대 1회 국소 수리한다.
     const repaired = await runTargetedRepair<{ opinion: string; detail: string; aiWho: string; aiPairs: StepCAiPair[] }>({
       input: {
         stage: 'C',
-        violations: fatalC,
+        violations: repairable,
+        baselineViolations: fatalC,
         rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
         spans,
         opinion,
         detail: aiDetail || undefined,
+        ...(hasGradeRepair ? { causality: { ...(aiWho ? { who: aiWho } : {}), ...(aiPairs.length ? { pairs: aiPairs } : {}) } } : {}),
         reasoning: rows.clinicalReasoning,
         ruleBlock: compiledRules.promptBlock,
         evidenceContext: evidence.length ? officialContext : undefined,
@@ -426,16 +518,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
-        return parseStepCReply(reply, aiPairs, aiDetail, { opinion, aiWho });
+        const parsed = parseStepCReply(reply, aiPairs, aiDetail, { opinion, aiWho });
+        return maskNonGradeRepairFields(parsed, { aiWho, aiPairs }, hasGradeRepair);
       },
-      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho, candidate.detail).violations,
+      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho, candidate.detail, candidate.aiPairs).violations,
     });
     if (repaired.attempted) {
       opinion = repaired.result.opinion;
       aiDetail = repaired.result.detail;
       aiWho = repaired.result.aiWho;
       aiPairs = repaired.result.aiPairs;
-      opinionStage = verifyOpinionStage(opinion, aiWho, aiDetail);
+      opinionStage = verifyOpinionStage(opinion, aiWho, aiDetail, aiPairs);
     }
   }
   // 의견·상세내용에 치명 V3 수치 오류가 남으면 해당 텍스트만 보류하고 표·검증 결과는 유지한다.
@@ -446,13 +539,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   if (textQuarantine.has('detail')) aiDetail = '';
   // V5 교차검증과 수리가 끝난 최종 의견에만 결정론적 평가 도구 명칭 생략 규칙을 적용한다.
   if (opinion) opinion = applyDeterministicOpinionToolRules(opinion, compiledRules);
-  const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
-    rowKind: record.rowKind,
-    rowKey: record.rowKey,
-    field: record.field,
-    reason: record.reason ?? 'numeric',
-    message: record.message ?? '',
-  }));
   const numericHold: NumericHoldInfo | undefined = holdRows.length > 0 || heldOpinion || heldDetail
     ? {
         rows: holdRows,

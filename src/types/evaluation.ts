@@ -143,6 +143,12 @@ export interface PairEval {
   source?: 'ai' | 'rule';
   /** AI가 낸 WHO 등급과 앱이 공식 규칙으로 계산한 WHO 등급. 평가자가 비교해 고를 수 있게 둘 다 남긴다. */
   aiWho?: string;
+  /** AI가 실제로 제출한 원요약(수동 잠금·규칙 병합 전 보존, 구문서는 미기재). */
+  aiKor?: string;
+  aiNaranjo?: string;
+  /** AI가 실제로 제출한 비잠금 원문항(공식 배점 스냅만 적용, 필터·잠금·규칙 병합 전 보존). */
+  aiKorItems?: CausalityChecklistItem[];
+  aiNaranjoItems?: CausalityChecklistItem[];
   ruleWho?: string;
   /** AI 등급이 확인된 사실과 어긋나 규칙 등급을 표시했다. */
   whoBlocked?: boolean;
@@ -150,6 +156,8 @@ export interface PairEval {
   whoLocked?: boolean;
   /** AI 등급을 막은 이유나 앱이 확인하지 못한 기준. */
   gradeConflict?: string;
+  /** WHO 잠금·도구 숨김 상태에서도 계속 노출할 척도·문항 미응답 및 표 충돌 안내(a~d). */
+  scaleConflict?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
 }

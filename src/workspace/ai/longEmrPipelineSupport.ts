@@ -1,4 +1,4 @@
-import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
+import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, EditQuestionItem, PairEval, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import type { EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
 import { createBlankCase } from '../../data/seedCases';
@@ -6,11 +6,14 @@ import {
   hasLockedKorSpecificTestPositive,
   isSinglePairCase,
 } from '../../domain/causalityScoring';
-import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
-import { deriveClinicalFacts } from '../../domain/temporalFacts';
+import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
+import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
+import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
+import { rowHasAnySpanRef, rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spanGuard';
+import type { RowWithSpans } from '../../domain/verification/types';
 import {
   verifyFullTemporalGuard,
   verifyNumericFormulationGuard,
@@ -130,24 +133,62 @@ function asRows<T>(value: unknown): T[] {
     : [];
 }
 
-/** V1 치명 오류가 확인된 표 행을 같은 키·근거 스팬 기준으로 제거한다. */
+/** V1 치명 오류가 확인된 표 행만 제거한다(동일 스냅샷·재실행 모두 멱등, 인용 누락 행·모호한 동명 정상행 보존). */
 export function dropV1BlockedRows(
   rows: StepAExtraction,
   violations: readonly VerificationViolation[],
 ): StepAExtraction {
   const errors = violations.filter((item) => item.code === 'V1' && item.severity === 'error');
   if (errors.length === 0) return rows;
-  type EvidenceRow = { evidenceSpans?: Array<{ spanId?: string; span_id?: string }>; term?: string; drug?: string };
-  const blocks = (row: EvidenceRow, key: string) => errors.some((item) => item.rowKey === key && (
-    !item.spanId
-    || !row.evidenceSpans?.length
-    || row.evidenceSpans.some((ref) => (ref.spanId ?? ref.span_id) === item.spanId)
-  ));
+  const filterTable = <T extends object>(
+    tableRows: T[],
+    kind: 'adr' | 'suspect' | 'concom',
+    keyField: 'term' | 'drug',
+  ): T[] => {
+    const keyCounts = new Map<string, number>();
+    for (const row of tableRows) {
+      const key = String((row as Record<string, unknown>)[keyField] ?? '').trim();
+      if (key) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
+    }
+    return tableRows.filter((row, idx) => {
+      const key = String((row as Record<string, unknown>)[keyField] ?? '').trim();
+      if (!key) return true;
+      const candidate = row as RowWithSpans;
+      const hasRefs = rowHasAnySpanRef(candidate);
+      const signature = rowSpanSignature(candidate);
+      const isAmbiguousKey = (keyCounts.get(key) ?? 0) > 1;
+      return !errors.some((item) => {
+        const details = item.details ?? {};
+        const errKind = typeof details.kind === 'string' ? details.kind : '';
+        if (errKind && errKind !== kind) return false;
+        const errKey = String(details.rowKey ?? item.rowKey ?? '').trim();
+        if (errKey !== key) return false;
+        const errSig = typeof details.rowSignature === 'string' ? details.rowSignature : '';
+        if (errSig) return hasRefs && signature === errSig;
+        const quote = typeof details.quote === 'string' ? details.quote.trim() : '';
+        if (!hasRefs) {
+          // 인용 누락만 있는 행은 경고 대상이지 삭제 대상이 아니다(완전히 무근거 구조화 지목일 때만 제거).
+          return !item.spanId && !quote && errKind === kind && details.rowIndex === idx;
+        }
+        if (quote) {
+          if (!rowHasSpanQuote(candidate, item.spanId ?? '', quote)) return false;
+          if (!isAmbiguousKey) return true;
+          return typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx;
+        }
+        if (!item.spanId) {
+          return !isAmbiguousKey || (typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx);
+        }
+        if (!rowHasSpanQuote(candidate, item.spanId, '')) return false;
+        if (!isAmbiguousKey) return true;
+        return typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx;
+      });
+    });
+  };
   return {
     ...rows,
-    adrRows: rows.adrRows.filter((row) => !blocks(row as EvidenceRow, String(row.term ?? '').trim())),
-    suspectRows: rows.suspectRows.filter((row) => !blocks(row as EvidenceRow, String(row.drug ?? '').trim())),
-    concomRows: rows.concomRows.filter((row) => !blocks(row as EvidenceRow, String(row.drug ?? '').trim())),
+    adrRows: filterTable(rows.adrRows, 'adr', 'term'),
+    suspectRows: filterTable(rows.suspectRows, 'suspect', 'drug'),
+    concomRows: filterTable(rows.concomRows, 'concom', 'drug'),
   };
 }
 
@@ -177,7 +218,6 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   return extraction;
 }
 
-/** AI에게 보내는 목차. 제목은 문단의 첫 줄이므로, 보내지 않는 문단의 제목은 적지 않는다. */
 export function pageIndexPaths(nodes: readonly EmrPageIndexNode[], spans: readonly EmrSpan[]): string[] {
   const sentIds = new Set(spans.map((span) => span.spanId));
   const isSent = (node: EmrPageIndexNode) => sentIds.has(node.spanId);
@@ -242,9 +282,12 @@ export function buildFactsFromRows(
   rows: StepAExtraction,
   reportConfig: ReportConfig,
   policy: PolicyMode = 'clinical',
+  editQuestionItems?: readonly EditQuestionItem[],
 ): {
   caseLike: AdrCase;
   facts: ClinicalFactsPayload;
+  authoritativeFacts: ClinicalFactsPayload;
+  sources: ClinicalFactSources;
   ruleEval: PipelineRuleEval;
 } {
   const base = createBlankCase();
@@ -256,32 +299,19 @@ export function buildFactsFromRows(
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
+    ...(editQuestionItems ? { editQuestionItems: [...editQuestionItems] } : {}),
   };
-  const facts = deriveClinicalFacts(merged) ?? {
-    temporalOk: null,
-    temporalState: 'missing_unverifiable' as const,
-    dechallengeImproved: null,
-    priorExposureAdr: null,
-    concomCanExplain: null,
-    nonDrugExplain: null,
-    labelStatus: 'unknown',
-    rechallengeRecurred: null,
-    specificTestPositive: null,
-    placeboRecurred: null,
-    toxicLevelDetected: null,
-    doseDependent: null,
-    objectiveEvidence: false,
-    delayedAfterStop: false,
-    firstDoseIrr: false,
-    ctcaeGrade: 0,
-    saeHospitalization: false,
-    saeMedicallyImportant: false,
-  };
+  const bundle = deriveCaseFactsWithSources(merged);
+  const facts = bundle?.facts ?? { ...EMPTY_AUTHORITATIVE_FACTS, temporalState: 'missing_unverifiable' as const };
+  const authoritativeFacts = bundle?.authoritativeFacts ?? EMPTY_AUTHORITATIVE_FACTS;
+  const sources: ClinicalFactSources = bundle?.sources ?? UNKNOWN_FACT_SOURCES;
   const evaluated = evaluateFactsLocalFallback(facts, policy, merged);
   void reportConfig;
   return {
     caseLike: merged,
     facts,
+    authoritativeFacts,
+    sources,
     ruleEval: {
       who: evaluated.who,
       kor: evaluated.kor,
@@ -406,6 +436,36 @@ export function applySinglePairSpecificTestLock(
     return { ...facts, specificTestPositive: true };
   }
   return facts;
+}
+
+/** 단문/장문 V5에서 대표 쌍이 유일하면 KAERS와 같은 쌍별 권위 사실을 쓰고, 모호하면 보수적 사례 사실을 유지한다. */
+export function resolvePipelineAuthoritativeFacts(params: {
+  caseLike: AdrCase;
+  pairs?: readonly Partial<PairEval>[];
+  lockedKorItems?: readonly CausalityChecklistItem[];
+  fallbackAuthoritativeFacts: ClinicalFactsPayload;
+}): ClinicalFactsPayload {
+  const candidates: PairEval[] = (params.pairs ?? [])
+    .filter((pair) => Boolean(pair.term && (pair.who || pair.drug)))
+    .map((pair, index) => ({
+      id: pair.id || `pipeline_pair_${index}`,
+      term: pair.term || '',
+      drug: pair.drug || '',
+      who: pair.who || '미평가',
+      kor: pair.kor || '미평가',
+      naranjo: pair.naranjo || '미평가',
+      ctcae: pair.ctcae || '',
+      sae: pair.sae || '',
+      outcome: pair.outcome || '',
+      ...(pair.korItems ? { korItems: pair.korItems } : {}),
+      ...(pair.naranjoItems ? { naranjoItems: pair.naranjoItems } : {}),
+    }));
+  if (candidates.length === 0) return params.fallbackAuthoritativeFacts;
+  const withLocks = params.lockedKorItems?.length
+    ? { ...params.caseLike, evalSummary: { ...params.caseLike.evalSummary, korItems: [...params.lockedKorItems] } }
+    : params.caseLike;
+  return resolveRepresentativePairFacts(withLocks, candidates)?.authoritativeFacts
+    ?? params.fallbackAuthoritativeFacts;
 }
 
 /** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 제거한다. */

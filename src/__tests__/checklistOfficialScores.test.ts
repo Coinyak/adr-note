@@ -135,9 +135,16 @@ describe('확인하지 못한 근거로 올리지 않는 문항', () => {
 });
 
 describe('그대로 유지하는 계산', () => {
-  test('시작일과 발현일이 모두 있으면 날짜 비교가 AI 점수보다 우선한다', async () => {
-    const after = await evaluate(caseOf({ drugDate: '2026-03-01', adrDate: '2026-03-03' }), { 1: 0 }, { 2: 0 });
-    expect([korScore(after, 1), naranjoScore(after, 2)]).toEqual([3, 2]);
+  test('표의 정순 날짜는 AI가 준 0점·음수 점수를 자동으로 올리지 않고, 빠뜨린 문항도 채우지 않는다', async () => {
+    const zeroKept = await evaluate(caseOf({ drugDate: '2026-03-01', adrDate: '2026-03-03' }), { 1: 0 }, { 2: 0 });
+    expect([korScore(zeroKept, 1), naranjoScore(zeroKept, 2)]).toEqual([0, 0]);
+    const negKept = await evaluate(caseOf({ drugDate: '2026-03-01', adrDate: '2026-03-03' }), { 1: -3 }, { 2: -1 });
+    expect([korScore(negKept, 1), naranjoScore(negKept, 2)]).toEqual([-3, -1]);
+    const omitted = await evaluate(caseOf({ drugDate: '2026-03-01', adrDate: '2026-03-03' }), { 1: null }, { 2: null });
+    expect([korScore(omitted, 1), naranjoScore(omitted, 2)]).toEqual([0, 0]);
+  });
+
+  test('표의 명시적 날짜 역전은 AI 점수보다 우선해 -3/-1로 바로잡는다', async () => {
     const before = await evaluate(caseOf({ drugDate: '2026-03-03', adrDate: '2026-03-01' }), { 1: 3 }, { 2: 2 });
     expect([korScore(before, 1), naranjoScore(before, 2)]).toEqual([-3, -1]);
   });

@@ -160,7 +160,9 @@ describe('PR #130 신규 소견 — 3. 사례 8번 잠금 소유 쌍 제한과 V
       aiPair({ term: '발진', drug: '합성약 A 10mg' }),
     ]);
     expect(single[0].who).toBe('Certain (확실함)');
-    expect(single[0].gradeConflict).toBeUndefined();
+    expect(single[0].whoBlocked).toBeUndefined();
+    expect(single[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
+    expect(single[0].gradeConflict).toBe(single[0].scaleConflict);
   });
 
   test('단문 리뷰 V5는 단일 쌍에서만 사례 8번 잠금을 특이검사 근거로 인정한다', async () => {

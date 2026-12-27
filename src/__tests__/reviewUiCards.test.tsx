@@ -109,15 +109,17 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     expect(container.querySelector('.dot-ind')).toHaveClass('green');
   });
 
-  test('투약 기록 확인 안내를 약 이름과 함께 오류가 아닌 참고로 보여 준다', () => {
+  test('투약 여부 확인 안내(오류 아님)를 약 이름과 함께 amber 확인 상태로 보여 준다', () => {
     const { violations } = verifySpanConTextGuard({
       concomRows: ['합성약 B', '합성약 K'].map((drug) => ({ drug, evidenceSpans: [{ spanId: drug }] })),
       spans: ['합성약 B', '합성약 K'].map((drug) => ({ spanId: drug, rawExcerpt: drug })),
       annotations: [{ spanId: '합성약 B', adminStatus: 'ordered_only' }, { spanId: '합성약 K', adminStatus: 'held' }],
     });
+    // 오류가 아닌 실제 확인 요청이므로 amber로 표시하되, 실제 오류로 승격하지 않는다.
+    expect(violations.every((v) => v.severity === 'warning')).toBe(true);
     const { container } = render(<VerificationSummaryCard summary={{ ...baseSummary(), violations }} />);
     expect(screen.getByRole('region', { name: '검증 요약' })).toHaveTextContent('원문을 확인해 주세요. 투약 여부: 합성약 B, 합성약 K.');
-    expect(container.querySelector('.dot-ind')).toHaveClass('green');
+    expect(container.querySelector('.dot-ind')).toHaveClass('amber');
   });
 
   test('RuleApplicationSection과 RulePriorityBox는 쓰기 설정과 이번 보고서 규칙을 우선순위에 포함한다', () => {

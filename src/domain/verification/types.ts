@@ -1,5 +1,5 @@
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
-import type { AdrCase, EditQuestionItem } from '../../types/adr';
+import type { AdrCase, CausalityChecklistItem, EditQuestionItem } from '../../types/adr';
 import type { buildTemporalWhatIfMatrix } from '../causalityRules';
 
 export type VerifierCode = 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6';
@@ -80,6 +80,12 @@ export interface ComparisonCard {
 
 export interface Tier1AuditInput {
   facts: ClinicalFactsPayload;
+  /** AI 판정의 오류 차단에만 쓰는 표·답변·잠금 기준 사실. 생략 시 facts를 사용한다. */
+  authoritativeFacts?: ClinicalFactsPayload;
+  /** 단일 쌍 AI가 직접 제출한 한국형 원문항(자기모순 오류·수리 판정 전용). */
+  aiKorItems?: readonly CausalityChecklistItem[];
+  lockedKorItems?: readonly CausalityChecklistItem[];
+  alternativeCauseAnswered?: boolean;
   ruleWho?: string;
   aiWho?: string;
   ruleEval?: { who: string };
@@ -153,6 +159,10 @@ export interface MeddraDictionarySnapshot {
 export interface CrossVerificationInput {
   caseData?: AdrCase;
   facts?: ClinicalFactsPayload;
+  authoritativeFacts?: ClinicalFactsPayload;
+  aiKorItems?: readonly CausalityChecklistItem[];
+  lockedKorItems?: readonly CausalityChecklistItem[];
+  alternativeCauseAnswered?: boolean;
   spans?: readonly SpanLike[];
   annotations?: readonly AnnotationLike[];
   opinion?: string;

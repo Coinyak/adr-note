@@ -8,13 +8,17 @@ import { reasoningEffortNote } from '../../utils/chatPrompt';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
-import { deriveClinicalFacts } from '../../domain/temporalFacts';
+import { isSinglePairCase } from '../../domain/causalityScoring';
+import type { ClinicalFactSources } from '../../domain/clinicalFactAuthority';
+import { deriveCaseFactsWithSources } from '../scopedFactAuthority';
+import { resolveSinglePairAiWho } from './stepCVerification';
 import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
 import { runCrossVerification, type VerificationViolation } from '../../domain/verification/crossVerify';
 import {
   buildFactsFromRows,
   dropV1BlockedRows,
   applySinglePairSpecificTestLock,
+  resolvePipelineAuthoritativeFacts,
   type PipelineRuleEval,
   type StepAExtraction,
 } from './longEmrPipelineSupport';
@@ -50,7 +54,12 @@ export async function evaluateRowsForReview(
   opts: ReviewAiCallOptions,
   rows: StepAExtraction,
   allowRemote = true,
-): Promise<{ facts: ClinicalFactsPayload; ruleEval: PipelineRuleEval }> {
+): Promise<{
+  facts: ClinicalFactsPayload;
+  authoritativeFacts: ClinicalFactsPayload;
+  sources: ClinicalFactSources;
+  ruleEval: PipelineRuleEval;
+}> {
   const rawText = opts.working.rawEmr.trim() ? opts.working.rawEmr : opts.working.detail;
   const provisional: AdrCase = {
     ...opts.working,
@@ -62,8 +71,15 @@ export async function evaluateRowsForReview(
     concomRows: rows.concomRows,
     evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
   };
-  const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy);
-  const facts = applySinglePairSpecificTestLock(deriveClinicalFacts(provisional) ?? fallback.facts, opts.working.evalSummary.korItems, rows);
+  const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy, opts.working.editQuestionItems);
+  const bundle = deriveCaseFactsWithSources(provisional);
+  const facts = applySinglePairSpecificTestLock(bundle?.facts ?? fallback.facts, opts.working.evalSummary.korItems, rows);
+  const authoritativeFacts = applySinglePairSpecificTestLock(
+    bundle?.authoritativeFacts ?? fallback.authoritativeFacts,
+    opts.working.evalSummary.korItems,
+    rows,
+  );
+  const sources = bundle?.sources ?? fallback.sources;
   const existingLocked = {
     korItems: opts.working.evalSummary.korItems,
     naranjoItems: opts.working.evalSummary.naranjoItems,
@@ -75,6 +91,8 @@ export async function evaluateRowsForReview(
     const local = evaluateFactsLocalFallback(facts, opts.policy, provisional, existingLocked);
     return {
       facts,
+      authoritativeFacts,
+      sources,
       ruleEval: {
         who: local.who,
         kor: local.kor,
@@ -87,6 +105,8 @@ export async function evaluateRowsForReview(
   }
   return {
     facts,
+    authoritativeFacts,
+    sources,
     ruleEval: {
       who: remote.whoGrade,
       kor: formatCausalityScaleSummary(remote.korScore, remote.korGrade),
@@ -186,24 +206,47 @@ async function verifySingleReview(
     questions: preSanitized.data.questionItems ?? [],
   };
   // 단문 검증은 곧 이어지는 규칙 평가 호출을 가로채지 않도록 로컬 공식 규칙으로 계산한다.
-  const { facts, ruleEval } = await evaluateRowsForReview(opts, rows, false);
+  const { facts, authoritativeFacts, sources, ruleEval } = await evaluateRowsForReview(opts, rows, false);
   const meddraDictionary = await collectMeddraDictionaryForRows([
     ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
   ]);
+  const opinionForVerify = parsed.data.opinion ?? opts.working.opinion;
+  const aiPairs = preSanitized.data.causality?.pairs;
+  const effectiveAiWho = resolveSinglePairAiWho(parsed.data.causality?.who, aiPairs);
+  const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: aiPairs });
+  const singlePairAiKorItems = singlePair && aiPairs?.length === 1 ? aiPairs[0].korItems : undefined;
+  const alternativeCauseAnswered = sources.concom === 'user_answer' || sources.nonDrug === 'user_answer';
+  const pairAuthFacts = resolvePipelineAuthoritativeFacts({
+    caseLike: {
+      ...opts.working,
+      rawEmr: rawText,
+      detail: opts.working.detail || rawText,
+      adrRows: rows.adrRows,
+      suspectRows: rows.suspectRows,
+      concomRows: rows.concomRows,
+    },
+    pairs: aiPairs,
+    lockedKorItems: opts.working.evalSummary.korItems,
+    fallbackAuthoritativeFacts: authoritativeFacts,
+  });
   const verification = runCrossVerification({
     caseData: rawText ? { ...opts.working, rawEmr: rawText } : opts.working,
     parsedRows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
     spans: doc?.spans,
     annotations: doc?.annotations,
-    opinion: parsed.data.opinion ?? opts.working.opinion,
+    opinion: opinionForVerify,
     detail: opts.working.detail,
     evidence,
     externalEvidenceTexts,
     userRefs: opts.userRefs,
     meddraDictionary,
     facts,
+    authoritativeFacts: pairAuthFacts,
+    aiKorItems: singlePairAiKorItems,
+    lockedKorItems: singlePair ? opts.working.evalSummary.korItems : undefined,
+    alternativeCauseAnswered,
     ruleEval: { who: ruleEval.who },
-    aiEval: parsed.data.causality?.who ? { who: parsed.data.causality.who } : undefined,
+    aiEval: effectiveAiWho ? { who: effectiveAiWho } : undefined,
     policy: opts.policy,
   });
   // 보류된 필드의 위반은 행을 정리한 뒤에도 검증 요약에 남겨 사용자가 확인할 수 있게 한다.

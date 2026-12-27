@@ -1,6 +1,16 @@
 import type { AdrCase, PairEval } from '../types/adr';
 import { comparedMention, extractWhoMentions, koreanWhoKey, otherValuesNotice, sentenceAround } from './opinionGradeContext';
 
+/** 앱의 대표 쌍 선택용 등급 순서. */
+export const WHO_GRADE_ORDER = [
+  'Unassessable',
+  'Unlikely',
+  'Conditional',
+  'Possible',
+  'Probable',
+  'Certain',
+] as const;
+
 /** Extracts canonical WHO-UMC key from English/Korean label strings. */
 export function extractWhoKey(whoText: string): string | null {
   const s = (whoText || '').trim();

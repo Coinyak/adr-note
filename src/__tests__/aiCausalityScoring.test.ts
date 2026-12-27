@@ -218,7 +218,9 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     };
     const passedPair = await buildPairEvalsForCase(positiveCase, 'clinical', [aiPair({ term: '발진', who: 'Certain (확실함)' })]);
     expect(passedPair[0].who).toBe('Certain (확실함)');
-    expect(passedPair[0].gradeConflict).toBeUndefined();
+    expect(passedPair[0].whoBlocked).toBeUndefined();
+    expect(passedPair[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
+    expect(passedPair[0].gradeConflict).toBe(passedPair[0].scaleConflict);
   });
 
   test('시간 역전과 보완 불가 기록 부재를 하드 차단하고 보완 가능한 시간 공백의 AI Possible은 비교로 남긴다', () => {

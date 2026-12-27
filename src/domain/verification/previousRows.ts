@@ -1,13 +1,19 @@
 import { isUnknownText } from '../../utils/casePlaceholder';
 import { cellLabel, type ClearedCell } from '../../utils/clearedCells';
 import { normalizeModelText } from '../../utils/modelText';
-import { drugKeyForRow } from './numericEvidence';
+import { drugKeyForRow, hasConflictingDosageForm } from './numericEvidence';
 
 export type RowRecord = Record<string, unknown>;
 
 const textOf = (row: RowRecord, field: string) => (typeof row[field] === 'string' ? String(row[field]).trim() : '');
 /** 함량·제형 표기를 뺀 약 이름이나 이상반응명. */
 const keyOf = (row: RowRecord) => (typeof row.drug === 'string' ? drugKeyForRow(row.drug) : normalizeModelText(textOf(row, 'term')));
+const sameRowKey = (left: RowRecord, right: RowRecord) => {
+  const key = keyOf(left);
+  if (!key || key !== keyOf(right)) return false;
+  if (typeof left.drug === 'string' && typeof right.drug === 'string' && hasConflictingDosageForm(left.drug, right.drug)) return false;
+  return true;
+};
 
 export function citedSpanIdsOf(row: RowRecord): string[] {
   const refs = [row.evidenceSpans, row.spanRefs].flatMap((list) => (Array.isArray(list) ? list as RowRecord[] : []));
@@ -21,9 +27,9 @@ export function citedSpanIdsOf(row: RowRecord): string[] {
  * AI가 행을 줄여 어느 행인지 가를 수 없으면 후보를 모두 돌려준다.
  */
 export function previousRowsFor(rows: readonly RowRecord[], index: number, field: string, previous: readonly RowRecord[]): RowRecord[] {
-  const key = keyOf(rows[index]);
-  const mine = rows.flatMap((row, at) => (key && keyOf(row) === key ? [at] : []));
-  const theirs = previous.filter((row) => key && keyOf(row) === key);
+  const current = rows[index];
+  const mine = rows.flatMap((row, at) => (sameRowKey(row, current) ? [at] : []));
+  const theirs = previous.filter((row) => sameRowKey(row, current));
   const scoreOf = (row: RowRecord, other: RowRecord) => {
     const spans = citedSpanIdsOf(row).sort().join();
     return (spans && spans === citedSpanIdsOf(other).sort().join() ? 100 : 0)
@@ -45,7 +51,7 @@ export type DrugTables = { adrRows?: readonly unknown[]; suspectRows?: readonly 
 export function previousTable(tables: DrugTables | undefined, kind: 'adr' | 'suspect' | 'concom', row: RowRecord): RowRecord[] {
   if (kind === 'adr') return (tables?.adrRows ?? []) as RowRecord[];
   const [own, other] = kind === 'suspect' ? [tables?.suspectRows, tables?.concomRows] : [tables?.concomRows, tables?.suspectRows];
-  return ((own as RowRecord[] | undefined)?.some((item) => keyOf(item) === keyOf(row)) ? own : other ?? []) as RowRecord[];
+  return ((own as RowRecord[] | undefined)?.some((item) => sameRowKey(item, row)) ? own : other ?? []) as RowRecord[];
 }
 
 const TABLES = [['adrRows', 'adr'], ['suspectRows', 'suspect'], ['concomRows', 'concom']] as const;
@@ -56,7 +62,7 @@ const OWNER_FIELD: Record<string, string> = { doseNote: 'dose', meddraCode: 'ind
 /** 사용자가 비우라고 한 칸인지 AI가 답변에 적은 목록으로 확인한다. */
 function isCleared(tables: DrugTables, name: ClearedCell['table'], row: RowRecord, field: string): boolean {
   return (tables.clearedCells ?? []).some((cell) => cell.table === name && (cell.field === field || cell.field === OWNER_FIELD[field])
-    && keyOf(name === 'adrRows' ? { term: cell.row } : { drug: cell.row }) === keyOf(row));
+    && sameRowKey(name === 'adrRows' ? { term: cell.row } : { drug: cell.row }, row));
 }
 
 /** 사용자의 요청으로 실제로 비운 칸의 이름. 카드와 리뷰 안내에 보여 준다. */

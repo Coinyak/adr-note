@@ -254,7 +254,7 @@ describe('U04 — B 사실 가드의 관측값·참고 수치·총량·빈도·�
         ],
       },
     } as never);
-    expect(guarded.data.causality?.pairs?.[0].kor).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
     expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
     expect(guarded.data.causality?.pairs?.[1].kor).toBe('3점 (Possible)');
     expect(guarded.data.causality?.pairs?.[1].naranjo).toBe('3점 (Possible)');

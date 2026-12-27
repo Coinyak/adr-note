@@ -1,5 +1,5 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
-import { extractWhoKey } from '../domain/evalChecklist';
+import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
 import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
@@ -122,7 +122,7 @@ function summarizeNumericLabels(
 function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): boolean {
   const resolved = resolveRepresentativePairFacts(curCase, activePairs);
   if (!resolved) return false;
-  const { pair: repPair, facts } = resolved;
+  const { pair: repPair, facts, authoritativeFacts } = resolved;
   const validCaseLock = activePairs.length > 0
     ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
     : Boolean(curCase.evalSummary.whoLockedFor);
@@ -131,6 +131,7 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
   if (!isManuallyLocked && curCase.evalSummary.who && curCase.evalSummary.who !== '미평가') {
     const gradeFatal = verifyTier1GuidelineAudit({
       facts,
+      authoritativeFacts,
       aiWho: curCase.evalSummary.who,
     }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
     if (gradeFatal) return true;
@@ -139,6 +140,7 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
   if (!opinionWhoKey) return false;
   const opinionFatal = verifyTier1GuidelineAudit({
     facts,
+    authoritativeFacts,
     opinion: curCase.opinion,
   }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
   if (!opinionFatal) return false;
@@ -163,7 +165,9 @@ export function kaersCopyWarnings(
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
   const activePairs = currentPairEvals(curCase);
-  const uncheckedGrades = activePairs.filter(needsGradeCheck);
+  const bothUnchecked = activePairs.filter((pe) => needsGradeCheck(pe) && Boolean(pe.scaleConflict));
+  const whoUnchecked = activePairs.filter((pe) => needsGradeCheck(pe) && !pe.scaleConflict);
+  const scaleUnchecked = activePairs.filter((pe) => !needsGradeCheck(pe) && Boolean(pe.scaleConflict));
   const originText = resolveOriginText(curCase, 2);
   let opinionNumericSummary = '';
   let detailNumericSummary = '';
@@ -183,10 +187,19 @@ export function kaersCopyWarnings(
     detailNumericSummary = summarizeNumericLabels(v3.violations, 'detail');
   }
   const hasV5Fatal = hasCurrentV5Fatal(curCase, activePairs);
+  const opinionWhoMismatch = Boolean(
+    curCase.opinion.trim()
+    && curCase.evalSummary.who
+    && curCase.evalSummary.who !== '미평가'
+    && reconcileOpinionCausality(curCase.opinion, curCase.evalSummary).conflicts.some((item) => item.field === 'who'),
+  );
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
-    uncheckedGrades.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${uncheckedGrades.map((pe) => pe.term).join(', ')})` : '',
+    bothUnchecked.length > 0 ? bothUnchecked.map((pe) => `WHO-UMC 등급을 확인할 쌍이 있습니다(${pe.term}) · 척도·표 확인: ${pe.scaleConflict}`).join(' / ') : '',
+    whoUnchecked.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${whoUnchecked.map((pe) => pe.term).join(', ')})` : '',
+    scaleUnchecked.length > 0 ? `척도·표 확인이 필요한 쌍이 있습니다(${scaleUnchecked.map((pe) => `${pe.term}: ${pe.scaleConflict}`).join(', ')})` : '',
+    opinionWhoMismatch ? '검토의견의 WHO-UMC 등급이 평가표 등급과 다릅니다' : '',
     opinionNumericSummary ? `검토의견에 원문 대조가 필요한 수치가 있습니다(${opinionNumericSummary})` : '',
     detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
