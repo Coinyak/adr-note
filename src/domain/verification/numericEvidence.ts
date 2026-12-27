@@ -136,7 +136,6 @@ const isAsciiModifier = (token: string) => /^[a-z]+$/i.test(token);
 const ASCII_MODIFIER_TOKENS = DRUG_MODIFIER_SUFFIXES.filter(isAsciiModifier);
 const KO_MODIFIER_TOKENS = DRUG_MODIFIER_SUFFIXES.filter((t) => !isAsciiModifier(t)).sort((a, b) => b.length - a.length);
 const ASCII_MODIFIER_RE = new RegExp(`\\b(?:${ASCII_MODIFIER_TOKENS.join('|')})\\b`, 'gi');
-const KO_MODIFIER_RE = new RegExp(`(?:${KO_MODIFIER_TOKENS.join('|')})`, 'g');
 const ANY_MODIFIER_RE = new RegExp(`\\b(?:${ASCII_MODIFIER_TOKENS.join('|')})\\b|(?:${KO_MODIFIER_TOKENS.join('|')})`, 'gi');
 const KO_CHAIN_MOD_RE = new RegExp(`^(?:${KO_MODIFIER_TOKENS.join('|')})`);
 const KO_FORM_TOKEN_RE = new RegExp(`^(?:${KO_FORM_SRC})`);
@@ -174,11 +173,17 @@ function findDrugNameModifiers(raw: string): DrugModifierMatch[] {
     const token = m[0].toLowerCase();
     found.push({ raw: m[0], start, end: start + m[0].length, canonical: MODIFIER_MAP.get(token) ?? token });
   }
-  for (const m of text.matchAll(KO_MODIFIER_RE)) {
-    const start = m.index ?? 0;
-    const end = start + m[0].length;
-    if (!isKoModifierStart(text, start) || !isKoModifierEndForName(text, end)) continue;
-    found.push({ raw: m[0], start, end, canonical: MODIFIER_MAP.get(m[0]) ?? m[0] });
+  let koMinStart = 0;
+  for (let start = 0; start < text.length; start += 1) {
+    if (start < koMinStart || !isKoModifierStart(text, start)) continue;
+    for (const token of KO_MODIFIER_TOKENS) {
+      if (!text.startsWith(token, start)) continue;
+      const end = start + token.length;
+      if (!isKoModifierEndForName(text, end)) continue;
+      found.push({ raw: token, start, end, canonical: MODIFIER_MAP.get(token) ?? token });
+      koMinStart = end;
+      break;
+    }
   }
   return found.sort((a, b) => a.start - b.start);
 }

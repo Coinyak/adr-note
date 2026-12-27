@@ -12,13 +12,10 @@ import { stripAbnormalFlags } from './numericLabTableCells';
  */
 
 /** 앱이 실제 용량 사실로 인정한 범위와 농도표 참고범위 억제 구간을 돌려준다. */
-export function acceptedDoseRangesIn(text: string): Array<{ start: number; end: number }> {
-  const table = tabularConcentrationFacts(text, []);
-  const direct = doseFactsIn(text, true, table.suppressedRanges, { requireCompoundUnit: true });
-  return [
-    ...table.suppressedRanges,
-    ...direct.map(({ start, end }) => ({ start, end })),
-  ];
+export function acceptedDoseRangesIn(text: string, knownDrugs: readonly string[] = []): Array<{ start: number; end: number }> {
+  const table = tabularConcentrationFacts(text, knownDrugs);
+  const direct = doseFactsIn(text, true, table.suppressedRanges, { drugs: knownDrugs, requireCompoundUnit: true });
+  return [...table.suppressedRanges, ...table.facts, ...direct].map(({ start, end }) => ({ start, end }));
 }
 
 /** 필드 문자열 안에 저장된 용량 토큰(시간 분모 없는 이전 저장값 포함)이 남아 있는지 확인한다. */
@@ -400,16 +397,19 @@ export function validateDoseText(
       ? identity.contextualRelation(sourceDrug, candidateDrug, candidateHasOwnDose(candidateDrug))
       : 'different'
   );
+  const findingKeyOf = (drug: string, fact: DoseFact) =>
+    `${drugIdentityKey(drug) || drug.trim().toLowerCase()}|${normalizeDosageToken(fact.raw) || fact.normalized}`;
   for (const fact of doseFactsIn(text, Boolean(opts.skipReference), [], { drugs: allowed.drugs, owner: rowDrug, requireCompoundUnit: true })) {
     const drug = drugAt(text, fact, allowed.drugs) || (rowDrug ?? '');
     const findingDrug = drug || (opts.knownDrugs?.length ? drugAt(text, fact, opts.knownDrugs) : '');
+    const findingKey = findingKeyOf(findingDrug, fact);
     // 이름이 확인된 다른 약에만 적힌 용량은 이 약의 근거가 아니다.
     // 단독 별칭·중복 성분·단독 ER 생략 등 동일성 미확정 관계는 타 약으로 확정해 지우지 않고 확인 경고로 남긴다.
     const usable = allowed.facts.filter((item) => !drug || !item.drug || relationOf(item.drug, drug) !== 'different');
     const matches = usable.filter((item) => recordedIn([item], fact));
     if (matches.some((item) => !drug || sameDrug(item.drug, drug))) continue;
     if (matches.some((item) => Boolean(drug && item.drug && relationOf(item.drug, drug) === 'uncertain'))) {
-      if (!findings.has(fact.normalized)) findings.set(fact.normalized, { fact, ...(findingDrug ? { drug: findingDrug } : {}), ambiguousAttribution: true });
+      if (!findings.has(findingKey)) findings.set(findingKey, { fact, ...(findingDrug ? { drug: findingDrug } : {}), ambiguousAttribution: true });
       continue;
     }
     // 인접 약명이 없는 미귀속 용량: 같은 약에 직접 연결된 용량이 없고 다른 약(또는 복수 미귀속 기본 용량)이 함께 있으면 비파괴 확인 경고로 남긴다.
@@ -417,7 +417,7 @@ export function validateDoseText(
       const hasOtherDrugs = allowed.drugs.some((name) => !sameDrug(name, drug));
       const hasMultipleUnattributed = allowed.facts.filter((item) => !item.derived && !item.drug).length > 1;
       if (!hasOtherDrugs && !hasMultipleUnattributed) continue;
-      if (!findings.has(fact.normalized)) findings.set(fact.normalized, { fact, drug: findingDrug, ambiguousAttribution: true });
+      if (!findings.has(findingKey)) findings.set(findingKey, { fact, drug: findingDrug, ambiguousAttribution: true });
       continue;
     }
     // 다른 약이나 인용하지 않은 곳에 적힌 값이면 계산값으로 보지 않는다.
@@ -425,8 +425,8 @@ export function validateDoseText(
       ? undefined
       : calculationOf(fact, usable.filter((item) => drug && sameDrug(item.drug, drug)), usable);
     // 같은 표기가 여러 번 나오면 원문에서 나올 수 없는 쪽을 남긴다.
-    if (!calculation || !findings.has(fact.normalized)) {
-      findings.set(fact.normalized, { fact, ...(findingDrug ? { drug: findingDrug } : {}), ...(calculation ? { calculation } : {}) });
+    if (!calculation || !findings.has(findingKey)) {
+      findings.set(findingKey, { fact, ...(findingDrug ? { drug: findingDrug } : {}), ...(calculation ? { calculation } : {}) });
     }
   }
   return [...findings.values()];

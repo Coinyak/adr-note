@@ -298,8 +298,12 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   ]));
   const unreadCache = new Map<string, UnreadNumericIndex>();
   let wholeRangeIndex: UnreadNumericIndex | null = null;
+  let rawWholeRangeIndex: UnreadNumericIndex | null = null;
+  const rangeIndexFor = (item: OutputSource) => item.rowKey
+    ? (rawWholeRangeIndex ??= buildUnreadNumericIndex([...spanTexts.entries()].filter(([id]) => id !== 'confirmed').map(([, t]) => t).join('\n'), knownDrugs))
+    : (wholeRangeIndex ??= buildUnreadNumericIndex([...spanTexts.values()].join('\n'), knownDrugs));
   const unreadFor = (item: OutputSource, scoped: boolean, skipConfirmed = false) =>
-    (scoped ? item.citedSpanIds.filter((id) => spanTexts.has(id)) : [...spanTexts.keys()].filter((id) => !skipConfirmed || id !== 'confirmed')).map((id) => {
+    (scoped ? item.citedSpanIds.filter((id) => spanTexts.has(id)) : [...spanTexts.keys()].filter((id) => !(skipConfirmed || item.rowKey) || id !== 'confirmed')).map((id) => {
       if (!unreadCache.has(id)) unreadCache.set(id, buildUnreadNumericIndex(spanTexts.get(id) ?? '', knownDrugs));
       return unreadCache.get(id)!;
     });
@@ -371,8 +375,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             value: entryLabel,
           };
           if (entry.rangeBounds) {
-            wholeRangeIndex ??= buildUnreadNumericIndex([...spanTexts.values()].join('\n'), knownDrugs);
-            if (entry.rangeBounds.every((bound) => wholeRangeIndex!.hasAnalyteRangeBound(analyte, bound))) continue;
+            const idx = rangeIndexFor(item);
+            if (entry.rangeBounds.every((bound) => idx.hasAnalyteRangeBound(analyte, bound))) continue;
             const rangeText = `${entry.rangeBounds[0]}~${entry.rangeBounds[1]}${entry.unit}`;
             const advisory = item.kind === 'opinion' && usableSpans.length === 0;
             pushViolation(`range|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${rangeText}`,
@@ -380,7 +384,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
               advisory ? undefined : rangeText);
             continue;
           }
-          const unreadCheck = () => unreadFor(item, scopedToCitations).some((idx) => idx.hasAnalyteNumber(analyte, entryValueCandidates(entry)));
+          const unreadCheck = () => unreadFor(item, scopedToCitations).some((idx) => idx.hasAnalyteNumber(analyte, entryValueCandidates(entry), entry.unit));
           if (usableSpans.length === 0) {
             if (evaluators) continue;
             const unreadHit = unreadCheck();
@@ -486,7 +490,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         const advisory = Boolean(calculation || ambiguousAttribution || unreadHit);
         const dosageKind = calculation ? 'calculated' : ambiguousAttribution ? 'ambiguous_attribution' : undefined;
         pushViolation(
-          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${fact.normalized}`,
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${drug ?? ''}|${fact.raw.replace(/\s+/g, '').toLowerCase()}|${fact.normalized}`,
           {
             code: 'V3',
             severity: advisory ? 'warning' : 'error',

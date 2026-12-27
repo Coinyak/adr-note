@@ -450,3 +450,73 @@ describe('추가 결함 4건 회귀', () => {
     expect(analyteValues('WBC 2x10^3/µL', true)).toEqual({ WBC: ['2'] });
   });
 });
+
+describe('CodeRabbit 리뷰 결함 회귀', () => {
+  test('1. 값 없는 긴 빗금 이름열(1만 개)에서 제곱 시간 없이 끝난다', () => {
+    const start = Date.now();
+    expect(analyteValues(Array(10000).fill('AST').join('/'))).toEqual({});
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
+  test('2. 읽지 못한 숫자의 단위가 의견과 모두 있고 다르면 error', () => {
+    expect(v3Errors('Hb 12.1 → 8.3 g/dL', 'Hb 8.3 mg/dL').map((v) => v.details?.analyte)).toEqual(['Hb']);
+    expect(v3Errors('Hb 12.1 → 8.3 g/dL', 'Hb 8.3 g/dL')).toEqual([]);
+    expect(v3Errors('Hb 12.1 → 8.3 g/dL', 'Hb 8.3')).toEqual([]);
+  });
+
+  test('3. 값이 아닌 숫자(9시·2차·3회)는 제외하고 조사로 끝난 값은 유지', () => {
+    expect(v3Errors('Hb 12.1, 9시 채혈 예정', 'Hb 9 g/dL').map((v) => v.details?.analyte)).toEqual(['Hb']);
+    expect(v3Errors('Hb 12.1, 2차 검사', 'Hb 2 g/dL').map((v) => v.details?.analyte)).toEqual(['Hb']);
+    expect(v3Errors('Hb 12.1, 3회 측정', 'Hb 3 g/dL').map((v) => v.details?.analyte)).toEqual(['Hb']);
+    expect(v3Errors('Hb 12.1에서 8.3으로 감소', 'Hb 8.3 g/dL')).toEqual([]);
+    expect(v3Errors('CRP 0.5였다가 12.4까지 상승', 'CRP 12.4 mg/L')).toEqual([]);
+  });
+
+  test('4. acceptedDoseRangesIn은 확인된 약 이름과 농도표 사실 구간을 포함한다', () => {
+    expect(verifyNumericFormulationGuard({ rawText: '합성약A 10 U', detail: '합성약A 10 mg', knownDrugs: ['합성약A'] })
+      .violations.filter((v) => v.severity === 'error')).toHaveLength(1);
+    expect(verifyNumericFormulationGuard({ rawText: '합성약A\t10\tH\tmcg/mL', detail: '합성약A 10 mg', knownDrugs: ['합성약A'] })
+      .violations.filter((v) => v.severity === 'error')).toHaveLength(1);
+  });
+
+  test('5. 서로 다른 약과 표기의 용량 판정은 환산값이 같아도 합치지 않는다', () => {
+    const res = verifyNumericFormulationGuard({
+      rawText: '합성약A 3 mg/min. 합성약B ▶ 60 미상단위.',
+      detail: '합성약A 1 mg/min. 합성약B 60 mg/hr',
+      knownDrugs: ['합성약A', '합성약B'],
+    }).violations.filter((v) => v.details?.reason === 'dosage');
+    expect(res.map((v) => v.severity).sort()).toEqual(['error', 'warning']);
+  });
+
+  test('6. 인용 없는 표 행의 읽지 못한 숫자·범위 조회에서 confirmed는 제외한다', () => {
+    const resUnread = verifyNumericFormulationGuard({
+      rawText: '합성약A 500mg 투여. Hb 12.1',
+      confirmed: { suspectRows: [{ drug: '합성약A', doseNote: 'Hb ▶ 8.3' }] },
+      adrRows: [{ term: '빈혈', timeNote: 'Hb 8.3' }],
+    });
+    expect(resUnread.violations.filter((v) => v.severity === 'error' && v.details?.analyte === 'Hb')).toHaveLength(1);
+    const resRange = verifyNumericFormulationGuard({
+      rawText: '합성약A 500mg 투여. BT 36.7℃',
+      confirmed: { suspectRows: [{ drug: '합성약A', doseNote: 'BT 37.2℃' }] },
+      adrRows: [{ term: '발열', timeNote: 'BT 36.7~37.2℃' }],
+    });
+    expect(resRange.violations.filter((v) => v.severity === 'error' && v.details?.analyte === 'BT')).toHaveLength(1);
+    // 검토의견·상세내용은 confirmed 포함 유지
+    expect(verifyNumericFormulationGuard({
+      rawText: '합성약A 500mg 투여. BT 36.7℃',
+      confirmed: { suspectRows: [{ drug: '합성약A', doseNote: 'BT 37.2℃' }] },
+      detail: 'BT 36.7~37.2℃',
+    }).violations.filter((v) => v.severity === 'error')).toEqual([]);
+  });
+
+  test('7. 긴 수식어가 경계에 실패하면 같은 시작 위치의 짧은 수식어를 시도한다', () => {
+    expect(canonicalModifiers('합성약서방정제')).toEqual(['er']);
+    expect(canonicalModifiers('가상서방정신')).toEqual([]);
+  });
+
+  test('8. 혈압 이름 뒤 세 칸 날짜를 건너뛰되 빗금 묶음과 두 칸 혈압은 유지한다', () => {
+    expect(v3Errors('BP 26/01/21 120/80 mmHg', 'BP 120/80')).toEqual([]);
+    expect(analyteValues('AST/ALT/ALP 10/20/30')).toEqual({ AST: ['10'], ALT: ['20'], ALP: ['30'] });
+    expect(analyteValues('BP 12/21')).toEqual({ BP: ['12/21'] });
+  });
+});

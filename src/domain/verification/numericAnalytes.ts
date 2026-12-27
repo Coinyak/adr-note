@@ -69,7 +69,7 @@ const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: 
 ];
 
 const ALL_EXTRA_UNITS = [...new Set(ANALYTE_DEFS.flatMap((def) => def.extraUnits ?? []))];
-const ALL_UNIT_TAIL_RE = new RegExp(
+export const ALL_UNIT_TAIL_RE = new RegExp(
   `^[^\\S\\n]*(${[...new Set([...ALL_EXTRA_UNITS.map(compileUnitToken), ...UNIT_TOKEN_SRC.split('|')])].sort((a, b) => b.length - a.length).join('|')})`,
   'i',
 );
@@ -231,7 +231,10 @@ function findSlashAnalyteGroups(text: string, readable = blankLabelDates(text)):
 
     const valStart = nameEnd + (readable.slice(nameEnd, nameEnd + 16).match(CONNECTOR_RE)?.[0].length ?? 0);
     const parsed = readSlashValuesAt(readable, valStart);
-    if (!parsed) continue;
+    if (!parsed) {
+      lastGroupEnd = Math.max(lastGroupEnd, nameEnd);
+      continue;
+    }
 
     let end = parsed.end;
     let unitRaw = '';
