@@ -1,4 +1,4 @@
-import { dateMarkersIn, isIdentifierLabel } from './numericDates';
+import { dateMarkersIn, isIdentifierLabel, TWO_DIGIT_MONTH_DAY_SOURCE } from './numericDates';
 import type { AnalyteEntry } from './numericEvidence';
 import {
   alignCellToHeader,
@@ -43,7 +43,7 @@ function isPureUnitRow(row: TableRow, deps: LabTableDeps): boolean {
 }
 
 // '12-16' 같은 정상범위와 모양이 같아, 검사 이름과 값이 없는 머리글 줄에서만 월-일로 읽는다.
-const HEADER_MONTH_DAY_RE = /^(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+const HEADER_MONTH_DAY_RE = new RegExp(`^${TWO_DIGIT_MONTH_DAY_SOURCE}$`);
 
 function matchDateColumnHeader(rows: readonly TableRow[], idx: number, deps: LabTableDeps, allowMonthDayHeader = true): DateColsSchema | null {
   const row = rows[idx];

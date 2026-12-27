@@ -14,6 +14,8 @@ const DATE_RE = new RegExp([
   '(?<![A-Za-z0-9])(?<y4>(?:19|20)\\d{2})(?<m4>0[1-9]|1[0-2])(?<d4>0[1-9]|[12]\\d|3[01])(?![A-Za-z0-9])',
   '(?<![A-Za-z0-9/.-])(?<y5>\\d{2})(?<sep5>[-/.])(?<m5>\\d{1,2})\\k<sep5>(?<d5>\\d{1,2})(?![A-Za-z0-9/-])(?!\\.\\d)',
 ].join('|'), 'g');
+/** 두 자리 월-일. 정상범위 '12-16'과 모양이 같아 쓰는 곳에서 문맥을 함께 본다. */
+export const TWO_DIGIT_MONTH_DAY_SOURCE = String.raw`(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])`;
 const NATIVE_DAYS: Record<string, number> = { 이틀: 2, 사흘: 3, 나흘: 4, 닷새: 5, 엿새: 6, 일주일: 7, 열흘: 10, 보름: 15 };
 const OUTPUT_INTERVAL_RE = /(\d+)\s*(일|주)\s*(?:간|후|뒤|만에|째)/g;
 
@@ -33,6 +35,12 @@ function isIdentifierNumericContext(text: string, start: number): boolean {
   const before = text.slice(windowStart, start);
   const clause = before.split(/[\r\n,;]/).pop() ?? '';
   return IDENTIFIER_BEFORE_RE.test(clause);
+}
+
+/** 글이 '3일'·'2주' 같은 기간으로 시작하면 그 길이, 아니면 0. */
+export function intervalLengthAt(text: string): number {
+  const [match] = text.matchAll(INTERVAL_RE);
+  return match?.index === 0 ? match[0].length : 0;
 }
 
 export function normalizeDate(y: string, m: string, d: string): string {

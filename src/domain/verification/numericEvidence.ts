@@ -1,4 +1,5 @@
 import { normalizeModelText } from '../../utils/modelText';
+import { createLabelDateBlanker } from './numericLabelDates';
 import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
 import { extractVitalReadings } from './numericVitalTable';
 import type { SpanLike } from './types';
@@ -327,6 +328,14 @@ const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: 
   { analyte: 'INR', prefix: String.raw`\bINR\b` },
 ];
 
+const blankLabelDates = createLabelDateBlanker({
+  labelSource: ANALYTE_DEFS.map((def) => def.prefix).join('|'),
+  slashValueLabelRe: new RegExp(`^(?:${ANALYTE_DEFS.filter((def) => def.compound).map((def) => def.prefix).join('|')})`, 'i'),
+  comparatorSource: CMP_BEFORE,
+  numberSource: NUM,
+  unitSource: UNIT_TOKEN_SOURCE,
+});
+
 const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = ANALYTE_DEFS.map(
   ({ analyte, prefix, compound }) => ({
     analyte,
@@ -379,9 +388,9 @@ interface PairedAnalyteMatch {
   unit: string;
 }
 
-function findPairedAnalyteMatches(text: string): PairedAnalyteMatch[] {
+function findPairedAnalyteMatches(text: string, readable = blankLabelDates(text)): PairedAnalyteMatch[] {
   const out: PairedAnalyteMatch[] = [];
-  for (const match of text.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
+  for (const match of readable.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
     const start = match.index ?? 0;
     const first = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[1].trim()));
     const second = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[2].trim()));
@@ -438,7 +447,8 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
     for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
   }
   const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
-  for (const pair of findPairedAnalyteMatches(text)) {
+  const readable = blankLabelDates(text);
+  for (const pair of findPairedAnalyteMatches(text, readable)) {
     if (isSuppressed(pair.start)) continue;
     push(pair.firstAnalyte, { raw: pair.raw, value: pair.firstValue, comparator: pair.firstComparator, unit: pair.unit, start: pair.start, end: pair.end });
     push(pair.secondAnalyte, { raw: pair.raw, value: pair.secondValue, comparator: pair.secondComparator, unit: pair.unit, start: pair.start, end: pair.end });
@@ -446,18 +456,18 @@ export function extractAnalyteEntries(text: string, isSource = false): Map<strin
   }
   for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
-    for (const match of text.matchAll(regex)) {
+    for (const match of readable.matchAll(regex)) {
       const start = match.index ?? 0;
       if (isSuppressed(start)) continue;
       const end = start + match[0].trimEnd().length;
       if (compound) {
-        push(analyte, { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end });
+        push(analyte, { raw: text.slice(start, end), value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end });
       } else {
         const comparator = normalizeComparator(match[1] ?? '')
           || normalizeComparator(match[3] ?? '')
           || normalizeComparator(match[5] ?? '');
         push(analyte, {
-          raw: match[0].trim(),
+          raw: text.slice(start, end),
           value: normalizeNumberToken(match[2]),
           comparator,
           unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
