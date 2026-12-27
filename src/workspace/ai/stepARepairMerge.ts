@@ -6,7 +6,7 @@ import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { normalizedDatesIn } from '../../domain/verification/numericDates';
 import { hasDirectOwnedDoseFact } from '../../domain/verification/numericDosing';
 import { drugKeyForRow, hasConflictingDosageForm } from '../../domain/verification/numericEvidence';
-import { extractAnalyteEntries, formatAnalyteEntry } from '../../domain/verification/numericAnalytes';
+import { textContainsAnalyteValue } from '../../domain/verification/numericAnalytes';
 import { combineDateAndClock } from '../../domain/temporalCompare';
 import { normalizeModelText, readRowCells } from '../../utils/adrResponseParser';
 import { isPlaceholderText } from '../../utils/casePlaceholder';
@@ -94,17 +94,6 @@ function hasExplicitDateConflict(
   return false;
 }
 
-function quoteProvesAnalyteTarget(quote: string, analyte: string, targetValue: string): boolean {
-  const entries = extractAnalyteEntries(quote).get(analyte) ?? [];
-  if (entries.length === 0 || !targetValue.trim()) return false;
-  const expected = targetValue.trim().toLowerCase().replace(/\/mm3$/i, '/ul').replace(/iu\/l$/i, 'u/l');
-  const expectedNum = expected.match(/^-?\d+(?:\.\d+)?$/)?.[0];
-  return entries.some((entry) => {
-    const formatted = formatAnalyteEntry(entry).toLowerCase();
-    return formatted === expected || (Boolean(expectedNum) && String(entry.value) === expectedNum);
-  });
-}
-
 function collectAppendableEvidenceRefs(params: {
   rawRefs: unknown[];
   prevRow: RowRecord;
@@ -137,7 +126,7 @@ function collectAppendableEvidenceRefs(params: {
     // 인용문 자체 안에서 해당 약·교정된 용량 또는 검사값 대상을 직접 입증해야 한다.
     const directlyProvesTarget = params.targets.some((target) => {
       if (target.reason === 'analyte') {
-        return Boolean(target.analyte) && quoteProvesAnalyteTarget(quote, target.analyte!, target.value);
+        return Boolean(target.analyte) && textContainsAnalyteValue(quote, target.analyte!, target.value, { matchBareNumber: true });
       }
       if (!rowDrug) return false;
       const patchedValue = String(params.nextRow[target.field] ?? '').trim();

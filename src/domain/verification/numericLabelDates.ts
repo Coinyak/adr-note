@@ -29,8 +29,10 @@ function dateAt(text: string, at: number, slashValue: boolean): LeadingDate | nu
   const head = text.slice(at, at + DATE_LOOKAHEAD);
   const marker = dateMarkersIn(head).find(({ start }) => start === 0);
   if (marker) {
+    const raw = head.slice(0, marker.end);
     const yearless = marker.date.length === 5;
-    return yearless && slashValue && head.slice(0, marker.end).includes('/') ? null : { length: marker.end, yearless, certain: true };
+    if (slashValue && ((yearless && raw.includes('/')) || /^\d{1,2}\/\d{1,2}\/\d{1,2}$/.test(raw))) return null;
+    return { length: marker.end, yearless, certain: true };
   }
   // '12-16'은 정상범위와 모양이 같다. 0으로 시작하는 칸이 있을 때만 그 자체로 날짜다.
   const monthDay = head.match(TWO_DIGIT_MONTH_DAY_RE)?.[0];

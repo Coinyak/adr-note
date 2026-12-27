@@ -1,0 +1,243 @@
+import { drugIdentityKey, type DrugIdentityIndex } from './drugIdentity';
+import { analyteAcceptsUnit, entryValueCandidates, extractAnalyteEntriesWithSuppressed, findAnalyteNameSpans, NUM_SRC, RELATIVE_TAIL_RE, SPACE_THOUSANDS_RE } from './numericAnalytes';
+import { dateMarkersIn, intervalLengthAt } from './numericDates';
+import { acceptedDoseRangesIn } from './numericDosing';
+import { isClockNumberSpan, isReferenceNumericContext, normalizeComparator, normalizeNumberToken, patientMeasureRangesIn, rangeBoundsAt } from './numericEvidence';
+import { splitLinesWithOffsets, type TextLine } from './numericLabTableCells';
+
+/** 원문에 같은 숫자가 있으나 어떤 값인지 확정해 읽지 못했을 때 쓰는 안내 문장. */
+export const unreadNumericMessage = (fieldLabel: string, valueLabel: string): string =>
+  `${fieldLabel}의 수치(${valueLabel})와 같은 숫자가 원문에 있으나 어떤 값인지 확실히 읽지 못했습니다. 원문을 확인해 주세요.`;
+
+export interface UnreadNumericIndex {
+  hasAnalyteNumber(analyte: string, candidates: readonly string[]): boolean;
+  hasAnalyteRangeBound(analyte: string, value: string): boolean;
+  hasDrugNumber(drug: string | undefined, amounts: readonly number[], rawUnit: string, identity?: DrugIdentityIndex): boolean;
+}
+
+interface Range {
+  start: number;
+  end: number;
+}
+
+interface NumberSpan extends Range {
+  candidates: string[];
+  unread: boolean;
+  inRange: boolean;
+  /** 숫자에 바로 붙은 글자는 단위다(`2회`, `60cc`). */
+  unitAttached: boolean;
+}
+
+interface NameMention extends Range {
+  kind: 'analyte' | 'drug';
+  name: string;
+}
+
+const NUM_TOKEN_RE = new RegExp(NUM_SRC, 'g');
+const SYM_RUN_BEFORE_RE = /([^\s\p{L}\p{N}]+)\s*$/u;
+
+const overlaps = (start: number, end: number, ranges: readonly Range[]) =>
+  ranges.some((range) => start < range.end && end > range.start);
+
+const lineIndexFor = (pos: number, lines: readonly TextLine[], hint: { idx: number }): number => {
+  while (hint.idx + 1 < lines.length && pos > lines[hint.idx].end) hint.idx += 1;
+  return hint.idx;
+};
+
+function findDrugNameSpans(text: string, knownDrugs: readonly string[]): Array<{ name: string; start: number; end: number }> {
+  const unique = [...new Set(knownDrugs.map((d) => d.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const found: Array<{ name: string; start: number; end: number }> = [];
+  for (const name of unique) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+    const prefix = /^[A-Za-z0-9]/.test(name) ? '(?<![A-Za-z0-9])' : '';
+    for (const match of text.matchAll(new RegExp(`${prefix}${escaped}`, 'giu'))) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (overlaps(start, end, found)) continue;
+      found.push({ name, start, end });
+    }
+  }
+  return found;
+}
+
+/** 시각(`08:30`), 범위(`12.0~16.0`), 단독 비교 기호 한계값(`<40`)은 단독 숫자 토큰에서 제외한다. */
+function isNonStandaloneToken(text: string, start: number, end: number, isRange: boolean): boolean {
+  if (isClockNumberSpan(text, start, end) || isRange) return true;
+  const symRun = text.slice(Math.max(0, start - 16), start).match(SYM_RUN_BEFORE_RE)?.[1] ?? '';
+  return Boolean(symRun && normalizeComparator(symRun));
+}
+
+/** 1) 읽힌 범위 모으기: 기존 판독기가 실제로 인정한 검사·표·용량·날짜·측정 범위. */
+function collectConsumedRanges(text: string): { all: Range[]; dateRanges: Range[]; analyteValues: Map<string, Set<string>> } {
+  const { entries, tableSuppressedRanges } = extractAnalyteEntriesWithSuppressed(text, true);
+  const all: Range[] = [...tableSuppressedRanges, ...acceptedDoseRangesIn(text)];
+  const analyteValues = new Map<string, Set<string>>();
+  for (const [analyte, list] of entries) {
+    if (!analyteValues.has(analyte)) analyteValues.set(analyte, new Set());
+    const set = analyteValues.get(analyte)!;
+    for (const entry of list) {
+      all.push({ start: entry.start, end: entry.end });
+      for (const value of entryValueCandidates(entry)) set.add(normalizeNumberToken(value));
+    }
+  }
+  const dateRanges = dateMarkersIn(text).map((marker) => ({ start: marker.start, end: marker.end }));
+  all.push(...dateRanges, ...patientMeasureRangesIn(text));
+  return { all, dateRanges, analyteValues };
+}
+
+/** 2) 읽지 못한 숫자 찾기: 읽힌 범위와 비단독·배수·기간·참고 문맥을 뺀 숫자 토큰과 범위 끝 숫자. */
+function findUnreadNumbers(text: string, consumed: readonly Range[], dateRanges: readonly Range[], lines: readonly TextLine[]) {
+  const numHint = { idx: 0 };
+  const allNumbers: NumberSpan[] = [];
+  const lineHasAnyNumber = new Set<number>();
+  const bareUnreadValues = new Set<string>();
+  const spansByLine = new Map<number, NumberSpan[]>();
+
+  for (const match of text.matchAll(NUM_TOKEN_RE)) {
+    const start = match.index ?? 0;
+    const raw = match[0];
+    const end = start + raw.length;
+    const line = lineIndexFor(start, lines, numHint);
+    lineHasAnyNumber.add(line);
+    const inRange = !overlaps(start, end, dateRanges) && !isClockNumberSpan(text, start, end) && rangeBoundsAt(text, start, end) !== null;
+    const taken = overlaps(start, end, consumed)
+      || isNonStandaloneToken(text, start, end, inRange)
+      || RELATIVE_TAIL_RE.test(text.slice(end, end + 16))
+      || intervalLengthAt(text.slice(start, start + 24)) > 0
+      || isReferenceNumericContext(text, start, end);
+    const candidates = SPACE_THOUSANDS_RE.test(raw)
+      ? [normalizeNumberToken(raw), normalizeNumberToken(raw.split(/[ \u00A0]/)[0])]
+      : [normalizeNumberToken(raw)];
+    const unitAttached = /^\p{L}/u.test(text.slice(end, end + 1));
+    const span: NumberSpan = { start, end, candidates, unread: !taken, inRange, unitAttached };
+    allNumbers.push(span);
+    if (!taken || inRange) {
+      if (!spansByLine.has(line)) spansByLine.set(line, []);
+      spansByLine.get(line)!.push(span);
+    }
+    if (!taken && !unitAttached) {
+      for (const value of candidates) bareUnreadValues.add(value);
+    }
+  }
+  return { allNumbers, lineHasAnyNumber, bareUnreadValues, spansByLine };
+}
+
+/** 3) 이름에 연결하기: 같은 줄 앞선 이름과 공유 이름 구간, 세로 붙여넣기 표의 연속 숫자 줄을 묶는다. */
+function linkNumbersToMentions(
+  text: string,
+  knownDrugs: readonly string[],
+  lines: readonly TextLine[],
+  allNumbers: readonly NumberSpan[],
+  lineHasAnyNumber: ReadonlySet<number>,
+  spansByLine: ReadonlyMap<number, NumberSpan[]>,
+) {
+  const mentionsRaw: NameMention[] = [
+    ...findAnalyteNameSpans(text).map((item) => ({ kind: 'analyte' as const, name: item.analyte, start: item.start, end: item.end })),
+    ...findDrugNameSpans(text, knownDrugs).map((item) => ({ kind: 'drug' as const, name: item.name, start: item.start, end: item.end })),
+  ].sort((a, b) => a.start - b.start);
+
+  const mentionHint = { idx: 0 };
+  const mentionsByLine = new Map<number, NameMention[]>();
+  for (const item of mentionsRaw) {
+    const line = lineIndexFor(item.start, lines, mentionHint);
+    if (!mentionsByLine.has(line)) mentionsByLine.set(line, []);
+    mentionsByLine.get(line)!.push(item);
+  }
+
+  const byAnalyte = new Map<string, Set<string>>();
+  const byAnalyteRange = new Map<string, Set<string>>();
+  const byDrug = new Map<string, Set<string>>();
+  const addValues = (targetMap: Map<string, Set<string>>, key: string, values: readonly string[]) => {
+    if (!targetMap.has(key)) targetMap.set(key, new Set());
+    const set = targetMap.get(key)!;
+    for (const value of values) set.add(value);
+  };
+  const addSpans = (mention: NameMention, spans: readonly NumberSpan[]) => {
+    // 약 이름 바로 다음 숫자만 모르는 단위(`60cc/hr`)를 용량으로 볼 수 있다. 그 뒤의 `1일 2회`는 다른 단위의 값이다.
+    const first = mention.kind === 'drug' ? allNumbers.find((span) => span.start >= mention.end) : undefined;
+    for (const span of spans) {
+      const owned = mention.kind === 'analyte' || !span.unitAttached || span === first;
+      if (span.unread && owned) addValues(mention.kind === 'analyte' ? byAnalyte : byDrug, mention.name, span.candidates);
+      if (mention.kind === 'analyte' && (span.unread || span.inRange)) addValues(byAnalyteRange, mention.name, span.candidates);
+    }
+  };
+  const hasAnyNumberBetween = (from: number, to: number) =>
+    allNumbers.some((span) => span.start >= from && span.start < to);
+
+  for (const [lineIdx, mentions] of mentionsByLine) {
+    if (!lineHasAnyNumber.has(lineIdx)) {
+      // 이름만 있는 줄 다음의 연속된 숫자 시작 줄은 이름이 다시 나오기 전까지 모두 그 이름에 속한다.
+      for (let next = lineIdx + 1; next < lines.length; next += 1) {
+        if ((mentionsByLine.get(next)?.length ?? 0) > 0) break;
+        if (!/^\s*\d/.test(lines[next].text)) break;
+        const nextSpans = spansByLine.get(next) ?? [];
+        for (const mention of mentions) addSpans(mention, nextSpans);
+      }
+      continue;
+    }
+    const lineSpans = spansByLine.get(lineIdx) ?? [];
+    if (lineSpans.length === 0) continue;
+    const lineInfo = lines[lineIdx];
+    for (let i = 0; i < mentions.length; i += 1) {
+      let segEnd = i + 1 < mentions.length ? mentions[i + 1].start : lineInfo.end;
+      let j = i;
+      while (j + 1 < mentions.length && !hasAnyNumberBetween(mentions[j].end, mentions[j + 1].start)) {
+        j += 1;
+        segEnd = j + 1 < mentions.length ? mentions[j + 1].start : lineInfo.end;
+      }
+      const nextLabelCell = text.slice(mentions[j].end, segEnd).match(/[\t|]\s*[A-Za-z가-힣]/);
+      if (nextLabelCell?.index !== undefined) segEnd = mentions[j].end + nextLabelCell.index;
+      addSpans(mentions[i], lineSpans.filter((span) => span.start >= mentions[i].end && span.start < segEnd));
+    }
+  }
+  return { byAnalyte, byAnalyteRange, byDrug };
+}
+
+/**
+ * 원문에서 기존 판독기가 가져가지 않은 숫자 토큰(및 범위 비교용 끝 숫자)을 앞선 검사·약물 이름에 연결해 모은다.
+ * 새 단어·기호 목록 없이 범위 계산만으로 동작한다.
+ */
+export function buildUnreadNumericIndex(
+  text: string,
+  knownDrugs: readonly string[] = [],
+): UnreadNumericIndex {
+  const empty: UnreadNumericIndex = { hasAnalyteNumber: () => false, hasAnalyteRangeBound: () => false, hasDrugNumber: () => false };
+  if (!text.trim()) return empty;
+
+  const lines = splitLinesWithOffsets(text);
+  const { all, dateRanges, analyteValues } = collectConsumedRanges(text);
+  const { allNumbers, lineHasAnyNumber, bareUnreadValues, spansByLine } = findUnreadNumbers(text, all, dateRanges, lines);
+  if (bareUnreadValues.size === 0 && spansByLine.size === 0 && analyteValues.size === 0) return empty;
+  const { byAnalyte, byAnalyteRange, byDrug } = spansByLine.size > 0
+    ? linkNumbersToMentions(text, knownDrugs, lines, allNumbers, lineHasAnyNumber, spansByLine)
+    : { byAnalyte: new Map<string, Set<string>>(), byAnalyteRange: new Map<string, Set<string>>(), byDrug: new Map<string, Set<string>>() };
+
+  return {
+    hasAnalyteNumber: (analyte, candidates) => {
+      const set = byAnalyte.get(analyte);
+      return Boolean(set && candidates.some((value) => set.has(normalizeNumberToken(value))));
+    },
+    hasAnalyteRangeBound: (analyte, value) => {
+      const norm = normalizeNumberToken(value);
+      return Boolean(analyteValues.get(analyte)?.has(norm) || byAnalyteRange.get(analyte)?.has(norm));
+    },
+    hasDrugNumber: (drug, amounts, rawUnit, identity) => {
+      const numKeys = amounts.map((amount) => normalizeNumberToken(String(amount)));
+      // 미귀속 용량은 (가) 글자가 바로 붙지 않은 읽지 못한 숫자, (나) 해당 단위를 쓸 수 있는 검사값과만 비교한다.
+      if (!drug) {
+        if (numKeys.length === 0) return false;
+        if (numKeys.every((key) => bareUnreadValues.has(key))) return true;
+        return [...analyteValues].some(([analyte, set]) => (
+          analyteAcceptsUnit(analyte, rawUnit) && numKeys.every((key) => set.has(key))
+        ));
+      }
+      for (const [owner, set] of byDrug) {
+        const same = identity
+          ? identity.sameDrug(owner, drug)
+          : Boolean(drugIdentityKey(owner) && drugIdentityKey(owner) === drugIdentityKey(drug));
+        if (same && numKeys.every((key) => set.has(key))) return true;
+      }
+      return false;
+    },
+  };
+}

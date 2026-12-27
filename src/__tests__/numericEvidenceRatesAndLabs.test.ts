@@ -90,6 +90,12 @@ describe('슬래시 묶음 검사 추출 및 부분 억제', () => {
       ALT: ['31'],
       Hb: ['13.8g/dl'],
     });
+    // BUN/Cr/eGFR에서 앞 두 항목에 eGFR 전용 단위를 붙이지 않는다
+    expect(analyteValues('BUN/Cr/eGFR 18/1.2/72 mL/min')).toEqual({
+      BUN: ['18'],
+      Cr: ['1.2'],
+      eGFR: ['72ml/min'],
+    });
     expect(v3Errors('AST/ALT/ALP 30/40/80 U/L', 'AST 30 U/L, ALT 40 U/L, ALP 80 U/L.')).toEqual([]);
     expect(v3Errors('AST/ALT/ALP 30/40/80 U/L', 'AST 40 U/L.')).toHaveLength(1);
   });
@@ -107,30 +113,50 @@ describe('슬래시 묶음 검사 추출 및 부분 억제', () => {
     for (const { text, expected, doseOk } of cases) {
       expect(analyteValues(text), text).toEqual(expected);
       expect(dosageViolations(text, doseOk, ['합성약 A']), text).toEqual([]);
-      expect(pairedAnalyteRangesIn(text).length, text).toBeGreaterThan(0);
+      if (!/ratio|비율/i.test(text)) {
+        expect(pairedAnalyteRangesIn(text).length, text).toBeGreaterThan(0);
+      } else {
+        expect(pairedAnalyteRangesIn(text), text).toEqual([]);
+      }
     }
     // 억제된 슬래시 묶음의 IU가 용량으로 오인되어 근거가 되지 않도록 확인
     expect(dosageViolations('AST/ALT 30/40/50 IU, 합성약 A 20mg 투여.', '합성약 A 50 IU 투여.', ['합성약 A'])).toEqual(['error:50iu']);
-    // 한글/영문 미상 단일값·조사 결합·후행 ratio·인접 정상 검사 보존
+    // 한글/영문 미상 단일값·조사 결합·인접 정상 검사 보존
     expect(analyteValues('X/ALT 15, Cr 1.1 mg/dL')).toEqual({ Cr: ['1.1mg/dl'] });
     expect(analyteValues('미상/ALT 15 IU, Cr 1.2 mg/dL')).toEqual({ Cr: ['1.2mg/dl'] });
     expect(dosageViolations('미상/ALT 15 IU, 합성약 A 20mg 투여.', '합성약 A 15 IU 투여.', ['합성약 A'])).toEqual(['error:15iu']);
     expect(analyteValues('발진/CRP 12 mg/L, Cr 1.3 mg/dL')).toEqual({ Cr: ['1.3mg/dl'] });
     expect(analyteValues('AST/ALT는 15/20')).toEqual({ AST: ['15'], ALT: ['20'] });
-    expect(analyteValues('AST/ALT 15/20 ratio, Cr 1.4 mg/dL')).toEqual({ Cr: ['1.4mg/dl'] });
+    expect(analyteValues('AST/ALT 15/20 ratio, Cr 1.4 mg/dL')).toEqual({ AST: ['15'], ALT: ['20'], Cr: ['1.4mg/dl'] });
     // 단일 복합 혈압(BP) 보존 및 주변 묶음 검증 유지
     expect(analyteValues('저혈압/BP 80/50')).toEqual({ BP: ['80/50'] });
     expect(analyteValues('BP 80/50')).toEqual({ BP: ['80/50'] });
     expect(analyteValues('BP/HR 120/80/75')).toEqual({});
-    // 복합제 약물 표기(제형 약어 CR) 오억제 방지 및 일반 미상 검사 묶음+mg 차단
+    // 순수 숫자 라벨 금지 및 미완결 슬래시 차단(단위 /µL 구별)
+    expect(analyteValues('BP 120/80/HR 72')).toEqual({ BP: ['120/80'], HR: ['72'] });
+    expect(analyteValues('05/01/Cr 1.4 mg/dL')).toEqual({ Cr: ['1.4mg/dl'] });
+    expect(analyteValues('AST/ALT 16/25/미상')).toEqual({ AST: ['16'], ALT: ['25'] });
+    expect(analyteValues('WBC/PLT 5000/150000/µL')).toEqual({ WBC: ['5000/ul'], PLT: ['150000/ul'] });
+    // 복합제 약물 표기는 검사 단위/단독 IU·U로 끝나지 않으므로 용량 검증 유지
+    expect(dosageViolations('합성약 CR/ZZ 10/5 mg/mL 투여.', '합성약 CR/ZZ 99/99 mg/mL 투여.', ['합성약 CR/ZZ'])).toEqual(['error:99/99mg']);
+    expect(analyteValues('합성약 CR/ZZ 10/5 mg/mL 투여.')).toEqual({});
     expect(dosageViolations('합성약 CR/ZZ 30/50mg 복용.', '합성약 CR/ZZ 99/99mg 복용.', ['합성약 CR/ZZ'])).toEqual(['error:99/99mg']);
     expect(analyteValues('합성약 CR/ZZ 30/50mg 복용.')).toEqual({});
     expect(dosageViolations('합성약 ZZ/CR 30/50mg 복용.', '합성약 ZZ/CR 99/99mg 복용.', ['합성약 ZZ/CR'])).toEqual(['error:99/99mg']);
     expect(analyteValues('합성약 ZZ/CR 30/50mg 복용.')).toEqual({});
     expect(analyteValues('AST/미상/ALT 9/8/7 mg, 합성약 A 50mg 투여.')).toEqual({});
     expect(dosageViolations('AST/미상/ALT 9/8/7 mg, 합성약 A 50mg 투여.', '합성약 A 50mg 투여.', ['합성약 A'])).toEqual([]);
-    expect(dosageViolations('AST/미상/ALT 9/8/7 mg, 합성약 A 50mg 투여.', '합성약 A 7mg 투여.', ['합성약 A'])).toEqual(['error:7mg']);
-    expect(dosageViolations('AST/FOO 30/50mg, 합성약 A 50mg 투여.', '합성약 A 50/30mg 투여.', ['합성약 A'])).toEqual(['error:50/30mg']);
+    // 읽지 못한 묶음 안에 같은 숫자가 있으면 warning, 거기에도 없으면 error
+    const unreadSrc = 'AST/ALT 30/40/50 U/L';
+    const unreadHit = verifyNumericFormulationGuard({ rawText: unreadSrc, detail: 'AST 30 U/L 확인.' }).violations;
+    expect(unreadHit.map((v) => `${v.severity}:${v.details?.analyte}`)).toEqual(['warning:AST']);
+    const unreadMiss = verifyNumericFormulationGuard({ rawText: unreadSrc, detail: 'AST 99 U/L 확인.' }).violations;
+    expect(unreadMiss.map((v) => `${v.severity}:${v.details?.analyte}`)).toEqual(['error:AST']);
+    // 무관 본문 변형에도 동일 판정
+    expect(verifyNumericFormulationGuard({ rawText: `병동 기록상 ${unreadSrc}, 안정적임.`, detail: 'AST 30 U/L 확인.' }).violations
+      .map((v) => `${v.severity}:${v.details?.analyte}`)).toEqual(['warning:AST']);
+    expect(verifyNumericFormulationGuard({ rawText: `병동 기록상 ${unreadSrc}, 안정적임.`, detail: 'AST 99 U/L 확인.' }).violations
+      .map((v) => `${v.severity}:${v.details?.analyte}`)).toEqual(['error:AST']);
   });
 });
 
@@ -150,13 +176,14 @@ describe('실제 주입속도 시간분모 보존 및 환산 비교', () => {
       '생리식염수 60 mL/hr 주입.',
       '생리식염수 121 mL/hr 주입.',
       '생리식염수 3 mL/min 주입.',
-      '생리식염수 120 mL 주입.',
       '생리식염수 120 mL/min 주입.',
     ]) {
       const found = dosageViolations(source, bad, ['생리식염수']);
       expect(found.length, bad).toBe(1);
       expect(found[0], bad).toMatch(/^error:/);
     }
+    // 한쪽에만 시간 분모가 있으면 모순이 아니다
+    expect(dosageViolations(source, '생리식염수 120 mL 주입.', ['생리식염수'])).toEqual([]);
 
     // 무관 문구 변형
     expect(dosageViolations(`병실 안정 중 ${source}`, '모니터링 유지하며 생리식염수 2 mL/min 주입.', ['생리식염수'])).toEqual([]);
@@ -167,7 +194,7 @@ describe('실제 주입속도 시간분모 보존 및 환산 비교', () => {
     expect(dosageViolations('인슐린 60U/hr 지속 주입.', '인슐린 60 IU/시간 주입.', ['인슐린'])).toEqual([]);
     expect(dosageViolations('인슐린 60 U/hr 지속 주입.', '인슐린 120 U/hr 주입.', ['인슐린'])).toEqual(['error:120iu/hr']);
     expect(dosageViolations('인슐린 60 U/hr 지속 주입.', '인슐린 2 U/min 주입.', ['인슐린'])).toEqual(['error:120iu/hr']);
-    expect(dosageViolations('인슐린 60 U/hr 지속 주입.', '인슐린 60 U 주입.', ['인슐린'])).toEqual(['error:60iu']);
+    expect(dosageViolations('인슐린 60 U/hr 지속 주입.', '인슐린 60 U 주입.', ['인슐린'])).toEqual([]);
     expect(dosageViolations('AST 10 U/L, ALT 20U/L.', '합성약 A 10 U 투여.', ['합성약 A'])).toEqual(['error:10iu']);
     expect(dosageViolations('생리식염수 120 mL/hr 주입.', '생리식염수 120.0001 mL/hr 주입.', ['생리식염수'])).toEqual(['error:120.0001ml/hr']);
 
@@ -175,7 +202,7 @@ describe('실제 주입속도 시간분모 보존 및 환산 비교', () => {
     expect(dosageViolations('합성약 A 40mg/day 복용.', '합성약 A 40mg/day 복용.', ['합성약 A'])).toEqual([]);
     expect(dosageViolations('합성약 A 40mg/day 복용.', '합성약 A 40mg 복용.', ['합성약 A'])).toEqual([]);
     expect(dosageViolations('합성약 A 650mg 2정 복용.', '합성약 A 1300mg 복용.', ['합성약 A'])).toEqual(['warning:1300mg']);
-    expect(dosageViolations('생리식염수 100 mL 투여.', '생리식염수 100 mL/hr 투여.', ['생리식염수'])).toEqual(['error:100ml/hr']);
+    expect(dosageViolations('생리식염수 100 mL 투여.', '생리식염수 100 mL/hr 투여.', ['생리식염수'])).toEqual([]);
   });
 
   test('fieldContainsNumericViolation이 환산 표기된 위반 주입속도 토큰을 동일하게 감지한다', () => {
@@ -192,6 +219,12 @@ describe('실제 주입속도 시간분모 보존 및 환산 비교', () => {
     expect(fieldContainsNumericViolation('인슐린 10 U', { reason: 'dosage', value: '10iu' })).toBe(true);
     expect(fieldContainsNumericViolation('합성약 CR/ZZ 30/50mg', { reason: 'dosage', value: '30/50mg' })).toBe(true);
     expect(fieldContainsNumericViolation('AST 10 U/L', { reason: 'dosage', value: '10iu' })).toBe(false);
+    // 이전 main 저장값(단위 없는 검사값, 시간 분모 없는 속도 용량) 재검사
+    expect(fieldContainsNumericViolation('체온 38.9도', { reason: 'contradiction', analyte: 'BT', value: '38.9' })).toBe(true);
+    expect(fieldContainsNumericViolation('체온 38.9도', { reason: 'contradiction', analyte: 'BT', value: '<38.9' })).toBe(false);
+    expect(fieldContainsNumericViolation('체온 38.9', { reason: 'contradiction', analyte: 'BT', value: '38.9°c' })).toBe(false);
+    expect(fieldContainsNumericViolation('10 mg/hr', { reason: 'dosage', value: '10mg' })).toBe(true);
+    expect(fieldContainsNumericViolation('100 mg/hr', { reason: 'dosage', value: '10mg' })).toBe(false);
   });
 });
 
@@ -204,30 +237,43 @@ describe('공백 천단위 파싱과 부등호·조사·원문 위치 유지', (
     const map = extractAnalyteEntries(prose, true);
     const anc = map.get('ANC')![0];
     const ck = map.get('CK')![0];
-    expect(anc).toMatchObject({ value: '1200', comparator: '<', unit: '/ul' });
+    expect(anc).toMatchObject({ value: '1 200', readings: ['1200', '1'], comparator: '<', unit: '/ul' });
     expect(prose.slice(anc.start, anc.end)).toBe('ANC < 1 200/µL');
-    expect(ck).toMatchObject({ value: '1500', comparator: '>', unit: '' });
+    expect(ck).toMatchObject({ value: '1 500', readings: ['1500', '1'], comparator: '>', unit: '' });
     expect(prose.slice(ck.start, ck.end)).toBe('CK 1 500을 초과');
+    expect(v3Errors(prose, 'CK > 1,500 확인.')).toEqual([]);
+    expect(v3Errors(prose, 'CK > 1 확인.')).toEqual([]);
+    expect(v3Errors(prose, 'CK > 1,600 확인.').map((v) => v.details?.analyte)).toEqual(['CK']);
 
     const table = '항목\t2026-05-01\nANC\t< 1 200\nWBC\t1 234';
     expect(analyteValues(table, true)).toEqual({ ANC: ['<1200'], WBC: ['1234'] });
     expect(v3Errors(table, 'ANC < 1,200/µL, WBC 1234 확인.')).toEqual([]);
     expect(v3Errors(table, 'ANC < 1 300/µL 확인.')).toHaveLength(1);
 
-    // 모호하게 나열된 단일 공백 숫자열 및 날짜·단위 경계는 병합하지 않는다
-    expect(analyteValues('ANC 1 200 50', true)).toEqual({});
-    expect(analyteValues('ANC 30 1 200', true)).toEqual({});
+    // 산문 공백 천단위는 합친 값과 첫 묶음을 후보로 함께 남기고, 날짜·4자리·선행 0은 합치지 않는다
+    expect(extractAnalyteEntries('ANC 1 200 50', true).get('ANC')?.[0]).toMatchObject({ value: '1 200', readings: ['1200', '1'] });
+    expect(analyteValues('ANC 30 1 200', true)).toEqual({ ANC: ['30'] });
     expect(analyteValues('AST 10 2026-07-08', true)).toEqual({ AST: ['10'] });
-    expect(analyteValues('ANC 1 2345', true)).toEqual({});
-    expect(analyteValues('AST 30 500mg', true)).toEqual({ AST: ['30'] });
+    expect(analyteValues('ANC 1 2345', true)).toEqual({ ANC: ['1'] });
+    expect(extractAnalyteEntries('AST 30 500mg', true).get('AST')?.[0]).toMatchObject({ value: '30 500', readings: ['30500', '30'] });
     expect(analyteValues('AST 30 1000 mg', true)).toEqual({ AST: ['30'] });
     expect(analyteValues('Hb 13.8 20260501', true)).toEqual({ Hb: ['13.8'] });
+    // 소수부 보존, 선행 0 비병합, 용량 무간섭
+    const decText = 'CK 1 200.5 U/L 확인.';
+    expect(extractAnalyteEntries(decText, true).get('CK')?.[0]).toMatchObject({ value: '1 200.5', readings: ['1200.5', '1'], unit: 'u/l' });
+    expect(extractAnalyteEntries('AST 30 120kg', true).get('AST')?.[0]).toMatchObject({ value: '30 120', readings: ['30120', '30'] });
+    expect(analyteValues('AST 0 500 U/L', true)).toEqual({ AST: ['0'] });
     expect(dosageViolations('AST 30 500mg 복용.', '합성약 A 500mg 복용.', ['합성약 A'])).toEqual([]);
+    // 이름과 값 사이 줄바꿈 유지
+    expect(analyteValues('Hb\n13.8', true)).toEqual({ Hb: ['13.8'] });
+    // 무관 본문 변형에도 후보 판정 유지
+    expect(v3Errors('경과 양호함. CK 1 500을 초과.', 'CK > 1,500 확인.')).toEqual([]);
+    expect(v3Errors('경과 양호함. CK 1 500을 초과.', 'CK > 1,600 확인.').map((v) => v.details?.analyte)).toEqual(['CK']);
 
     // 스팬 오프셋 매핑 유지
     const spanText = '외래 방문. ANC는 1 200/µL로 확인됨.';
     const bySpan = buildSourceSpanEntries(spanText, [{ spanId: 'S1', rawExcerpt: spanText }]);
-    expect(bySpan.get('S1')?.get('ANC')?.[0]).toMatchObject({ value: '1200', unit: '/ul' });
+    expect(bySpan.get('S1')?.get('ANC')?.[0]).toMatchObject({ value: '1 200', readings: ['1200', '1'], unit: '/ul' });
   });
 });
 
@@ -254,25 +300,44 @@ describe('상대배수 제외 및 앞 실제 값 보존', () => {
     // 한글 ×정상상한 제외 및 WBC 배수 과학적 표기 보존
     expect(analyteValues('ALT 5×정상상한 상승, WBC 2×10^3/µL', true)).toEqual({ WBC: ['2'] });
     expect(analyteValues('ALT 5×정상상한 상승', false)).toEqual({});
+    // 숫자에 붙은 '배'는 뒷말과 독립적으로 제외하고 공백 독립 '배'만 제외, 'Cr 1.8 배출'은 보존
+    expect(analyteValues('ALT 2배였다', true)).toEqual({});
+    expect(analyteValues('ALT 2배가량 상승', false)).toEqual({});
+    expect(analyteValues('ALT 2배이상 상승', true)).toEqual({});
+    expect(analyteValues('ALT 2 배 상승', true)).toEqual({});
     expect(analyteValues('Cr 1.8 배출 확인', true)).toEqual({ Cr: ['1.8'] });
   });
 });
 
 describe('제형과 수식어 경계 공유 (약명 내부 음절 오인 방지 및 실제 충돌 유지)', () => {
   test('약명 내부의 서방/세미/주니어 음절을 제형으로 오인하지 않고 진짜 충돌은 유지한다', () => {
-    for (const drug of ['세미플록사신 500mg', '아세미딘 10mg', '서방민 20mg', '가서방정신 10mg', '가상서방정신 10mg', '주니어졸 10mg', '포르테민 10mg']) {
-      expect(formulationMentionsIn(drug).size, drug).toBe(0);
-      expect(formulationClaimsIn(drug, [drug.replace(/\s+\d+mg$/, '')]), drug).toEqual([]);
+    for (const drug of ['세미플록사신 500mg', '아세미딘 10mg', '서방민 20mg', '가서방정신 10mg', '주니어졸 10mg', '포르테민 10mg']) {
+      const baseName = drug.replace(/\s+\d+mg$/, '');
+      expect(formulationMentionsIn(drug, [baseName]).size, drug).toBe(0);
+      expect(formulationClaimsIn(drug, [baseName]), drug).toEqual([]);
       expect(canonicalModifiers(drug), drug).toEqual([]);
     }
+    // 앞에 한글 2자 이상인 이름은 원문 언급에서 지우지 않는다(근거 쪽은 넓게 봄)
+    expect(formulationClaimsIn('가상서방정신 10mg', ['가상서방정신'])).toEqual([]);
+    expect(canonicalModifiers('가상서방정신 10mg')).toEqual([]);
+    // 원문이 영문명이고 의견이 아세미딘 10mg이어도 세미를 제형 주장으로 보지 않는다
+    expect(formulationClaimsIn('아세미딘 10mg', ['acetaminophen'])).toEqual([]);
     expect(deriveKnownDrugs([{ drug: '세미플록사신 500mg' }])).toEqual(['세미플록사신']);
     expect(drugIdentityKey('세미플록사신 500mg')).toBe('세미플록사신');
 
-    // 실제 제형 표기 및 조사 결합은 양쪽에서 동일하게 인식하고 충돌을 잡는다
-    expect(canonicalModifiers('합성약 A 서방정을 복용')).toEqual(['er']);
+    // 약 이름 문자열의 수식어 인식
+    expect(canonicalModifiers('합성약 A 서방정')).toEqual(['er']);
+    expect(canonicalModifiers('합성약 A 세미정')).toEqual(['semi']);
+    expect(canonicalModifiers('합성약 A 서방캡슐')).toEqual(['er']);
     expect(canonicalModifiers('합성약 A 이알650mg')).toEqual(['er']);
-    expect(canonicalModifiers('합성약 A 이알로 변경')).toEqual(['er']);
+    expect(canonicalModifiers('합성약 A 이알')).toEqual(['er']);
+    expect(canonicalModifiers('합성약 A 세미정신')).toEqual([]);
+    expect(canonicalModifiers('합성약 A 서방캡슐약')).toEqual([]);
+    // 의견에서 확인된 약 이름 바로 뒤의 수식어는 뒷말과 관계없이 주장으로 본다
+    expect(formulationClaimsIn('합성약 A 세미정을 복용.', ['합성약 A']).length).toBe(1);
+    expect(formulationClaimsIn('합성약 A 서방캡슐을 복용.', ['합성약 A']).length).toBe(1);
     expect(formulationClaimsIn('합성약 A 이알650mg 복용.', ['합성약 A']).length).toBe(1);
+    expect(formulationClaimsIn('합성약 A 이알로 변경.', ['합성약 A']).length).toBe(1);
     expect(formulationClaimsIn('합성약 A 서방정을 복용하였다.', ['합성약 A']).length).toBe(1);
     expect(formulationClaimsIn('합성약 A 세미정 5mg 복용.', ['합성약 A']).length).toBe(1);
     expect(v3Errors('합성약 A 20mg 복용.', '합성약 A 서방정을 복용하였다.', ['합성약 A'])).toHaveLength(1);
@@ -282,5 +347,106 @@ describe('제형과 수식어 경계 공유 (약명 내부 음절 오인 방지 
     // 실제 제형(vial vs tab) 충돌 유지
     expect(hasConflictingDosageForm('합성약 A 10mg vial', '합성약 A 10mg tab')).toBe(true);
     expect(hasConflictingDosageForm('합성약 A 10mg vial', '합성약 A 10mg 바이알')).toBe(false);
+  });
+
+  test('의미 불변성: 검사명 순열·수치 변화·무관 구절·구분자·단위 교체', () => {
+    const permutations: Array<[string, Record<string, string[]>]> = [
+      ['AST/ALT/ALP 11/22/33 U/L', { AST: ['11u/l'], ALT: ['22u/l'], ALP: ['33u/l'] }],
+      ['ALP/AST/ALT 33/11/22 U/L', { ALP: ['33u/l'], AST: ['11u/l'], ALT: ['22u/l'] }],
+      ['ALT / BUN / Cr = 44 / 19 / 1.3 mg/dL', { ALT: ['44mg/dl'], BUN: ['19mg/dl'], Cr: ['1.3mg/dl'] }],
+    ];
+    for (const [text, expected] of permutations) {
+      expect(analyteValues(text, true), text).toEqual(expected);
+      expect(analyteValues(`외래 경과 중 ${text}, 특이 불편 없음.`, true), text).toEqual(expected);
+    }
+    for (const sep of ['\t', ' | ', '   ']) {
+      const row = `항목${sep}2026-05-01\nBUN${sep}21\neGFR${sep}48`;
+      expect(analyteValues(row, true), JSON.stringify(sep)).toEqual({ BUN: ['21'], eGFR: ['48'] });
+    }
+    for (const [unit, expected] of [['mL/min', 'ml/min'], ['mL / min', 'ml/min'], ['mL/분', 'ml/min'], ['mL/min/1.73m²', 'ml/min/1.73m2'], ['mL/min/1.73 m2', 'ml/min/1.73m2'], ['mL/min/1.73㎡', 'ml/min/1.73m2']] as const) {
+      expect(analyteValues(`eGFR 53 ${unit}`, true).eGFR, unit).toEqual([`53${expected}`]);
+    }
+    for (const [rateA, rateB] of [['60 mL/h', '1 mL/min'], ['60 mL/hr', '1 mL/분'], ['120 U/hr', '2 U/min'], ['1 g/h', '1000 mg/시간']]) {
+      expect(dosageViolations(`합성약 A ${rateA} 주입.`, `합성약 A ${rateB} 주입.`, ['합성약 A']), `${rateA}=${rateB}`).toEqual([]);
+    }
+  });
+});
+
+describe('자동 리뷰 지적 4건 회귀', () => {
+  test('1. Cr/eGFR 1.2/58 mL/min/1.73m2: 맞는 의견은 위반 없음, Cr 2.2는 error', () => {
+    const source = 'Cr/eGFR 1.2/58 mL/min/1.73m2';
+    expect(v3Errors(source, 'Cr 1.2 mg/dL, eGFR 58')).toEqual([]);
+    expect(v3Errors(source, 'Cr 2.2 mg/dL').map((v) => v.details?.analyte)).toEqual(['Cr']);
+    expect(v3Errors(`외래 기록상 ${source}, 불편 없음.`, 'Cr 1.2 mg/dL, eGFR 58')).toEqual([]);
+    expect(v3Errors(`외래 기록상 ${source}, 불편 없음.`, 'Cr 2.2 mg/dL').map((v) => v.details?.analyte)).toEqual(['Cr']);
+  });
+
+  test('2. 접두어가 붙은 슬래시 묶음도 순서대로 연결하고 값을 바꾸면 error', () => {
+    const cases: Array<{ source: string; expected: Record<string, string[]>; swapped: string }> = [
+      { source: '검사상AST/ALT 120/130', expected: { AST: ['120'], ALT: ['130'] }, swapped: 'AST 130, ALT 120' },
+      { source: 's-AST/ALT 120/130', expected: { AST: ['120'], ALT: ['130'] }, swapped: 'AST 130, ALT 120' },
+      { source: 'S-Cr/BUN 1.2/20', expected: { Cr: ['1.2'], BUN: ['20'] }, swapped: 'Cr 20, BUN 1.2' },
+    ];
+    for (const { source, expected, swapped } of cases) {
+      expect(analyteValues(source), source).toEqual(expected);
+      expect(v3Errors(source, swapped).length, `${source} vs ${swapped}`).toBeGreaterThanOrEqual(1);
+      expect(v3Errors(`특이 증상 없었으며 ${source} 확인됨.`, swapped).length, `${source} wrapped`).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test('3. 한쪽에만 속도 표기가 있어도 통과하고 다른 속도는 error', () => {
+    expect(dosageViolations('NS 시간당 60 mL 주입', 'NS 60 mL/h 주입', ['NS'])).toEqual([]);
+    expect(dosageViolations('NS 60 mL/h 주입', 'NS 시간당 60 mL 주입', ['NS'])).toEqual([]);
+    expect(dosageViolations('NS 60 mL/h 주입', 'NS 60 mL per hour 주입', ['NS'])).toEqual([]);
+    expect(dosageViolations('NS 60 mL per hour 주입', 'NS 60 mL/h 주입', ['NS'])).toEqual([]);
+    expect(dosageViolations('NS 60 mL/h 주입', 'NS 120 mL/h 주입', ['NS'])).toEqual(['error:120ml/hr']);
+    expect(dosageViolations('NS 120 mL/h 주입', 'NS 60 mL/h 주입', ['NS'])).toEqual(['error:60ml/hr']);
+  });
+
+  test('4. 원문 타이레놀 서방형 650mg 투여 → 의견 서방정 통과, 일반 타이레놀이면 error', () => {
+    expect(v3Errors('타이레놀 서방형 650mg 투여', '타이레놀 서방정 650mg 투여', ['타이레놀'])).toEqual([]);
+    expect(v3Errors('경과 관찰 중 타이레놀 서방형 650mg 투여함.', '타이레놀 서방정 650mg 투여', ['타이레놀'])).toEqual([]);
+    expect(v3Errors('타이레놀 650mg 투여', '타이레놀 서방정 650mg 투여', ['타이레놀']).map((v) => v.details?.reason)).toEqual(['formulation']);
+  });
+});
+
+describe('추가 결함 4건 회귀', () => {
+  test('1. 묶음 안의 공백 천 단위 값은 뒤가 /이거나 단위면 확정한다', () => {
+    const source = 'WBC/PLT 5 000/150 000/µL';
+    expect(analyteValues(source)).toEqual({ WBC: ['5000/ul'], PLT: ['150000/ul'] });
+    expect(v3Errors(source, 'WBC 5000, PLT 150000')).toEqual([]);
+    expect(v3Errors(source, 'WBC 6000').map((v) => v.details?.analyte)).toEqual(['WBC']);
+    // 마지막 값 뒤에 단위가 없으면 첫 값만 확정하고 마지막 값은 후보를 남긴다
+    const unitless = extractAnalyteEntries('AST/ALT 1 200/1 300', true);
+    expect(unitless.get('AST')?.[0]).toMatchObject({ value: '1200' });
+    expect(unitless.get('ALT')?.[0]).toMatchObject({ value: '1 300', readings: ['1300', '1'] });
+  });
+
+  test('2. 단위 없는 슬래시 검사 묶음은 용량으로 읽지 않는다', () => {
+    expect(dosageViolations('AST/ALT = 45/61, ALP 130', 'AST/ALT/ALP 45/61/130')).toEqual([]);
+    expect(dosageViolations('AST/ALT = 45/61, ALP 130', 'AST/LDH/ALT 45/61/130')).toEqual([]);
+    expect(pairedAnalyteRangesIn('AST/ALT/ALP 45/61/130')).toHaveLength(1);
+    expect(pairedAnalyteRangesIn('AST/LDH/ALT 45/61/130')).toHaveLength(1);
+    expect(dosageViolations('합성약 CR/ZZ 10/5 mg 투여.', '합성약 CR/ZZ 99/99 mg 투여.', ['합성약 CR/ZZ'])).toEqual(['error:99/99mg']);
+    expect(dosageViolations('합성약 CR/ZZ 10/5 mg/mL 투여.', '합성약 CR/ZZ 99/99 mg/mL 투여.', ['합성약 CR/ZZ'])).toEqual(['error:99/99mg']);
+  });
+
+  test('3. 같은 canonical의 한영 제형 번역을 인정하되 원문 영문은 주장만 근거로 쓴다', () => {
+    expect(v3Errors('Tylenol ER 650mg PO', '타이레놀 이알 650mg', ['Tylenol', '타이레놀'])).toEqual([]);
+    expect(v3Errors('Tylenol ER 650mg PO', '타이레놀 서방정 650mg', ['Tylenol', '타이레놀'])).toEqual([]);
+    expect(v3Errors('Synth Forte 10mg', '합성 포르테 10mg', ['Synth', '합성'])).toEqual([]);
+    expect(v3Errors('타이레놀이알서방정 650mg', 'Tylenol ER 650mg', ['타이레놀이알서방정', 'Tylenol'])).toEqual([]);
+    // 영문끼리 다른 표기는 여전히 error
+    expect(v3Errors('Alpha SR 10mg', 'Alpha XR 10mg', ['Alpha']).map((v) => v.details?.reason)).toEqual(['formulation']);
+    // 원문의 비제형 영문 토큰(Cr 검사, ER 내원)은 한글 제형 근거가 되지 않는다
+    expect(v3Errors('Tylenol 650mg, Cr 1.2 mg/dL', '타이레놀 서방정 650mg', ['Tylenol', '타이레놀']).map((v) => v.details?.reason)).toEqual(['formulation']);
+    expect(v3Errors('ER 내원, Tylenol 650mg', '타이레놀 서방정 650mg', ['Tylenol', '타이레놀']).map((v) => v.details?.reason)).toEqual(['formulation']);
+  });
+
+  test('4. 숫자에 붙은 x 뒤 공백+글자도 상대 단위로 제외하고 떨어진 x는 보존한다', () => {
+    expect(analyteValues('AST 5x ULN 상승', true)).toEqual({});
+    expect(v3Errors('AST 120', 'AST 5x ULN 상승')).toEqual([]);
+    expect(analyteValues('SpO2 98 x O2', true)).toEqual({ SpO2: ['98'] });
+    expect(analyteValues('WBC 2x10^3/µL', true)).toEqual({ WBC: ['2'] });
   });
 });

@@ -1,23 +1,26 @@
 import { BUILTIN_KO_EN_GENERIC_MAP } from '../../utils/drugQuery';
 import { drugNameMatches } from '../../utils/drugNameMatch';
-import { canonicalDrugModifiers, DRUG_MODIFIER_RE, normalizeDrugName } from './numericEvidence';
+import { canonicalDrugModifiers, KO_FORM_SRC, normalizeDrugName, stripDrugModifiers } from './numericEvidence';
 
 export { canonicalDrugModifiers as canonicalModifiers };
 
 const STRENGTH_RE =
   /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))(?:\/(?:\d+(?:[.,]\d+)?\s*)?[A-Za-z]+)?/gi;
-const FORM_RE =
-  /(?:(?<=^|\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|바이알|앰플|시린지|프리필드|주사(?:제|액)?|캡슐|정제?|주)(?=\s|$)|(?<=[가-힣]{2})(?:서방정|서방|정|캡슐|주사제|주사액|주사|주|액|시럽)$)/gi;
+const FORM_RE = new RegExp(
+  `(?:(?<=^|\\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|${KO_FORM_SRC})(?=\\s|$)|(?<=[가-힣]{2})(?:서방정|서방|${KO_FORM_SRC})$)`,
+  'gi',
+);
 const ROUTE_RE = /\b(?:PO|IV|IM|SC|SQ|PR|oral)\b|(?:경구|정맥|피하|근육|주입)\s*(?:투여|주사)?/gi;
 const TRAILING_PAREN_LEFT_RE = /([\p{L}][\p{L}\p{N}\s-]{1,36}?)\s*$/u;
 const canonicalModifiers = canonicalDrugModifiers;
 
 function stripToBaseName(raw: string): string {
   const outside = String(raw || '').normalize('NFKC').replace(/[(\uff08][^()\uff08\uff09]*[)\uff09]/g, ' ');
-  const cleaned = outside
-    .replace(STRENGTH_RE, ' ')
-    .replace(ROUTE_RE, ' ')
-    .replace(new RegExp(DRUG_MODIFIER_RE.source, DRUG_MODIFIER_RE.flags), ' ')
+  const cleaned = stripDrugModifiers(
+    outside
+      .replace(STRENGTH_RE, ' ')
+      .replace(ROUTE_RE, ' '),
+  )
     .replace(/\s+/g, ' ')
     .trim()
     .replace(FORM_RE, ' ')
