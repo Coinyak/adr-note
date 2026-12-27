@@ -26,6 +26,7 @@ export interface DuplicateDosageMatch {
 
 export const SYMPTOM_TERMS: readonly string[];
 export const SYMPTOM_SYNONYM_GROUPS: ReadonlyArray<readonly string[]>;
+export const RATE_TIME_UNITS: ReadonlyArray<readonly [string, number]>;
 
 export function normalizeDosageToken(raw: string): string;
 export function normalizeDosageUnit(raw: string): string | null;

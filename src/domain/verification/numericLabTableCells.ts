@@ -1,5 +1,5 @@
 import { dateMarkersIn, isIdentifierLabel } from './numericDates';
-import type { AnalyteEntry, EvidenceComparator } from './numericEvidence';
+import { compileUnitToken, RANGE_VALUE_RE, type AnalyteEntry, type EvidenceComparator } from './numericEvidence';
 
 type TableDelimiter = 'tab' | 'pipe' | 'space';
 type LineMarker = { start: number; end: number; compact: boolean };
@@ -53,20 +53,19 @@ export interface LabTableExtractionResult {
 }
 
 const MARKDOWN_DIVIDER_RE = /^\|?[\s:|-]+\|?$/;
-const RANGE_VALUE_RE = /(?<=\d)\s*(?:~|–|—|-)\s*(?=\d)/;
 const LEADING_FLAG_RE = /^(?:critical|high|low|\((?:H|L|HH|LL|Critical)\)|[▲▼↑↓*])\s*/i;
 const TRAILING_FLAG_RE = /\s*(?:\((?:H|L|HH|LL|Critical)\)|(?<=\s)(?:HH|LL|H|L|Critical)|[▲▼↑↓*])+$/i;
-const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp }>();
-const escapeRegex = (raw: string) => raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const UNIT_RE_CACHE = new Map<string, { pure: RegExp; suffix: RegExp; paren: RegExp; tail: RegExp }>();
 
 function unitRegexes(deps: LabTableDeps, extraUnits?: readonly string[]) {
-  const source = extraUnits?.length ? `${deps.unitTokenSource}|${extraUnits.map(escapeRegex).join('|')}` : deps.unitTokenSource;
+  const source = extraUnits?.length ? `${deps.unitTokenSource}|${extraUnits.map(compileUnitToken).join('|')}` : deps.unitTokenSource;
   let compiled = UNIT_RE_CACHE.get(source);
   if (!compiled) {
     compiled = {
       pure: new RegExp(`^\\(?\\s*(${source})\\s*\\)?$`, 'i'),
       suffix: new RegExp(`\\s+(${source})$`, 'i'),
       paren: new RegExp(`[(\\[]\\s*(${source})\\s*[)\\]]`, 'i'),
+      tail: new RegExp(`(?:^|[^A-Za-z])(?:${source})$`, 'i'),
     };
     UNIT_RE_CACHE.set(source, compiled);
   }
@@ -196,6 +195,26 @@ export function unitFromCell(cellText: string, deps: LabTableDeps, extraUnits?: 
   return match ? deps.normalizeAnalyteUnit(match[1]) : '';
 }
 
+/** 값 끝(`pos`) 바로 뒤가 단일 탭 구분자이고 다음 칸 전체가 명시적 단위일 때만 읽는다. 줄·빈 칸·다음 칸은 넘지 않는다. */
+export function adjacentUnitCell(
+  text: string,
+  pos: number,
+  deps: LabTableDeps,
+  extraUnits?: readonly string[],
+): { unit: string; end: number } | null {
+  let cursor = pos;
+  while (cursor < text.length && (text[cursor] === ' ' || text[cursor] === '\u00A0')) cursor += 1;
+  if (text[cursor] !== '\t') return null;
+  const cellStart = cursor + 1;
+  let cellEnd = cellStart;
+  while (cellEnd < text.length && text[cellEnd] !== '\t' && text[cellEnd] !== '\r' && text[cellEnd] !== '\n') cellEnd += 1;
+  let trimmedEnd = cellEnd;
+  while (trimmedEnd > cellStart && /\s/.test(text[trimmedEnd - 1])) trimmedEnd -= 1;
+  if (trimmedEnd <= cellStart) return null;
+  const unit = unitFromCell(text.slice(cellStart, trimmedEnd), deps, extraUnits);
+  return unit ? { unit, end: trimmedEnd } : null;
+}
+
 export function hasDateCell(cell: TableCell, colHeaderText?: string): boolean {
   return cell.hasDate && !(cell.compactDateOnly && colHeaderText && isIdentifierLabel(colHeaderText));
 }
@@ -234,8 +253,11 @@ export function alignCellToHeader(row: TableRow, header: TableRow, targetCol: nu
   return bestCell;
 }
 
-export function stripAbnormalFlags(raw: string): string {
-  return raw.trim().replace(LEADING_FLAG_RE, '').replace(TRAILING_FLAG_RE, '').trim();
+export function stripAbnormalFlags(raw: string, deps?: LabTableDeps, extraUnits?: readonly string[]): string {
+  const value = raw.trim().replace(LEADING_FLAG_RE, '').trim();
+  const tailUnitRe = deps ? unitRegexes(deps, extraUnits).tail : null;
+  if (tailUnitRe?.test(value)) return value;
+  return value.replace(TRAILING_FLAG_RE, '').trim();
 }
 
 export function isRangeCell(cell: TableCell): boolean {
@@ -247,7 +269,7 @@ export function isNumericOrPlaceholderCell(cell: TableCell, deps: LabTableDeps, 
   const raw = cell.text.trim();
   const extraUnits = spec ? spec.extraUnits : deps.allExtraUnits;
   if (!raw || /^[-–—]+$/.test(raw) || unitFromCell(raw, deps, extraUnits)) return true;
-  const cleaned = stripAbnormalFlags(raw);
+  const cleaned = stripAbnormalFlags(raw, deps, extraUnits);
   if (!cleaned) return true;
   if (RANGE_VALUE_RE.test(cleaned) && /^[\d.,\s~–—-]+$/.test(cleaned)) return true;
   const scalarRe = spec ? spec.scalarCellRe : deps.allScalarCellRe;
@@ -262,7 +284,7 @@ export function parseLabCellValue(
 ): AnalyteEntry | null {
   const raw = cell.text.trim();
   if (!raw || /^[-–—]+$/.test(raw)) return null;
-  const cleaned = stripAbnormalFlags(raw);
+  const cleaned = stripAbnormalFlags(raw, deps, spec.extraUnits);
   if (!cleaned) return null;
   if (spec.compound) {
     const match = cleaned.match(deps.compoundCellRe);
@@ -285,7 +307,7 @@ export function rowUnitHint(cells: readonly TableCell[], skipCols: ReadonlySet<n
   const suffixRe = unitRegexes(deps, extraUnits).suffix;
   for (let i = 0; i < cells.length; i += 1) {
     if (skipCols.has(i) || !isRangeCell(cells[i])) continue;
-    const unit = stripAbnormalFlags(cells[i].text).match(suffixRe)?.[1];
+    const unit = stripAbnormalFlags(cells[i].text, deps, extraUnits).match(suffixRe)?.[1];
     if (unit) return deps.normalizeAnalyteUnit(unit);
   }
   return '';

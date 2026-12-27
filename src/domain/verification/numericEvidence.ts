@@ -1,13 +1,26 @@
 import { normalizeModelText } from '../../utils/modelText';
-import { createLabelDateBlanker } from './numericLabelDates';
-import { extractLabTableEntries, type AnalyteLabelSpec } from './numericLabTable';
-import { extractVitalReadings } from './numericVitalTable';
-import type { SpanLike } from './types';
 
 export type EvidenceComparator = '' | '<' | '<=' | '>' | '>=';
 
+export interface AnalyteEntry {
+  raw: string;
+  value: string;
+  /** 산문에서 공백 천 단위로 읽혀 해석이 확정되지 않은 경우의 후보 값(합친 값과 첫 묶음). */
+  readings?: readonly string[];
+  /** 범위(a~b, a-b)로 읽힌 경우의 양 끝 숫자(정규화된 문자열). */
+  rangeBounds?: readonly [string, string];
+  /** 출력 범위 표기 뒤에서 읽힌 단위(정규화된 문자열). 첫 값만 담는 스칼라 `unit`과 분리한다. */
+  rangeUnit?: string;
+  /** 출력 범위 표기 전체의 끝 위치(단위 포함). `end`는 첫 값 스칼라 끝을 유지한다. */
+  rangeEnd?: number;
+  comparator: EvidenceComparator;
+  unit: string;
+  start: number;
+  end: number;
+}
+
 export function normalizeNumberToken(raw: string): string {
-  const cleaned = String(raw).replace(/,/g, '');
+  const cleaned = String(raw).replace(/[, \u00A0]+/g, '');
   const value = Number(cleaned);
   return Number.isFinite(value) ? String(value) : cleaned;
 }
@@ -25,20 +38,27 @@ export function normalizeComparator(raw: string): EvidenceComparator {
 }
 
 export function normalizeAnalyteUnit(raw: string): string {
-  const unit = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  const compact = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3').replace(/\s+/g, '');
   // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
-  if (unit === '/mm3' || unit === 'mm3') return '/ul';
-  if (unit === 'iu/l') return 'u/l';
-  if (unit === 'ug/l') return 'mcg/l';
-  if (unit === '℃' || unit === '°c' || unit === '도') return '°c';
-  return unit;
+  if (compact === '/mm3' || compact === 'mm3') return '/ul';
+  if (compact === 'iu/l') return 'u/l';
+  if (compact === 'ug/l') return 'mcg/l';
+  if (compact === '℃' || compact === '°c' || compact === '도') return '°c';
+  if (compact === 'ml/min' || compact === 'ml/분') return 'ml/min';
+  if (/^ml\/min\/1\.73(?:m2|m²|㎡)$/.test(compact)) return 'ml/min/1.73m2';
+  return compact;
 }
 
-const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)[\s(:]*$/i;
+/** 단위 문자열을 슬래시 양쪽 수평 공백(줄·탭 제외)과 eGFR 면적 보정 위첨자 변형까지 허용하는 정규식 소스로 변환한다. */
+export const compileUnitToken = (unit: string): string =>
+  unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '[^\\S\\r\\n\\t]*\\/[^\\S\\r\\n\\t]*').replace(/1\\\.73m2/g, '1\\.73[^\\S\\r\\n\\t]*(?:m[2²]|㎡)');
+
+// 기준 문구는 같은 줄에서만 본다. 앞 칸의 '참고치'는 다음 칸 숫자를 꾸미지만, 뒤 칸의 '상한 초과'는 앞 칸 숫자의 판정이다.
+const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)(?:[^\S\r\n]|[(:])*$/i;
 const REF_AFTER_RE =
-  /^(?:은|는|이|가|로|으로|의|이란|라는)?\s*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
+  /^(?:은|는|이|가|로|으로|의|이란|라는)?[^\S\r\n\t]*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
 const REF_COORD_RE =
-  /^\s*(?:및|과|와)\s*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
+  /^[^\S\r\n\t]*(?:및|과|와)[^\S\r\n\t]*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
 
 /** 기준치·참고범위 문맥의 수치인지 판별한다. 관측값의 비교 방향은 별도로 보존한다. */
 export function isReferenceNumericContext(text: string, start: number, end: number): boolean {
@@ -72,20 +92,135 @@ export function comparatorAround(text: string, start: number, end: number): Evid
   return comparatorBefore(text, start) || comparatorAfter(text, end);
 }
 
+const TWELVE_HOUR_RE = /^(?:0?[1-9]|1[0-2])$/;
+const MERIDIEM_AFTER_RE = /^[^\S\r\n\t]*(?:[ap]m|[ap]\.m\.)(?![A-Za-z0-9_]|[^\S\r\n\t]*\/[^\S\r\n\t]*[A-Za-z])/i;
+
+/** 시각(`08:30`, `14:20:05`, `9am`, `9 am`, `12 PM`, `9 a.m.`)의 일부인 숫자인지 확인한다. */
+export function isClockNumberSpan(text: string, start: number, end: number): boolean {
+  if ((start >= 2 && /\d:/.test(text.slice(start - 2, start)))
+    || (end + 1 < text.length && /:\d/.test(text.slice(end, end + 2)))) return true;
+  if (!TWELVE_HOUR_RE.test(text.slice(start, end))) return false;
+  if (start > 0 && /[A-Za-z0-9._]/.test(text[start - 1])) return false;
+  return MERIDIEM_AFTER_RE.test(text.slice(end, end + 24));
+}
+
+export const RANGE_VALUE_RE = /(?<=\d)[^\S\n]*(?:~|–|—|-)[^\S\n]*(?=\d)/;
+export const RANGE_END_RE = /^[^\S\n]*(?:~|–|—|-)[^\S\n]*((?:[1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.\d+)?)/;
+const RANGE_START_RE = /((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)[^\S\n]*(?:~|–|—|-)[^\S\n]*$/;
+
+/** 숫자 `[start, end)`가 범위(`a~b`, `a-b`)의 한쪽 끝이면 정규화된 양 끝 `[a, b]`를 돌려준다. */
+export function rangeBoundsAt(text: string, start: number, end: number): [string, string] | null {
+  if (RANGE_VALUE_RE.test(text.slice(Math.max(0, end - 1), Math.min(text.length, end + 6)))) {
+    const other = text.slice(end, end + 24).match(RANGE_END_RE)?.[1];
+    if (other) return [normalizeNumberToken(text.slice(start, end)), normalizeNumberToken(other)];
+  }
+  if (RANGE_VALUE_RE.test(text.slice(Math.max(0, start - 6), start + 1))) {
+    const other = text.slice(Math.max(0, start - 24), start).match(RANGE_START_RE)?.[1];
+    if (other) return [normalizeNumberToken(other), normalizeNumberToken(text.slice(start, end))];
+  }
+  return null;
+}
+
 export function normalizeDrugName(raw: string): string {
   return normalizeModelText(String(raw || '')).toLowerCase().replace(/\s+/g, '').trim();
 }
 
 const STRENGTH_IN_DRUG_RE =
   /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))(?:\/(?:\d+(?:[.,]\d+)?\s*)?[A-Za-z]+)?/gi;
-const DOSAGE_FORM_IN_DRUG_RE =
-  /(?<=^|\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|바이알|앰플|시린지|프리필드|주사(?:제|액)?|캡슐|정제?|주)(?=\s|$)/gi;
+export const KO_FORM_SRC = '바이알|앰플|시린지|프리필드|주사제|주사액|주사|캡슐|정제|정|주|액|시럽';
+const DOSAGE_FORM_IN_DRUG_RE = new RegExp(
+  `(?<=^|\\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|${KO_FORM_SRC})(?=\\s|$)`,
+  'gi',
+);
+
+const MODIFIER_TABLE: ReadonlyArray<readonly [token: string, canonical: string]> = [
+  ['서방정', 'er'], ['서방', 'er'], ['이알', 'er'],
+  ['er', 'er'], ['sr', 'er'], ['xr', 'er'], ['cr', 'er'],
+  ['세미', 'semi'], ['semi', 'semi'],
+  ['주니어', 'jr'], ['jr', 'jr'],
+  ['포르테', 'forte'], ['forte', 'forte'],
+];
+const MODIFIER_MAP = new Map(MODIFIER_TABLE);
+export const DRUG_MODIFIER_SUFFIXES = MODIFIER_TABLE.map(([token]) => token);
+const isAsciiModifier = (token: string) => /^[a-z]+$/i.test(token);
+const ASCII_MODIFIER_TOKENS = DRUG_MODIFIER_SUFFIXES.filter(isAsciiModifier);
+const KO_MODIFIER_TOKENS = DRUG_MODIFIER_SUFFIXES.filter((t) => !isAsciiModifier(t)).sort((a, b) => b.length - a.length);
+const ASCII_MODIFIER_RE = new RegExp(`\\b(?:${ASCII_MODIFIER_TOKENS.join('|')})\\b`, 'gi');
+const ANY_MODIFIER_RE = new RegExp(`\\b(?:${ASCII_MODIFIER_TOKENS.join('|')})\\b|(?:${KO_MODIFIER_TOKENS.join('|')})`, 'gi');
+const KO_CHAIN_MOD_RE = new RegExp(`^(?:${KO_MODIFIER_TOKENS.join('|')})`);
+const KO_FORM_TOKEN_RE = new RegExp(`^(?:${KO_FORM_SRC})`);
+
+function isKoModifierStart(text: string, start: number): boolean {
+  if (start === 0) return true;
+  return !/[가-힣]/.test(text[start - 1]) || /[가-힣]{2}$/.test(text.slice(Math.max(0, start - 2), start));
+}
+
+/** 약 이름 문자열 경계: 수식어 → 추가 수식어 → 선택적 제형 → 끝·비한글. */
+function isKoModifierEndForName(text: string, end: number): boolean {
+  let pos = end;
+  while (pos < text.length) {
+    const extra = text.slice(pos, pos + 16).match(KO_CHAIN_MOD_RE);
+    if (!extra) break;
+    pos += extra[0].length;
+  }
+  const form = text.slice(pos, pos + 16).match(KO_FORM_TOKEN_RE);
+  if (form) pos += form[0].length;
+  return pos >= text.length || !/[가-힣]/.test(text[pos]);
+}
+
+interface DrugModifierMatch {
+  raw: string;
+  start: number;
+  end: number;
+  canonical: string;
+}
+
+function findDrugNameModifiers(raw: string): DrugModifierMatch[] {
+  const text = String(raw || '');
+  const found: DrugModifierMatch[] = [];
+  for (const m of text.matchAll(ASCII_MODIFIER_RE)) {
+    const start = m.index ?? 0;
+    const token = m[0].toLowerCase();
+    found.push({ raw: m[0], start, end: start + m[0].length, canonical: MODIFIER_MAP.get(token) ?? token });
+  }
+  let koMinStart = 0;
+  for (let start = 0; start < text.length; start += 1) {
+    if (start < koMinStart || !isKoModifierStart(text, start)) continue;
+    for (const token of KO_MODIFIER_TOKENS) {
+      if (!text.startsWith(token, start)) continue;
+      const end = start + token.length;
+      if (!isKoModifierEndForName(text, end)) continue;
+      found.push({ raw: token, start, end, canonical: MODIFIER_MAP.get(token) ?? token });
+      koMinStart = end;
+      break;
+    }
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+/** 약 이름 문자열의 제형·함량 접미사를 정규화한다. 한쪽에만 있어도 별도 허가 품목으로 구분한다. */
+export function canonicalDrugModifiers(raw: string): string[] {
+  return Array.from(new Set(findDrugNameModifiers(raw).map((m) => m.canonical))).sort();
+}
+
+/** 약 이름 문자열에서 경계가 확인된 제형·함량 접미사만 공백으로 치환한다. */
+export function stripDrugModifiers(raw: string): string {
+  const text = String(raw || '');
+  const matches = findDrugNameModifiers(text);
+  if (matches.length === 0) return text;
+  let out = text;
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    out = `${out.slice(0, matches[i].start)} ${out.slice(matches[i].end)}`;
+  }
+  return out;
+}
 
 function stripStrengthFromDrug(raw: string): string {
-  return normalizeModelText(String(raw || ''))
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(STRENGTH_IN_DRUG_RE, ' ')
-    .replace(/\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi, ' ')
+  return stripDrugModifiers(
+    normalizeModelText(String(raw || ''))
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(STRENGTH_IN_DRUG_RE, ' '),
+  )
     .replace(/\b(?:PO|IV|IM|SC|SQ|PR|oral)\b/gi, ' ')
     .replace(/(?:경구|정맥|피하|근육)\s*(?:투여|주사)?/g, ' ')
     .replace(DOSAGE_FORM_IN_DRUG_RE, ' ')
@@ -137,21 +272,77 @@ export function deriveKnownDrugs(rows: ReadonlyArray<{ drug?: string }> | undefi
   return Array.from(names).sort((a, b) => b.length - a.length);
 }
 
-const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi;
-
-/** 원문·출력에 적힌 제형 표기. 'Cr 1.8'·'ER 내원'도 들어 있으므로 원문에 있는지 확인할 때만 쓴다. */
-export function formulationMentionsIn(text: string): Set<string> {
-  return new Set(Array.from(text.matchAll(FORMULATION_RE), (match) => match[0].toLowerCase()));
+function normalizeFormulationToken(token: string): string {
+  const low = token.toLowerCase();
+  return low === '서방정' ? '서방' : low;
 }
 
-/** 'Cr 1.8'(크레아티닌)·'ER 내원'(응급실)·'제형(서방정 등) 확인 필요'와 구분하려고, 함량이나 약 이름 옆에 있을 때만 그 약의 제형으로 본다. */
+function firstWordWithoutModifierStart(drug: string): string {
+  const first = drug.trim().split(/\s+/)[0] ?? '';
+  if (!first) return '';
+  let hasModifier = false;
+  for (const m of first.matchAll(ANY_MODIFIER_RE)) {
+    hasModifier = true;
+    const start = m.index ?? 0;
+    if (/[가-힣]{2}$/.test(first.slice(Math.max(0, start - 2), start))) return '';
+  }
+  return hasModifier ? first : '';
+}
+
+/** 원문의 제형 언급. 첫 단어 안의 수식어가 모두 단어 맨 앞·한 글자 뒤인 확인된 약 이름만 먼저 지우고 넓게 찾는다. */
+export function formulationMentionsIn(text: string, drugs: readonly string[] = []): Set<string> {
+  let source = String(text || '');
+  if (drugs.length > 0) {
+    const targets = [...new Set(drugs.map(firstWordWithoutModifierStart).filter(Boolean))].sort((a, b) => b.length - a.length);
+    for (const word of targets) {
+      source = source.replace(new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ');
+    }
+  }
+  return new Set(Array.from(source.matchAll(ANY_MODIFIER_RE), (match) => normalizeFormulationToken(match[0])));
+}
+
+/** 확인된 약 이름 바로 뒤의 수식어는 뒷말과 관계없이 주장으로 보고, 함량 옆 규칙은 약 이름 경계를 통과한 수식어에만 적용한다. */
 export function formulationClaimsIn(text: string, drugs: readonly string[]): string[] {
-  return [...text.matchAll(FORMULATION_RE)].filter((match) => {
-    const before = text.slice(0, match.index).trimEnd().toLowerCase();
-    return /^[가-힣]*\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g)(?![a-z]|\s*\/)/i.test(text.slice(match.index + match[0].length))
-      || /\d\s*(?:mg|mcg|g)$/.test(before)
-      || drugs.some((drug) => before.endsWith(drug.toLowerCase()));
-  }).map((match) => match[0].toLowerCase());
+  const out: string[] = [];
+  for (const match of text.matchAll(ANY_MODIFIER_RE)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    const lineEndRaw = text.indexOf('\n', end);
+    const after = text.slice(end, lineEndRaw < 0 ? text.length : lineEndRaw);
+    const before = text.slice(lineStart, start).trimEnd().toLowerCase();
+    const afterDrug = drugs.some((drug) => drug.trim() && before.endsWith(drug.trim().toLowerCase()));
+    if (afterDrug) {
+      out.push(normalizeFormulationToken(match[0]));
+      continue;
+    }
+    const nameBoundaryOk = isAsciiModifier(match[0]) || (isKoModifierStart(text, start) && isKoModifierEndForName(text, end));
+    if (!nameBoundaryOk) continue;
+    const nearStrength = /^[가-힣]*[^\S\n]*\d+(?:\.\d+)?[^\S\n]*(?:mg|mcg|g)(?![a-z]|[^\S\n]*\/)/i.test(after)
+      || /\d[^\S\n]*(?:mg|mcg|g)$/.test(before);
+    if (nearStrength) out.push(normalizeFormulationToken(match[0]));
+  }
+  return out;
+}
+
+/** 출력의 제형 주장 중 원문에 근거가 없는 것만 돌려준다. canonical이 같고 한쪽이 한글이면 원문 주장과 번역을 인정한다. */
+export function ungroundedFormulationsIn(
+  outputText: string,
+  sourceText: string,
+  drugs: readonly string[] = [],
+): string[] {
+  const outputClaims = formulationClaimsIn(outputText, drugs);
+  if (outputClaims.length === 0) return [];
+  const mentions = formulationMentionsIn(sourceText, drugs);
+  let sourceClaims: string[] | null = null;
+  const canonicalOf = (tok: string) => MODIFIER_MAP.get(tok) ?? tok;
+  return outputClaims.filter((token) => {
+    if (mentions.has(token)) return false;
+    sourceClaims ??= formulationClaimsIn(sourceText, drugs);
+    const canonical = canonicalOf(token);
+    const outputIsKo = !isAsciiModifier(token);
+    return !sourceClaims.some((src) => canonicalOf(src) === canonical && (outputIsKo || !isAsciiModifier(src)));
+  });
 }
 
 const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg|cm)(?![A-Za-z])/gi;
@@ -180,7 +371,23 @@ export function confirmedCaseText(c: ConfirmedCase): string {
   return [...rows, ...(c.meta ?? []).filter((field) => field.v.trim()).map((field) => `${field.k} ${field.v}`)].filter(Boolean).join('\n');
 }
 
-export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{ k: string; v: string }> = []): Set<string> {
+/** 원문의 체중·신장 표기가 차지하는 문자 범위를 돌려준다. */
+export function patientMeasureRangesIn(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const re of [MEASURE_KG_CM_RE, WEIGHT_TEXT_RE, HEIGHT_TEXT_RE]) {
+    for (const m of text.matchAll(new RegExp(re.source, re.flags))) {
+      const start = m.index ?? 0;
+      ranges.push({ start, end: start + m[0].length });
+    }
+  }
+  return ranges;
+}
+
+export function buildPatientMeasureGrounding(
+  text: string,
+  meta: ReadonlyArray<{ k: string; v: string }> = [],
+  opts: { unitOnly?: boolean } = {},
+): Set<string> {
   const keys = new Set<string>();
   // '체중 50kg은 참고 기준이다'의 값은 환자의 측정값이 아니다.
   const isReference = (start: number, end: number) =>
@@ -208,20 +415,22 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
     }
     keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
   }
-  const addKeywordMeasure = (pattern: RegExp, unit: 'kg' | 'cm') => {
+  const addKeywordMeasure = (pattern: RegExp, unit: 'kg' | 'cm', requireUnit: boolean) => {
+    const unitAfterRe = new RegExp(`^\\s*${unit}(?![A-Za-z])`, 'i');
     for (const match of text.matchAll(pattern)) {
       const numberText = match[1] ?? '';
       const numberEnd = (match.index ?? 0) + match[0].length;
       const numberStart = numberEnd - numberText.length;
       const before = text.slice(Math.max(0, numberStart - 4), numberStart);
       const after = text.slice(numberEnd, numberEnd + 12);
+      if (requireUnit && !unitAfterRe.test(after)) continue;
       if (/[<>≤≥]$/.test(before) || /^(?:\s*(?:kg|cm))?\s*(?:미만|이하|이상|초과|[<>≤≥]|or\s+(?:less|more|above|below))/i.test(after)) continue;
       if (isReference(numberStart, numberEnd)) continue;
       keys.add(`measure:${normalizeNumberToken(numberText)}:${unit}`);
     }
   };
-  addKeywordMeasure(WEIGHT_TEXT_RE, 'kg');
-  addKeywordMeasure(HEIGHT_TEXT_RE, 'cm');
+  addKeywordMeasure(WEIGHT_TEXT_RE, 'kg', Boolean(opts.unitOnly));
+  addKeywordMeasure(HEIGHT_TEXT_RE, 'cm', Boolean(opts.unitOnly));
   for (const field of meta) {
     const value = String(field.v ?? '').trim();
     if (!value) continue;
@@ -283,293 +492,4 @@ export function validatePatientNumericFields(
     warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
   }
   return { cleared, warnings };
-}
-
-const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|less\s+than|lower\s+than|below|under|greater\s+than|higher\s+than|above|over|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\s*)?`;
-// '1000 U/L을 초과할 때'처럼 조사가 끼어도 기준값이다.
-const CMP_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과)?`;
-const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
-const UNIT_TOKEN_SOURCE = String.raw`\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C`;
-const escapeUnitRegex = (unit: string) => unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const unitPatternFor = (extraUnits?: readonly string[]) => {
-  const source = extraUnits?.length ? `${UNIT_TOKEN_SOURCE}|${extraUnits.map(escapeUnitRegex).join('|')}` : UNIT_TOKEN_SOURCE;
-  return String.raw`(?:\s*(${source}))?`;
-};
-const UNIT = unitPatternFor();
-const CMP_UNIT_AFTER = String.raw`\s*(?:[을를]\s*(?=초과))?(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
-const makeScalarCellRe = (extraUnits?: readonly string[]) =>
-  new RegExp(`^${CMP_BEFORE}${NUM}${CMP_AFTER}${unitPatternFor(extraUnits)}${CMP_UNIT_AFTER}$`, 'i');
-const BASE_SCALAR_CELL_RE = makeScalarCellRe();
-
-function analyteRegex(prefix: string): RegExp {
-  return new RegExp(`${prefix}\\s*(?:[:=]|(?:은|는|이|가)(?=\\s))?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
-}
-
-const ANALYTE_DEFS: ReadonlyArray<{ analyte: string; prefix: string; compound?: boolean; extraUnits?: readonly string[] }> = [
-  { analyte: 'BP', prefix: String.raw`(?:\bBP\b|혈압)`, compound: true },
-  { analyte: 'HR', prefix: String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)` },
-  { analyte: 'RR', prefix: String.raw`(?:\bRR\b|호흡수)` },
-  // '발열 38.9도'도 체온이다. '발열 30분'과 구분하려고 온도 단위가 붙은 것만 읽는다.
-  { analyte: 'BT', prefix: String.raw`(?:\bBT\b|체온|(?:발열|고열)(?=\s*\d{2}(?:\.\d+)?\s*(?:도|℃|°C)))`, extraUnits: ['도'] },
-  { analyte: 'SpO2', prefix: String.raw`(?:\bSpO2\b|산소포화도)` },
-  { analyte: 'AST', prefix: String.raw`\b(?:AST|GOT)\b` },
-  { analyte: 'ALT', prefix: String.raw`\b(?:ALT|GPT)\b` },
-  { analyte: 'ALP', prefix: String.raw`\bALP\b` },
-  { analyte: 'GGT', prefix: String.raw`\bGGT\b` },
-  { analyte: 'CK', prefix: String.raw`\b(?:CK|CPK)\b` },
-  { analyte: 'ANC', prefix: String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)` },
-  { analyte: 'WBC', prefix: String.raw`\bWBC\b` },
-  { analyte: 'PLT', prefix: String.raw`\bPLT\b` },
-  { analyte: 'Hb', prefix: String.raw`\b(?:Hb|Hgb)\b` },
-  { analyte: 'Cr', prefix: String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)` },
-  { analyte: 'T.Bil', prefix: String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)` },
-  { analyte: 'CRP', prefix: String.raw`\b(?:CRP|hs-CRP)\b` },
-  { analyte: 'LDL', prefix: String.raw`(?:\bLDL(?:[-\s]?(?:cholesterol|C)\b|\s*콜레스테롤)|\bLDL\b)` },
-  { analyte: 'INR', prefix: String.raw`\bINR\b` },
-];
-
-const blankLabelDates = createLabelDateBlanker({
-  labelSource: ANALYTE_DEFS.map((def) => def.prefix).join('|'),
-  slashValueLabelRe: new RegExp(`^(?:${ANALYTE_DEFS.filter((def) => def.compound).map((def) => def.prefix).join('|')})`, 'i'),
-  comparatorSource: CMP_BEFORE,
-  numberSource: NUM,
-  unitSource: UNIT_TOKEN_SOURCE,
-});
-
-const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = ANALYTE_DEFS.map(
-  ({ analyte, prefix, compound }) => ({
-    analyte,
-    re: compound
-      ? /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi
-      : analyteRegex(prefix),
-    ...(compound ? { compound: true } : {}),
-  }),
-);
-
-const ALL_EXTRA_UNITS = [...new Set(ANALYTE_DEFS.flatMap((def) => def.extraUnits ?? []))];
-const LAB_TABLE_DEPS = {
-  specs: ANALYTE_DEFS.map(({ analyte, prefix, compound, extraUnits }): AnalyteLabelSpec => ({
-    analyte,
-    labelRe: new RegExp(`^(?:${prefix})$`, 'i'),
-    scalarCellRe: extraUnits?.length ? makeScalarCellRe(extraUnits) : BASE_SCALAR_CELL_RE,
-    ...(compound ? { compound: true } : {}),
-    ...(extraUnits ? { extraUnits } : {}),
-  })),
-  unitTokenSource: UNIT_TOKEN_SOURCE,
-  allExtraUnits: ALL_EXTRA_UNITS,
-  allScalarCellRe: ALL_EXTRA_UNITS.length ? makeScalarCellRe(ALL_EXTRA_UNITS) : BASE_SCALAR_CELL_RE,
-  isFormulationAbbr: (token: string) => /^[A-Z]+$/.test(token) && formulationMentionsIn(token).has(token.toLowerCase()),
-  compoundCellRe: /^(\d{2,3})\s*\/\s*(\d{2,3})(?:\s*mmHg)?$/i,
-  normalizeNumberToken,
-  normalizeComparator,
-  normalizeAnalyteUnit,
-};
-
-const SCALAR_ANALYTE_SPECS = ANALYTE_DEFS
-  .filter((def) => !def.compound)
-  .map((def) => ({ analyte: def.analyte, labelRe: new RegExp(`^(?:${def.prefix})$`, 'i'), prefix: def.prefix }));
-const PAIRED_LABEL_SOURCE = SCALAR_ANALYTE_SPECS.map((spec) => spec.prefix).join('|');
-const PAIRED_ANALYTE_RE = new RegExp(
-  `(${PAIRED_LABEL_SOURCE})\\s*\\/\\s*(${PAIRED_LABEL_SOURCE})\\s*[:=]?\\s*${CMP_BEFORE}${NUM}\\s*\\/\\s*${CMP_BEFORE}${NUM}${UNIT}`,
-  'gi',
-);
-const PAIRED_UNIT_TAIL_RE = /^\s*(?:IU|U)(?:\/L)?(?![A-Za-z0-9_])/i;
-
-interface PairedAnalyteMatch {
-  start: number;
-  end: number;
-  raw: string;
-  firstAnalyte: string;
-  secondAnalyte: string;
-  firstValue: string;
-  secondValue: string;
-  firstComparator: EvidenceComparator;
-  secondComparator: EvidenceComparator;
-  unit: string;
-}
-
-function findPairedAnalyteMatches(text: string, readable = blankLabelDates(text)): PairedAnalyteMatch[] {
-  const out: PairedAnalyteMatch[] = [];
-  for (const match of readable.matchAll(new RegExp(PAIRED_ANALYTE_RE.source, PAIRED_ANALYTE_RE.flags))) {
-    const start = match.index ?? 0;
-    const first = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[1].trim()));
-    const second = SCALAR_ANALYTE_SPECS.find((spec) => spec.labelRe.test(match[2].trim()));
-    if (!first || !second || first.analyte === second.analyte) continue;
-    let end = start + match[0].trimEnd().length;
-    if (!match[7]) {
-      const tail = text.slice(end, end + 8).match(PAIRED_UNIT_TAIL_RE);
-      if (tail) end += tail[0].length;
-    }
-    out.push({
-      start,
-      end,
-      raw: text.slice(start, end).trim(),
-      firstAnalyte: first.analyte,
-      secondAnalyte: second.analyte,
-      firstValue: normalizeNumberToken(match[4]),
-      secondValue: normalizeNumberToken(match[6]),
-      firstComparator: normalizeComparator(match[3] ?? ''),
-      secondComparator: normalizeComparator(match[5] ?? ''),
-      unit: match[7] ? normalizeAnalyteUnit(match[7]) : '',
-    });
-  }
-  return out;
-}
-
-/** 쌍별 슬래시 검사값(AST/ALT 30/31 IU 등)의 문자 범위를 용량 파서와 공유한다. */
-export function pairedAnalyteRangesIn(text: string): Array<{ start: number; end: number }> {
-  return findPairedAnalyteMatches(text).map(({ start, end }) => ({ start, end }));
-}
-
-// 원문은 '발진, 38.6도'처럼 이름 없이 체온을 적기도 한다.
-const UNNAMED_TEMPERATURE = { analyte: 'BT', re: analyteRegex(String.raw`(?<![\d.])(?=(?:3[4-9]|4[0-3])(?:\.\d+)?\s*(?:도|℃|°C))`), compound: false };
-
-export interface AnalyteEntry {
-  raw: string;
-  value: string;
-  comparator: EvidenceComparator;
-  unit: string;
-  start: number;
-  end: number;
-}
-
-export function extractAnalyteEntries(text: string, isSource = false): Map<string, AnalyteEntry[]> {
-  const out = new Map<string, AnalyteEntry[]>();
-  const push = (analyte: string, entry: AnalyteEntry) => {
-    if (!out.has(analyte)) out.set(analyte, []);
-    out.get(analyte)!.push(entry);
-  };
-  let suppressedRanges: Array<{ start: number; end: number }> = [];
-  if (isSource) {
-    const table = extractLabTableEntries(text, LAB_TABLE_DEPS);
-    suppressedRanges = table.suppressedRanges;
-    for (const item of table.entries) push(item.analyte, item.entry);
-    for (const item of extractVitalReadings(text, LAB_TABLE_DEPS)) push(item.analyte, item.entry);
-  }
-  const isSuppressed = (start: number) => suppressedRanges.some((range) => start >= range.start && start < range.end);
-  const readable = blankLabelDates(text);
-  for (const pair of findPairedAnalyteMatches(text, readable)) {
-    if (isSuppressed(pair.start)) continue;
-    push(pair.firstAnalyte, { raw: pair.raw, value: pair.firstValue, comparator: pair.firstComparator, unit: pair.unit, start: pair.start, end: pair.end });
-    push(pair.secondAnalyte, { raw: pair.raw, value: pair.secondValue, comparator: pair.secondComparator, unit: pair.unit, start: pair.start, end: pair.end });
-    suppressedRanges.push({ start: pair.start, end: pair.end });
-  }
-  for (const { analyte, re, compound } of isSource ? [...ANALYTE_PATTERNS, UNNAMED_TEMPERATURE] : ANALYTE_PATTERNS) {
-    const regex = new RegExp(re.source, re.flags);
-    for (const match of readable.matchAll(regex)) {
-      const start = match.index ?? 0;
-      if (isSuppressed(start)) continue;
-      const end = start + match[0].trimEnd().length;
-      if (compound) {
-        push(analyte, { raw: text.slice(start, end), value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end });
-      } else {
-        const comparator = normalizeComparator(match[1] ?? '')
-          || normalizeComparator(match[3] ?? '')
-          || normalizeComparator(match[5] ?? '');
-        push(analyte, {
-          raw: text.slice(start, end),
-          value: normalizeNumberToken(match[2]),
-          comparator,
-          unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
-          start,
-          end,
-        });
-      }
-    }
-  }
-  return out;
-}
-
-export function formatAnalyteEntry(entry: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>): string {
-  return `${entry.comparator}${entry.value}${entry.unit}`;
-}
-
-export function analyteEntriesMatch(
-  output: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
-  source: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
-): boolean {
-  if (output.value !== source.value) return false;
-  if (output.comparator !== source.comparator) return false;
-  // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
-  return !output.unit || !source.unit || output.unit === source.unit;
-}
-
-export function buildAnalyteMap(text: string): Map<string, AnalyteEntry[]> {
-  const usable = new Map<string, AnalyteEntry[]>();
-  for (const [analyte, list] of extractAnalyteEntries(text, true)) {
-    const filtered = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
-    if (filtered.length > 0) usable.set(analyte, filtered);
-  }
-  return usable;
-}
-
-function addEntriesBySpanOffset(
-  fullText: string,
-  ranges: ReadonlyArray<{ id: string; start: number; end: number }>,
-  spanEntries: Map<string, Map<string, AnalyteEntry[]>>,
-): void {
-  for (const [analyte, list] of extractAnalyteEntries(fullText, true)) {
-    for (const entry of list) {
-      if (isReferenceNumericContext(fullText, entry.start, entry.end)) continue;
-      const owner = ranges.find((range) => entry.start >= range.start && entry.start < range.end);
-      if (!owner) continue;
-      const map = spanEntries.get(owner.id);
-      if (!map) continue;
-      if (!map.has(analyte)) map.set(analyte, []);
-      map.get(analyte)!.push(entry);
-    }
-  }
-}
-
-/** 표 머리글이 2,000자 스팬 경계에서 끊기지 않게 원문 전체에서 읽고 셀의 문자 위치로 스팬에 연결한다. */
-export function buildSourceSpanEntries(
-  original: string,
-  sourceSpans: readonly SpanLike[],
-): Map<string, Map<string, AnalyteEntry[]>> {
-  const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
-  const indexed = sourceSpans.map((span, idx) => ({
-    span,
-    id: String(span.spanId ?? span.span_id ?? '') || String(idx),
-    text: String(span.rawExcerpt ?? span.raw_excerpt ?? ''),
-  }));
-  for (const { id, text } of indexed) {
-    if (text.trim()) spanEntries.set(id, new Map());
-  }
-  if (original.trim()) {
-    const resolved: Array<{ id: string; start: number; end: number }> = [];
-    const unresolved: Array<{ id: string; text: string }> = [];
-    let cursor = 0;
-    for (const item of indexed) {
-      if (!item.text.trim()) continue;
-      const startOpt = item.span.charStart ?? item.span.char_start;
-      const endOpt = item.span.charEnd ?? item.span.char_end;
-      if (typeof startOpt === 'number' && typeof endOpt === 'number' && startOpt >= 0 && startOpt < endOpt && endOpt <= original.length) {
-        resolved.push({ id: item.id, start: startOpt, end: endOpt });
-        cursor = Math.max(cursor, endOpt);
-        continue;
-      }
-      const found = original.indexOf(item.text, cursor);
-      if (found >= 0) {
-        resolved.push({ id: item.id, start: found, end: found + item.text.length });
-        cursor = found + item.text.length;
-      } else {
-        unresolved.push({ id: item.id, text: item.text });
-      }
-    }
-    if (resolved.length > 0) addEntriesBySpanOffset(original, resolved, spanEntries);
-    for (const item of unresolved) spanEntries.set(item.id, buildAnalyteMap(item.text));
-    return spanEntries;
-  }
-  const nonEmpty = indexed.filter((item) => item.text.trim());
-  if (nonEmpty.length === 0) return spanEntries;
-  const ranges: Array<{ id: string; start: number; end: number }> = [];
-  let joined = '';
-  for (let i = 0; i < nonEmpty.length; i += 1) {
-    if (i > 0 && !nonEmpty[i - 1].text.endsWith('\n')) joined += '\n\n';
-    const start = joined.length;
-    joined += nonEmpty[i].text;
-    ranges.push({ id: nonEmpty[i].id, start, end: joined.length });
-  }
-  addEntriesBySpanOffset(joined, ranges, spanEntries);
-  return spanEntries;
 }

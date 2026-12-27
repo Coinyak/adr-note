@@ -4,7 +4,7 @@ const TWO_DIGIT_MONTH_DAY_RE = new RegExp(String.raw`^${TWO_DIGIT_MONTH_DAY_SOUR
 /** 날짜와 값 사이: '01-21에 13.8', '01-21 09:30:15 13.8', '01-21: 13.8'. 줄은 넘지 않는다. */
 const DATE_TO_VALUE_SOURCE = String.raw`(?:[^\S\n]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?!\d|:\d))?(?:에는?)?[^\S\n]*[:,]?[^\S\n]*`;
 /** 숫자가 값으로 끝나는 자리: 빈칸·구두점·줄 끝·조사·비교어·배수 표기·`회/분`. '9시'·'2차'·'3회'·'10^3'의 숫자는 값이 아니다. */
-const VALUE_END_SOURCE = String.raw`(?=$|[^\p{L}\p{N}^/.,:]|[.,:](?!\d)|[x×]\s*10|K(?![a-z])|회\s*\/\s*분|으?로|에서|까지|부터|[이가은는을를과와도였]|미만|초과)`;
+export const VALUE_END_SOURCE = String.raw`(?=$|[^\p{L}\p{N}^/.,:]|[.,:](?!\d)|[x×]\s*10|K(?![a-z])|회\s*\/\s*분|으?로|에서|까지|부터|[이가은는을를과와도였]|미만|초과)`;
 /** 가장 긴 날짜 표기('2026년 12월 21일')와 그 뒤의 경계까지 볼 길이. */
 const DATE_LOOKAHEAD = 32;
 
@@ -25,12 +25,14 @@ interface LeadingDate {
 }
 
 /** 글의 이 자리에서 시작하는 날짜. */
-function dateAt(text: string, at: number, slashValue: boolean): LeadingDate | null {
+function dateAt(text: string, at: number, slashValue: boolean, slashGroup: boolean): LeadingDate | null {
   const head = text.slice(at, at + DATE_LOOKAHEAD);
   const marker = dateMarkersIn(head).find(({ start }) => start === 0);
   if (marker) {
+    const raw = head.slice(0, marker.end);
     const yearless = marker.date.length === 5;
-    return yearless && slashValue && head.slice(0, marker.end).includes('/') ? null : { length: marker.end, yearless, certain: true };
+    if ((slashValue && yearless && raw.includes('/')) || (slashGroup && /^\d{1,2}\/\d{1,2}\/\d{1,2}$/.test(raw))) return null;
+    return { length: marker.end, yearless, certain: true };
   }
   // '12-16'은 정상범위와 모양이 같다. 0으로 시작하는 칸이 있을 때만 그 자체로 날짜다.
   const monthDay = head.match(TWO_DIGIT_MONTH_DAY_RE)?.[0];
@@ -64,12 +66,13 @@ export function createLabelDateBlanker({ labelSource, slashValueLabelRe, compara
     for (const match of text.matchAll(labelRe)) {
       const labelStart = match.index ?? 0;
       const start = labelStart + match[0].length;
-      const slashValue = slashValueLabelRe.test(match[0]) || followsSlash(text, labelStart);
+      const slashGroup = followsSlash(text, labelStart);
+      const slashValue = slashValueLabelRe.test(match[0]) || slashGroup;
       let dateEnd = start;
       let valueStart = start;
       let certain = false;
       let hasValue = false;
-      for (let date = dateAt(text, start, slashValue); date; date = dateAt(text, valueStart, slashValue)) {
+      for (let date = dateAt(text, start, slashValue, slashGroup); date; date = dateAt(text, valueStart, slashValue, slashGroup)) {
         // 'AST 10/20 U/L'처럼 단위가 붙은 연도 없는 표기는 날짜가 아니라 값이다.
         if (date.yearless && lengthAt(unitRe, text, valueStart + date.length) > 0) {
           hasValue = dateEnd > start;
