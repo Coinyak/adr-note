@@ -83,22 +83,62 @@ function doseFactsIn(
   });
 }
 
+const PAREN_NON_OWNER_RE = /(?:중단|중지|변경|제외|대신|이전|전)/;
+const CLAUSE_STOP_OR_NEG_RE = /(?:중단|중지|변경|제외|대신|미투여|미복용|아닌|않|없|불가|전환)/;
+
 /** 용량 바로 앞('합성약 A정을 5mg', 'Alpha ER 50mg', 'Alpha 1일 1회 50mg', 'Drug PO 10mg')이나 바로 뒤('5mg의 합성약 A')에 적힌, 이름이 확인된 약. */
 function drugAt(text: string, fact: DoseFact, drugs: readonly string[]): string {
   const before = text.slice(Math.max(0, fact.start - 160), fact.start);
   const after = text.slice(fact.end, fact.end + 80);
   const formSuffix = String.raw`(?:\s+(?:tabs?|tablets?|caps?|capsules?|inj|vials?|amp(?:ule)?s?|정|캡슐|주사제?|주|액|시럽))?`;
-  const routeSuffix = String.raw`(?:\s+(?:PO|IV|IM|SC|SQ|PR|oral|경구|정맥|피하|근육|점적|주사|투여|복용)[가-힣]{0,2})?`;
+  const dateGap = String.raw`(?:\s+(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}|\d{4}년\s*\d{1,2}월\s*\d{1,2}일?))?`;
+  const routeSuffix = String.raw`(?:\s+(?:PO|IV|IM|SC|SQ|PR|oral|경구|정맥|피하|근육|점적|주사|투여|복용)(?:됨|된|함|한|중|시|받은)?(?![가-힣]))?`;
   const freqSuffix = String.raw`(?:\s+(?:QD|BID|TID|QID|QOD|PRN|HS|q\d+h|(?:1일|하루)\s*\d+\s*회|매\s*\d+\s*(?:시간|일)\s*\d*\s*회?))?`;
-  const gapSuffix = `(?:${formSuffix}${routeSuffix}${freqSuffix}|${formSuffix}${freqSuffix}${routeSuffix})`;
+  const gapSuffix = `${dateGap}(?:${formSuffix}${routeSuffix}${freqSuffix}|${formSuffix}${freqSuffix}${routeSuffix})`;
   const beforeParenStripped = before.replace(/\([^()]{1,40}\)\s*$/, ' ');
-  return drugs.find((name) => {
+  const parenTail = before.match(/\(([^()]{1,40})\)\s*$/)?.[1] ?? '';
+  const regexes = drugs.map((name) => {
     const words = name.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
-    const tailRe = new RegExp(`(?<![\\p{L}\\p{N}])${words}[가-힣]{0,3}${gapSuffix}\\s*[():]?\\s*$`, 'iu');
-    const afterRe = new RegExp(`^\\s*(?:의|짜리)\\s*${words}(?![\\p{L}\\p{N}])`, 'iu');
-    const insideParenRe = new RegExp(`\\([^()]*?(?<![\\p{L}\\p{N}])${words}[가-힣]{0,3}${gapSuffix}[^()]*\\)\\s*$`, 'iu');
-    return tailRe.test(before) || insideParenRe.test(before) || tailRe.test(beforeParenStripped) || afterRe.test(after);
-  }) ?? '';
+    return {
+      name,
+      tailRe: new RegExp(`(?<![\\p{L}\\p{N}])${words}[가-힣]{0,3}${gapSuffix}\\s*[():]?\\s*$`, 'iu'),
+      afterRe: new RegExp(`^\\s*(?:의|짜리)\\s*${words}[가-힣]{0,3}(?![\\p{L}\\p{N}])`, 'iu'),
+      insideParenRe: new RegExp(`\\([^()]*?(?<![\\p{L}\\p{N}])${words}[가-힣]{0,3}${gapSuffix}[^()]*\\)\\s*$`, 'iu'),
+    };
+  });
+  return regexes.find((r) => r.afterRe.test(after))?.name
+    ?? regexes.find((r) => r.tailRe.test(before))?.name
+    ?? regexes.find((r) => r.tailRe.test(beforeParenStripped))?.name
+    ?? (PAREN_NON_OWNER_RE.test(parenTail) ? '' : regexes.find((r) => r.insideParenRe.test(before))?.name)
+    ?? '';
+}
+
+function singleClauseDrugFor(source: string, fact: DoseFact, directFacts: readonly DoseFact[], drugs: readonly string[]): string {
+  if (!drugs.length) return '';
+  let clauseStart = 0;
+  let clauseEnd = source.length;
+  for (let i = fact.start - 1; i >= 0; i -= 1) {
+    if (/[.!?。\n;]/.test(source[i])) { clauseStart = i + 1; break; }
+  }
+  for (let i = fact.end; i < source.length; i += 1) {
+    if (/[.!?。\n;]/.test(source[i])) { clauseEnd = i; break; }
+  }
+  if (directFacts.filter((f) => f.start >= clauseStart && f.end <= clauseEnd).length !== 1) return '';
+  const rawClause = source.slice(clauseStart, clauseEnd);
+  const relStart = fact.start - clauseStart;
+  const stripped = rawClause.replace(/\([^()]*\)/g, (m) => ' '.repeat(m.length));
+  const matched: Array<{ drug: string; end: number }> = [];
+  let masked = stripped;
+  for (const name of drugs) {
+    const words = name.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+    for (const m of masked.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'giu'))) {
+      if (m.index === undefined) continue;
+      matched.push({ drug: name, end: m.index + m[0].length });
+      masked = `${masked.slice(0, m.index)}${' '.repeat(m[0].length)}${masked.slice(m.index + m[0].length)}`;
+    }
+  }
+  if (matched.length !== 1 || matched[0].end > relStart) return '';
+  return CLAUSE_STOP_OR_NEG_RE.test(stripped.slice(matched[0].end, relStart)) ? '' : matched[0].drug;
 }
 
 export interface DoseGrounding {
@@ -229,7 +269,12 @@ const DOSE_MODIFIER_SUFFIXES = ['ER', 'SR', 'XR', 'CR', 'SEMI', 'JR', 'FORTE', '
 const DOSE_STRENGTH_STRIP_RE = /\d+(?:[.,/]\d+)*\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|units?|단위|u(?![A-Za-z0-9_]))/gi;
 
 /** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
-export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = [], tableRows: readonly unknown[] = []): DoseGrounding {
+export function buildDoseGrounding(
+  text: string,
+  knownDrugs: readonly string[] = [],
+  tableRows: readonly unknown[] = [],
+  extraRowDrugs: readonly string[] = [],
+): DoseGrounding {
   const rowDrugs = tableRows
     .map((row) => String((row as { drug?: unknown })?.drug ?? '').trim())
     .filter(Boolean);
@@ -262,7 +307,7 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   const identity = buildDrugIdentityIndex({
     sourceText: text,
     knownDrugs: [...knownDrugs, ...modifierDrugs],
-    rowDrugs,
+    rowDrugs: [...rowDrugs, ...extraRowDrugs],
   });
   const rows = tableRows.map((row) => {
     const rawDrug = String((row as { drug?: unknown })?.drug ?? '').trim();
@@ -286,6 +331,11 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
       const curr = direct[i];
       if (!curr.drug && prev.drug && /^\s*\/\s*$/.test(source.slice(prev.end, curr.start)) && curr.unit === 'ml' && prev.unit !== 'ml') {
         curr.drug = prev.drug;
+      }
+    }
+    if (!owner) {
+      for (const fact of direct) {
+        if (!fact.drug) fact.drug = singleClauseDrugFor(source, fact, direct, drugs);
       }
     }
     const derived = direct.flatMap((fact) => {
@@ -337,10 +387,10 @@ export function validateDoseText(
   text: string,
   allowed: DoseGrounding,
   whole: DoseGrounding = allowed,
-  opts: { skipReference?: boolean; rowDrug?: string } = {},
+  opts: { skipReference?: boolean; rowDrug?: string; identity?: DrugIdentityIndex } = {},
 ): DoseFinding[] {
   const findings = new Map<string, DoseFinding>();
-  const identity = allowed.identity ?? buildDrugIdentityIndex({
+  const identity = opts.identity ?? allowed.identity ?? buildDrugIdentityIndex({
     sourceText: text,
     knownDrugs: [...allowed.drugs, ...(opts.rowDrug ? [opts.rowDrug] : [])],
   });
@@ -400,19 +450,26 @@ export function validateDoseAgainstRowQuotes(
     rowDrug?: string;
     previousGrounding?: DoseGrounding;
     skipReference?: boolean;
+    identity?: DrugIdentityIndex;
   },
 ): DoseFinding[] {
   const quoteText = verifiedQuotes.filter((q) => q.trim()).join('\n');
   if (!quoteText) return [];
   const quoteGrounding = buildDoseGrounding(quoteText, opts.knownDrugs);
   if (quoteGrounding.facts.length === 0) return [];
-  const identity = spanGrounding.identity ?? quoteGrounding.identity;
+  const identity = opts.identity ?? spanGrounding.identity ?? quoteGrounding.identity;
   const sameDrug = (left: string, right: string) => Boolean(left && right && identity?.sameDrug(left, right));
+  const relationOf = (src: string, cand: string) => (
+    src && cand ? (identity?.contextualRelation(src, cand, false) ?? 'different') : 'different'
+  );
   const findings: DoseFinding[] = [];
   const seen = new Set<string>();
   for (const fact of doseFactsIn(text, Boolean(opts.skipReference), [], { drugs: opts.knownDrugs, owner: opts.rowDrug })) {
     if (seen.has(fact.normalized)) continue;
-    if (recordedIn(quoteGrounding.facts, fact)) continue;
+    const quoteMatches = quoteGrounding.facts.filter((item) => recordedIn([item], fact));
+    if (quoteMatches.length > 0 && (!opts.rowDrug || !quoteMatches.every((item) => item.drug && relationOf(item.drug, opts.rowDrug!) === 'different'))) {
+      continue;
+    }
     if (opts.previousGrounding && recordedIn(opts.previousGrounding.facts, fact)) continue;
     const spanMatches = spanGrounding.facts.filter((item) => recordedIn([item], fact));
     if (spanMatches.length === 0) continue;
@@ -432,14 +489,14 @@ export function isDirectlySupportedByRowQuote(
   fact: DoseFact,
   verifiedQuotes: readonly string[],
   spanGrounding: DoseGrounding,
-  opts: { knownDrugs: readonly string[]; rowDrug?: string },
+  opts: { knownDrugs: readonly string[]; rowDrug?: string; identity?: DrugIdentityIndex },
 ): boolean {
   const quoteText = verifiedQuotes.filter((q) => q.trim()).join('\n');
   if (!quoteText) return false;
   const quoteGrounding = buildDoseGrounding(quoteText, opts.knownDrugs);
   const matching = quoteGrounding.facts.filter((item) => recordedIn([item], fact));
   if (matching.length === 0) return false;
-  const identity = spanGrounding.identity ?? quoteGrounding.identity;
+  const identity = opts.identity ?? spanGrounding.identity ?? quoteGrounding.identity;
   const sameDrug = (left: string, right: string) => Boolean(left && right && identity?.sameDrug(left, right));
   const relationOf = (src: string, cand: string) => (
     src && cand ? (identity?.contextualRelation(src, cand, false) ?? 'different') : 'different'

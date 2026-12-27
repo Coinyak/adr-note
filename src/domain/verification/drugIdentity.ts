@@ -1,4 +1,5 @@
 import { BUILTIN_KO_EN_GENERIC_MAP } from '../../utils/drugQuery';
+import { drugNameMatches } from '../../utils/drugNameMatch';
 import { normalizeDrugName } from './numericEvidence';
 
 const STRENGTH_RE =
@@ -6,7 +7,7 @@ const STRENGTH_RE =
 const FORM_RE =
   /(?:(?<=^|\s)(?:vials?|amp(?:ule|oule)?s?|tab(?:let)?s?|cap(?:sule)?s?|inj(?:ection)?|syr(?:inge)?s?|pens?|bags?|bottles?|sol(?:ution)?|susp(?:ension)?|prefilled|바이알|앰플|시린지|프리필드|주사(?:제|액)?|캡슐|정제?|주)(?=\s|$)|(?<=[가-힣]{2})(?:서방정|서방|정|캡슐|주사제|주사액|주사|주|액|시럽)$)/gi;
 const ROUTE_RE = /\b(?:PO|IV|IM|SC|SQ|PR|oral)\b|(?:경구|정맥|피하|근육|주입)\s*(?:투여|주사)?/gi;
-const MODIFIER_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방정?|이알|세미|주니어|포르테)/gi;
+const MODIFIER_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?<=^|[\s-])(?:서방정?|이알|세미|주니어|포르테)(?=$|[\s-]|정|(?:서방정?)$)|(?<=[가-힣]{2})(?:서방정?|이알|세미|주니어|포르테)(?=$|\s|정|(?:서방정?)$)/gi;
 const TRAILING_PAREN_LEFT_RE = /([\p{L}][\p{L}\p{N}\s-]{1,36}?)\s*$/u;
 
 /** 제형·함량 접미사를 정규화한다. 한쪽에만 있어도 별도 허가 품목으로 구분한다. */
@@ -194,6 +195,24 @@ export function buildDrugIdentityIndex(params: {
   rowDrugs?: readonly string[];
 }): DrugIdentityIndex {
   const sourcePairs = scanSourceDirectPairs(params.sourceText);
+  const sourceWithoutParens = String(params.sourceText || '').normalize('NFKC').replace(/[(\uff08][^()\uff08\uff09]*[)\uff09]/g, ' ');
+  const rowBaseKeys = new Set((params.rowDrugs ?? []).map((s) => stripToBaseName(String(s ?? ''))).filter(Boolean));
+  const rawBaseByKey = new Map<string, Set<string>>();
+  for (const raw of [...params.knownDrugs, ...(params.rowDrugs ?? [])]) {
+    const clean = String(raw ?? '').normalize('NFKC').replace(/[(\uff08][^()\uff08\uff09]*[)\uff09]/g, ' ').replace(STRENGTH_RE, ' ').replace(ROUTE_RE, ' ').replace(/\s+/g, ' ').trim();
+    const key = stripToBaseName(clean);
+    if (!clean || !key) continue;
+    if (!rawBaseByKey.has(key)) rawBaseByKey.set(key, new Set());
+    rawBaseByKey.get(key)!.add(clean);
+  }
+  const hasStandaloneMention = (key: string): boolean => {
+    const names = rawBaseByKey.get(key);
+    if (!names) return false;
+    for (const name of names) {
+      if (drugNameMatches(sourceWithoutParens, name)) return true;
+    }
+    return false;
+  };
   const direct = new Map<string, Set<string>>();
   const addLink = (a: string, b: string) => {
     if (!a || !b || a === b) return;
@@ -298,6 +317,15 @@ export function buildDrugIdentityIndex(params: {
     const baseS = stripToBaseName(sourceDrug);
     const baseC = stripToBaseName(candidateDrug);
     if (!baseS || !baseC) return 'different';
+    // 원문(괄호 밖)에 서로 독립된 두 약이 모두 등장하고 공유 성분·직접 별칭이 없으면 별개 약물이다(1약 표 포함).
+    if (
+      !sharesBuiltinGeneric(baseS, baseC)
+      && hasStandaloneMention(baseS)
+      && hasStandaloneMention(baseC)
+      && (rowBaseKeys.has(baseS) || rowBaseKeys.has(baseC))
+    ) {
+      return 'different';
+    }
     // 단독 ER 생략(타이레놀이알서방정 → 타이레놀)은 일반정이 별도로 공존하지 않으면 확인 경고로 보존한다.
     if (modRel === 'omitted') {
       return isDirectlyLinked(baseS, baseC) || sharesBuiltinGeneric(baseS, baseC) ? 'uncertain' : 'different';

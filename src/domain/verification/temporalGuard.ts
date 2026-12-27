@@ -36,6 +36,21 @@ export interface FullTemporalResult extends VerificationResult {
   questions: EditQuestionItem[];
 }
 
+const V2_ONSET_PAREN_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\s*\(([^()]+)\)$/;
+
+function extractV2OnsetClock(value: string, expectedDay: string | null, term: string): string {
+  const strict = extractOnsetClock(value, expectedDay);
+  if (strict) return strict;
+  const match = value.normalize('NFKC').trim().match(V2_ONSET_PAREN_RE);
+  if (!match) return '';
+  const cleanTerm = term.normalize('NFKC').trim();
+  if (!cleanTerm) return '';
+  const termRe = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  // 괄호 전체가 해당 행 증상명의 명시적 양성 발생·발현 표현일 때만 허용한다(부정·타증상·추정 목록 미사용).
+  const fullPositiveRe = new RegExp(`^(?:(?:전신|국소)\\s+)?${termRe}\\s*(?:발현|발생|시작|onset)$`, 'i');
+  return fullPositiveRe.test(match[3].trim()) ? `${match[1].padStart(2, '0')}:${match[2]}` : '';
+}
+
 /**
  * V2. Full Temporal Guard: 의심약·병용약 전체와 이상반응의 날짜·시각 선후를 대조하고
  * 다중 쌍 시간 역전, 발현 후 시작된 병용약을 검출한다.
@@ -55,8 +70,9 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     if (!start || !onset || isDatePlaceholderValue(start) || isDatePlaceholderValue(onset)) return;
     const cmp = comparePartialDates(start, onset);
     if (cmp === null) return;
+    const term = String(adrRow.term ?? '');
     const drugTime = extractAdminClock(String(drugRow.startTime ?? drugRow.timeNote ?? ''), dayKeyOf(start)) || timeFrom(start);
-    const onsetTime = extractOnsetClock(String(adrRow.startTime ?? adrRow.timeNote ?? ''), dayKeyOf(onset)) || timeFrom(onset);
+    const onsetTime = extractV2OnsetClock(String(adrRow.startTime ?? adrRow.timeNote ?? ''), dayKeyOf(onset), term) || timeFrom(onset);
     let reversed = cmp > 0;
     if (!reversed && cmp === 0 && drugTime && onsetTime) {
       const clock = compareClock(drugTime, onsetTime);
@@ -67,7 +83,6 @@ export function verifyFullTemporalGuard(input: FullTemporalInput): FullTemporalR
     const at = (date: string, clock: string) => (cmp === 0 && !date.includes(':') ? `${date} ${clock}` : date);
     const [startAt, onsetAt] = [at(start, drugTime), at(onset, onsetTime)];
     const label = rowLabel(drugRow);
-    const term = String(adrRow.term ?? '');
     isolated.add(`${kind}:${label}`);
     // 기록에 실제로 적힌 순서일 수 있다. 오류로 넘기면 AI가 순서를 맞추려고 약을 표에서 지운다.
     violations.push({

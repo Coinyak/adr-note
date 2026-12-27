@@ -334,6 +334,7 @@ export function useReviewWorkflow({
             }
             const applied = applyParsedReview({
               working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
+              preserveOpinion: Boolean(reviewAiResult.opinionError),
             });
             working = applied.working;
             reviewQuestionsStatus = applied.questionsStatus;
@@ -341,7 +342,10 @@ export function useReviewWorkflow({
             // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
             if (reviewAiResult.rewrittenExcluded?.length) guardrailWarnings.add(REWRITTEN_EXCLUDED_SENT);
             verification?.violations.forEach((item) => {
-              if (item.severity === 'warning' && (item.code === 'V1' || (aiOpinionError && (item.code === 'V4' || item.code === 'V5')))) {
+              if (
+                (item.severity === 'warning' && item.code === 'V1')
+                || (aiOpinionError && (item.code === 'V4' || item.code === 'V5') && (item.severity === 'warning' || item.severity === 'error'))
+              ) {
                 guardrailWarnings.add(item.message);
               }
             });
@@ -466,7 +470,10 @@ export function useReviewWorkflow({
       const preparedWorking = willDistillDetail && checkpointReady
         ? withDistilledDetail(working, snap, autoDetail)
         : working;
-      const preparedReview = finalizeReviewHash(prepareReviewedCase(preparedWorking, confirmProposals, new Date().toISOString(), todayIso));
+      const baseReviewed = prepareReviewedCase(preparedWorking, confirmProposals, new Date().toISOString(), todayIso);
+      const preparedReview = aiOpinionError
+        ? { ...baseReviewed, reviewedAt: working.reviewedAt, reviewedHash: working.reviewedHash }
+        : finalizeReviewHash(baseReviewed);
       const finalCase = finalizeEvaluationMetadata(
         preparedReview,
         {
@@ -554,6 +561,7 @@ export function useReviewWorkflow({
         meta: reviewMeta,
         failedTargets: failedTargets.length > 0 ? failedTargets : undefined,
         formatError: aiFormatError,
+        opinionError: aiOpinionError || undefined,
         error: aiConnError || aiOpinionError || undefined,
         offlinePreview: aiOfflinePreview,
         verification: finalVerification ?? verificationSummary,

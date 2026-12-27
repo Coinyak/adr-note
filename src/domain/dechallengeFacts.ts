@@ -6,7 +6,25 @@ export const CONTRAST_SPLIT_RE = /(?:,\s*|으나|지만|는데|반면|\b(?:while
 const DECHALLENGE_STOP_RE = /(?:중단|중지|감량)\s*후(?:에도)?/;
 const DECHALLENGE_POS_RE = /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)/;
 const DECHALLENGE_NEG_RE =
-  /(?:미호전|호전\s*(?:없|되지\s*않|안\s*됨|안됨)|회복\s*(?:없|되지\s*않)|변화\s*없|개선\s*(?:없|근거\s*없)|지속|악화)/;
+  /(?:미호전|호전\s*(?:없|되지\s*않|안\s*됨|안됨)|회복\s*(?:없|되지\s*않)|변화\s*없|개선\s*(?:없|근거\s*없)|지속|악화|심화)/;
+const NEG_CORE_SOURCE =
+  '(?:미호전|(?:호전|회복|변화)\\s*(?:없(?:음|다|었(?:음|다)?)?|되지\\s*않(?:음|았(?:음|다)?)?|안\\s*됨|안됨)|개선\\s*(?:근거\\s*)?없(?:음|다|었(?:음|다)?)?|(?:지속|악화|심화)(?:됨|되(?:고\\s*있음|었음|었다)?|함|하(?:고\\s*있음|였음|였다)?|임|이다|중|상태)?)';
+const NEG_LINK_SOURCE =
+  '(?:(?:호전|회복)\\s*(?:되지\\s*않고|않고)|(?:지속|악화|심화)(?:되어|되고))';
+const DECHALLENGE_CONFIRMED_NEG_RE = new RegExp(
+  `^(?:(?:호전\\s*없이|계속|여전히|전혀|아직|별다른|특별한)\\s+)*(?:${NEG_LINK_SOURCE}\\s+)?${NEG_CORE_SOURCE}\\s*\\.?$`,
+);
+const TAIL_WITH_PAREN_RE = /^([^()]+?)\s*\(([^()]+)\)\s*\.?$/;
+
+function isConfirmedNegTail(tail: string): boolean {
+  const paren = tail.match(TAIL_WITH_PAREN_RE);
+  if (paren) {
+    return DECHALLENGE_CONFIRMED_NEG_RE.test(paren[1].trim()) && DECHALLENGE_CONFIRMED_NEG_RE.test(paren[2].trim());
+  }
+  return DECHALLENGE_CONFIRMED_NEG_RE.test(tail);
+}
+const CAUSALITY_SUSPICION_RE =
+  /(?:약물\s*)?(?:이상\s*반응|이상\s*사례|부작용|인과\s*관계|관련)(?:으로|로|이|가)?\s*의심\S*/g;
 const DECHALLENGE_POS_NEGATED_RE =
   /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)\s*(?:없|않|못|되지\s*않|안\s*됨|안됨|기록\s*없|언급\s*없)/;
 const DECHALLENGE_HEDGED_RE =
@@ -17,12 +35,12 @@ const DECHALLENGE_NO_RECORD_RE =
 const PRE_STOP_RESOLUTION_RE =
   /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)[^.\n]{0,20}(?:다음\s*날|이튿날|\d+\s*(?:분|시간|일|주)\s*(?:후|뒤)|직후|이후|후에?|전(?:에)?)[^.\n]{0,20}(?:약제|약물|투약|투여)?\s*(?:중단|중지|감량)|(?:중단|중지|감량)\s*전[^.\n]{0,20}(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)/;
 const PREDICATE_ANCHOR_RE =
-  /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)|미호전|미회복|변화\s*없|개선|지속|악화|경과|여부/;
+  /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)|미호전|미회복|변화\s*없|개선|지속|악화|심화|경과|여부/;
 const DURATION_PREFIX_RE =
   /^(?:(?:(?:\d+(?:\.\d+)?\s*(?:초|분|시간|일|주|개월)|수일|며칠|수시간)\s*(?:후|뒤|만에|경|내|이내)?|다음\s*날|이튿날|당일)(?:에|부터|경)?|(?:추가\s*)?(?:처치|치료|투약|투여)\s*없이)\s*/;
 const ALL_SUBJECT_RE = /^(?:모두|전부|다)(?:가|는|도)?$/;
 const GENERIC_SUBJECT_RE =
-  /^(?:(?:증상|이상\s*반응|이상\s*사례|임상(?:적|\s*증상)?|상태|횟수|빈도|정도|강도|범위|크기|수치|전반적(?:으로)?|점차|서서히|즉시|바로|일시(?:적(?:으로)?)?|완전(?:히)?|전혀|별다른|특별한|추가|이후|계속|여전히|다시|해당|동일)(?:은|는|이|가|도|에|의|로|으로|에서)?\s*)*$/;
+  /^(?:(?:환자|증상|이상\s*반응|이상\s*사례|임상(?:적|\s*증상)?|상태|횟수|빈도|정도|강도|범위|크기|수치|전반적(?:으로)?|점차|서서히|즉시|바로|일시(?:적(?:으로)?)?|완전(?:히)?|전혀|별다른|특별한|추가|이후|계속|여전히|다시|해당|동일)(?:은|는|이|가|도|에|의|로|으로|에서)?\s*)*$/;
 
 function classifySubject(
   subject: string,
@@ -63,33 +81,61 @@ export function deriveDechallengeImproved(
     : [];
   let postStopImproved = false;
   let postStopNotImproved = false;
+  let notImprovedIndex = -1;
   let postStopHedged = false;
   let hasAmbiguousGeneric = false;
   let preStopResolved = false;
-  for (const segment of segments) {
+  const maskTargetTerm = (text: string): string => {
+    const term = (targetTerm || '').trim();
+    if (!term) return text;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+    return text.replace(new RegExp(escaped, 'gi'), (m) => ' '.repeat(m.length));
+  };
+  const evaluateClause = (predicate: string, beforeStop: string) => {
+    // 위치 보존 마스킹으로 대상 용어('혈소판 감소' 등)가 극성·anchor 위치를 왜곡하지 않게 한다.
+    const maskedPredicate = maskTargetTerm(predicate);
+    const anchor = PREDICATE_ANCHOR_RE.exec(maskedPredicate);
+    if (!anchor) return null;
+    const afterSubject = predicate.slice(0, anchor.index).trim();
+    let subjectKind = classifySubject(afterSubject, targetTerm, allowGenericSubject);
+    if (
+      subjectKind === 'ambiguous_generic'
+      && targetTerm?.trim()
+      && !afterSubject
+      && beforeStop
+      && /(?:은|는|이|가|도)$/.test(beforeStop)
+      && clauseMentionsTerm(beforeStop, targetTerm)
+    ) {
+      subjectKind = 'match';
+    }
+    const hedged = DECHALLENGE_HEDGED_RE.test(maskedPredicate.replace(CAUSALITY_SUSPICION_RE, ' '));
+    const transient = DECHALLENGE_TRANSIENT_RE.test(maskedPredicate);
+    const hasNeg = DECHALLENGE_NEG_RE.test(maskedPredicate);
+    const hasPos = DECHALLENGE_POS_RE.test(maskedPredicate) && !DECHALLENGE_POS_NEGATED_RE.test(maskedPredicate);
+    const confirmedNeg = hasNeg && !hasPos && isConfirmedNegTail(maskedPredicate.slice(anchor.index).trim());
+    return { subjectKind, hedged, transient, hasNeg, hasPos, confirmedNeg };
+  };
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i];
     const stopMatch = DECHALLENGE_STOP_RE.exec(segment);
     if (stopMatch) {
-      // 행위·대상 수식어('의심약 중단 후' 등)와 경과 술어·주어 범위를 분리한다.
-      const predicate = segment.slice(stopMatch.index + stopMatch[0].length).trim();
-      const anchor = PREDICATE_ANCHOR_RE.exec(predicate);
-      if (!anchor) continue;
-      const subjectKind = classifySubject(predicate.slice(0, anchor.index), targetTerm, allowGenericSubject);
-      if (subjectKind === 'other') continue;
-      const hedged = DECHALLENGE_HEDGED_RE.test(predicate);
-      const transient = DECHALLENGE_TRANSIENT_RE.test(predicate);
-      const hasNeg = DECHALLENGE_NEG_RE.test(predicate);
-      const hasPos = DECHALLENGE_POS_RE.test(predicate) && !DECHALLENGE_POS_NEGATED_RE.test(predicate);
-      if (subjectKind === 'ambiguous_generic') {
-        if (hedged || hasPos || hasNeg) hasAmbiguousGeneric = true;
+      const ev = evaluateClause(
+        segment.slice(stopMatch.index + stopMatch[0].length).trim(),
+        segment.slice(0, stopMatch.index).trim(),
+      );
+      if (!ev || ev.subjectKind === 'other') continue;
+      if (ev.subjectKind === 'ambiguous_generic') {
+        if (ev.hedged || ev.hasPos || ev.hasNeg) hasAmbiguousGeneric = true;
         continue;
       }
-      if (hedged) {
-        if (hasPos || hasNeg) postStopHedged = true;
-      } else if (hasPos && !hasNeg) {
-        if (!transient) postStopImproved = true;
-      } else if (hasNeg && !hasPos) {
+      if (ev.hedged) {
+        if (ev.hasPos || ev.hasNeg) postStopHedged = true;
+      } else if (ev.hasPos && !ev.hasNeg) {
+        if (!ev.transient) postStopImproved = true;
+      } else if (ev.confirmedNeg) {
         postStopNotImproved = true;
-      } else if (hasPos && hasNeg) {
+        notImprovedIndex = i;
+      } else if (ev.hasNeg) {
         postStopHedged = true;
       }
     } else if (PRE_STOP_RESOLUTION_RE.test(segment)) {
@@ -100,28 +146,30 @@ export function deriveDechallengeImproved(
       if (subjectKind === 'match') preStopResolved = true;
     }
   }
+  // 지속 뒤 같은 대상의 후속 호전 단서가 있으면 true로 승격하지 않고 충돌 보류(null)만 적용한다.
+  if (postStopNotImproved && notImprovedIndex >= 0) {
+    const hasLaterConflict = segments.slice(notImprovedIndex + 1).some((later) => {
+      const ev = evaluateClause(later, '');
+      return Boolean(ev && ev.subjectKind === 'match' && !ev.hedged && !ev.transient && ev.hasPos && !ev.hasNeg);
+    });
+    if (hasLaterConflict) return null;
+  }
+  const o = (outcome || '').trim();
+  const outcomeState: boolean | null = (() => {
+    if (!o || /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) || /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)) {
+      return null;
+    }
+    if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) return false;
+    if (/(?:회복됨|회복중|호전)/.test(o)) return true;
+    return null;
+  })();
   if (postStopImproved && postStopNotImproved) return null;
   if (postStopImproved) return true;
   if (postStopHedged) return null;
-  if (postStopNotImproved) return false;
+  // 본문의 무호전 단서가 같은 행의 명확한 회복 결과와 충돌하면 자동 강등·승격 모두 하지 않는다.
+  if (postStopNotImproved) return outcomeState === true ? null : false;
   if (preStopResolved) return null;
   if (hasAmbiguousGeneric) return null;
   if (detailText && DECHALLENGE_NO_RECORD_RE.test(detailText)) return null;
-
-  const o = (outcome || '').trim();
-  if (o) {
-    if (
-      /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) ||
-      /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)
-    ) {
-      return null;
-    }
-    if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) {
-      return false;
-    }
-    if (/(?:회복됨|회복중|호전)/.test(o)) {
-      return true;
-    }
-  }
-  return null;
+  return outcomeState;
 }

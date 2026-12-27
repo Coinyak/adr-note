@@ -36,29 +36,44 @@ function differsFromSnapshot(row: RowRecord, snapshot: RowRecord): boolean {
   return Object.keys({ ...row, ...snapshot }).some((field) => !sameValue(row[field], snapshot[field]));
 }
 
+const MATCH_WEIGHTS: Record<RowKind, Record<string, number>> = {
+  adr: { startDate: 20, endDate: 8, timeNote: 4, sae: 2, outcome: 2 },
+  suspect: { startDate: 20, endDate: 8, dose: 4, doseNote: 2, freq: 1, interval: 1 },
+  concom: { startDate: 20, endDate: 8, dose: 4, doseNote: 2, freq: 1, interval: 1 },
+};
+
 function matchScore(left: RowRecord, right: RowRecord, kind: RowKind): number {
-  const fields = kind === 'adr'
-    ? ['startDate', 'endDate', 'timeNote', 'sae', 'outcome']
-    : ['startDate', 'endDate', 'dose', 'doseNote', 'freq', 'interval'];
+  const weights = MATCH_WEIGHTS[kind];
   let score = 0;
-  for (const field of fields) {
+  for (const [field, weight] of Object.entries(weights)) {
     const lv = String(left[field] ?? '').trim();
     const rv = String(right[field] ?? '').trim();
-    if (lv && rv && lv === rv) score += field === 'startDate' || field === 'dose' || field === 'doseNote' ? 4 : 2;
+    if (lv && rv && lv === rv) score += weight;
   }
   return score;
+}
+
+function isSameDeletedRound(deleted: RowRecord, ai: RowRecord, kind: RowKind): boolean {
+  const dStart = String(deleted.startDate ?? '').trim();
+  const aStart = String(ai.startDate ?? '').trim();
+  if (dStart && aStart && dStart !== aStart) return false;
+  if (matchScore(deleted, ai, kind) > 0) return true;
+  const fields = Object.keys(MATCH_WEIGHTS[kind]);
+  return fields.every((field) => !String(deleted[field] ?? '').trim() && !String(ai[field] ?? '').trim());
 }
 
 function pairBestMatches(
   leftRows: readonly RowRecord[],
   rightRows: readonly RowRecord[],
   kind: RowKind,
+  accept?: (left: RowRecord, right: RowRecord) => boolean,
 ): Array<[RowRecord, RowRecord]> {
   const rightByKey = rowsByKey(rightRows, kind);
   const scored: Array<{ left: RowRecord; right: RowRecord; score: number }> = [];
   for (const left of leftRows) {
     const key = rowKeyOf(left, kind);
     for (const right of rightByKey.get(key) ?? []) {
+      if (accept && !accept(left, right)) continue;
       scored.push({ left, right, score: matchScore(left, right, kind) });
     }
   }
@@ -135,7 +150,7 @@ export function preserveHeldRowEdits(working: AdrCase, data: ParsedAdrUpdate): P
     const deletedSnapshots = snapshotRows.filter((snapshot) => !usedSnapshot.has(snapshot));
     const unmatchedAi = aiRecords.filter((ai) => !usedAi.has(ai));
     const suppressedAi = new Set<RowRecord>();
-    for (const [, ai] of pairBestMatches(deletedSnapshots, unmatchedAi, kind)) {
+    for (const [, ai] of pairBestMatches(deletedSnapshots, unmatchedAi, kind, (d, a) => isSameDeletedRound(d, a, kind))) {
       suppressedAi.add(ai);
     }
     for (const ai of unmatchedAi) {

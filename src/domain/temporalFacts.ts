@@ -12,9 +12,11 @@ export { deriveDechallengeImproved } from './dechallengeFacts';
 import {
   combineDateAndClock,
   compareTemporalValues,
+  dayKeyOf,
   extractTimeNoteDates,
   hasClockToken,
   hasPriorExposureOrAggravationOrConflict,
+  hasRelevantClockToken,
   hasSameDayNarrativeClockOrder,
   sharedDayOf,
   type SameDayPairContext,
@@ -79,7 +81,7 @@ function hasPlausibleTemporalNarrative(detail: string): boolean {
 }
 
 const EXCLUSION_NOT_RULED_OUT_RE =
-  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요|배제(?:를)?\s*위해|배제\s*목적|(?:언급|기록|기재|기술|정보|평가|자료)\s*(?:없|미기재|미상|부족)|확인하지\s*못|확인되지\s*않|확인\s*불가|확인\s*안\s*됨|미확인|미상|불명|모름|알\s*수\s*없|단정\s*(?:어려|불가)|확실하지\s*않|확정되지\s*않|여부|(?:검사|배양|배양검사|확인)\s*(?:예정|계획|시행|진행|대기|필요|중)|\br\/o\b/i;
+  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요|배제(?:를)?\s*위해|배제\s*목적|(?:언급|기록|기재|기술|정보|평가|자료)\s*(?:없|미기재|미상|부족)|확인하지\s*못|확인되지\s*않|확인\s*불가|확인\s*안\s*됨|미확인|미상|불명|모름|알\s*수\s*없|단정\s*(?:어려|불가)|확실하지\s*않|확정되지\s*않|여부|(?:검사|배양|배양검사|확인)\s*(?:예정|계획|진행|대기|중|시행(?!\s*결과[^.\n]{0,16}(?:음성|정상|배제|제외))|필요(?!\s*없))|\br\/o\b/i;
 
 const BENIGN_DISCHARGE_CLAUSE_RE =
   /(?:호전|회복|완화|정상화|소실|안정)\s*(?:되어|되고|후)?\s*퇴원|무사히\s*퇴원|정상\s*퇴원|퇴원\s*(?:함|했다|하였다|됨|예정)$/;
@@ -90,7 +92,7 @@ function cleanDateValue(value?: string): string {
 }
 
 const STOP_NEGATED_TAIL_RE =
-  /^\s*(?:[을를은는이가도]\s*)?(?:하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했)|불가|하지\s*마)/;
+  /^\s*(?:(?:이나|나|또는|및|,)\s*(?:중단|중지|감량)\s*)*(?:[을를은는이가도]\s*)?(?:(?:아직|더\s*이상|따로|별도로|임의로)\s*)?(?:(?:필요|불필요)(?:하지\s*않|치\s*않|없|함|하다)?|(?:시행|진행|고려|결정|계획)(?:하지\s*않|하지\s*못|안\s*(?:함|했|됨)|되지\s*않|않|없|예정|보류|취소)|하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했)|불가|하지\s*마)/;
 
 function detailIndicatesStop(detail: string): boolean {
   return (detail || '')
@@ -103,7 +105,7 @@ function detailIndicatesStop(detail: string): boolean {
     );
 }
 
-function deriveHasStopped(action: string | undefined, detail: string): boolean {
+export function deriveHasStopped(action: string | undefined, detail: string): boolean {
   return (
     action === '투여중지' ||
     action === '용량감소' ||
@@ -162,35 +164,42 @@ export function deriveTemporalEvidence(
   if (hasValidAfterOrSame) return { temporalOk: true, temporalState: 'plausible_dated' };
   if (hasDiffDayInvalidBefore) return { temporalOk: false, temporalState: 'contradictory' };
   if (hasSameDayInvalidBefore) {
-    return hasPriorExposureOrAggravationOrConflict(detail)
+    return hasPriorExposureOrAggravationOrConflict(detail, pairContext)
       ? { temporalOk: null, temporalState: 'missing_supplementable' }
       : { temporalOk: false, temporalState: 'contradictory' };
   }
   if (hasSameDayOverlap) {
-    if (hasPriorExposureOrAggravationOrConflict(detail)) {
+    if (hasPriorExposureOrAggravationOrConflict(detail, pairContext)) {
       return { temporalOk: null, temporalState: 'missing_supplementable' };
     }
     const narrativeOrdered = [...unclockedSameDays].some((day) =>
       hasSameDayNarrativeClockOrder(detail, day, pairContext))
       || (unclockedSameDays.size > 0 && !pairContext?.structuredClockBlocked
-        && !hasClockToken(detail) && hasPlausibleTemporalNarrative(detail));
+        && !hasRelevantClockToken(detail) && hasPlausibleTemporalNarrative(detail));
     return narrativeOrdered
       ? { temporalOk: true, temporalState: 'plausible_narrative' }
       : { temporalOk: null, temporalState: 'missing_supplementable' };
   }
   if (suspectDates.length > 0 && adrDates.length === 0 && observationDates.length > 0) {
-    let obsAfterOrSame = false;
-    let obsBefore = false;
+    let obsAfterOtherDay = false;
+    let obsBeforeOrSameDay = false;
     for (const sDate of suspectDates) {
       for (const oDate of observationDates) {
+        const dayS = dayKeyOf(sDate);
+        const dayO = dayKeyOf(oDate);
+        // 같은 날 관찰 메모는 시각 방향과 무관하게 보류하고, 다른 날 명백히 이후 관찰만 서술 근거로 인정한다.
+        if (dayS && dayO && dayS === dayO) {
+          obsBeforeOrSameDay = true;
+          continue;
+        }
         const cmp = comparePartialDates(sDate, oDate);
         if (cmp === null) continue;
-        if (cmp <= 0) obsAfterOrSame = true;
-        else obsBefore = true;
+        if (cmp < 0) obsAfterOtherDay = true;
+        else obsBeforeOrSameDay = true;
       }
     }
-    if (obsAfterOrSame) return { temporalOk: true, temporalState: 'plausible_narrative' };
-    if (obsBefore) return { temporalOk: false, temporalState: 'contradictory' };
+    if (obsAfterOtherDay) return { temporalOk: true, temporalState: 'plausible_narrative' };
+    if (obsBeforeOrSameDay) return { temporalOk: null, temporalState: 'missing_supplementable' };
   }
   if (hasPlausibleTemporalNarrative(detail)) {
     return { temporalOk: true, temporalState: 'plausible_narrative' };
@@ -279,11 +288,15 @@ function matchTriStateCause(detail: string, excludeRe: RegExp, implyRe: RegExp):
     .filter(Boolean);
   let excluded = false;
   for (const segment of segments) {
-    const isExcluded = !EXCLUSION_NOT_RULED_OUT_RE.test(segment) && excludeRe.test(segment);
-    if (!isExcluded && implyRe.test(segment)) {
+    const matchedExclude = excludeRe.test(segment);
+    const notRuledOut = EXCLUSION_NOT_RULED_OUT_RE.test(segment);
+    if (matchedExclude) {
+      if (!notRuledOut) excluded = true;
+      continue;
+    }
+    if (implyRe.test(segment)) {
       return true;
     }
-    if (isExcluded) excluded = true;
   }
   return excluded ? false : null;
 }

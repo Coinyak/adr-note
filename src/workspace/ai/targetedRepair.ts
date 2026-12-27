@@ -165,6 +165,14 @@ function hasUnstableRowIdentity(
     const key = String(violation.details?.rowKey ?? violation.rowKey ?? '').trim();
     const sameKeyRows = byIdentity.get(`${kind}|${key}`) ?? [];
     if (sameKeyRows.length <= 1) return false;
+    const tableKey = kind === 'adr' ? 'adrRows' : kind === 'suspect' ? 'suspectRows' : kind === 'concom' ? 'concomRows' : null;
+    const rowIndex = typeof violation.details?.rowIndex === 'number' ? violation.details.rowIndex : -1;
+    if (violation.code === 'V1' && tableKey && rowIndex >= 0) {
+      const table = rows[tableKey];
+      const candidate = Array.isArray(table) ? (table[rowIndex] as Record<string, unknown> | undefined) : undefined;
+      const candidateKey = String(candidate?.[kind === 'adr' ? 'term' : 'drug'] ?? '').trim();
+      if (candidate && (!key || candidateKey === key)) return false;
+    }
     const cited = citedSpanIdsOfViolation(violation);
     if (cited.length === 0) return true;
     let matches = sameKeyRows.filter((row) => sameStringSet(rowCitedSpanIds(row), cited));

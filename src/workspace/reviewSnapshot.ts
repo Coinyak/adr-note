@@ -4,6 +4,8 @@ import type { AdrCase, EditQuestionItem, ReportConfig } from '../types/adr';
 import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { deriveDechallengeImproved } from '../domain/evalChecklist';
+import { deriveHasStopped } from '../domain/temporalFacts';
+import { isPlaceholderText } from '../utils/casePlaceholder';
 
 /** Capture all user-editable inputs that a review may otherwise overwrite. */
 export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => boolean {
@@ -182,9 +184,13 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const adr = findUniqueRow(c.adrRows, q.targetAdr);
     if (!adr || !('outcome' in adr)) return false;
     const suspect = findUniqueRow(c.suspectRows, q.targetDrug);
-    const action = normalizedText(suspect && 'action' in suspect ? suspect.action : '');
-    const hasStopped = action === '투여중지' || action === '용량감소' || /중단|중지|감량/.test(c.detail);
-    const improved = deriveDechallengeImproved(hasStopped, (adr as AdrCase['adrRows'][number]).outcome, c.detail);
+    const adrRow = adr as AdrCase['adrRows'][number];
+    const action = suspect && 'action' in suspect ? suspect.action : '';
+    const hasStopped = deriveHasStopped(action, c.detail);
+    const allowGenericSubject = new Set(
+      c.adrRows.filter((r) => !isPlaceholderText(r.term)).map((r) => normalizedText(r.term)).filter(Boolean),
+    ).size <= 1;
+    const improved = deriveDechallengeImproved(hasStopped, adrRow.outcome, c.detail, adrRow.term, allowGenericSubject);
     return improved === null ? null : improved === (q.answerValue.value === 'yes');
   }
   return null;

@@ -39,6 +39,7 @@ import {
   formatChatWriteOutcome,
   reconcileCommittedChatWrite,
 } from '../chatReport';
+import { formatChatReviewReply } from '../reviewResult';
 import { verifyChatMeddraReply } from '../meddraVerification';
 import { runChatMeddraBranch } from './chatMeddraBranch';
 import { hasRemainingAnalysisRequest } from '../../domain/meddraRequest';
@@ -707,13 +708,7 @@ export function useChatSendWorkflow({
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
         const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId, history: recentHistory, reportConfigOverride: activeReportConfig });
         if (res.superseded || !isStillScoped()) return;
-        const replyText = res.offlinePreview
-          ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
-          : res.formatError
-            ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
-            : res.error
-              ? `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`
-              : res.summary;
+        const replyText = formatChatReviewReply(res);
         const verifiedReviewReply = await verifyChatMeddraReply(replyText, controller.signal);
         if (!isStillScoped()) return;
         appendReplyToThread(threadId, afterUser, {

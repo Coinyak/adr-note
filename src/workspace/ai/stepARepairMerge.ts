@@ -5,7 +5,8 @@ import { rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spa
 import { alignEvidenceRefs } from '../../domain/verification/evidenceRefs';
 import { normalizedDatesIn } from '../../domain/verification/numericDates';
 import { hasDirectOwnedDoseFact } from '../../domain/verification/numericDosing';
-import { drugKeyForRow } from '../../domain/verification/numericEvidence';
+import { drugKeyForRow, extractAnalyteEntries, formatAnalyteEntry, hasConflictingDosageForm } from '../../domain/verification/numericEvidence';
+import { combineDateAndClock } from '../../domain/temporalCompare';
 import { normalizeModelText, readRowCells } from '../../utils/adrResponseParser';
 import { isPlaceholderText } from '../../utils/casePlaceholder';
 import { splitClock } from './eventTimeline';
@@ -35,8 +36,10 @@ const ROW_STRING_FIELDS: Record<TableName, ReadonlySet<string>> = {
 };
 
 interface AppendEvidenceTarget {
-  reason: 'dosage';
+  reason: 'dosage' | 'analyte';
+  field: string;
   value: string;
+  analyte?: string;
 }
 
 interface TargetRule {
@@ -48,15 +51,21 @@ interface TargetRule {
 
 const fullIsoDate = (raw: unknown): string => normalizedDatesIn(String(raw ?? ''))[0] ?? '';
 
-/** 실제 일치하는 인용 줄에 붙은 날짜만 추출한다(스팬 내 다른 줄 날짜로 상쇄 금지). */
-function citedLineDates(spanExcerpt: string, quote: string): string[] {
+const LINE_CLOCK_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?!\d)/g;
+
+/** 실제 일치하는 인용 줄만 반환한다(스팬 내 다른 줄 날짜·시각으로 상쇄 금지). */
+function citedLineText(spanExcerpt: string, quote: string): string {
   const idx = spanExcerpt.indexOf(quote);
-  if (idx < 0) return [];
+  if (idx < 0) return '';
   const lineStart = spanExcerpt.lastIndexOf('\n', idx - 1) + 1;
   const endIdx = idx + quote.length;
   const lineEndRaw = spanExcerpt.indexOf('\n', endIdx);
   const lineEnd = lineEndRaw < 0 ? spanExcerpt.length : lineEndRaw;
-  return normalizedDatesIn(spanExcerpt.slice(lineStart, lineEnd));
+  return spanExcerpt.slice(lineStart, lineEnd);
+}
+
+function lineClocksIn(line: string): string[] {
+  return [...line.matchAll(LINE_CLOCK_RE)].map((m) => `${m[1].padStart(2, '0')}:${m[2]}`);
 }
 
 function hasExplicitDateConflict(
@@ -64,30 +73,48 @@ function hasExplicitDateConflict(
   spanExcerpt: string,
   quote: string,
   otherRoundDates: ReadonlySet<string>,
+  meta: (typeof TABLE_META)[number],
 ): boolean {
-  const lineDates = citedLineDates(spanExcerpt, quote);
+  const line = citedLineText(spanExcerpt, quote);
+  const lineDates = normalizedDatesIn(line);
   if (lineDates.length === 0) return false;
   const rowStart = fullIsoDate(prevRow.startDate);
   const rowEnd = fullIsoDate(prevRow.endDate);
   if (!rowStart && !rowEnd) return false;
-  if (rowStart && rowEnd) return !lineDates.some((d) => d >= rowStart && d <= rowEnd);
-  if (rowStart) {
-    return lineDates.every((d) => d < rowStart || (d !== rowStart && otherRoundDates.has(d)));
+  if (rowStart && rowEnd && !lineDates.some((d) => d >= rowStart && d <= rowEnd)) return true;
+  if (rowStart && !rowEnd && lineDates.every((d) => d < rowStart || (d !== rowStart && otherRoundDates.has(d)))) return true;
+  if (!rowStart && rowEnd && lineDates.every((d) => d > rowEnd)) return true;
+  if (rowStart && lineDates.includes(rowStart)) {
+    const rowStartDt = combineDateAndClock(String(prevRow.startDate ?? ''), String(prevRow[meta.clockField] ?? ''), meta.kind === 'adr' ? 'onset' : 'admin');
+    const rowClock = lineClocksIn(rowStartDt)[0] ?? '';
+    const lineClocks = lineClocksIn(line);
+    if (rowClock && lineClocks.length > 0 && !lineClocks.includes(rowClock)) return true;
   }
-  return lineDates.every((d) => d > rowEnd);
+  return false;
+}
+
+function quoteProvesAnalyteTarget(quote: string, analyte: string, targetValue: string): boolean {
+  const entries = extractAnalyteEntries(quote).get(analyte) ?? [];
+  if (entries.length === 0 || !targetValue.trim()) return false;
+  const expected = targetValue.trim().toLowerCase().replace(/\/mm3$/i, '/ul').replace(/iu\/l$/i, 'u/l');
+  const expectedNum = expected.match(/^-?\d+(?:\.\d+)?$/)?.[0];
+  return entries.some((entry) => {
+    const formatted = formatAnalyteEntry(entry).toLowerCase();
+    return formatted === expected || (Boolean(expectedNum) && String(entry.value) === expectedNum);
+  });
 }
 
 function collectAppendableEvidenceRefs(params: {
   rawRefs: unknown[];
   prevRow: RowRecord;
+  nextRow: RowRecord;
   meta: (typeof TABLE_META)[number];
   targets: readonly AppendEvidenceTarget[];
   spans: readonly EmrSpan[];
   allDrugs: readonly string[];
   otherRoundDates: ReadonlySet<string>;
 }): unknown[] {
-  const rowDrug = params.meta.kind === 'adr' ? '' : String(params.prevRow[params.meta.keyField] ?? '').trim();
-  if (!rowDrug) return [];
+  const rowDrug = params.meta.kind === 'adr' ? '' : String(params.nextRow[params.meta.keyField] ?? params.prevRow[params.meta.keyField] ?? '').trim();
   const prevRefs = Array.isArray(params.prevRow.evidenceSpans) ? params.prevRow.evidenceSpans : [];
   const seen = new Set(prevRefs.map((ref) => {
     const r = asPlainObject(ref);
@@ -105,11 +132,19 @@ function collectAppendableEvidenceRefs(params: {
     if (!span || !quote || !span.rawExcerpt.includes(quote)) continue;
     const dedupeKey = `${spanId}|${quote}`;
     if (seen.has(dedupeKey)) continue;
-    if (hasExplicitDateConflict(params.prevRow, span.rawExcerpt, quote, params.otherRoundDates)) continue;
-    // 인용문 자체 안에서 명시된 owner가 동일 약·동일 용량을 직접 입증해야 한다(빈 owner·타약·무관한 줄 차용 차단).
-    const directlyProvesTarget = params.targets.some((target) => (
-      hasDirectOwnedDoseFact(quote, target.value, rowDrug, params.allDrugs)
-    ));
+    if (hasExplicitDateConflict(params.prevRow, span.rawExcerpt, quote, params.otherRoundDates, params.meta)) continue;
+    // 인용문 자체 안에서 해당 약·교정된 용량 또는 검사값 대상을 직접 입증해야 한다.
+    const directlyProvesTarget = params.targets.some((target) => {
+      if (target.reason === 'analyte') {
+        return Boolean(target.analyte) && quoteProvesAnalyteTarget(quote, target.analyte!, target.value);
+      }
+      if (!rowDrug) return false;
+      const patchedValue = String(params.nextRow[target.field] ?? '').trim();
+      const effectiveValue = patchedValue && patchedValue !== String(params.prevRow[target.field] ?? '').trim()
+        ? patchedValue
+        : target.value;
+      return hasDirectOwnedDoseFact(quote, effectiveValue, rowDrug, params.allDrugs);
+    });
     if (!directlyProvesTarget) continue;
     seen.add(dedupeKey);
     appended.push({ spanId, quote });
@@ -183,9 +218,9 @@ function buildTargetRules(
       );
       const matchesKey = (row: RowRecord) => {
         const keyText = String(row[meta.keyField] ?? '').trim();
-        return rowKey
-          ? keyText === rowKey || (Boolean(targetNorm) && normRowKey(meta.kind, keyText) === targetNorm)
-          : false;
+        if (!rowKey) return false;
+        if (meta.kind !== 'adr' && hasConflictingDosageForm(keyText, rowKey)) return false;
+        return keyText === rowKey || (Boolean(targetNorm) && normRowKey(meta.kind, keyText) === targetNorm);
       };
       const hasSpanMatch = spanFilter.size > 0 && rows.some((row) => {
         if (rowKey && !matchesKey(row)) return false;
@@ -231,10 +266,16 @@ function buildTargetRules(
             rule.allowedFields.add('startDate');
             rule.allowedFields.add(meta.clockField);
           }
-          // V3 용량 오류에서 같은 약과 오류 대상 용량을 직접 입증하는 근거 스팬만 기존 근거에 추가 허용한다(범위 밖 formulation 자동추가 제외).
+          // V3 용량·검사값 오류에서 같은 약·교정값 또는 검사값을 직접 입증하는 근거 스팬만 기존 근거에 추가 허용한다.
           const targetValue = typeof details.value === 'string' ? details.value.trim() : '';
+          const analyte = typeof details.analyte === 'string' ? details.analyte.trim() : '';
           if (violation.code === 'V3' && targetValue && details.reason === 'dosage') {
-            rule.appendEvidenceTargets.push({ reason: 'dosage', value: targetValue });
+            rule.appendEvidenceTargets.push({ reason: 'dosage', field, value: targetValue });
+          } else if (
+            violation.code === 'V3' && analyte && targetValue
+            && (details.reason === 'contradiction' || details.reason === 'missing_evidence')
+          ) {
+            rule.appendEvidenceTargets.push({ reason: 'analyte', field, value: targetValue, analyte });
           }
         }
       }
@@ -256,35 +297,22 @@ function applyRowPatch(
   delete next.delete;
   const coerced = readRowCells(rawRow);
   const validFields = ROW_STRING_FIELDS[meta.name];
+  // V1 수리(sae 미개방)에서 기존 sae를 가진 ADR의 반응명을 다른 증상으로 바꾸면 중대성 오이식을 막기 위해 패치를 거부한다.
+  if (
+    meta.kind === 'adr'
+    && !rule.wholeRow
+    && !rule.allowedFields.has('sae')
+    && String(prevRow.sae ?? '').trim()
+    && typeof coerced.term === 'string'
+    && coerced.term.trim()
+    && !isPlaceholderText(coerced.term)
+    && normRowKey('adr', coerced.term) !== normRowKey('adr', prevRow.term)
+  ) {
+    return { row: prevRow, changed: false };
+  }
   let changed = false;
   for (const field of Object.keys(rawRow)) {
-    if (field === '_rowId' || field === 'delete' || !Object.prototype.hasOwnProperty.call(rawRow, field)) continue;
-    if (field === 'evidenceSpans') {
-      if (!Array.isArray(rawRow.evidenceSpans)) continue;
-      if (rule.wholeRow || rule.allowedFields.has('evidenceSpans')) {
-        const aligned = (alignEvidenceRefs([{ evidenceSpans: rawRow.evidenceSpans }], spans)[0] as RowRecord).evidenceSpans;
-        if (JSON.stringify(aligned ?? []) !== JSON.stringify(prevRow.evidenceSpans ?? [])) {
-          next.evidenceSpans = aligned;
-          changed = true;
-        }
-      } else if (rule.appendEvidenceTargets.length > 0) {
-        const appended = collectAppendableEvidenceRefs({
-          rawRefs: rawRow.evidenceSpans,
-          prevRow,
-          meta,
-          targets: rule.appendEvidenceTargets,
-          spans,
-          allDrugs: context.allDrugs,
-          otherRoundDates: context.otherRoundDates,
-        });
-        if (appended.length > 0) {
-          const prevRefs = Array.isArray(prevRow.evidenceSpans) ? prevRow.evidenceSpans : [];
-          next.evidenceSpans = [...prevRefs, ...appended];
-          changed = true;
-        }
-      }
-      continue;
-    }
+    if (field === '_rowId' || field === 'delete' || field === 'evidenceSpans' || !Object.prototype.hasOwnProperty.call(rawRow, field)) continue;
     if (!validFields.has(field)) continue;
     if (!rule.wholeRow && !rule.allowedFields.has(field)) continue;
     const rawValue = coerced[field];
@@ -294,6 +322,42 @@ function applyRowPatch(
     if (rawValue !== String(prevRow[field] ?? '')) {
       next[field] = rawValue;
       changed = true;
+    }
+  }
+  if (meta.kind !== 'adr' && String(next.drug ?? '') !== String(prevRow.drug ?? '')) {
+    const rawQuery = typeof coerced.kpicQuery === 'string' ? coerced.kpicQuery.trim() : '';
+    const nextDrugNorm = normRowKey(meta.kind, next.drug);
+    if (rawQuery && normRowKey(meta.kind, rawQuery) === nextDrugNorm) {
+      next.kpicQuery = rawQuery;
+    } else if (!String(prevRow.kpicQuery ?? '').trim() || normRowKey(meta.kind, prevRow.kpicQuery) === normRowKey(meta.kind, prevRow.drug)) {
+      next.kpicQuery = String(next.drug ?? '');
+    }
+  } else if (meta.kind === 'adr' && normRowKey('adr', next.term) !== normRowKey('adr', prevRow.term) && !rule.allowedFields.has('meddra')) {
+    next.meddra = '';
+  }
+  if (Array.isArray(rawRow.evidenceSpans)) {
+    if (rule.wholeRow || rule.allowedFields.has('evidenceSpans')) {
+      const aligned = (alignEvidenceRefs([{ evidenceSpans: rawRow.evidenceSpans }], spans)[0] as RowRecord).evidenceSpans;
+      if (JSON.stringify(aligned ?? []) !== JSON.stringify(prevRow.evidenceSpans ?? [])) {
+        next.evidenceSpans = aligned;
+        changed = true;
+      }
+    } else if (rule.appendEvidenceTargets.length > 0) {
+      const appended = collectAppendableEvidenceRefs({
+        rawRefs: rawRow.evidenceSpans,
+        prevRow,
+        nextRow: next,
+        meta,
+        targets: rule.appendEvidenceTargets,
+        spans,
+        allDrugs: context.allDrugs,
+        otherRoundDates: context.otherRoundDates,
+      });
+      if (appended.length > 0) {
+        const prevRefs = Array.isArray(prevRow.evidenceSpans) ? prevRow.evidenceSpans : [];
+        next.evidenceSpans = [...prevRefs, ...appended];
+        changed = true;
+      }
     }
   }
   const normalized = (rule.wholeRow || rule.allowedFields.has('startDate') || rule.allowedFields.has(meta.clockField))
@@ -325,31 +389,10 @@ function syncPairEvals(
   deleted: ReadonlyArray<{ kind: TableKind; key: string }>,
   renamed: ReadonlyArray<{ kind: TableKind; from: string; to: string; allowNorm: boolean }>,
   keptPreRenameByKind: Record<TableKind, SurvivingKeySets>,
+  keptUnchangedByKind: Record<TableKind, SurvivingKeySets>,
   survivingSuspectNorm: Set<string>,
 ): StepAPairLink[] | undefined {
   if (!pairs?.length || (deleted.length === 0 && renamed.length === 0)) return pairs ? [...pairs] : undefined;
-  let next = pairs.map((pair) => ({ ...pair }));
-  // 삭제 대상은 개명 전 생존 행 기준으로 판정하고 삭제를 먼저 적용해, 같은 수리에서 B→A 개명된 쌍이 옛 A 삭제에 말려들지 않게 한다.
-  for (const item of deleted) {
-    const delExact = exactRowKey(item.key);
-    const delNorm = normRowKey(item.kind, item.key);
-    if (!delNorm) continue;
-    // 동명 병용약 삭제가 의심약 쌍(개명 후 포함)을 절대 지우지 않도록 생존 의심약을 먼저 확인한다.
-    if (item.kind === 'concom' && (keptPreRenameByKind.suspect.norm.has(delNorm) || survivingSuspectNorm.has(delNorm))) continue;
-    const kept = keptPreRenameByKind[item.kind];
-    if (kept.exact.has(delExact)) continue;
-    const hasOtherRound = kept.norm.has(delNorm);
-    next = next.filter((pair) => {
-      const pairRaw = item.kind === 'adr' ? pair.term : pair.drug;
-      const pairExact = exactRowKey(pairRaw);
-      const pairNorm = normRowKey(item.kind === 'adr' ? 'adr' : 'suspect', pairRaw);
-      if (hasOtherRound) {
-        return !(delExact !== delNorm && pairExact === delExact);
-      }
-      return pairExact !== delExact && pairNorm !== delNorm;
-    });
-  }
-  // 단일 패스 치환으로 A→B·B→C 연쇄 치환 및 A↔B 교환 손실을 방지한다(병용약 rename은 의심약 쌍을 건드리지 않는다).
   const adrExactMap = new Map<string, string>();
   const adrNormMap = new Map<string, string>();
   const susExactMap = new Map<string, string>();
@@ -367,6 +410,26 @@ function syncPairEvals(
       if (item.allowNorm && fromNorm) susNormMap.set(fromNorm, item.to);
     }
   }
+  let next = pairs.map((pair) => ({ ...pair }));
+  // 삭제 대상은 개명되지 않고 남은 행 기준으로 판정하되, 개명 대상(fromExact) 쌍은 다음 단일 패스 치환으로 넘긴다.
+  for (const item of deleted) {
+    const delExact = exactRowKey(item.key);
+    const delNorm = normRowKey(item.kind, item.key);
+    if (!delNorm) continue;
+    if (item.kind === 'concom' && (keptPreRenameByKind.suspect.norm.has(delNorm) || survivingSuspectNorm.has(delNorm))) continue;
+    if (keptPreRenameByKind[item.kind].exact.has(delExact)) continue;
+    const hasOtherRound = keptUnchangedByKind[item.kind].norm.has(delNorm);
+    const exactRenameMap = item.kind === 'adr' ? adrExactMap : susExactMap;
+    next = next.filter((pair) => {
+      const pairRaw = item.kind === 'adr' ? pair.term : pair.drug;
+      const pairExact = exactRowKey(pairRaw);
+      if (exactRenameMap.has(pairExact)) return true;
+      const pairNorm = normRowKey(item.kind === 'adr' ? 'adr' : 'suspect', pairRaw);
+      if (hasOtherRound) return !(delExact !== delNorm && pairExact === delExact);
+      return pairExact !== delExact && pairNorm !== delNorm;
+    });
+  }
+  // 단일 패스 치환으로 A→B·B→C 연쇄 치환 및 A↔B 교환 손실을 방지한다(병용약 rename은 의심약 쌍을 건드리지 않는다).
   return next.map((pair) => {
     const term = adrExactMap.get(exactRowKey(pair.term)) ?? adrNormMap.get(normRowKey('adr', pair.term)) ?? pair.term;
     const drug = susExactMap.get(exactRowKey(pair.drug)) ?? susNormMap.get(normRowKey('suspect', pair.drug)) ?? pair.drug;
@@ -403,6 +466,11 @@ export function mergeStepARepairPatch(params: {
   const deletedKeys: Array<{ kind: TableKind; key: string }> = [];
   const renamedKeys: Array<{ kind: TableKind; from: string; to: string; allowNorm: boolean }> = [];
   const keptPreRenameRows: Record<TableKind, RowRecord[]> = {
+    adr: [...(params.initialRows.adrRows as unknown as RowRecord[])],
+    suspect: [...(params.initialRows.suspectRows as unknown as RowRecord[])],
+    concom: [...(params.initialRows.concomRows as unknown as RowRecord[])],
+  };
+  const keptUnchangedRows: Record<TableKind, RowRecord[]> = {
     adr: [...(params.initialRows.adrRows as unknown as RowRecord[])],
     suspect: [...(params.initialRows.suspectRows as unknown as RowRecord[])],
     concom: [...(params.initialRows.concomRows as unknown as RowRecord[])],
@@ -446,6 +514,7 @@ export function mergeStepARepairPatch(params: {
 
     const mergedRows: AnyRow[] = [];
     const keptRows: RowRecord[] = [];
+    const unchangedRows: RowRecord[] = [];
     for (let idx = 0; idx < prevRows.length; idx += 1) {
       const prevRow = prevRows[idx];
       const rowId = `${meta.prefix}_${idx}`;
@@ -453,6 +522,7 @@ export function mergeStepARepairPatch(params: {
       if (!rule) {
         mergedRows.push(prevRow as unknown as AnyRow);
         keptRows.push(prevRow);
+        unchangedRows.push(prevRow);
         continue;
       }
       const keyNorm = normRowKey(meta.kind, prevRow[meta.keyField]);
@@ -467,6 +537,7 @@ export function mergeStepARepairPatch(params: {
         // 누락은 삭제가 아니다.
         mergedRows.push(prevRow as unknown as AnyRow);
         keptRows.push(prevRow);
+        unchangedRows.push(prevRow);
         continue;
       }
       if (rawMatch.delete === true) {
@@ -477,6 +548,7 @@ export function mergeStepARepairPatch(params: {
         }
         mergedRows.push(prevRow as unknown as AnyRow);
         keptRows.push(prevRow);
+        unchangedRows.push(prevRow);
         continue;
       }
       const otherRoundDates = new Set(
@@ -486,6 +558,7 @@ export function mergeStepARepairPatch(params: {
           .filter(Boolean),
       );
       const patched = applyRowPatch(prevRow, rawMatch, rule, meta, params.spans, { allDrugs, otherRoundDates });
+      let wasRenamed = false;
       if (patched.changed) {
         anyChanged = true;
         const beforeKey = String(prevRow[meta.keyField] ?? '').trim();
@@ -493,13 +566,16 @@ export function mergeStepARepairPatch(params: {
         const beforeExact = exactRowKey(beforeKey);
         const afterExact = exactRowKey(afterKey);
         if (beforeExact && afterExact && beforeExact !== afterExact && (exactCounts.get(beforeExact) ?? 0) === 1) {
+          wasRenamed = true;
           renamedKeys.push({ kind: meta.kind, from: beforeKey, to: afterKey, allowNorm: (keyCounts.get(keyNorm) ?? 0) === 1 });
         }
       }
       mergedRows.push(patched.row as unknown as AnyRow);
       keptRows.push(prevRow);
+      if (!wasRenamed) unchangedRows.push(prevRow);
     }
     keptPreRenameRows[meta.kind] = keptRows;
+    keptUnchangedRows[meta.kind] = unchangedRows;
     (nextExtraction as unknown as Record<string, unknown>)[meta.name] = mergedRows;
   }
 
@@ -509,8 +585,13 @@ export function mergeStepARepairPatch(params: {
       suspect: survivingSetsFor(keptPreRenameRows.suspect, 'suspect', 'drug'),
       concom: survivingSetsFor(keptPreRenameRows.concom, 'concom', 'drug'),
     };
+    const keptUnchangedByKind: Record<TableKind, SurvivingKeySets> = {
+      adr: survivingSetsFor(keptUnchangedRows.adr, 'adr', 'term'),
+      suspect: survivingSetsFor(keptUnchangedRows.suspect, 'suspect', 'drug'),
+      concom: survivingSetsFor(keptUnchangedRows.concom, 'concom', 'drug'),
+    };
     const survivingSuspectNorm = survivingSetsFor(nextExtraction.suspectRows, 'suspect', 'drug').norm;
-    nextExtraction.pairEvals = syncPairEvals(params.initialRows.pairEvals, deletedKeys, renamedKeys, keptPreRenameByKind, survivingSuspectNorm);
+    nextExtraction.pairEvals = syncPairEvals(params.initialRows.pairEvals, deletedKeys, renamedKeys, keptPreRenameByKind, keptUnchangedByKind, survivingSuspectNorm);
   }
   return anyChanged ? nextExtraction : null;
 }

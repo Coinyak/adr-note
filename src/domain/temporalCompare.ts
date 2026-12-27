@@ -3,7 +3,6 @@ import { comparePartialDates, parseKoreanDateValue } from '../utils/dateValidati
 
 const CLOCK_GLOBAL_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?!\d)/g;
 const ISO_DATETIME_RE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?)?$/;
-const DATE_ONLY_RE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/;
 
 const BARE_CLOCK_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
 const DATED_CLOCK_RE =
@@ -14,9 +13,12 @@ const ADMIN_LABEL_RE =
 const ONSET_LABEL_RE = /^(?:발현|발생|시작|onset)$/i;
 const NARRATIVE_CLOCK_REJECT_RE =
   /(?:\d{1,2}:\d{2}\s*(?:~|–|—|-|또는|or|to|\/)\s*\d{1,2}:\d{2}|\d{1,2}:\d{2}\s*(?:경|쯤|전후|이전|이후)|(?:약|대략|approx\.?|around|about)\s*\d{1,2}:\d{2}|처방|오더|예정|희망일|계획|관찰|내원|외래|미상|불명|모름|추정|불확실|불분명|미확인|확인되지|여부|아님|아니|ordered|planned|scheduled|approx)/i;
-const PRIOR_OR_AGGRAVATION_RE =
-  /(?:선행\s*(?:노출|투여|투약|복용)|이전(?:부터|에)?\s*(?:복용|투여|투약|사용)|기존\s*(?:복용|투여|투약|증상)|이미\s*(?:복용|투여|투약)|악화|worsen|aggravat|exacerbat|prior\s+exposure)/i;
-const PRIOR_NEGATED_RE = /(?:없음|없다|없었|아니|아님|부인|배제|no\s+prior|without)/i;
+const PRIOR_EXPOSURE_RE =
+  /(?:선행\s*(?:노출|투여|투약|복용)|이전(?:부터|에)?\s*(?:복용|투여|투약|사용)|기존\s*(?:복용|투여|투약|증상)|이미\s*(?:복용|투여|투약)|prior\s+exposure)/i;
+const AGGRAVATION_RE = /(?:악화|worsen|aggravat|exacerbat)/i;
+const POST_ONSET_AGGRAVATION_RE = /(?:이후|발현\s*후|발생\s*후|시작\s*후)/;
+const PRIOR_NEGATED_RE = /(?:없음|없다|없었|없이|없어|아니|아님|부인|배제|no\s+prior|without)/i;
+const PRIOR_GENERIC_REF_RE = /(?:의심약|해당\s*약|동일\s*약|이\s*약|증상)/;
 const TEMPORAL_CONFLICT_RE =
   /(?:선후\s*관계|시간(?:적)?\s*(?:선후)?\s*관계)[^.\n]{0,16}(?:불명|미상|미확인|확인되지\s*않|확정되지\s*않|불일치|모름)|(?:투여|투약|복용|발현)\s*시점[^.\n]{0,16}(?:불명|미상|미확인|불일치)/;
 
@@ -40,7 +42,8 @@ function isValidClockLabel(
 ): boolean {
   const clean = label.trim();
   if (!clean) return allowEmpty;
-  if (labelRe.test(clean)) return true;
+  const unwrapped = clean.match(/^\(([^()]+)\)$/)?.[1]?.trim() ?? clean;
+  if (labelRe.test(unwrapped)) return true;
   if (clean === '(오전)' || clean === '오전') return hour >= 0 && hour <= 11;
   if (clean === '(오후)' || clean === '오후') return hour >= 12 && hour <= 23;
   return false;
@@ -109,12 +112,12 @@ export function combineDateAndClock(
     }
     return extra ? `${datePart} ${extra}` : datePart;
   }
-  if (!DATE_ONLY_RE.test(dateText)) return dateText;
   const expectedDay = dayKeyOf(dateText);
+  if (!expectedDay) return dateText;
   const clock = kind === 'admin'
     ? extractAdminClock(clockSource, expectedDay)
     : extractOnsetClock(clockSource, expectedDay);
-  return clock ? `${dateText} ${clock}` : dateText;
+  return clock ? `${expectedDay} ${clock}` : dateText;
 }
 
 export function dayKeyOf(raw: string): string | null {
@@ -207,9 +210,22 @@ export function hasClockToken(value?: string): boolean {
   return /\d{1,2}:\d{2}/.test(value || '');
 }
 
+/** 투여·발현을 직접 서술하는 절 안에 시각 토큰이 있는지 확인한다(활력징후 측정 등 무관 시각 제외). */
+export function hasRelevantClockToken(detail?: string): boolean {
+  const text = (detail || '').normalize('NFKC').trim();
+  if (!text) return false;
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .some((clause) => (ADMIN_EVENT_RE.test(clause) || ONSET_EVENT_RE.test(clause)) && hasClockToken(clause));
+}
+
+const POST_ADMIN_SPLIT_RE =
+  /(?:투여|투약|복용|주입|주사|접종)(?:받은|한|된)?\s*(?:(직후|후|뒤|이후|이내)|(\d+(?:\.\d+)?)\s*(초|분|시간)\s*(?:후|뒤|만에|이내))/;
+
 /**
  * 같은 날짜에 구조화 시각이 비어 있을 때만 본문 절의 명시적 투여·발현 시각 선후를 확인한다.
- * 동일 날짜 안에서 투여 시각 < 발현 시각이 유일하게 성립할 때만 true(자정 교차·누락·모호·복수는 false).
+ * 동일 날짜 안에서 투여 시각 < 발현 시각(또는 자정을 넘지 않는 명시적 상대 시간)이 유일하게 성립할 때만 true.
  */
 export function hasSameDayNarrativeClockOrder(
   detail: string,
@@ -230,6 +246,32 @@ export function hasSameDayNarrativeClockOrder(
   for (const segment of segments) {
     const explicitDates = segment.match(EXPLICIT_DATE_RE) ?? [];
     if (explicitDates.some((date) => dayKeyOf(date) && dayKeyOf(date) !== sharedDay)) continue;
+    const inlineSplit = POST_ADMIN_SPLIT_RE.exec(segment);
+    if (inlineSplit && ONSET_EVENT_RE.test(segment) && !ADMIN_STOP_RE.test(segment)) {
+      const splitEnd = inlineSplit.index + inlineSplit[0].length;
+      const adminPart = segment.slice(0, splitEnd);
+      const onsetPart = segment.slice(splitEnd).trim();
+      if (segmentMatchesTokens(adminPart, drugTokens, true) && segmentMatchesTokens(onsetPart, adrTokens, false)) {
+        const adminClock = extractNarrativeSegmentClock(adminPart);
+        const onsetClock = extractNarrativeSegmentClock(onsetPart);
+        if (adminClock && onsetClock) {
+          adminClocks.add(adminClock);
+          onsetClocks.add(onsetClock);
+          continue;
+        }
+        if (adminClock && inlineSplit[2] && !hasClockToken(onsetPart) && !NARRATIVE_CLOCK_REJECT_RE.test(onsetPart)) {
+          const factor = inlineSplit[3] === '시간' ? 60 : inlineSplit[3] === '초' ? 1 / 60 : 1;
+          const deltaMin = Number(inlineSplit[2]) * factor;
+          const adminMin = Number(adminClock.slice(0, 2)) * 60 + Number(adminClock.slice(3, 5));
+          const onsetMin = Math.floor(adminMin + deltaMin);
+          if (Number.isFinite(deltaMin) && deltaMin > 0 && onsetMin < 1440) {
+            adminClocks.add(adminClock);
+            onsetClocks.add(padClock(String(Math.floor(onsetMin / 60)), String(onsetMin % 60)));
+            continue;
+          }
+        }
+      }
+    }
     if (ADMIN_EVENT_RE.test(segment) && !ADMIN_STOP_RE.test(segment) && segmentMatchesTokens(segment, drugTokens, true)) {
       const clock = extractNarrativeSegmentClock(segment);
       if (clock) adminClocks.add(clock);
@@ -276,15 +318,21 @@ export function extractTimeNoteDates(timeNote?: string): string[] {
 }
 
 /** 같은 날 시각 역전을 바로잡기 전에 선행 노출·악화·시점 충돌 단서가 있는지 확인한다. */
-export function hasPriorExposureOrAggravationOrConflict(detail: string): boolean {
+export function hasPriorExposureOrAggravationOrConflict(detail: string, pair?: SameDayPairContext): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
+  const pairTokens = [...normalizeLabelTokens(pair?.drug, true), ...normalizeLabelTokens(pair?.term, false)];
   return text
     .split(CLAUSE_SPLIT_RE)
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) => {
       if (TEMPORAL_CONFLICT_RE.test(clause)) return true;
-      return PRIOR_OR_AGGRAVATION_RE.test(clause) && !PRIOR_NEGATED_RE.test(clause);
+      if (PRIOR_NEGATED_RE.test(clause)) return false;
+      if (PRIOR_EXPOSURE_RE.test(clause)) {
+        if (!pair?.drug && !pair?.term) return true;
+        return PRIOR_GENERIC_REF_RE.test(clause) || segmentMatchesTokens(clause, pairTokens, false);
+      }
+      return AGGRAVATION_RE.test(clause) && !POST_ONSET_AGGRAVATION_RE.test(clause);
     });
 }

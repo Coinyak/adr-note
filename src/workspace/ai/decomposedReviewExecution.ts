@@ -134,7 +134,8 @@ export async function decomposedReviewCall(
       queriedLiteratureKeys: opts.queriedLiteratureKeys,
       userRefs: opts.userRefs,
       existingOpinion: opts.working.opinion,
-      isNonRecoverableError: () => opts.signal.aborted || cancelled || offline || limit.refused(),
+      isNonRecoverableError: (error) => opts.signal.aborted || cancelled || offline
+        || limit.shouldRetrySmall(error instanceof Error ? error.message : String(error)),
       previousRows: {
         adrRows: opts.working.adrRows,
         suspectRows: opts.working.suspectRows,

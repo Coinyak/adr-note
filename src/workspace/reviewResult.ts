@@ -28,7 +28,11 @@ import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificat
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
 
-export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
+export function applyReviewResponse(
+  source: AdrCase,
+  parsed: Extract<ParseAdrUpdateResult, { ok: true }>,
+  opts?: { preserveOpinion?: boolean },
+) {
   let working = source;
   let changedCount = 0;
   const sourceText = [source.rawEmr, source.detail].join('\n');
@@ -80,7 +84,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
       },
     };
   }
-  if (working.opinion) {
+  if (working.opinion && !opts?.preserveOpinion) {
     working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
   const facts = deriveClinicalFacts(working);
@@ -158,6 +162,20 @@ export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
   };
 }
 
+export function formatChatReviewReply(res: {
+  offlinePreview?: boolean;
+  formatError?: boolean;
+  opinionError?: string;
+  error?: string;
+  summary: string;
+}): string {
+  if (res.offlinePreview) return '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.';
+  if (res.formatError) return 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.';
+  if (res.opinionError) return `표 추출·검증은 완료했지만 검토의견 생성에 실패해(${res.opinionError}) 기존 의견과 평가표는 유지했습니다. 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.`;
+  if (res.error) return `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`;
+  return res.summary;
+}
+
 /** Applies the AI review payload and returns the review-only bookkeeping it changed. */
 export function applyParsedReview(args: {
   working: AdrCase;
@@ -165,6 +183,7 @@ export function applyParsedReview(args: {
   sourceDetail: string;
   sourceRawEmr: string;
   reportProgress: (message: string) => void;
+  preserveOpinion?: boolean;
 }) {
   const opinionLine = args.parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
   if (opinionLine) args.reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
@@ -199,7 +218,7 @@ export function applyParsedReview(args: {
     ...parsedForApply,
     data: preserveHeldRowEdits(working, scored),
   };
-  const review = applyReviewResponse(working, preservedParsed);
+  const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];

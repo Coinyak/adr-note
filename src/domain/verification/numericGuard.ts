@@ -433,6 +433,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
     const tableDrugs = [...(table.suspectRows ?? []), ...(table.concomRows ?? [])] as Array<{ drug?: string }>;
+    const allRowDrugs = [...tableDrugs, ...(input.suspectRows ?? []), ...(input.concomRows ?? [])]
+      .map((row) => String(row.drug ?? '').trim())
+      .filter(Boolean);
     const knownDrugs = Array.from(new Set([
       ...deriveKnownDrugs([
         ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
@@ -440,13 +443,11 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
         ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
       ]),
-      ...[...tableDrugs, ...(input.suspectRows ?? []), ...(input.concomRows ?? [])]
-        .map((row) => String(row.drug ?? '').trim())
-        .filter(Boolean),
+      ...allRowDrugs,
     ]));
     const rawDoseText = [original, ...(input.spans ?? []).map(spanText)].filter(Boolean).join('\n');
     const doseText = [rawDoseText, confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
-    const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs);
+    const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs, allRowDrugs);
     const rawWholeGrounding = buildDoseGrounding(rawDoseText, knownDrugs);
     for (const item of sources) {
       // 이상반응 처치(adrRows.action)는 증상 발생 스팬이 아닌 뒤이은 처방·응급 처치 스팬에 적히는 경우가 많아 원문 전체와 해당 행의 기존 확정값만 대조한다.
@@ -470,6 +471,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const spanFindings = validateDoseText(item.text, allowed, isAdrAction ? allowed : wholeGrounding, {
         skipReference,
         ...(rowDrug ? { rowDrug } : {}),
+        ...(wholeGrounding.identity ? { identity: wholeGrounding.identity } : {}),
       });
       const verifiedQuotes = scoped && (item.kind === 'suspect' || item.kind === 'concom')
         && (item.field === 'dose' || item.field === 'doseNote' || item.field === 'drug')
@@ -481,11 +483,12 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             ...(rowDrug ? { rowDrug } : {}),
             ...(item.previous ? { previousGrounding: buildDoseGrounding('', knownDrugs, [item.previous]) } : {}),
             skipReference,
+            ...(wholeGrounding.identity ? { identity: wholeGrounding.identity } : {}),
           })
         : [];
       const filteredSpanFindings = verifiedQuotes.length > 0
         ? spanFindings.filter((finding) => !(finding.ambiguousAttribution && isDirectlySupportedByRowQuote(
-            finding.fact, verifiedQuotes, allowed, { knownDrugs, ...(rowDrug ? { rowDrug } : {}) },
+            finding.fact, verifiedQuotes, allowed, { knownDrugs, ...(rowDrug ? { rowDrug } : {}), ...(wholeGrounding.identity ? { identity: wholeGrounding.identity } : {}) },
           )))
         : spanFindings;
       for (const { fact, calculation, ambiguousAttribution } of [...filteredSpanFindings, ...quoteFindings]) {
