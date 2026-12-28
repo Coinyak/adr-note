@@ -73,7 +73,7 @@ export function extractWhoMentions(text: string): WhoMention[] {
   for (const match of text.matchAll(bare)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    if (mentions.some((item) => start < item.end && end > item.start)) continue;
+    if (mentions.some((item) => start < item.end && end > item.start) || belongsToOtherScale(text, start)) continue;
     push(match, 1, 2);
   }
   return mentions.sort((left, right) => left.start - right.start);
@@ -187,6 +187,21 @@ export function extractExplicitOpinionWhoKey(opinion?: string): WhoGradeKey | nu
     }
   }
   return affirmed.size === 1 ? [...affirmed][0] : null;
+}
+
+/**
+ * 척도 이름 없이 적힌 등급이 같은 문장의 Naranjo·한국형에 붙은 것인지 본다. CTCAE는 이 등급 말을 쓰지 않아 뺀다.
+ * 뒤에 WHO-UMC가 다시 나오거나 두 척도를 묶어 한 등급으로 적었으면 WHO-UMC의 등급으로 둔다.
+ */
+function belongsToOtherScale(text: string, at: number): boolean {
+  const sentence = text.slice(0, at).split(/[.!?。]+(?=\s)|\n+/).pop() ?? '';
+  const last = (anchor: RegExp) => [...sentence.matchAll(anchor)].filter((match) => !/CTCAE/i.test(match[0])).pop();
+  const other = last(OTHER_SCALE_ANCHOR_RE);
+  if (!other) return false;
+  const whoEnd = Math.max(...[last(WHO_SCALE_ANCHOR_RE), last(GENERIC_CAUSALITY_ANCHOR_RE)]
+    .map((match) => (match ? match.index + match[0].length : -1)));
+  if (whoEnd < 0) return true;
+  return whoEnd <= other.index && new RegExp(`${WHO_EN_TOKEN_SOURCE}|${WHO_KO_TOKEN_SOURCE}`, 'i').test(sentence.slice(whoEnd, other.index));
 }
 
 export function sentenceAround(text: string, start: number, end: number): string {
