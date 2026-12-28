@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { A4AdrTable } from '../components/a4/A4AdrTable';
 import { A4ConcomTable } from '../components/a4/A4ConcomTable';
 import { A4SuspectTable } from '../components/a4/A4SuspectTable';
 import { PairEvalListItem } from '../components/PairEvalListItem';
+import { KaersTabPanel } from '../components/rightpanel/KaersTabPanel';
 import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { KAERS_SAE_OPTS } from '../constants/kaers';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
@@ -16,6 +17,7 @@ import { buildDefaultSaeItems, reconcileAdrSeverity, severityRecordNotices } fro
 import { deriveClinicalFactsForPair, deriveHasStopped, deriveRechallengeRecurred } from '../domain/temporalFacts';
 import { verifyParity } from '../domain/verification/parityGuard';
 import type { AdrCase } from '../types/adr';
+import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 import { buildKaersReportText, kaersCopyWarnings } from '../workspace/kaersReportText';
 
@@ -79,7 +81,7 @@ describe('AI가 선택지 밖의 문구로 쓴 값', () => {
     expect(deriveRechallengeRecurred(WORDS.rechallenge)).toBeNull();
   });
 
-  test('복사 문구에는 AI의 표현이 실리고 경고 한 줄이 선택이 필요한 칸을 알려 준다', async () => {
+  test('복사 문구에는 AI의 표현이 실리고 안내 한 줄이 해당 칸을 알려 준다', async () => {
     const { final } = await review(answer());
     const text = JSON.stringify(buildKaersReportText(final));
     for (const word of Object.values(WORDS)) expect(text).toContain(word);
@@ -101,9 +103,24 @@ describe('AI가 선택지 밖의 문구로 쓴 값', () => {
     expect(text).toContain(`중대성:${sae}`);
     expect(text).toContain(`- 합성약 A — 간수치 상승: WHO-UMC ${who}`);
     const warnings = kaersCopyWarnings(final).join('\n');
-    expect(warnings).toContain('KAERS 선택지가 아닌 값이 있어 표에서 선택해야 합니다(발진 중대성)');
+    expect(warnings).toContain('KAERS 선택지 밖 문구 유지(발진 중대성)');
     expect(warnings).toContain('척도·표 확인이 필요한 쌍이 있습니다(간수치 상승:');
     expect(warnings).not.toContain('SAE(중대성) 미확인');
+  });
+
+  test('선택지 밖 문구는 한 번 안내하고 그대로 전체 복사한다', async () => {
+    const { final } = await review(answer({ outcome: '회복됨', action: '투여중지', rechallenge: '모름' }));
+    const row = final.adrRows[0];
+    const doc = { ...final, adrRows: [row, { ...row, endDate: '2026-03-08' }] };
+    const onCopyText = vi.fn();
+    render(<KaersTabPanel curCase={doc} audit={auditKaersCompleteness(doc)} onCopyText={onCopyText} />);
+    const notice = 'KAERS 선택지 밖 문구 유지(발진 중대성)';
+    expect(screen.getAllByText(notice)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
+    expect(onCopyText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`중대성:${WORDS.sae}`), expect.any(String));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getAllByText(notice)).toHaveLength(1);
   });
 
   test('평가자가 고른 선택지는 다시 리뷰해도 AI의 선택지 밖 문구로 바뀌지 않는다', async () => {

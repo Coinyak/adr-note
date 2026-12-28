@@ -1774,7 +1774,7 @@ it('renders interactive 4-tab causality checklist badges and syncs WHO-UMC selec
     // Close and verify RightPanel restored mockup cards (speech-bubble doubt-card, horizontal timeline, evidence cards)
     fireEvent.click(within(ctcaeModal).getByRole('button', { name: '✕' }));
     fireEvent.click(within(rightPane).getByRole('tab', { name: /KAERS/ }));
-    const doubtHeader = within(rightPane).getByText('선생님, 아래 항목을 한 번 확인해 보세요').parentElement!;
+    const doubtHeader = within(rightPane).getByText('KAERS 보고 항목').parentElement!;
     expect(doubtHeader.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
     expect(within(doubtHeader).queryByText('AI', { exact: true })).not.toBeInTheDocument();
     fireEvent.click(within(rightPane).getByRole('tab', { name: '리뷰' }));
@@ -2583,7 +2583,7 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
 
       fireEvent.click(within(rightPane).getByRole('tab', { name: /KAERS/ }));
       const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
-      expect(within(checkCard).getByText('선생님, 아래 항목을 한 번 확인해 보세요')).toBeInTheDocument();
+      expect(within(checkCard).getByText('KAERS 보고 항목')).toBeInTheDocument();
       expect(within(checkCard).queryByText('추가 확인이 필요한 누락 사항이 없습니다.')).not.toBeInTheDocument();
     } finally {
       send.mockRestore();

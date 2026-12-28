@@ -30,12 +30,12 @@ const CELL_LABELS: Record<KaersField, string> = { sae: '중대성', outcome: '�
 
 /** 선택지로 읽을 수 없는 값이 있는 칸의 이름. */
 function unlistedCells(curCase: AdrCase): string {
-  return (Object.entries(KAERS_TABLE_FIELDS) as [keyof typeof KAERS_TABLE_FIELDS, readonly KaersField[]][])
+  const labels = (Object.entries(KAERS_TABLE_FIELDS) as [keyof typeof KAERS_TABLE_FIELDS, readonly KaersField[]][])
     .flatMap(([table, fields]) => curCase[table].flatMap((row) => {
       const cells = row as unknown as Record<string, string | undefined>;
       return fields.filter((field) => isKeptValue(field, cells[field])).map((field) => `${cells.drug || cells.term || ''} ${CELL_LABELS[field]}`);
-    }))
-    .join(', ');
+    }));
+  return [...new Set(labels)].join(', ');
 }
 
 /** 현재 보고서를 KAERS 입력 화면의 8개 탭 순서로 옮긴 글. 표와 본문은 바꾸지 않는다. */
@@ -229,7 +229,7 @@ export function kaersCopyWarnings(
   return [
     hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
     hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
-    unlisted ? `KAERS 선택지가 아닌 값이 있어 표에서 선택해야 합니다(${unlisted})` : '',
+    unlisted ? `KAERS 선택지 밖 문구 유지(${unlisted})` : '',
     bothUnchecked.length > 0 ? bothUnchecked.map((pe) => `WHO-UMC 등급을 확인할 쌍이 있습니다(${pe.term}) · 척도·표 확인: ${pe.scaleConflict}`).join(' / ') : '',
     whoUnchecked.length > 0 ? `WHO-UMC 등급을 확인할 쌍이 있습니다(${whoUnchecked.map((pe) => pe.term).join(', ')})` : '',
     scaleUnchecked.length > 0 ? `척도·표 확인이 필요한 쌍이 있습니다(${scaleUnchecked.map((pe) => `${pe.term}: ${pe.scaleConflict}`).join(', ')})` : '',
