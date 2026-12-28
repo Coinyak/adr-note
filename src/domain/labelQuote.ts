@@ -77,11 +77,3 @@ export function matchLabelReactions(item: LabelItem, terms: readonly string[]): 
   match.sentences = sentences.filter((sentence) => found.has(sentence));
   return match;
 }
-
-/** 밖으로 내보내는 글에 쓸 인용. 이름이 그대로 적힌 문장만 돌려주고 동의어로 찾은 문장은 넣지 않는다. */
-export function exactLabelQuotes(item: LabelItem, terms: readonly string[]): string[] {
-  if (!isKoreanLabelItem(item)) return [];
-  const sentences = splitSentences(item.quote);
-  const found = new Set(terms.flatMap((term) => sentencesWith(sentences, term)));
-  return sentences.filter((sentence) => found.has(sentence));
-}

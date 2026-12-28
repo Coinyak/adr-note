@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
-import { matchLabelReactions } from '../../domain/labelQuote';
 import { groupLiteratureByDrug, isLinkOnlyLiteratureItem } from '../../utils/drugQuery';
+import { LabelQuote, visibleLabelQuote } from '../LabelQuote';
 import { CitationAuditSection } from './CitationAuditSection';
 
 interface LiteratureSectionProps {
@@ -36,6 +36,7 @@ export const LiteratureSection: React.FC<LiteratureSectionProps> = ({
                   ...curCase.suspectRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: true })),
                   ...curCase.concomRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: false })),
                 ]);
+                const reactionTerms = curCase.adrRows.map((row) => row.term);
                 return (
                   <div className="lit-stack">
                     {groups.map((grp) => {
@@ -64,14 +65,7 @@ export const LiteratureSection: React.FC<LiteratureSectionProps> = ({
                             </span>
                           </summary>
                           <div className="lit-drug-group-body">
-                            {excerptItems.map(({ item, matchKind }, idx) => {
-                              const { sentences, viaAlias, missing } = matchLabelReactions(item, curCase.adrRows.map((row) => row.term));
-                              const quote = sentences.join('\n') || item.quote;
-                              const matchNote = [
-                                ...viaAlias.map(({ term, alias }) => `${term} → ‘${alias}’로 적힌 문장`),
-                                missing.length > 0 ? `같은 이름이 적힌 문장을 찾지 못함: ${missing.join(', ')}` : '',
-                              ].filter(Boolean).join(' · ');
-                              return (
+                            {excerptItems.map(({ item, matchKind }, idx) => (
                               <div key={`${grp.key}_${idx}`} className="lit-entry">
                                 <div className="lit-entry-top">
                                   <div className="lit-status">{item.status}</div>
@@ -79,28 +73,20 @@ export const LiteratureSection: React.FC<LiteratureSectionProps> = ({
                                     {matchKind === 'product' ? '동일 제품' : '성분 공통'}
                                   </span>
                                 </div>
-                                <div className="lit-quote">{quote}</div>
-                                {matchNote && <div className="lit-group-meta">{matchNote}</div>}
-                                {sentences.length > 0 && (
-                                  <details className="lit-source">
-                                    <summary>가져온 허가사항 원문 보기</summary>
-                                    <div className="lit-quote">{item.quote}</div>
-                                  </details>
-                                )}
+                                <LabelQuote item={item} terms={reactionTerms} />
                                 <div className="lit-foot">
                                   <a href={item.url} target="_blank" rel="noopener noreferrer">{item.sourceLabel}</a>
                                   <button
                                     type="button"
                                     className="ico-btn"
                                     title="문헌 인용 복사"
-                                    onClick={() => onCopyText(quote, '문헌 인용문을 복사했습니다.')}
+                                    onClick={() => onCopyText(visibleLabelQuote(item, reactionTerms), '문헌 인용문을 복사했습니다.')}
                                   >
                                     <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                                   </button>
                                 </div>
                               </div>
-                              );
-                            })}
+                            ))}
                             {linkOnlyItems.length > 0 && (
                               <div className="lit-ref-links">
                                 <span className="lit-ref-links-lbl">

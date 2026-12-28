@@ -25,7 +25,7 @@ pub(super) fn mark_line_ends(input: &str) -> String {
     static ROW_RE: OnceLock<Regex> = OnceLock::new();
     static END_RE: OnceLock<Regex> = OnceLock::new();
     let rows = ROW_RE.get_or_init(|| Regex::new(r"(?i)<tr\b.*?</tr\s*>").unwrap());
-    let ends = END_RE.get_or_init(|| Regex::new(r"(?i)</(?:PARAGRAPH|p|div|li)\s*>|<br\s*/?>").unwrap());
+    let ends = END_RE.get_or_init(|| Regex::new(r"(?i)</(?:PARAGRAPH|p|div|li|h[1-6])\s*>|<br\s*/?>").unwrap());
     let single_line = input.split_whitespace().collect::<Vec<_>>().join(" ");
     let whole_rows = rows.replace_all(&single_line, |row: &regex::Captures| {
         format!("{}\n", ends.replace_all(&row[0], " "))

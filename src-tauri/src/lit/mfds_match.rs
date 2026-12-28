@@ -2,9 +2,11 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 mod markup;
+mod section;
 
 use super::strip_korean_salts;
-use markup::{mark_line_ends, strip_markup};
+use section::plain_lines;
+pub use section::slice_adverse_reactions_from_doc;
 
 /// 식약처 API·허가사항 HTML에서 자주 나오는 엔티티를 일반 텍스트로 되돌린다.
 /// `&nbsp;`가 그대로 남아 약물명 매칭과 화면 인용을 깨뜨리지 않게 한다.
@@ -57,39 +59,6 @@ pub fn decode_html_entities(input: &str) -> String {
 
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// 태그를 지우되 문단·표 행의 줄바꿈은 남긴 원문.
-fn plain_lines(markup: &str) -> Option<String> {
-    let text = decode_html_entities(&strip_markup(&mark_line_ends(markup)));
-    let lines: Vec<String> = text.lines().map(collapse_whitespace).filter(|line| !line.is_empty()).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-/// 허가사항에서 이상반응 항목 전체를 원문 그대로 꺼낸다. 어느 문장을 보여 줄지는 화면과 복사 글에서 고른다.
-/// 예전 허가사항은 항목 이름이 `부작용`이고, 일반의약품은 `…복용을 즉각 중지하고…` 항목에 이상반응을 적는다.
-pub fn slice_adverse_reactions_from_doc(xml_or_html: &str) -> Option<String> {
-    static ARTICLE_RE: OnceLock<Regex> = OnceLock::new();
-    let articles = ARTICLE_RE.get_or_init(|| {
-        Regex::new(r#"(?is)<ARTICLE[^>]*title=(?:"([^"]*)"|'([^']*)')[^>]*>(.*?)</ARTICLE>"#).unwrap()
-    });
-    for name in ["이상반응", "부작용", "즉각 중지"] {
-        let sections: Vec<String> = articles
-            .captures_iter(xml_or_html)
-            .filter(|caps| caps.get(1).or(caps.get(2)).is_some_and(|title| title.as_str().contains(name)))
-            .filter_map(|caps| plain_lines(&caps[3]))
-            .collect();
-        if !sections.is_empty() {
-            return Some(sections.join("\n"));
-        }
-    }
-    let pos = xml_or_html.find("이상반응")?;
-    let mut end = (pos + 4000).min(xml_or_html.len());
-    while !xml_or_html.is_char_boundary(end) && end < xml_or_html.len() {
-        end += 1;
-    }
-    let excerpt = plain_lines(&xml_or_html[pos..end])?;
-    Some(if end < xml_or_html.len() { format!("{excerpt} … (이하 생략)") } else { excerpt })
 }
 
 fn normalize_ko_units_and_space(raw: &str) -> String {
@@ -406,7 +375,7 @@ pub fn parse_data_go_kr_adverse(json: &serde_json::Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_html_entities, parse_data_go_kr_adverse_for, slice_adverse_reactions_from_doc};
+    use super::{decode_html_entities, parse_data_go_kr_adverse_for};
 
     #[test]
     fn decodes_html_entities_in_mfds_snippets_and_labels() {
@@ -434,17 +403,6 @@ mod tests {
         let doc = "<DOC><ARTICLE title=\"4. 이상반응\"><PARAGRAPH tagName=\"p\"><![CDATA[드물게(<0.1%) 과민반응, ANC < 500 보고]]></PARAGRAPH><PARAGRAPH><![CDATA[<b>두통</b>&nbsp;발생]]></PARAGRAPH></ARTICLE></DOC>";
         assert_eq!(snippet_of("NB_DOC_DATA", doc).as_deref(), Some("드물게(<0.1%) 과민반응, ANC < 500 보고\n두통 발생"));
         assert_eq!(snippet_of("seQesitm", "<p><![CDATA[발진(<1%)]]></p>").as_deref(), Some("발진(<1%)"));
-    }
-
-    #[test]
-    fn returns_the_whole_adverse_reaction_section_without_cutting() {
-        let filler = "<PARAGRAPH tagName=\"p\"><![CDATA[임상시험에서 이상반응은 대체로 경미하였다.]]></PARAGRAPH>".repeat(60);
-        let doc = |title: &str| format!("<ARTICLE title=\"2. 신중히 투여할 것\"><PARAGRAPH><![CDATA[천식 환자]]></PARAGRAPH></ARTICLE><ARTICLE title=\"{title}\">{filler}<PARAGRAPH tagName=\"p\"><![CDATA[9) 피부 : 드물게 두드러기]]></PARAGRAPH></ARTICLE><ARTICLE title=\"5. 일반적 주의\"><PARAGRAPH><![CDATA[운전 주의]]></PARAGRAPH></ARTICLE>");
-        for title in ["4. 이상반응", "3. 부작용", "4. 다음과 같을 경우 이 약의 복용을 즉각 중지하고 의사와 상의할 것"] {
-            let section = slice_adverse_reactions_from_doc(&doc(title)).unwrap();
-            assert_eq!(section.lines().count(), 61, "{title}");
-            assert_eq!(section.lines().last(), Some("9) 피부 : 드물게 두드러기"), "{title}");
-        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
 import { isOffTablePair, needsGradeCheck, representativeNote, representativePair } from '../domain/gradeStatus';
-import { exactLabelQuotes, isKoreanLabelItem } from '../domain/labelQuote';
+import { isKoreanLabelItem, matchLabelReactions } from '../domain/labelQuote';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
@@ -75,9 +75,9 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(validPairEvals);
   const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
   const reactionTerms = curCase.adrRows.map((row) => row.term);
-  // 허가사항은 보고한 이상반응 이름이 그대로 적힌 문장만 싣고, 없으면 출처 링크만 남긴다.
+  // 허가사항은 보고한 이상반응이 적힌 문장만 원문 그대로 싣고, 없으면 출처 링크만 남긴다.
   const refsTxt = curCase.evidence.map((e) => (
-    `[${e.drug}] ${e.sourceLabel}: ${isKoreanLabelItem(e) ? exactLabelQuotes(e, reactionTerms).join('\n') || e.url : e.quote}`
+    `[${e.drug}] ${e.sourceLabel}: ${isKoreanLabelItem(e) ? matchLabelReactions(e, reactionTerms).sentences.join('\n') || e.url : e.quote}`
   )).join('\n') || '없음';
   return {
     sections: [

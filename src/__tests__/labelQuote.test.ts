@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_REPORT_CONFIG, createBlankCase } from '../data/seedCases';
-import { exactLabelQuotes, isKoreanLabelItem, matchLabelReactions } from '../domain/labelQuote';
+import { isKoreanLabelItem, matchLabelReactions } from '../domain/labelQuote';
 import type { AdrCase, LiteratureItem } from '../types/adr';
 import { formatOfficialEvidenceBlock } from '../utils/chatPrompt';
 import { buildStepBContext } from '../utils/promptStages';
@@ -31,7 +31,6 @@ describe('허가사항에서 이상반응이 적힌 문장 고르기', () => {
     ['한 문단의 여러 문장 중 해당 문장', ['구역'], ['흔하게 구역이 나타날 수 있다.']],
     ['띄어쓰기가 다른 긴 이름', ['말초부종'], ['4) 전신 : 때때로 말초 부종, 가려움']],
   ])('%s: %j', (_name, terms, expected) => {
-    expect(exactLabelQuotes(label(), terms)).toEqual(expected);
     expect(matchLabelReactions(label(), terms)).toEqual({ sentences: expected, viaAlias: [], missing: [] });
   });
 
@@ -48,18 +47,17 @@ describe('허가사항에서 이상반응이 적힌 문장 고르기', () => {
     expect(matchLabelReactions(label({ quote }), [term])).toEqual({ sentences: [], viaAlias: [], missing: [term] });
   });
 
-  test('같은 뜻의 이름으로 찾은 문장은 무엇으로 찾았는지 남기고, 밖으로 내보내는 글에는 쓰지 않는다', () => {
+  test('같은 뜻의 이름으로 찾은 문장은 무엇으로 찾았는지 남긴다', () => {
     expect(matchLabelReactions(label(), ['오심', '소양증', '간효소 상승'])).toEqual({
       sentences: ['흔하게 구역이 나타날 수 있다.', '4) 전신 : 때때로 말초 부종, 가려움'],
       viaAlias: [{ term: '오심', alias: '구역' }, { term: '소양증', alias: '가려움' }],
       missing: ['간효소 상승'],
     });
-    expect(exactLabelQuotes(label(), ['오심', '소양증'])).toEqual([]);
   });
 
   test('부정하는 문장도 고치지 않고 그대로 가져온다', () => {
     const quote = '이상반응은 경미하였다. 임상시험에서 두드러기는 보고되지 않았다.';
-    expect(exactLabelQuotes(label({ quote }), ['두드러기'])).toEqual(['임상시험에서 두드러기는 보고되지 않았다.']);
+    expect(matchLabelReactions(label({ quote }), ['두드러기']).sentences).toEqual(['임상시험에서 두드러기는 보고되지 않았다.']);
   });
 
   test('링크만 있는 항목, DUR 안내, 영문 라벨은 허가사항 문장으로 다루지 않는다', () => {
@@ -87,12 +85,18 @@ describe('앱이 쓰는 글', () => {
     expect(opinionOf(['두드러기'], [label({ quote })])).toContain('보고되지 않았다. / 시판 후 두드러기가 보고되었다.');
   });
 
-  test.each([['간효소 상승'], ['오심']])('이름이 그대로 없으면 기재가 확인됐다고 쓰지 않는다: %s', (term) => {
-    expect(opinionOf([term], [label()])).not.toMatch(/허가사항|기재/);
+  test('같은 허가사항을 두 곳에서 가져와도 같은 문장을 한 번만 인용한다', () => {
+    const opinion = opinionOf(['두드러기'], [label(), label({ role: '1순위 · 약학정보원 / 식약처', sourceLabel: '합성약 A 상세 ↗' })]);
+    expect(opinion.split(URTICARIA)).toHaveLength(2);
   });
 
-  test('참고문헌 복사 글에는 이름이 그대로 적힌 문장만 넣고, 없으면 출처 링크만 남긴다', () => {
+  test('해당 문장이 없으면 기재가 확인됐다고 쓰지 않는다', () => {
+    expect(opinionOf(['간효소 상승'], [label()])).not.toMatch(/허가사항|기재/);
+  });
+
+  test('참고문헌 복사 글에는 같은 뜻으로 적힌 문장까지 원문 그대로 넣고, 없으면 출처 링크만 남긴다', () => {
     expect(refsOf(['두드러기'])).toBe(`[합성약 A] 의약품안전나라 · 합성약 A ↗: ${URTICARIA}`);
-    expect(refsOf(['오심'])).toBe('[합성약 A] 의약품안전나라 · 합성약 A ↗: https://example.test/label');
+    expect(refsOf(['오심'])).toBe('[합성약 A] 의약품안전나라 · 합성약 A ↗: 흔하게 구역이 나타날 수 있다.');
+    expect(refsOf(['간효소 상승'])).toBe('[합성약 A] 의약품안전나라 · 합성약 A ↗: https://example.test/label');
   });
 });
