@@ -163,6 +163,8 @@ export interface PairEval {
   scaleConflict?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
+  /** 표 밖 쌍(id가 off_)을 만들 때의 표 이름들. 이름이 달라지면 그 쌍은 이어 쓰지 않는다. */
+  tableNames?: string;
 }
 
 export interface EvalSummary {

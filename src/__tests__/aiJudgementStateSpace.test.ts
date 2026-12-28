@@ -2,9 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS } from '../domain/causalityScoring';
-import { ruleOrigin } from '../domain/gradeStatus';
+import { representativePair, ruleOrigin } from '../domain/gradeStatus';
 import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
+import { buildKaersReportText } from '../workspace/kaersReportText';
 import { buildPairEvalsForCase, replaceAiPairEvals } from '../workspace/pairEvaluation';
 import { choosePairWho } from '../workspace/whoChoice';
 
@@ -137,5 +138,50 @@ describe('AI 판단 보존: 상태 전이', () => {
     const twice = await recalculate(once);
     expect(twice.evalSummary.pairEvals).toEqual(once.evalSummary.pairEvals);
     expect(only(twice).who).toBe(PROBABLE);
+  });
+});
+
+describe('AI 판단 보존: 사례 등급의 쌍은 복사 글에 있다', () => {
+  const drugRow = (drug: string) => ({ ...caseOf(TABLE[0]).suspectRows[0], drug, action: '투여중지', rechallenge: '모름' });
+  const reaction = (term: string) => ({ ...caseOf(TABLE[0]).adrRows[0], term, startDate: '2026-03-04', outcome: '회복됨' });
+  /** 표의 모양: 의심약 0·1·2개(같은 약 두 행 포함)와 병용약, 이상반응 0·1·2건. */
+  const TABLES = [['합성약 A'], ['합성약 A', '합성약 B'], ['합성약 A', '합성약 A'], []].flatMap((drugs) => [['발진'], ['발진', '두통'], []].map((terms) => ({ drugs, terms })));
+  const NAMES = [
+    ['발진', '합성약 A'], ['발진', '합성성분 에이'], ['발진', '합성약 Z'], ['간수치 상승', '합성약 A'], ['발진', '합성약 C'],
+    ['발진', ''], ['피부 발진', '합성약 A'], ['발진', '합성약 A 100mg'], ['두드러기', '합성약 Z'],
+  ] as const;
+  const EDITS: ((c: AdrCase) => AdrCase)[] = [
+    (c) => c,
+    (c) => ({ ...c, adrRows: c.adrRows.slice(1) }),
+    (c) => ({ ...c, suspectRows: [drugRow('합성약 D')] }),
+    (c) => ({ ...c, concomRows: [] }),
+  ];
+  const recalculate = (c: AdrCase) => applyCaseCausalityFromFacts(c, 'clinical', DEFAULT_REPORT_CONFIG);
+
+  test('표 모양 × AI 이름 × 표 AI 쌍 유무 × 표 수정', async () => {
+    const broken: string[] = [];
+    let fromPair = 0;
+    for (const { drugs, terms } of TABLES) {
+      for (const [term, drug] of NAMES) {
+        for (const tableGrade of ['', GRADES[2]]) {
+          const incoming = [{ ...aiPair(GRADES[0]), term, drug }, ...(tableGrade ? [aiPair(tableGrade)] : [])];
+          const start = {
+            ...caseOf(TABLE[0]), adrRows: terms.map(reaction), suspectRows: drugs.map(drugRow),
+            concomRows: [{ ...drugRow('합성약 C'), note: '' }],
+          } as unknown as AdrCase;
+          const first = await recalculate({ ...start, evalSummary: { ...start.evalSummary, pairEvals: replaceAiPairEvals(incoming) } });
+          for (const [edit, apply] of EDITS.entries()) {
+            const c = edit === 0 ? first : await recalculate(apply(first));
+            const pair = representativePair(c.evalSummary.pairEvals);
+            if (!pair || c.evalSummary.who !== pair.who) continue;
+            fromPair += 1;
+            const line = `- ${pair.drug || '의심약 미지정'} — ${pair.term}: WHO-UMC ${pair.who}`;
+            if (!buildKaersReportText(c).allText.includes(line)) broken.push(`${drugs.join('+')}|${terms.join('+')}|${term}/${drug}|${tableGrade}|수정${edit} → ${line}`);
+          }
+        }
+      }
+    }
+    expect(broken.slice(0, 5), `${broken.length}건`).toEqual([]);
+    expect(fromPair).toBeGreaterThan(400);
   });
 });

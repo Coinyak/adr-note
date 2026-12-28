@@ -6,13 +6,13 @@ import { hasExplicitRecoveryEvidence, selectPairScopedDetail } from '../domain/t
 
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
-import { uniqueRepresentativePair } from '../domain/gradeStatus';
+import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
 import { summaryConflict } from '../domain/summaryValidity';
 import { resolvePairScale } from './pairScale';
-import { offTablePairEval, splitOffTablePairs } from './offTablePairs';
+import { offTablePairEval, splitOffTablePairs, tableNamesOf } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
 import { NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
 import {
@@ -176,6 +176,17 @@ function hasPairSpecificTestPositive(
     || (singlePairCase && hasLockedKorSpecificTestPositive(c.evalSummary.korItems));
 }
 
+/** 지금 문서가 말하는 쌍. 표의 행 쌍과 AI가 적은 표 밖 쌍이며, 지운 행이나 이름이 바뀐 표의 옛 평가는 뺀다. */
+export function listedPairEvals(c: AdrCase): PairEval[] {
+  const { terms, drugs, key } = tableNamesOf(c, normalizePairPart);
+  const hasSuspect = c.suspectRows.some((row) => !isPlaceholderText(row.drug));
+  return (c.evalSummary.pairEvals ?? []).filter((pair) => {
+    if (isOffTablePair(pair)) return pair.tableNames === undefined || pair.tableNames === key;
+    const drug = normalizePairPart(pair.drug || '');
+    return terms.includes(normalizePairPart(pair.term || '')) && (drug ? drugs.includes(drug) : !hasSuspect);
+  });
+}
+
 /**
  * 대표 쌍의 이상반응 행과 약물 행. 쌍 평가가 없으면 이상반응 1건·의심약 1건 이하일 때만 특정한다.
  * 소유 쌍이나 약물을 명확히 식별할 수 없으면 첫 의심약으로 대체하지 않고 null을 반환한다.
@@ -188,7 +199,8 @@ export function resolveRepresentativeRows(c: AdrCase, activePairs: readonly Pair
     return { pair: null, adr: realAdrs[0], suspect: realSuspects[0] ?? null };
   }
   const repPair = uniqueRepresentativePair(activePairs);
-  if (!repPair) return null;
+  // 표 밖 쌍이 대표면 표의 어느 행도 그 쌍의 근거가 아니다.
+  if (!repPair || isOffTablePair(repPair)) return null;
   const adrKey = normalizePairPart(repPair.term);
   const matchedAdrs = realAdrs.filter((r) => normalizePairPart(r.term) === adrKey);
   if (matchedAdrs.length !== 1) return null;
@@ -237,7 +249,7 @@ export async function buildPairEvalsForCase(
   const rows = c.adrRows.filter((r) => !isPlaceholderText(r.term));
   const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
   const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-  const { rowPairs: prevList, offTable } = splitOffTablePairs(c, prevPairs || [], normalizePairPart, (drug) => matchDrugForPair(drugs, drug));
+  const { rowPairs: prevList, offTable, tableNames } = splitOffTablePairs(c, prevPairs || [], normalizePairPart, (drug) => matchDrugForPair(drugs, drug));
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
@@ -387,5 +399,5 @@ export async function buildPairEvalsForCase(
       });
     }
   }
-  return dedupePairEvals([...out, ...offTable.map(offTablePairEval)]);
+  return dedupePairEvals([...out, ...offTable.map((pair, index) => offTablePairEval(pair, index, tableNames))]);
 }
