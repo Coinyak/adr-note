@@ -37,7 +37,6 @@ export const PairEvalListItem: React.FC<{
             {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>}
             {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
-            {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
             )}

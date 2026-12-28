@@ -24,7 +24,7 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                       ...p,
                       concomRows: [
                         ...p.concomRows,
-                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '용량변경없음', note: '' },
+                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', meddraCode: '', action: '', note: '' },
                       ],
                     }))
                   }
@@ -196,6 +196,7 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
                             }}
                           >
+                            <option value="">선택 안 함</option>
                             {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                           </WrappedCellSelect>
                         </td>
