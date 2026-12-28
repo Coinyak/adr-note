@@ -24,17 +24,44 @@ function splitLong(sentence: string): string[] {
   return [...parts, rest];
 }
 
+const labelLines = (quote: string) => quote.trim().replace(/^“|”$/g, '').split('\n');
+const isTableRow = (line: string) => line.startsWith('|');
+
 function wholeSentences(quote: string): string[] {
-  const text = quote.trim().replace(/^“|”$/g, '');
-  const segmenter = new Intl.Segmenter(/[가-힣]/.test(text) ? 'ko' : 'en', { granularity: 'sentence' });
-  return text.split('\n')
-    .flatMap((line) => Array.from(segmenter.segment(line), ({ segment }) => segment.trim()))
+  const segmenter = new Intl.Segmenter(/[가-힣]/.test(quote) ? 'ko' : 'en', { granularity: 'sentence' });
+  return labelLines(quote)
+    .flatMap((line) => isTableRow(line) ? [line.trim()] : Array.from(segmenter.segment(line), ({ segment }) => segment.trim()))
     .filter(Boolean);
 }
 
 /** 라벨 원문을 문장으로 나눈다. AI가 고를 번호와 화면에 보여 줄 문장이 여기서 나온다. */
 export function labelSentences(quote: string): string[] {
   return wholeSentences(quote).flatMap(splitLong);
+}
+
+const tableCells = (row: string) => row.split('|').slice(1, -1).map((cell) => cell.trim());
+
+/** 제목이 표 안에 없으면 표 바로 위의 줄을 준다. `위약군에서만 보고된 이상반응` 같은 제목이 여기에 있다. */
+export function lineAboveTable(sentences: readonly string[], index: number): string | null {
+  const above = sentences[index - 1];
+  const startsTable = above !== undefined && isTableRow(sentences[index]) && !isTableRow(above);
+  return startsTable && tableCells(sentences[index]).length > 1 ? above : null;
+}
+
+/**
+ * 표의 행은 숫자와 칸만으로 뜻을 알 수 없으므로 그 표의 제목과 머리글 행을 원문에서 찾아 붙인다.
+ * 칸이 하나뿐인 행은 제목이고, 글이 두 칸 이상인 첫 행이 머리글이다. 머리글이 여러 줄이면 병합된 첫 칸이 아래 줄에도 같은 말로 적혀 있다.
+ */
+function tableHeading(lines: readonly string[], row: string): string[] {
+  const at = isTableRow(row) ? lines.indexOf(row) : -1;
+  if (at < 0) return [];
+  let first = at;
+  while (first > 0 && isTableRow(lines[first - 1]) && tableCells(lines[first]).length > 1) first -= 1;
+  let end = first;
+  while (end < at && tableCells(lines[end]).filter(Boolean).length < 2) end += 1;
+  const [name] = tableCells(lines[end]);
+  do end += 1; while (end < at && tableCells(lines[end])[0] === name);
+  return lines.slice(first, Math.min(end, at));
 }
 
 /** AI가 답한 말이 문장에 적힌 자리. 낱말의 앞부분부터 맞아야 한다. `AST`는 `Gastric`에, `두통`은 `편두통`에 있는 말이 아니다. */
@@ -48,6 +75,8 @@ export function findWord(sentence: string, word: string): { start: number; end: 
 
 export interface LabelQuote {
   sentence: string;
+  /** 문장이 표의 행이면 그 표의 제목과 머리글. 바로 앞에 보여 준 행과 같은 표이면 비운다. */
+  heading: string[];
   /** 이 문장에서 보고한 이상반응에 해당하는 말. 화면에서 색으로 표시한다. */
   words: string[];
 }
@@ -72,9 +101,16 @@ export function matchLabelReactions(item: LabelItem, terms: readonly string[]): 
   }
   const quotes = new Map<string, LabelQuote>();
   for (const { pick } of [...ranked.filter((entry) => entry.exact), ...ranked.filter((entry) => !entry.exact)]) {
-    const quote = quotes.get(pick.sentence) ?? { sentence: pick.sentence, words: [] };
+    const quote = quotes.get(pick.sentence) ?? { sentence: pick.sentence, heading: [], words: [] };
     if (!quote.words.includes(pick.word)) quote.words.push(pick.word);
     quotes.set(pick.sentence, quote);
+  }
+  const lines = labelLines(item.quote);
+  let shown = '';
+  for (const quote of quotes.values()) {
+    const heading = tableHeading(lines, quote.sentence);
+    if (heading.join('\n') !== shown) quote.heading = heading;
+    shown = heading.join('\n');
   }
   return { quotes: [...quotes.values()], missing };
 }
@@ -82,7 +118,9 @@ export function matchLabelReactions(item: LabelItem, terms: readonly string[]): 
 /** 밖으로 내보내는 글에 쓸 문장. 긴 문장을 나눈 조각은 `위약군에서만` 같은 조건이 떨어져 나갔을 수 있어 뺀다. */
 export function exportableLabelSentences(item: LabelItem, terms: readonly string[]): string[] {
   const whole = new Set(wholeSentences(item.quote));
-  return matchLabelReactions(item, terms).quotes.map(({ sentence }) => sentence).filter((sentence) => whole.has(sentence));
+  return matchLabelReactions(item, terms).quotes
+    .filter(({ sentence }) => whole.has(sentence))
+    .map(({ heading, sentence }) => [...heading, sentence].join('\n'));
 }
 
 /** 다시 조회한 라벨의 원문이 같으면 앞서 고른 문장을 이어 쓴다. */

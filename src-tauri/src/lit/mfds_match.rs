@@ -6,6 +6,7 @@ mod section;
 
 use super::strip_korean_salts;
 use section::plain_lines;
+pub(super) use section::plain_lines_with_cells;
 pub use section::slice_adverse_reactions_from_doc;
 
 /// 식약처 API·허가사항 HTML에서 자주 나오는 엔티티를 일반 텍스트로 되돌린다.
@@ -74,7 +75,7 @@ fn normalize_ko_units_and_space(raw: &str) -> String {
     replaced.to_lowercase()
 }
 
-fn extract_strength_token(text: &str) -> Option<String> {
+pub(super) fn extract_strength_token(text: &str) -> Option<String> {
     let norm = normalize_ko_units_and_space(text);
     let re = Regex::new(r"(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|iu)(?:\s*/\s*(\d+(?:\.\d+)?)\s*(ml|l))?").ok()?;
     let caps = re.captures(&norm)?;

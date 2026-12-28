@@ -37,7 +37,7 @@ export const LabelQuote: React.FC<LabelQuoteProps> = ({ item, terms, foldSource 
     <>
       {quotes.length > 0 && (
         <div className="lit-quote">
-          {quotes.map((quote, index) => <React.Fragment key={quote.sentence}>{index > 0 && '\n'}{markWords(quote)}</React.Fragment>)}
+          {quotes.map((quote, index) => <React.Fragment key={quote.sentence}>{index > 0 && '\n'}{quote.heading.map((line) => `${line}\n`)}{markWords(quote)}</React.Fragment>)}
         </div>
       )}
       {!folded && <div className="lit-quote">{item.quote}</div>}

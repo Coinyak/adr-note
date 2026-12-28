@@ -64,6 +64,19 @@ describe('라벨에서 이상반응 문장을 AI가 고르기', () => {
     expect(readLabelPicks('찾지 못했습니다', batchOf('가'), ['오심']).size).toBe(0);
   });
 
+  test('한 칸에 함께 적힌 이상반응을 AI가 나눠 답하면 모두 그 칸의 문장으로 받는다', async () => {
+    const quote = '소화기 : 구역\n피부 : 가려움증\n전신 : 발열\n신장 : 신손상';
+    const together = '오심, 가려움, 발열';
+    const ask = async (terms: string[], answer: unknown) => (await run(caseOf(terms, [item({ quote })]), async () => reply(answer)))?.[0].reactionQuotes;
+    expect(await ask([together], { 오심: ['1-1 구역'], 가려움: ['1-2 가려움증'], 발열: ['1-3 발열'] })).toEqual({
+      [together]: [{ sentence: '소화기 : 구역', word: '구역' }, { sentence: '피부 : 가려움증', word: '가려움증' }, { sentence: '전신 : 발열', word: '발열' }],
+    });
+    // 일부만 답했을 수 있으므로 없다고 굳히지 않고, 따로 물은 이름이나 칸에 없는 이름의 답은 빌려 쓰지 않는다.
+    expect(await ask([together], { 오심: [] })).toBeUndefined();
+    expect(await ask(['급성 신손상', '신손상'], { 신손상: ['1-4 신손상'] })).toEqual({ 신손상: [{ sentence: '신장 : 신손상', word: '신손상' }] });
+    expect(await ask([together], { 두통: ['1-1 구역'] })).toBeUndefined();
+  });
+
   test('한 라벨의 답이 틀렸으면 그 라벨만 못 찾은 것으로 굳히지 않는다', async () => {
     const evidence = await run(caseOf(['오심'], [item(), fda]), async () => reply({ 오심: ['1-1 구역', '2-9 nausea'] }));
     expect(evidence?.map((entry) => entry.reactionQuotes)).toEqual([{ 오심: [{ sentence: '1) 소화기 : 구역', word: '구역' }] }, undefined]);
@@ -90,6 +103,15 @@ describe('라벨에서 이상반응 문장을 AI가 고르기', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][0].userPrompt).toContain('위약군에서만 관찰된');
     expect(send.mock.calls[1][0].userPrompt).toContain('2-301 299) 구역');
+  });
+
+  test('표 안에 제목이 없으면 바로 위의 줄을 표에 붙여 보낸다', () => {
+    const sentences = ['위약군에서만 보고된 이상반응', '| 기관계 | 이상반응 |', '| 피부 | 발진 |', 'See Table 2.', '| Table 2: Reactions |', '| Reaction | % |'];
+    const [{ prompt }] = buildLabelBatches([{ drug: '합성약', quote: '', sentences }], ['발진']);
+    expect(prompt.slice(prompt.indexOf('[라벨 1'))).toBe([
+      '[라벨 1: 합성약]', '1-1 위약군에서만 보고된 이상반응', '[표: 위약군에서만 보고된 이상반응]', '1-2 | 기관계 | 이상반응 |', '1-3 | 피부 | 발진 |',
+      '1-4 See Table 2.', '1-5 | Table 2: Reactions |', '1-6 | Reaction | % |',
+    ].join('\n'));
   });
 
   test('이상반응을 더해 다시 물어도 이미 찾은 문장을 지우거나 바꾸지 않는다', async () => {

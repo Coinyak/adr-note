@@ -42,6 +42,21 @@ describe('라벨을 문장으로 나누기', () => {
     expect(labelSentences(unbroken)).toEqual([unbroken]);
   });
 
+  test('표의 행은 나누지 않고, 고른 행에 그 표의 제목과 머리글을 붙인다', () => {
+    const english = ['| Table 2: Reactions in ≥2% of Patients |', '| Reaction | Placebo N=382 % | Drug N=283 % |', '| Headache | 5.0 | 4.9 |', '| Nausea | 3.1 | 3.5 |'];
+    const next = ['| Table 3: Laboratory changes |', '| Test | Drug % |', '| Liver | |', '| ALT increased | 2.2 |'];
+    const korean = ['| 발현부위 | 발현빈도 | |', '| 발현부위 | 흔하게 | 드물게 |', '| 피부 | 가려움증 | 두드러기 |'];
+    const quote = [...english, ...next, '알려지지 않음 (추정할 수 없다.)', ...korean].join('\n');
+    expect(labelSentences(quote)).toEqual(quote.split('\n'));
+    const picked = fda({ quote: `“${quote}”`, reactionQuotes: {
+      두통: [{ sentence: english[2], word: 'Headache' }], 오심: [{ sentence: english[3], word: 'Nausea' }],
+      간효소상승: [{ sentence: next[3], word: 'ALT increased' }], 가려움: [{ sentence: korean[2], word: '가려움증' }],
+    } });
+    expect(exportableLabelSentences(picked, ['두통', '오심', '간효소상승', '가려움'])).toEqual([
+      english.slice(0, 3).join('\n'), english[3], [next[0], next[1], next[3]].join('\n'), korean.join('\n'),
+    ]);
+  });
+
   test('라벨 본문만 대상이다', () => {
     expect([label(), fda()].map(isLabelItem)).toEqual([true, true]);
     expect([
@@ -57,13 +72,13 @@ describe('이상반응이 적힌 문장', () => {
       '간효소 상승': [{ sentence: LIVER, word: 'AST, ALT의 상승' }], 두드러기: [{ sentence: URTICARIA, word: '두드러기' }], 발열: [],
     } });
     expect(matchLabelReactions(picked, ['간효소 상승', '두드러기', '발열'])).toEqual({
-      quotes: [{ sentence: URTICARIA, words: ['두드러기'] }, { sentence: LIVER, words: ['AST, ALT의 상승'] }], missing: ['발열'],
+      quotes: [{ sentence: URTICARIA, heading: [], words: ['두드러기'] }, { sentence: LIVER, heading: [], words: ['AST, ALT의 상승'] }], missing: ['발열'],
     });
   });
 
   test('한 문장에 여러 이상반응이 있으면 문장은 한 번만 보여 주고 말을 모두 표시한다', () => {
     const picked = label({ reactionQuotes: { 두드러기: [{ sentence: URTICARIA, word: '두드러기' }], 홍조: [{ sentence: URTICARIA, word: '홍반' }] } });
-    expect(matchLabelReactions(picked, ['두드러기', '홍조']).quotes).toEqual([{ sentence: URTICARIA, words: ['두드러기', '홍반'] }]);
+    expect(matchLabelReactions(picked, ['두드러기', '홍조']).quotes).toEqual([{ sentence: URTICARIA, heading: [], words: ['두드러기', '홍반'] }]);
   });
 
   test('앱은 문장을 스스로 찾지 않는다. AI가 없다고 답한 이상반응만 못 찾은 것으로 적는다', () => {

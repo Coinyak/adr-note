@@ -1,7 +1,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use super::markup::{mark_line_ends, strip_markup};
+use super::markup::{mark_line_ends, mark_table_cells, strip_markup};
 use super::{collapse_whitespace, decode_html_entities};
 
 /// 태그를 지우되 문단·표 행의 줄바꿈은 남긴 원문.
@@ -9,6 +9,11 @@ pub(super) fn plain_lines(markup: &str) -> Option<String> {
     let text = decode_html_entities(&strip_markup(&mark_line_ends(markup)));
     let lines: Vec<String> = text.lines().map(collapse_whitespace).filter(|line| !line.is_empty()).collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// 표의 칸까지 나눈 원문. 화면 배치에도 표를 쓰는 웹페이지에는 쓰지 않는다.
+pub(in crate::lit) fn plain_lines_with_cells(markup: &str) -> Option<String> {
+    plain_lines(&mark_table_cells(markup))
 }
 
 /// 허가사항에서 이상반응 항목 전체를 원문 그대로 꺼낸다. 어느 문장을 보여 줄지는 화면과 복사 글에서 고른다.
@@ -22,7 +27,7 @@ pub fn slice_adverse_reactions_from_doc(xml_or_html: &str) -> Option<String> {
         let sections: Vec<String> = articles
             .captures_iter(xml_or_html)
             .filter(|caps| caps.get(1).or(caps.get(2)).is_some_and(|title| title.as_str().contains(name)))
-            .filter_map(|caps| plain_lines(&caps[3]))
+            .filter_map(|caps| plain_lines_with_cells(&caps[3]))
             .collect();
         if !sections.is_empty() {
             return Some(sections.join("\n"));

@@ -1,5 +1,5 @@
 import type { AdrCase, LabelQuotePick, LiteratureItem, LlmConfig } from '../../types/adr';
-import { carryReactionQuotes, findWord, isLabelItem, isSameWord, labelSentences } from '../../domain/labelQuote';
+import { carryReactionQuotes, findWord, isLabelItem, isSameWord, labelSentences, lineAboveTable } from '../../domain/labelQuote';
 import { collectPatientNames, collectStructuredPhiTerms, isCloudRecipientNeedingConfirmation } from '../../utils/phiMask';
 import { WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
 import type { LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
@@ -44,7 +44,11 @@ export function buildLabelBatches(labels: readonly NumberedLabel[], terms: reado
   const batches: { blocks: string[]; used: number; sentences: LabelBatch['sentences'] }[] = [];
   labels.forEach((label, index) => {
     const lines = label.sentences.map((sentence, order) => ({ id: `${index + 1}-${order + 1}`, sentence }));
-    const block = [`[라벨 ${index + 1}: ${label.drug}]`, ...lines.map(({ id, sentence }) => `${id} ${sentence}`)].join('\n');
+    const block = [`[라벨 ${index + 1}: ${label.drug}]`, ...lines.flatMap(({ id, sentence }, order) => {
+      // 표만 떼어 읽으면 위약군의 표인지 알 수 없으므로 바로 위의 줄을 표에 붙여 보여 준다.
+      const above = lineAboveTable(label.sentences, order);
+      return above ? [`[표: ${above}]`, `${id} ${sentence}`] : [`${id} ${sentence}`];
+    })].join('\n');
     let batch = batches[batches.length - 1];
     if (!batch || batch.used + block.length > maxChars) batch = batches[batches.push({ blocks: [], used: 0, sentences: new Map() }) - 1];
     batch.blocks.push(block);
@@ -61,17 +65,22 @@ export interface LabelAnswer {
   picks: (LabelQuotePick & { label: number })[];
   /** 번호나 말이 맞지 않는 답이 섞여 있었다. 문장이 남지 않은 라벨을 없다고 볼 수 없다. */
   doubtful: boolean;
+  /** 한 칸에 적힌 여러 이상반응을 AI가 나눠 답한 이름의 수. */
+  names?: number;
 }
 
 /**
  * 이상반응별로 고른 문장을 읽는다. 답한 말이 그 번호의 문장에 실제로 있어야 받는다. 없으면 번호를 잘못 고른 답이다.
  * 빈 배열은 찾아봤지만 없었다는 답이고, 배열이 아니면 답하지 않은 것이다.
+ * 한 칸에 `오심, 가려움`처럼 함께 적혀 있으면 AI는 이름을 나눠 답한다. 그 칸에 적힌 이름이면 모두 그 칸의 답으로 받는다.
  */
 export function readLabelPicks(reply: string, batch: Pick<LabelBatch, 'sentences'>, terms: readonly string[]): Map<string, LabelAnswer> {
   const parsed = extractJsonFromReply(reply);
   const answers = new Map<string, LabelAnswer>();
   for (const term of terms) {
-    const values = parsed?.[term];
+    const parts = Array.isArray(parsed?.[term]) ? [] : Object.entries(parsed ?? {})
+      .flatMap(([name, value]) => Array.isArray(value) && !terms.includes(name) && findWord(term, name) ? [value as unknown[]] : []);
+    const values: unknown = parts.length > 0 ? parts.flat() : parsed?.[term];
     if (!Array.isArray(values)) continue;
     const picks = values.flatMap((value) => {
       const match = /^\s*(\d+-\d+)\s+(.+)$/.exec(String(value));
@@ -79,7 +88,9 @@ export function readLabelPicks(reply: string, batch: Pick<LabelBatch, 'sentences
       const at = found && findWord(found.sentence, match[2]);
       return found && at ? [{ ...found, word: found.sentence.slice(at.start, at.end) }] : [];
     });
-    answers.set(term, { picks, doubtful: picks.length < values.length });
+    const doubtful = picks.length < values.length;
+    // 나눠 답한 이름이 칸 전체를 덮는지는 알 수 없으므로, 찾은 문장이 없어도 없다고 저장하지 않는다.
+    answers.set(term, parts.length > 0 ? { picks, doubtful: true, names: parts.length } : { picks, doubtful });
   }
   return answers;
 }
@@ -90,7 +101,7 @@ function picksForLabel(answer: LabelAnswer | undefined, label: number, term: str
   const picks = answer.picks.filter((pick) => pick.label === label)
     .sort((left, right) => Number(isSameWord(right.word, term)) - Number(isSameWord(left.word, term)));
   if (picks.length === 0) return answer.doubtful ? null : [];
-  const kept = [...new Set(picks.map(({ sentence }) => sentence))].slice(0, MAX_QUOTES_PER_LABEL);
+  const kept = [...new Set(picks.map(({ sentence }) => sentence))].slice(0, MAX_QUOTES_PER_LABEL * (answer.names ?? 1));
   return picks.filter(({ sentence }) => kept.includes(sentence)).map(({ sentence, word }) => ({ sentence, word }));
 }
 
