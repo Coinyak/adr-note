@@ -1,6 +1,5 @@
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, EditQuestionItem } from '../../types/adr';
-import type { buildTemporalWhatIfMatrix } from '../causalityRules';
 
 export type VerifierCode = 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6';
 
@@ -67,17 +66,6 @@ export interface RowWithSpans {
   sae?: string;
 }
 
-export interface ComparisonCard {
-  kind: 'llm_vs_rule';
-  scope: string;
-  llmGrade: string;
-  ruleGrade: string;
-  llmSpans: string[];
-  missingCriteria: string[];
-  whatIf: ReturnType<typeof buildTemporalWhatIfMatrix>;
-  actionable: 'choose';
-}
-
 export interface Tier1AuditInput {
   facts: ClinicalFactsPayload;
   /** AI 판정의 오류 차단에만 쓰는 표·답변·잠금 기준 사실. 생략 시 facts를 사용한다. */
@@ -86,6 +74,11 @@ export interface Tier1AuditInput {
   aiKorItems?: readonly CausalityChecklistItem[];
   lockedKorItems?: readonly CausalityChecklistItem[];
   alternativeCauseAnswered?: boolean;
+  /** AI 등급의 소유 쌍. 하나로 특정될 때만 준다. */
+  pairKey?: string;
+  /** 표의 재투여 칸과 AI의 재투여 문항. 여기에 재발이 있으면 '재발 미확인 Certain'으로 보지 않는다. */
+  suspectRows?: readonly { drug?: unknown; rechallenge?: unknown }[];
+  aiPairs?: readonly { drug?: string; korItems?: readonly CausalityChecklistItem[]; naranjoItems?: readonly CausalityChecklistItem[] }[];
   ruleWho?: string;
   aiWho?: string;
   ruleEval?: { who: string };
@@ -94,9 +87,7 @@ export interface Tier1AuditInput {
   policy?: 'clinical' | 'strict';
 }
 
-export interface Tier1AuditResult extends VerificationResult {
-  cards: ComparisonCard[];
-}
+export type Tier1AuditResult = VerificationResult;
 
 export interface ParityConflict {
   pairKey: string;
@@ -161,6 +152,8 @@ export interface CrossVerificationInput {
   facts?: ClinicalFactsPayload;
   authoritativeFacts?: ClinicalFactsPayload;
   aiKorItems?: readonly CausalityChecklistItem[];
+  aiPairs?: Tier1AuditInput['aiPairs'];
+  pairKey?: string;
   lockedKorItems?: readonly CausalityChecklistItem[];
   alternativeCauseAnswered?: boolean;
   spans?: readonly SpanLike[];
@@ -185,7 +178,6 @@ export interface CrossVerificationOutput {
   ok: boolean;
   results: VerificationResult[];
   violations: VerificationViolation[];
-  cards: ComparisonCard[];
   isolatedRowKeys: string[];
   questions: EditQuestionItem[];
   badges: CitationBadge[];

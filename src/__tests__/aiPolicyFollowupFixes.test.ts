@@ -74,58 +74,27 @@ describe('PR #219 후속 4건 합성 회귀 테스트', () => {
     expect(applied.guardrailWarnings.some((w) => w.includes('근거가 없습니다'))).toBe(false);
   });
 
-  test('2) 문항 없는 고점 요약(9/5)은 역전·호전없음·질환 모순 시 척도별 미평가+안내(미응답 아님), 정정·무모순·저점은 보존+안내', async () => {
+  test('2) 문항 없는 고점 요약은 역전·호전없음·질환 원인이 있어도 AI가 쓴 그대로 두고, 등급 안내만 붙인다', async () => {
     const summaryOnly = {
       id: 'ai_sum', term: '발진', drug: '합성약 A',
       who: 'Probable (상당히 확실함)', kor: '9점 (Probable)', naranjo: '5점 (Probable)',
       ctcae: 'CTCAE G1 · 비중대', sae: '비중대', outcome: '회복됨',
     };
-    const cases: Array<[string, AdrCase]> = [
-      ['표 날짜 역전', makeCase({ suspectRows: [makeSuspect({ startDate: '2026-01-10' })] })],
-      ['평가자 호전 없음', makeCase({ editQuestionItems: [answerQuestion('dechallenge', 'no')] })],
-      ['평가자 질환 원인', makeCase({ editQuestionItems: [answerQuestion('alternative_cause', 'disease')] })],
+    const cases: Array<[string, AdrCase, string]> = [
+      ['표 날짜 역전', makeCase({ suspectRows: [makeSuspect({ startDate: '2026-01-10' })] }), '투약 전에'],
+      ['평가자 호전 없음', makeCase({ editQuestionItems: [answerQuestion('dechallenge', 'no')] }), '중단 후 호전 없음'],
+      ['평가자 질환 원인', makeCase({ editQuestionItems: [answerQuestion('alternative_cause', 'disease')] }), '다른 원인'],
     ];
-    for (const [label, target] of cases) {
+    for (const [label, target, reason] of cases) {
       const [pair] = await buildPairEvalsForCase(target, 'clinical', [summaryOnly]);
-      expect([pair.kor, pair.naranjo], label).toEqual(['미평가', '미평가']);
-      expect(pair.scaleConflict, label).toContain('한국형: 확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
-      expect(pair.scaleConflict, label).toContain('Naranjo: 확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
-      expect(pair.gradeConflict, label).not.toContain('척도 미응답');
-      expect([pair.aiKor, pair.aiNaranjo], label).toEqual(['9점 (Probable)', '5점 (Probable)']);
+      expect([pair.who, pair.kor, pair.naranjo, pair.korItems], label).toEqual([summaryOnly.who, '9점 (Probable)', '5점 (Probable)', undefined]);
+      expect(pair.gradeConflict, label).toContain(reason);
+      expect(pair.scaleConflict, label).toBeUndefined();
     }
-
-    // 날짜 역전 저장/재열람 후 정정하면 원답(9/5)을 복원하고 총점만 제시됨 안내를 남긴다.
     const [reversed] = await buildPairEvalsForCase(cases[0][1], 'clinical', replaceAiPairEvals([summaryOnly]));
-    const reopened = JSON.parse(JSON.stringify(reversed)) as PairEval;
-    const [restored] = await buildPairEvalsForCase(makeCase(), 'clinical', [reopened]);
-    expect([restored.kor, restored.naranjo]).toEqual(['9점 (Probable)', '5점 (Probable)']);
-    expect(restored.scaleConflict).toBe('한국형: 문항 없이 총점만 제시됨 · Naranjo: 문항 없이 총점만 제시됨');
-    expect(restored.gradeConflict).toBe(restored.scaleConflict);
+    const [restored] = await buildPairEvalsForCase(makeCase(), 'clinical', [JSON.parse(JSON.stringify(reversed)) as PairEval]);
+    expect([restored.kor, restored.naranjo, restored.gradeConflict]).toEqual(['9점 (Probable)', '5점 (Probable)', undefined]);
     expect(needsGradeCheck(restored)).toBe(false);
-
-    // 모순 없음(alternative_cause: 'none')도 9/5 유지 + 문항 없이 총점만 제시됨.
-    const [noConflict] = await buildPairEvalsForCase(
-      makeCase({ editQuestionItems: [answerQuestion('alternative_cause', 'none')] }),
-      'clinical',
-      [summaryOnly],
-    );
-    expect([noConflict.kor, noConflict.naranjo]).toEqual(['9점 (Probable)', '5점 (Probable)']);
-    expect(noConflict.scaleConflict).toContain('문항 없이 총점만 제시됨');
-    expect(needsGradeCheck(noConflict)).toBe(false);
-
-    // 양립 가능한 낮은 점수(3/2)는 확정 부정에서도 버리지 않고 다른 척도 문항도 보존한다.
-    const [lowKept] = await buildPairEvalsForCase(cases[1][1], 'clinical', [{
-      ...summaryOnly, who: 'Possible (가능함)', kor: '3점 (Possible)', naranjo: '2점 (Possible)',
-    }]);
-    expect([lowKept.kor, lowKept.naranjo]).toEqual(['3점 (Possible)', '2점 (Possible)']);
-    expect(lowKept.scaleConflict).toContain('문항 없이 총점만 제시됨');
-
-    const [mixed] = await buildPairEvalsForCase(cases[2][1], 'clinical', [{
-      ...summaryOnly, korItems: baseKor(),
-    }]);
-    expect(mixed.korItems).toHaveLength(8);
-    expect(mixed.naranjo).toBe('미평가');
-    expect(mixed.scaleConflict).toContain('Naranjo: 확인된 사실과 맞지 않아 요약 점수를 쓰지 않음');
   });
 
   test('3) 표 빈칸/알 수 없음 + 본문 호전 기록은 미상/근거없음 안내만 생략하고 반대 서술 차단·검사 경고·표 미회복 우선은 유지한다', async () => {
@@ -161,7 +130,7 @@ describe('PR #219 후속 4건 합성 회귀 테스트', () => {
     // 본문에도 호전 기록이 없으면 미상·근거 없음 안내를 유지한다.
     const noRecovery = makeCase({ detail: '합성약 A 투여 후 발진 발생.', adrRows: [makeAdr({ outcome: '' })] });
     const [unknownPair] = await buildPairEvalsForCase(noRecovery, 'clinical', [makeAiPair({ outcome: '' })]);
-    expect(unknownPair.gradeConflict).toContain('중단 후 호전 여부 미상');
+    expect(unknownPair.gradeConflict).toContain('중단 후 경과를 알 수 없음');
     const noRecoveryApplied = applyReviewResponse(noRecovery, {
       ok: true, cleanReply: '', warnings: [],
       data: {
@@ -174,8 +143,7 @@ describe('PR #219 후속 4건 합성 회귀 테스트', () => {
     // 표 미회복은 본문 호전보다 우선한다.
     const tableUnrecovered = makeCase({ detail: '중단 후 발진 호전됨.', adrRows: [makeAdr({ outcome: '회복되지 않음' })] });
     const [unrecPair] = await buildPairEvalsForCase(tableUnrecovered, 'clinical', [makeAiPair({ outcome: '회복되지 않음' })]);
-    expect(unrecPair.gradeConflict).toContain('중단 후 호전 여부 미상');
-    expect(unrecPair.gradeConflict).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+    expect(unrecPair.gradeConflict).toContain('표 결과가 미회복');
     const unrecApplied = applyReviewResponse(tableUnrecovered, {
       ok: true, cleanReply: '', warnings: [],
       data: {
@@ -209,14 +177,14 @@ describe('PR #219 후속 4건 합성 회귀 테스트', () => {
       id: 'q_open', question: 'dechallenge?', slot: 'dechallenge', status: 'open',
       targetDrug: '합성약 A', targetAdr: '발진', options: [],
     };
-    for (const [label, items] of [
-      ['무답', []],
-      ['continued', [continuedQuestion()]],
-      ['열림', [openQuestion]],
+    for (const [label, items, reason] of [
+      ['무답', [], '표 결과가 미회복'],
+      ['continued', [continuedQuestion()], '계속 투여'],
+      ['열림', [openQuestion], '표 결과가 미회복'],
     ] as const) {
       const c = makeCase({ adrRows: [makeAdr({ outcome: '회복되지 않음' })], editQuestionItems: [...items] });
       const [pair] = await buildPairEvalsForCase(c, 'clinical', [makeAiPair({ outcome: '회복되지 않음' })]);
-      expect(pair.gradeConflict, label).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+      expect(pair.gradeConflict, label).toContain(reason);
     }
   });
 });

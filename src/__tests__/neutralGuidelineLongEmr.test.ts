@@ -7,7 +7,6 @@ import { buildA4WritingSystemPrompt, DEFAULT_WRITING_SETTINGS } from '../utils/a
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import { deriveClinicalFacts } from '../domain/temporalFacts';
 import { evaluateFactsLocalFallback } from '../domain/evalChecklist';
-import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
   verifyFullTemporalGuard,
   verifyLiteratureCitationAudit,
@@ -226,9 +225,6 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     expect(locked.who).toBe('Conditional (평가곤란)');
     expect(locked.korItems[0]).toMatchObject({ score: 2, locked: true, note: '수동 잠금' });
     expect(locked.kor).toBe('2점 (Possible)');
-    const upgrade = assessAiCausalityUpgrade(locked.who, 'Probable (상당히 확실함)', { ...facts2 });
-    expect(upgrade.blocked).toBe(false);
-    expect(upgrade.message).toContain('시간적 선후관계 미확인');
   });
 
   test('strict delayed_after_stop and first_dose_irr core biases are removed', () => {
@@ -282,7 +278,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     expect(ok.violations).toEqual([]);
   });
 
-  test('V4 and V5 produce conflicts/comparison cards instead of auto-overwriting opinion', () => {
+  test('V4 produces conflicts and V5 stays quiet on a mere rule difference without overwriting the opinion', () => {
     const parity = verifyParity({
       adrRows: [adr({ term: '발진', outcome: '회복중', sae: '비중대' })],
       suspectRows: [suspect({ drug: '합성약 A' })],
@@ -302,8 +298,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5.violations).toEqual([]);
-    expect(v5.cards[0]).toMatchObject({ kind: 'llm_vs_rule', llmGrade: 'Probable (상당히 확실함)', ruleGrade: 'Conditional (평가곤란)', actionable: 'choose' });
-    expect(v5.cards[0].missingCriteria).toContain('시간적 선후관계');
+    expect(v5.warnings).toEqual([]);
   });
 
   test('V6 audits PMID/DOI citations against pre-fetched evidence and flags fabrications', () => {

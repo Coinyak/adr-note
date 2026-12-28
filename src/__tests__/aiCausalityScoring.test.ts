@@ -1,3 +1,4 @@
+import { findAiRepairableSelfContradiction } from '../domain/causalityScoring';
 import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -5,15 +6,12 @@ import { createBlankCase } from '../data/seedCases';
 import {
   KOR_ALLOWED_SCORES,
   NARANJO_ALLOWED_SCORES,
-  OFF_SCALE_MARK,
-  hasChecklistSelfContradiction,
   sanitizeAndScoreAiChecklist,
 } from '../domain/causalityScoring';
-import { computeKorGrade, formatKorSummary } from '../domain/causalityRules';
+import { formatKorSummary } from '../domain/causalityRules';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { KorItemList, PairChecklistLists, PairEvalGrid } from '../components/PairEvalDetail';
-import { VerificationSummaryCard } from '../components/rightpanel/VerificationSummaryCard';
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type {
   AdrCase,
@@ -23,9 +21,7 @@ import type {
   PairEval,
   SuspectRow,
 } from '../types/adr';
-import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
-import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 
 afterEach(() => cleanup());
 
@@ -170,37 +166,9 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     expect(result[0].who).not.toContain('Certain');
     expect(result[0].kor).toBe('12점 (Certain)');
     expect(result[0].gradeConflict).toBeUndefined();
-    const nullAlternative = assessAiCausalityUpgrade('Possible (가능함)', 'Probable (상당히 확실함)', {
-      temporalOk: true,
-      dechallengeImproved: true,
-      concomCanExplain: null,
-      nonDrugExplain: null,
-      hasRecoveryEvidence: true,
-    });
-    expect(nullAlternative.blocked).toBe(false);
   });
 
-  test('재투여 양성 또는 특이검사 양성 Certain은 통과하고, 근거 없는 Certain은 하드 차단한다', async () => {
-    const facts = {
-      temporalOk: true,
-      dechallengeImproved: true,
-      concomCanExplain: false,
-      nonDrugExplain: false,
-    };
-    expect(assessAiCausalityUpgrade('Probable (상당히 확실함)', 'Certain (확실함)', {
-      ...facts, rechallengeRecurred: true,
-    }).blocked).toBe(false);
-    expect(assessAiCausalityUpgrade('Probable (상당히 확실함)', 'Certain (확실함)', {
-      ...facts, specificTestPositive: true,
-    }).blocked).toBe(false);
-    for (const [rechallenge, specific] of [[null, null], [false, null], [false, false]] as const) {
-      const blocked = assessAiCausalityUpgrade('Probable (상당히 확실함)', 'Certain (확실함)', {
-        ...facts, rechallengeRecurred: rechallenge, specificTestPositive: specific,
-      });
-      expect(blocked.blocked).toBe(true);
-      expect(blocked.message).toContain('재투여 양성 또는 결정적 특이검사 미확인');
-    }
-
+  test('AI Certain은 재투여 근거와 무관하게 등급을 바꾸지 않는다', async () => {
     const c: AdrCase = {
       ...createBlankCase(),
       id: 'synth_certain_gate',
@@ -209,8 +177,8 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-04-01', action: '투여중지', rechallenge: '재투여하지 않음' })],
     };
     const blockedPair = await buildPairEvalsForCase(c, 'clinical', [aiPair({ term: '발진', who: 'Certain (확실함)' })]);
-    expect(blockedPair[0].who).not.toBe('Certain (확실함)');
-    expect(blockedPair[0].gradeConflict).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+    expect(blockedPair[0].who).toBe('Certain (확실함)');
+    expect(blockedPair[0].gradeConflict).toBeUndefined();
 
     const positiveCase = {
       ...c,
@@ -218,38 +186,10 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     };
     const passedPair = await buildPairEvalsForCase(positiveCase, 'clinical', [aiPair({ term: '발진', who: 'Certain (확실함)' })]);
     expect(passedPair[0].who).toBe('Certain (확실함)');
-    expect(passedPair[0].whoBlocked).toBeUndefined();
-    expect(passedPair[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
-    expect(passedPair[0].gradeConflict).toBe(passedPair[0].scaleConflict);
+    expect(passedPair[0].gradeConflict).toBeUndefined();
   });
 
   test('시간 역전과 보완 불가 기록 부재를 하드 차단하고 보완 가능한 시간 공백의 AI Possible은 비교로 남긴다', () => {
-    const contradictory = assessAiCausalityUpgrade('Unlikely (가능성 적음)', 'Possible (가능함)', {
-      temporalOk: false,
-      temporalState: 'contradictory',
-      dechallengeImproved: null,
-      concomCanExplain: null,
-      nonDrugExplain: null,
-    });
-    expect(contradictory.blocked).toBe(true);
-    expect(contradictory.message).toContain('시간적 선후관계 모순');
-    expect(assessAiCausalityUpgrade('Unlikely (가능성 적음)', 'Unlikely (가능성 적음)', {
-      temporalOk: false, temporalState: 'contradictory',
-    }).blocked).toBe(false);
-
-    const missing = assessAiCausalityUpgrade('Unassessable (평가불가)', 'Possible (가능함)', {
-      temporalOk: null,
-      temporalState: 'missing_unverifiable',
-      dechallengeImproved: null,
-      concomCanExplain: null,
-      nonDrugExplain: null,
-    });
-    expect(missing.blocked).toBe(true);
-    expect(missing.message).toContain('시간적 선후관계 미확인');
-    expect(assessAiCausalityUpgrade('Unassessable (평가불가)', 'Unassessable (평가불가)', {
-      temporalOk: null, temporalState: 'missing_unverifiable',
-    }).blocked).toBe(false);
-
     const contradictionAudit = verifyTier1GuidelineAudit({
       facts: factsPayload({ temporalOk: false, temporalState: 'contradictory' }),
       ruleWho: 'Unlikely (가능성 적음)',
@@ -270,8 +210,6 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       aiWho: 'Possible (가능함)',
     });
     expect(gapAudit.violations.filter((item) => item.severity === 'error')).toEqual([]);
-    expect(gapAudit.cards).toHaveLength(1);
-    expect(gapAudit.warnings.some((item) => item.includes('다릅니다'))).toBe(true);
   });
 
   test('합성 PK 상호작용은 한국형 4번 +2·Naranjo Q5 +2·WHO Probable을 보존하고 기여 문구 오탐이 없다', async () => {
@@ -339,10 +277,10 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     expect(result[0].kor).toBe(`${formatKorSummary(result[0].korItems || [])}`);
     expect(result[0].naranjoItems?.[4]).toMatchObject({ state: 'no', score: -1 });
     expect(result[0].naranjo).toContain('4점 (Possible)');
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', result[0].korItems)).toBeNull();
+    expect(findAiRepairableSelfContradiction('Probable (상당히 확실함)', result[0].korItems)).toBeNull();
   });
 
-  test('Flash 경량 모델의 비공식 점수·총합 오계산·누락 문항·잠금 문항과 AI 자기모순을 안전망이 바로잡는다', async () => {
+  test('비공식 점수·누락 문항·잠금 문항·AI 자기모순에서도 AI가 쓴 점수와 등급은 바꾸지 않는다', async () => {
     expect(KOR_ALLOWED_SCORES[4]).toEqual([2, 0, -3]);
     expect(KOR_ALLOWED_SCORES[6]).toEqual([3, 2, 0]);
     expect(NARANJO_ALLOWED_SCORES[5]).toEqual([2, 0, -1]);
@@ -352,30 +290,21 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       { label: '4. 병용약물', state: 'ok', score: -3, note: '부호 모순' },
       { label: '7. 재투약', state: 'no', score: 0, note: '0점 no는 비공식' },
     ];
-    const fallback: CausalityChecklistItem[] = [
-      { label: '2. 감량 또는 중단', state: 'ok', score: 3, note: '중단 후 호전' },
-      { label: '3. 이상사례 과거력', state: 'na', score: 0, note: '' },
-    ];
-    const sanitized = sanitizeAndScoreAiChecklist(rawKor, 'kor', undefined, fallback);
+    const sanitized = sanitizeAndScoreAiChecklist(rawKor, 'kor');
     expect(sanitized?.items).toHaveLength(8);
-    expect(sanitized?.items[0]).toMatchObject({ state: 'ok', score: 3, note: `비공식 점수 (${OFF_SCALE_MARK} 5점을 3점으로 바꿈, 확인 필요)` });
-    expect(sanitized?.items[1]).toMatchObject({ state: 'ok', score: 3, note: '중단 후 호전' });
-    expect(sanitized?.items[3]).toMatchObject({ state: 'no', score: -3, note: '부호 모순' });
-    expect(sanitized?.items[4]).toMatchObject({ state: 'na', score: 0 });
-    expect(sanitized?.items[6]).toMatchObject({ state: 'na', score: 0, note: '0점 no는 비공식' });
-    expect(sanitized?.total).toBe(3);
-    expect(sanitized?.summary).toBe('3점 (Possible)');
+    expect(sanitized?.items[0]).toMatchObject({ state: 'ok', score: 5, note: '비공식 점수' });
+    expect(sanitized?.items[1]).toMatchObject({ score: 0, unanswered: true });
+    expect(sanitized?.items[3]).toMatchObject({ score: -3, note: '부호 모순' });
+    expect(sanitized?.items[6]).toMatchObject({ state: 'no', score: 0 });
+    expect([sanitized?.total, sanitized?.summary]).toEqual([null, '미산정']);
 
     const locked = sanitizeAndScoreAiChecklist(
       rawKor,
       'kor',
       [{ label: '2. 감량 또는 중단', state: 'no', score: -2, note: '사용자 잠금', locked: true }],
-      fallback,
     );
     expect(locked?.items[1]).toMatchObject({ state: 'no', score: -2, note: '사용자 잠금', locked: true });
-    expect(locked?.items[0]).toMatchObject({ score: 3, note: expect.stringContaining('비공식 점수') });
-    expect(locked?.total).toBe(-2);
-    expect(locked?.summary).toBe('-2점 (Unlikely)');
+    expect(locked?.summary).toBe('미산정');
 
     const rawNaranjo: CausalityChecklistItem[] = [
       { label: 'Q2. 의심약 투여 후 발생', state: 'ok', score: 5, note: '비공식' },
@@ -383,13 +312,12 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     ];
     const naranjo = sanitizeAndScoreAiChecklist(rawNaranjo, 'naranjo');
     expect(naranjo?.items).toHaveLength(10);
-    expect(naranjo?.items[1]).toMatchObject({ state: 'ok', score: 2 });
-    expect(naranjo?.items[4]).toMatchObject({ state: 'no', score: -1 });
-    expect(naranjo?.summary).toBe('1점 (Possible)');
+    expect([naranjo?.items[1].score, naranjo?.items[4].score, naranjo?.summary]).toEqual([5, -1, '미산정']);
 
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', korChecklist({ 4: { state: 'no', score: -3 } }))).toContain('AI 자기모순');
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', korChecklist({ 5: { state: 'no', score: -1 } }))).toContain('비약물요인');
-    expect(hasChecklistSelfContradiction('Possible (가능함)', korChecklist({ 4: { state: 'no', score: -3 } }))).toBeNull();
+    const conflictOf = (who: string, slot: 4 | 5, score: number) => findAiRepairableSelfContradiction(who, korChecklist({ [slot]: { state: 'no', score } }))?.message;
+    expect(conflictOf('Probable (상당히 확실함)', 4, -3)).toContain('AI 자기모순');
+    expect(conflictOf('Probable (상당히 확실함)', 5, -1)).toContain('비약물요인');
+    expect(conflictOf('Possible (가능함)', 4, -3)).toBeUndefined();
 
     const c: AdrCase = {
       ...createBlankCase(),
@@ -406,9 +334,7 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
         naranjoItems: naranjoChecklist(),
       }),
     ]);
-    expect(contradiction[0].who).not.toBe('Probable (상당히 확실함)');
-    expect(contradiction[0].gradeConflict).toContain('AI 자기모순');
-    // WHO 상향은 차단하되 유효한 AI 한국어·Naranjo 문항은 남으므로 출처는 ai다.
+    expect(contradiction[0].who).toBe('Probable (상당히 확실함)');
     expect(contradiction[0].source).toBe('ai');
 
     const lockedItem: CausalityChecklistItem = {
@@ -430,14 +356,10 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     ]);
     expect(merged[0].who).toBe('Probable (상당히 확실함)');
     expect(merged[0].korItems).toHaveLength(8);
-    expect(merged[0].korItems?.[0]).toMatchObject({ score: 3, note: `비공식 점수 (${OFF_SCALE_MARK} 5점을 3점으로 바꿈, 확인 필요)` });
+    expect(merged[0].korItems?.[0]).toMatchObject({ score: 5, note: '비공식 점수' });
     expect(merged[0].korItems?.[1]).toMatchObject(lockedItem);
-    expect(merged[0].kor).toBe(formatKorSummary(merged[0].korItems || []));
-    expect(merged[0].kor).not.toBe('99점 (Certain)');
-    expect(merged[0].kor).toContain(`${computeKorGrade((merged[0].korItems || []).reduce((s, i) => s + i.score, 0))}`);
-    expect(merged[0].naranjoItems?.[1]).toMatchObject({ score: 2 });
-    expect(merged[0].naranjo).not.toBe('99점 (Definite)');
-    expect(merged[0].naranjo).toBe('7점 (Probable)');
+    expect([merged[0].kor, merged[0].naranjo]).toEqual(['미산정', '미산정']);
+    expect(merged[0].naranjoItems?.[1]).toMatchObject({ score: 5 });
   });
 
   test('PairEvalDetail은 한국형 문항을 접힌 목록으로 보여 주고 AI 추정 반복 경고를 숨기며 검증 카드는 중립 문구를 쓴다', () => {
@@ -479,32 +401,5 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     );
     expect(unassessableView.getByText('한국형 v2.0 문항별 참고 항목 (정보 부족 · 평가불가)')).toBeTruthy();
     unassessableView.unmount();
-
-    const summary: ReviewVerificationSummary = {
-      caseId: 'case_ui',
-      source: 'single',
-      violations: [],
-      comparisonCards: [{
-        kind: 'llm_vs_rule',
-        scope: 'causality',
-        llmGrade: 'Probable (상당히 확실함)',
-        ruleGrade: 'Conditional (평가곤란)',
-        llmSpans: [],
-        missingCriteria: ['시간적 선후관계'],
-        whatIf: [],
-        actionable: 'choose',
-      }],
-      questions: [],
-      repullHits: [],
-      blockedRowKeys: [],
-      causalityConflicts: [],
-    };
-    const summaryCard = render(React.createElement(VerificationSummaryCard, { summary }));
-    expect(summaryCard.getByRole('region', { name: '검증 요약' })).toHaveTextContent(
-      '평가 관점 참고 · 보수적 규칙 계산 Conditional (평가곤란) · AI 임상 판단 Probable (상당히 확실함)',
-    );
-    expect(summaryCard.container.textContent).not.toContain('공식 기준(규칙 확정)');
-    expect(summaryCard.container.textContent).not.toContain('임상 판단 필요(AI 추정)');
-    expect(summaryCard.container.querySelector('.dot-ind')).toHaveClass('green');
   });
 });

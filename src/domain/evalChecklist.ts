@@ -11,6 +11,7 @@ import type {
 } from '../types/adr';
 import { getSeedWhoChecks } from '../data/seedWhoChecks';
 import { extractCaseContext } from './evalContext';
+import { ruleItemContext } from './ruleItemEvidence';
 import { extractWhoKey } from './evalChecklistOpinion';
 import { deriveClinicalFacts } from './temporalFacts';
 import {
@@ -152,7 +153,7 @@ export function buildDefaultKorItems(
       noScore: sp.noScore,
     }));
   }
-  const ctx = extractCaseContext(curCase);
+  const ctx = ruleItemContext(curCase);
   const make = (
     idx: number,
     state: EvalCheckState,
@@ -175,9 +176,10 @@ export function buildDefaultKorItems(
       : temporalOk === false
         ? make(0, 'no', -3, '투약 전 발현 등 선후관계 모순 (-3)')
         : make(0, 'na', 0, '선후관계 정보 없음 (0)');
-  const d =
-    facts.dechallengeImproved === true
-      ? make(1, 'ok', 3, `${ctx.firstAction || '감량·중단'} 및 ${ctx.adrActionText || '대처'} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
+  const d = ctx.noDechallenge
+    ? make(1, 'na', 0, `${ctx.noDechallenge} (0)`)
+    : facts.dechallengeImproved === true
+      ? make(1, 'ok', 3, `${ctx.firstAction || '감량·중단'} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
       : facts.dechallengeImproved === false
         ? make(1, 'no', -2, '감량/중단과 무관한 경과 (-2)')
         : make(1, 'na', 0, `${ctx.firstAction || '감량·중단'} 미시행 또는 중단 후 경과 불명확 (0)`);
@@ -243,7 +245,7 @@ export function buildDefaultNaranjoItems(
       noScore: sp.noScore,
     }));
   }
-  const ctx = extractCaseContext(curCase);
+  const ctx = ruleItemContext(curCase);
   const make = (
     idx: number,
     state: EvalCheckState,
@@ -264,16 +266,14 @@ export function buildDefaultNaranjoItems(
       ? make(0, 'ok', 1, `${ctx.evidenceSources || '허가사항·문헌'}에 기존 보고 존재 (+1)`)
       : make(0, 'na', 0, '모름/문헌 확인 전 (0)');
   const temporalOk = effectiveTemporalOk(facts);
-  const q2 =
-    temporalOk === true
-      ? make(1, 'ok', 2, `${ctx.suspectNames} 투여 후 ${ctx.adrNames} 발생 (+2)`)
-      : temporalOk === false
-        ? make(1, 'no', -1, '투여 전 발생 (-1)')
-        : make(1, 'na', 0, '모름 (0)');
-  const q3 =
-    facts.dechallengeImproved === true
-      ? make(2, 'ok', 1, `${ctx.firstAction || '중단'}·처치 후 호전 (+1)`)
-      : make(2, 'na', 0, '중단/길항제 투여 후 호전 미확인 (0)');
+  const q2 = temporalOk === true
+    ? make(1, 'ok', 2, `${ctx.suspectNames} 투여 후 ${ctx.adrNames} 발생 (+2)`)
+    : temporalOk === false
+      ? make(1, 'no', -1, '투여 전 발생 (-1)')
+      : make(1, 'na', 0, '모름 (0)');
+  const q3 = !ctx.noDechallenge && facts.dechallengeImproved === true
+    ? make(2, 'ok', 1, `${ctx.firstAction || '중단'} 후 호전 (+1)`)
+    : make(2, 'na', 0, `${ctx.noDechallenge || '중단/길항제 투여 후 호전 미확인'} (0)`);
   const q4 =
     facts.rechallengeRecurred === true
       ? make(3, 'ok', 2, '재투여 시 이상반응 재발 (+2)')

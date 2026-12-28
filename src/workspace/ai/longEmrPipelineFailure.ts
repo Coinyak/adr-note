@@ -46,7 +46,6 @@ export function emptyFailure(
     compiledRules,
     evidence: [],
     ruleEval: null,
-    comparisonCards: [],
     violations: [],
     verification: [],
     repullContext: '',

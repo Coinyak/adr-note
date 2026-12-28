@@ -395,7 +395,7 @@ describe('임상 판정 일관성 가드', () => {
     expect(pairs[0].whoBlocked).toBeUndefined();
     expect(pairs[0].source).toBe('ai');
     expect(pairs[0].ruleWho).toBe('Unassessable (평가불가)');
-    expect(pairs[0].gradeConflict).toContain('시간적 선후관계 미확인');
+    expect(pairs[0].gradeConflict).toContain('중단 후 경과를 알 수 없음');
     expect(pairs[0].gradeConflict).not.toContain('전언');
 
     // AI가 없는 규칙 전용 평가는 기존처럼 평가불가로 남는다.

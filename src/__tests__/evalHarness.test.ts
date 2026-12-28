@@ -8,7 +8,8 @@ import {
 } from '../../evals/assertions.mjs';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
-import { assessAiCausalityUpgrade, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
+import { whoGradeNotice } from '../domain/gradeNotice';
+import { checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
 
@@ -272,6 +273,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
   it('flags the unconfirmed criteria of AI grade upgrades for golden cases 06 and 08 without overriding them', () => {
     const limitedFacts = {
       temporalOk: true,
+      temporalState: 'plausible_dated' as const,
       dechallengeImproved: null,
       concomCanExplain: null,
       nonDrugExplain: false,
@@ -280,9 +282,10 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       const tc = fixtures.hoyeonGoldenCases.find((item) => item.id === id);
       expect(tc, id).toBeDefined();
       expect(tc!.expectedWhoAllowed, id).toContain('Possible');
-      const upgrade = assessAiCausalityUpgrade('Possible (가능함)', 'Probable (상당히 확실함)', limitedFacts);
-      expect(upgrade.blocked, id).toBe(false);
-      expect(upgrade.message, id).toContain('중단 후 호전 여부 미상');
+      const notice = whoGradeNotice({
+        aiWho: 'Probable (상당히 확실함)', facts: limitedFacts, overrides: { rechallenge: 'none' }, continued: false, hasRecoveryEvidence: false,
+      });
+      expect(notice, id).toContain('중단 후 경과를 알 수 없음');
       expect(checkUnverifiedClinicalClaims(tc!.sourceText, tc!.samplePassOutput.opinion, null), id).toEqual([]);
     }
 

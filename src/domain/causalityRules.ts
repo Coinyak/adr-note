@@ -1,3 +1,4 @@
+import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from './scaleTotal';
 import type {
   ClinicalFactsPayload,
   DataSufficiency,
@@ -73,13 +74,13 @@ export function computeNaranjoGrade(score: number): string {
 }
 
 export function formatKorSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeKorGrade(total)})`;
+  const total = scaleTotalOf(items, 'kor');
+  return total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점 (${computeKorGrade(total)})`;
 }
 
 export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeNaranjoGrade(total)})`;
+  const total = scaleTotalOf(items, 'naranjo');
+  return total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점 (${computeNaranjoGrade(total)})`;
 }
 
 /** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */

@@ -1,3 +1,5 @@
+import { findAiRepairableSelfContradiction } from '../domain/causalityScoring';
+import { whoGradeNotice } from '../domain/gradeNotice';
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { computeWhoGrade } from '../domain/causalityRules';
@@ -8,7 +10,6 @@ import {
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import type { AdrCase, SuspectRow } from '../types/adr';
-import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import { sanitizeClinicalDetail } from '../utils/detailDistill';
 
 function makeSuspect(patch: Partial<SuspectRow>): SuspectRow {
@@ -63,7 +64,6 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5NarrativeProbable.ok).toBe(true);
-    expect(v5NarrativeProbable.cards).toHaveLength(1);
 
     const unclearSequence = makeCase({
       detail: '2026-09-01 합성약A 처방. 2026-09-12 외래 내원 시 근육통 호소(발현 시점 불명).',
@@ -87,24 +87,13 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       aiWho: 'Possible (가능함)',
     });
     expect(v5WindowPossible.ok).toBe(true);
-    expect(v5WindowPossible.cards).toHaveLength(1);
-    expect(v5WindowPossible.cards[0].ruleGrade).toBe('Conditional (평가곤란)');
-    expect(v5WindowPossible.cards[0].llmGrade).toBe('Possible (가능함)');
 
-    const guardWindowProbable = assessAiCausalityUpgrade(windowRuleWho, 'Probable (상당히 확실함)', {
-      ...windowFacts,
-      hasRecoveryEvidence: true,
-    });
-    // 발현일을 찾지 못한 것(미상)은 AI가 틀렸다는 근거가 아니다. 막지 않고 알린다.
-    expect(guardWindowProbable.blocked).toBe(false);
-    expect(guardWindowProbable.unconfirmed).toContain('시간적 선후관계 미확인');
     const v5WindowProbable = verifyTier1GuidelineAudit({
       facts: windowFacts,
       ruleWho: windowRuleWho,
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5WindowProbable.ok).toBe(true);
-    expect(v5WindowProbable.cards[0].missingCriteria).toContain('시간적 선후관계');
   });
 
   test('2. 정규 오더 유지(용량변경없음)와 환자 자가중단·호전이 충돌하면 규칙은 보수적 Possible·AI 유연 Probable은 비교카드로 허용한다', () => {
@@ -123,23 +112,15 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     expect(facts.dechallengeImproved).toBeNull();
     expect(ruleWho).toBe('Possible (가능함)');
 
-    const guardProbable = assessAiCausalityUpgrade(ruleWho, 'Probable (상당히 확실함)', {
-      ...facts,
-      hasRecoveryEvidence: true,
-    });
-    expect(guardProbable.blocked).toBe(false);
-
     const v5Probable = verifyTier1GuidelineAudit({
       facts,
       ruleWho,
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5Probable.ok).toBe(true);
-    expect(v5Probable.cards).toHaveLength(1);
-    expect(v5Probable.cards[0].llmGrade).toBe('Probable (상당히 확실함)');
   });
 
-  test('3. 감량 후 일시 호전 뒤 중단 후에도 지속(회복되지 않음)이면 dechallengeImproved=false이고 AI Probable을 차단한다', () => {
+  test('3. 감량 후 일시 호전 뒤 중단 후에도 지속(회복되지 않음)이면 dechallengeImproved=false이고 AI Probable에 안내를 붙인다', () => {
     const c = makeCase({
       detail: '2026-05-01 합성약A 시작. 2026-05-03 발진 발생하여 감량 후 일시 호전 보였으나, 2026-05-10 중단 후에도 발진이 지속됨.',
       adrRows: [{ term: '발진', meddra: '', startDate: '2026-05-03', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }],
@@ -150,15 +131,11 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       })],
     });
     const facts = deriveClinicalFacts(c)!;
-    const ruleWho = computeWhoGrade(facts);
 
     expect(facts.dechallengeImproved).toBe(false);
-    const guardProbable = assessAiCausalityUpgrade(ruleWho, 'Probable (상당히 확실함)', {
-      ...facts,
-      hasRecoveryEvidence: false,
-    });
-    expect(guardProbable.blocked).toBe(true);
-    expect(guardProbable.message).toContain('중단 후 호전 없음');
+    expect(whoGradeNotice({
+      aiWho: 'Probable (상당히 확실함)', facts, overrides: { rechallenge: 'none' }, continued: false, hasRecoveryEvidence: false,
+    })).toContain('중단 후 호전 없음');
   });
 
   test('4. 약물 중단 없이 동일 용량 유지 중 자연 호전(적응)이면 dechallengeImproved=null과 객관 근거를 유지한다', () => {
@@ -237,24 +214,17 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5Probable.ok).toBe(true);
-    expect(v5Probable.cards).toHaveLength(1);
 
     const selfContradictKor = sanitizeAndScoreAiChecklist([
       { label: '1. 시간적 선후관계', state: 'ok', score: 3, note: '투여 후 발생' },
       { label: '5. 비약물요인', state: 'no', score: -1, note: '패혈증 쇼크 단독 설명 가능' },
     ], 'kor')!;
-    const guardSelfContradict = assessAiCausalityUpgrade(ruleWho, 'Probable (상당히 확실함)', {
-      ...facts,
-      hasRecoveryEvidence: true,
-      aiKorItems: selfContradictKor.aiAuthoredItems,
-    });
-    expect(guardSelfContradict.blocked).toBe(true);
-    expect(guardSelfContradict.message).toContain('AI 자기모순');
+    expect(findAiRepairableSelfContradiction('Probable (상당히 확실함)', selfContradictKor.aiAuthoredItems)?.message).toContain('AI 자기모순');
   });
 
-  test('8. PK 상호작용에서 한국형 4번(+2)과 Naranjo Q5(-1)를 분리 채점하고 비공식 점수 스냅 및 무근거 Certain을 이중 차단한다', () => {
+  test('8. PK 상호작용에서 한국형 4번(+2)과 Naranjo Q5(-1)를 분리 채점하고 비공식 점수는 그대로 두고 총점만 계산하지 않는다', () => {
     const korPk = sanitizeAndScoreAiChecklist([
-      { label: '1. 시간적 선후관계', state: 'ok', score: 5, note: '비공식 점수 +5를 공식 +3으로 스냅' },
+      { label: '1. 시간적 선후관계', state: 'ok', score: 5, note: '비공식 점수 +5' },
       { label: '2. 감량 또는 중단', state: 'ok', score: 3, note: '중단 후 호전' },
       { label: '4. 병용약물', state: 'ok', score: 2, note: 'CYP3A4 PK 상호작용' },
       { label: '5. 비약물요인', state: 'na', score: 0, note: '정보 부족' },
@@ -268,9 +238,8 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       { label: '10. 객관적 증거', state: 'ok', score: 1, note: '검사 수치 확인' },
     ], 'naranjo')!;
 
-    expect(korPk.items[0].score).toBe(3);
-    expect(korPk.total).toBe(11);
-    expect(korPk.grade).toBe('Probable');
+    expect(korPk.items[0].score).toBe(5);
+    expect(korPk.summary).toBe('미산정');
     expect(naranjoPk.total).toBe(4);
     expect(naranjoPk.grade).toBe('Possible');
 
@@ -284,17 +253,11 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       })],
     }))!;
     const ruleWho = computeWhoGrade(baseFacts);
-    const guardCertain = assessAiCausalityUpgrade(ruleWho, 'Certain (확실함)', {
-      ...baseFacts,
-      hasRecoveryEvidence: true,
-      aiKorItems: korPk.aiAuthoredItems,
-    });
     const v5Certain = verifyTier1GuidelineAudit({
       facts: baseFacts,
       ruleWho,
       aiWho: 'Certain (확실함)',
     });
-    expect(guardCertain.blocked).toBe(true);
     expect(v5Certain.ok).toBe(false);
   });
 

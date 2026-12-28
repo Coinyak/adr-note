@@ -1,6 +1,7 @@
 import type { PairEval } from '../types/adr';
 import { extractWhoKey } from './evalChecklist';
 import { WHO_GRADE_ORDER } from './evalChecklistOpinion';
+import { isImpossibleSummary } from './summaryValidity';
 
 const differs = (pe: PairEval) => Boolean(pe.aiWho && pe.ruleWho) && extractWhoKey(pe.aiWho!) !== extractWhoKey(pe.ruleWho!);
 
@@ -9,7 +10,16 @@ export const needsGradeCheck = (pe: PairEval) =>
   Boolean(pe.gradeConflict) && !pe.whoLocked && pe.gradeConflict !== pe.scaleConflict;
 
 /** AI 등급 대신 규칙 등급을 표시하고 있는지. */
-export const showsRuleGrade = (pe: PairEval) => needsGradeCheck(pe) && extractWhoKey(pe.who) !== extractWhoKey(pe.aiWho ?? '');
+export const showsRuleGrade = (pe: PairEval) =>
+  needsGradeCheck(pe) && Boolean(pe.aiWho) && extractWhoKey(pe.who) !== extractWhoKey(pe.aiWho!);
+
+/** AI 값이 없어 규칙 계산을 보여 주는 범위. AI가 준 값처럼 보이지 않게 화면과 보고 문구에 적는다. */
+export function ruleOrigin(pe: PairEval): 'all' | 'who' | '' {
+  const aiAnswered = pe.aiWho !== undefined || pe.aiKor !== undefined || pe.aiNaranjo !== undefined
+    || Boolean(pe.aiKorItems || pe.aiNaranjoItems);
+  if (!aiAnswered) return pe.source === 'rule' ? 'all' : '';
+  return !pe.aiWho && !pe.whoLocked && extractWhoKey(pe.who) !== null ? 'who' : '';
+}
 
 /** 쌍별 등급의 상태. 화면, 채팅, 표가 같은 말을 쓰도록 여기서만 정한다. */
 export function gradeStatusLabel(pe: PairEval): string {
@@ -21,21 +31,41 @@ export function gradeStatusLabel(pe: PairEval): string {
 /** AI 등급과 규칙 등급이 다르거나 평가자가 등급을 골랐으면 비교해서 보여 줄 내용이 있다. */
 export const hasGradeChoice = (pe: PairEval) => Boolean(pe.whoLocked || pe.gradeConflict) || differs(pe);
 
-const scoreOf = (summary: string) => Number(/-?\d+/.exec(summary)?.[0] ?? -99);
+// 척도에 있을 수 없는 AI 총점은 대표 쌍을 고를 때 세지 않는다.
+const scoreOf = (summary: string, kind: 'kor' | 'naranjo') =>
+  Number((isImpossibleSummary(summary, kind) ? null : /-?\d+/.exec(summary)?.[0]) ?? -99);
 const whoIndex = (who: string) => WHO_GRADE_ORDER.indexOf(extractWhoKey(who) as (typeof WHO_GRADE_ORDER)[number]);
 const isHigher = (a: PairEval, b: PairEval) =>
   (whoIndex(a.who) - whoIndex(b.who)
-    || scoreOf(a.kor) - scoreOf(b.kor) || scoreOf(a.naranjo) - scoreOf(b.naranjo)) > 0;
+    || scoreOf(a.kor, 'kor') - scoreOf(b.kor, 'kor') || scoreOf(a.naranjo, 'naranjo') - scoreOf(b.naranjo, 'naranjo')) > 0;
 
-/** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */
+/** 앱이 규칙 계산 등급을 보여 주고 있는 쌍. */
+const ruleGraded = (pe: PairEval) => !pe.whoLocked && !pe.aiWho && pe.ruleWho !== undefined
+  && extractWhoKey(pe.who) === extractWhoKey(pe.ruleWho);
+
+/** 표에 없는 이름으로 AI가 적은 쌍. */
+export const isOffTablePair = (pe: PairEval) => Boolean(pe.id?.startsWith('off_'));
+
+/**
+ * 대표가 될 수 있는 쌍. 표의 AI·평가자 등급 쌍, 표 밖 쌍, 표의 규칙 등급 쌍 순으로 앞 단계가 있으면 뒤는 보지 않는다.
+ * AI의 등급 표기는 읽지 못해도 남긴다.
+ */
+function candidates(pairs: readonly PairEval[]): PairEval[] {
+  const judged = pairs.filter((pe) => !ruleGraded(pe) && pe.who && pe.who !== '미평가');
+  const onTable = judged.filter((pe) => !isOffTablePair(pe));
+  if (onTable.length > 0) return onTable;
+  return judged.length > 0 ? judged : pairs.filter((pe) => extractWhoKey(pe.who) !== null);
+}
+
+/** 상단 판정 카드의 대표 쌍. 후보 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */
 export function representativePair(pairs: readonly PairEval[] = []): PairEval | null {
-  return pairs.filter((pe) => extractWhoKey(pe.who) !== null)
+  return candidates(pairs)
     .reduce<PairEval | null>((best, pe) => (!best || isHigher(pe, best) ? pe : best), null);
 }
 
 /** 최고 등급이 동점 없이 한 쌍으로 특정될 때만 대표 쌍을 돌려준다. 소유가 모호하면 null이다. */
 export function uniqueRepresentativePair(pairs: readonly PairEval[] = []): PairEval | null {
-  const graded = pairs.filter((pe) => extractWhoKey(pe.who) !== null);
+  const graded = candidates(pairs);
   const best = representativePair(graded);
   if (!best) return null;
   const tiedCount = graded.filter((pe) => !isHigher(best, pe)).length;
@@ -46,5 +76,8 @@ export function uniqueRepresentativePair(pairs: readonly PairEval[] = []): PairE
 export function representativeNote(pairs: readonly PairEval[] = []): string {
   if (new Set(pairs.map((pe) => `${pe.who}|${pe.kor}|${pe.naranjo}`)).size < 2) return '';
   const source = representativePair(pairs);
-  return source ? `가장 높은 쌍(${[source.drug, source.term].filter(Boolean).join(' — ')}) 기준` : '';
+  if (!source) return '';
+  const label = isOffTablePair(source) ? 'AI가 적은 쌍'
+    : pairs.some((pe) => isHigher(pe, source)) ? '표의 쌍' : '가장 높은 쌍';
+  return `${label}(${[source.drug, source.term].filter(Boolean).join(' — ')}) 기준`;
 }

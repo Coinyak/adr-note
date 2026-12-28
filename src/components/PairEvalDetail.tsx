@@ -1,3 +1,5 @@
+import { ruleOrigin } from '../domain/gradeStatus';
+import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from '../domain/scaleTotal';
 import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
@@ -49,12 +51,14 @@ const ChecklistItems: React.FC<{
   );
 };
 
+type ItemListProps = { items?: CausalityChecklistItem[]; unassessable?: boolean; ruleOnly?: boolean };
+
 /** 한국형 v2.0 문항별 점수를 접어서 보여 주는 목록. */
-export const KorItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
-  const total = (items ?? []).reduce((sum, it) => sum + (it.score || 0), 0);
+export const KorItemList: React.FC<ItemListProps> = ({ items, unassessable, ruleOnly }) => {
+  const total = scaleTotalOf(items ?? [], 'kor');
   const summaryText = unassessable
     ? '한국형 v2.0 문항별 참고 항목 (정보 부족 · 평가불가)'
-    : `한국형 v2.0 문항별 점수 (총 ${total}점)`;
+    : `한국형 v2.0 문항별 점수 (총 ${total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점`}${ruleOnly ? ' · 규칙 계산' : ''})`;
   return (
     <ChecklistItems
       detailsClassName="pair-kor"
@@ -66,11 +70,11 @@ export const KorItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessa
 };
 
 /** Naranjo 문항별 점수를 접어서 보여 주는 목록. */
-export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
-  const total = (items ?? []).reduce((sum, it) => sum + (it.score || 0), 0);
+export const NaranjoItemList: React.FC<ItemListProps> = ({ items, unassessable, ruleOnly }) => {
+  const total = scaleTotalOf(items ?? [], 'naranjo');
   const summaryText = unassessable
     ? 'Naranjo 문항별 참고 항목 (정보 부족 · 평가불가)'
-    : `Naranjo 문항별 점수 (총 ${total}점)`;
+    : `Naranjo 문항별 점수 (총 ${total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점`}${ruleOnly ? ' · 규칙 계산' : ''})`;
   return (
     <ChecklistItems
       detailsClassName="pair-naranjo"
@@ -85,10 +89,10 @@ export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unass
 export const PairChecklistLists: React.FC<{ pe: PairEval; tools?: EvalToolSelection }> = ({ pe, tools = ALL_EVAL_TOOLS }) => (
   <>
     {tools.kor && (
-      <KorItemList items={pe.korItems} unassessable={pe.kor.includes('평가불가') || pe.kor === '미평가'} />
+      <KorItemList ruleOnly={ruleOrigin(pe) === 'all'} items={pe.korItems} unassessable={pe.kor.includes('평가불가') || pe.kor === '미평가'} />
     )}
     {tools.naranjo && (
-      <NaranjoItemList items={pe.naranjoItems} unassessable={pe.naranjo.includes('평가불가') || pe.naranjo === '미평가'} />
+      <NaranjoItemList ruleOnly={ruleOrigin(pe) === 'all'} items={pe.naranjoItems} unassessable={pe.naranjo.includes('평가불가') || pe.naranjo === '미평가'} />
     )}
   </>
 );

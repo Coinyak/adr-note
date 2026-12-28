@@ -105,6 +105,8 @@ export interface CausalityChecklistItem {
   score: number;
   note: string;
   locked?: boolean;
+  /** AI가 이 문항의 점수를 적지 않았다. score 0은 자리표시이며 AI가 준 0점이 아니다. */
+  unanswered?: boolean;
   okScore?: number;
   noScore?: number;
 }
@@ -151,6 +153,7 @@ export interface PairEval {
   aiNaranjoItems?: CausalityChecklistItem[];
   ruleWho?: string;
   /** AI 등급이 확인된 사실과 어긋나 규칙 등급을 표시했다. */
+  /** 예전 저장 문서에만 있다. 지금은 AI 등급을 규칙 등급으로 바꾸지 않는다. */
   whoBlocked?: boolean;
   /** 평가자가 고른 WHO 등급. 다시 리뷰하거나 계산해도 바꾸지 않는다. */
   whoLocked?: boolean;
@@ -160,6 +163,8 @@ export interface PairEval {
   scaleConflict?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
+  /** 표 밖 쌍(id가 off_)을 만들 때의 표 이름들. 기존 이름이 빠지면 그 쌍은 이어 쓰지 않는다. */
+  tableNames?: string;
 }
 
 export interface EvalSummary {

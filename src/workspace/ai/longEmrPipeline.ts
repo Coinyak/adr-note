@@ -1,3 +1,4 @@
+import { pairKey } from '../pairEvaluation';
 import type {
   CausalityChecklistItem, EditQuestionItem, LiteratureItem,
   PolicyMode,
@@ -22,7 +23,6 @@ import {
   verifyParity,
   verifySpanConTextGuard,
   verifyTier1GuidelineAudit,
-  type ComparisonCard,
   type VerificationResult,
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
@@ -139,7 +139,6 @@ export interface LongEmrPipelineOutput {
   compiledRules: CompiledRuleSet;
   evidence: LiteratureItem[];
   ruleEval: PipelineRuleEval | null;
-  comparisonCards: ComparisonCard[];
   violations: VerificationViolation[];
   verification: VerificationResult[];
   repullContext: string;
@@ -444,6 +443,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       facts,
       authoritativeFacts: pairAuthFacts,
       aiKorItems: singlePairAiKorItems,
+      suspectRows: rows.suspectRows,
+      aiPairs: opinionPairs,
+      pairKey: singlePair && opinionPairs.length === 1 ? pairKey(opinionPairs[0].term, opinionPairs[0].drug) : undefined,
       lockedKorItems: singlePair ? input.lockedKorItems : undefined,
       alternativeCauseAnswered: altCauseAnswered,
       ruleWho: ruleEval.who,
@@ -543,7 +545,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     compiledRules,
     evidence,
     ruleEval,
-    comparisonCards: opinionStage.v5.cards,
     violations,
     verification: results,
     repullContext,

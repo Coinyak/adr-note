@@ -3,7 +3,7 @@ import type { LiteratureItem, PolicyMode } from '../../types/adr';
 import type { EmrIndexDocument, EmrSpan, EmrSpanAnnotation, EmrSpanSearchHit } from '../../types/emrIndex';
 import type { CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import type { NumericHoldInfo, NumericHoldRow } from '../../domain/verification/numericQuarantine';
-import type { ComparisonCard, VerificationResult, VerificationViolation } from '../../domain/verification/types';
+import type { VerificationResult, VerificationViolation } from '../../domain/verification/types';
 import { verifyParity } from '../../domain/verification/parityGuard';
 import { verifyTier1GuidelineAudit } from '../../domain/verification/guidelineAudit';
 import type { TimelineEvent } from './eventTimeline';
@@ -20,7 +20,7 @@ export function appendStepCRetryNotice(basePrompt: string, previousError: string
 
 /**
  * Step C 의견만 실패하고 검증된 표를 유지할 때 기존 수동 의견이 있을 때만 V4/V5를 실행한다.
- * V4/V5의 실제 ok·severity·cards를 훼손하거나 opinion_missing을 V5 오류 코드로 위장하지 않는다.
+ * V4/V5의 실제 ok·severity·값을 훼손하거나 opinion_missing을 V5 오류 코드로 위장하지 않는다.
  */
 export function verifyPreservedTableWithExistingOpinion(params: {
   rows: Pick<StepAExtraction, 'adrRows' | 'suspectRows' | 'concomRows'>;
@@ -29,9 +29,9 @@ export function verifyPreservedTableWithExistingOpinion(params: {
   authoritativeFacts?: ClinicalFactsPayload;
   ruleWho: string;
   policy?: PolicyMode;
-}): { results: VerificationResult[]; violations: VerificationViolation[]; cards: ComparisonCard[] } {
+}): { results: VerificationResult[]; violations: VerificationViolation[] } {
   const manualOpinion = params.existingOpinion?.trim() ?? '';
-  if (!manualOpinion) return { results: [], violations: [], cards: [] };
+  if (!manualOpinion) return { results: [], violations: [] };
   const v4 = verifyParity({
     adrRows: params.rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],
     suspectRows: params.rows.suspectRows as unknown as Parameters<typeof verifyParity>[0]['suspectRows'],
@@ -41,13 +41,14 @@ export function verifyPreservedTableWithExistingOpinion(params: {
   const v5 = verifyTier1GuidelineAudit({
     facts: params.facts,
     authoritativeFacts: params.authoritativeFacts,
+    suspectRows: params.rows.suspectRows,
     ruleWho: params.ruleWho,
     aiWho: undefined,
     opinion: manualOpinion,
     policy: params.policy,
   });
   const results: VerificationResult[] = [v4, v5];
-  return { results, violations: results.flatMap((result) => result.violations), cards: v5.cards };
+  return { results, violations: results.flatMap((result) => result.violations) };
 }
 
 /** 의견만 실패한 분해 리뷰 결과를 조립한다(AI 판정 위장 없이 검증된 표·보류 정보만 보존). */
@@ -117,7 +118,6 @@ export function buildOpinionMissingOutput(params: {
     compiledRules: params.compiledRules,
     evidence: params.evidence,
     ruleEval: params.ruleEval,
-    comparisonCards: existingChecks.cards,
     violations,
     verification,
     repullContext: params.repullContext,

@@ -89,6 +89,22 @@ describe('AI가 선택지 밖의 문구로 쓴 값', () => {
     expect(kaersCopyWarnings(official.final).join()).not.toContain('KAERS 선택지');
   });
 
+  test('표 밖 AI 평가와 선택지 밖 중대성 문구를 함께 복사하고 각 확인 사유를 표시한다', async () => {
+    const sae = '중대 (추가 확인 필요)';
+    const who = 'Certain (확실함)';
+    const { final } = await review({
+      ...answer({ sae, outcome: '회복됨', action: '투여중지', rechallenge: '모름' }),
+      causality: { pairs: [{ term: '간수치 상승', drug: '합성약 A', who, kor: '99점 (Certain)' }] },
+    });
+    const text = buildKaersReportText(final).allText;
+    expect(text).toContain(`중대성:${sae}`);
+    expect(text).toContain(`- 합성약 A — 간수치 상승: WHO-UMC ${who}`);
+    const warnings = kaersCopyWarnings(final).join('\n');
+    expect(warnings).toContain('KAERS 선택지가 아닌 값이 있어 표에서 선택해야 합니다(발진 중대성)');
+    expect(warnings).toContain('척도·표 확인이 필요한 쌍이 있습니다(간수치 상승:');
+    expect(warnings).not.toContain('SAE(중대성) 미확인');
+  });
+
   test('평가자가 고른 선택지는 다시 리뷰해도 AI의 선택지 밖 문구로 바뀌지 않는다', async () => {
     const first = await review(answer());
     const chosen = { sae: '중대 (입원/연장)', outcome: '회복중', action: '용량감소', rechallenge: '재투여함 - 재발 안됨' };

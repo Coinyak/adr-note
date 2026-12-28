@@ -110,7 +110,7 @@ describe('1. 동일 날짜·분리 시각·관찰/처방 시각 시간관계 정
     }).violations).toEqual([]);
   });
 
-  test('분리된 startTime 14:00과 timeNote 09:00 역전은 선행 노출·충돌·잠금이 없을 때만 -3/-1로 바로잡는다', async () => {
+  test('분리된 startTime 14:00과 timeNote 09:00 역전은 시각 역전은 확인하되 AI 점수는 그대로 둔다', async () => {
     const clearReversal: AdrCase = {
       ...createBlankCase(), id: 'synth_same_day_reversal', isBlank: false,
       detail: '2026-12-01 09:00 설사 발생. 2026-12-01 14:00 합성약 A 첫 실제 투여. 이전 복용력 없음.',
@@ -123,7 +123,7 @@ describe('1. 동일 날짜·분리 시각·관찰/처방 시각 시간관계 정
     const aiPos = await evalWithAi(clearReversal, { who: 'Possible (가능함)', kor: { 1: 3 }, naranjo: { 2: 2 } });
     const lockedPos = await evalWithAi(clearReversal, { who: 'Possible (가능함)', kor: { 1: 3 }, naranjo: { 2: 2 }, korLocked: [1] });
     expect([aiNeg.korItems?.[0].score, aiNeg.naranjoItems?.[1].score]).toEqual([-3, -1]);
-    expect([aiPos.korItems?.[0].score, aiPos.naranjoItems?.[1].score]).toEqual([-3, -1]);
+    expect([aiPos.korItems?.[0].score, aiPos.naranjoItems?.[1].score]).toEqual([3, 2]);
     expect(lockedPos.korItems?.[0]).toMatchObject({ score: 3, locked: true });
 
     const withPriorExposure: AdrCase = {
@@ -153,7 +153,7 @@ describe('1. 동일 날짜·분리 시각·관찰/처방 시각 시간관계 정
     expect([kept.korItems?.[0].score, kept.naranjoItems?.[1].score]).toEqual([3, 2]);
   });
 
-  test('같은 날 명확한 단독/동일날짜 시각과 실제 투여 14:00 역전은 -3/-1로 바로잡는다', async () => {
+  test('같은 날 명확한 단독/동일날짜 시각과 실제 투여 14:00 역전에도 AI 점수는 그대로 둔다', async () => {
     for (const timeNote of ['09:00', '09:00 발현', '2026-01-01 09:00 발현']) {
       const c: AdrCase = {
         ...createBlankCase(), id: 'synth_valid_same_day_clock', isBlank: false,
@@ -162,7 +162,7 @@ describe('1. 동일 날짜·분리 시각·관찰/처방 시각 시간관계 정
         suspectRows: [suspect({ startDate: '2026-01-01', startTime: '14:00' })],
       };
       const fixed = await evalWithAi(c, { who: 'Possible (가능함)', kor: { 1: 3 }, naranjo: { 2: 2 } });
-      expect([fixed.korItems?.[0].score, fixed.naranjoItems?.[1].score], timeNote).toEqual([-3, -1]);
+      expect([fixed.korItems?.[0].score, fixed.naranjoItems?.[1].score], timeNote).toEqual([3, 2]);
     }
   });
 });
@@ -323,7 +323,7 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
     expect(ambiguousWithOutcome.adrRows.map((row) => deriveClinicalFactsForPair(ambiguousWithOutcome, row, ambiguousWithOutcome.suspectRows[0]).dechallengeImproved)).toEqual([null, null]);
   });
 
-  test('중단 후 설사 횟수 감소 + 회복되지 않음에서는 AI +3과 WHO Probable을 유지하고, 지속 + 미회복에서는 -2와 차단을 적용한다', async () => {
+  test('중단 후 설사 횟수 감소 + 회복되지 않음에서는 AI +3과 WHO Probable을 유지하고, 평가자 아니오 답변은 그 문항만 바꾼다', async () => {
     const partialImproved: AdrCase = {
       ...createBlankCase(), id: 'synth_partial_dechallenge', isBlank: false,
       detail: '2026-12-01 합성약 A 투여 후 2026-12-02 설사 발생. 중단 후 설사 횟수 감소, 완전 회복은 되지 않음.',
@@ -347,7 +347,7 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
     expect(unblocked.naranjoItems?.[2].score).toBe(1);
     expect(unblocked.whoBlocked).toBeUndefined();
     expect(unblocked.who).toBe('Probable (상당히 확실함)');
-    expect(unblocked.gradeConflict).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+    expect(unblocked.gradeConflict).toContain('표 결과가 미회복');
 
     const persistentNo: AdrCase = {
       ...persistent,
@@ -361,8 +361,8 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
     const blocked = await evalWithAi(persistentNo, { who: 'Probable (상당히 확실함)', kor: { 1: 3, 2: 3 }, naranjo: { 2: 2, 3: 1 } });
     expect(blocked.korItems?.[1].score).toBe(-2);
     expect(blocked.naranjoItems?.[2].score).toBe(0);
-    expect(blocked.whoBlocked).toBe(true);
-    expect(blocked.who).toBe('Possible (가능함)');
+    expect(blocked.who).toBe('Probable (상당히 확실함)');
+    expect(blocked.gradeConflict).toContain('중단 후 호전 없음');
   });
 });
 

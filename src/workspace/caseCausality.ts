@@ -3,7 +3,7 @@ import {
   extractCtcaeGradeNumber,
   formatCtcaeSummary,
 } from '../constants/ctcaeGuideline';
-import { computeWhoGrade } from '../domain/causalityRules';
+import { formatKorSummary, formatNaranjoSummary } from '../domain/causalityRules';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -29,7 +29,7 @@ import type {
 } from '../types/adr';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { representativePair } from '../domain/gradeStatus';
-import { buildPairEvalsForCase, resolveRepresentativePairFacts } from './pairEvaluation';
+import { buildPairEvalsForCase } from './pairEvaluation';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 
 export interface ComputedCaseCausality {
@@ -134,30 +134,19 @@ export function selectRepresentativeCausalitySummary(params: {
   existingLocked: ExistingLockedItems;
   nextPairEvals: PairEval[];
   ctcaeSummary: ResolvedCtcaeSummary;
-  authoritativeCaseWho?: string;
 }): CasePanelCausalitySummary {
-  const { computed, existingLocked, nextPairEvals, ctcaeSummary, authoritativeCaseWho } = params;
+  const { computed, existingLocked, nextPairEvals, ctcaeSummary } = params;
   // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. AI 쌍은 본문 전언 기반 평가불가로 덮지 않는다.
   const computedWhoKey = extractWhoKey(computed.who);
-  const authWhoKey = authoritativeCaseWho ? extractWhoKey(authoritativeCaseWho) : null;
   const rawRepresentative = computedWhoKey !== null ? representativePair(nextPairEvals) : null;
   const isProtectedAiPair = Boolean(
-    rawRepresentative && (
-      rawRepresentative.source === 'ai'
-      || rawRepresentative.aiWho
-      || rawRepresentative.whoBlocked
-      || rawRepresentative.whoLocked
-    ),
+    rawRepresentative && (rawRepresentative.source === 'ai' || rawRepresentative.aiWho || rawRepresentative.whoLocked),
   );
   const representative =
-    rawRepresentative &&
-    (isProtectedAiPair
-      ? authWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable'
-      : computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
+    rawRepresentative
+    && (isProtectedAiPair || computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
       ? rawRepresentative
       : null;
-  const hasCaseKorLock = existingLocked.korItems?.some((item) => item.locked);
-  const hasCaseNaranjoLock = existingLocked.naranjoItems?.some((item) => item.locked);
 
   if (!representative) {
     return {
@@ -166,26 +155,32 @@ export function selectRepresentativeCausalitySummary(params: {
     };
   }
 
+  // 사례 요약에서 잠근 문항은 그 문항만 대표 쌍 문항에 덮는다. 나머지는 쌍의 값을 유지한다.
+  const scale = (kind: 'kor' | 'naranjo') => {
+    const own = kind === 'kor' ? representative.korItems : representative.naranjoItems;
+    const locked = (kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems)?.filter((item) => item.locked);
+    if (locked?.length) {
+      const items = mergeLockedChecklistItems(own?.length ? own : locked, locked);
+      return { summary: kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items), items };
+    }
+    // AI 요약만 있는 쌍 아래에는 규칙 문항을 만들어 붙이지 않는다.
+    const computedItems = kind === 'kor' ? computed.korItems : computed.naranjoItems;
+    return {
+      summary: representative[kind],
+      items: own?.length ? own : representative.source !== 'ai' ? computedItems : undefined,
+    };
+  };
+  const kor = scale('kor');
+  const naranjo = scale('naranjo');
+
   return {
     who: representative.who,
-    kor: hasCaseKorLock ? computed.kor : representative.kor,
-    naranjo: hasCaseNaranjoLock ? computed.naranjo : representative.naranjo,
+    kor: kor.summary,
+    naranjo: naranjo.summary,
     ...ctcaeSummary,
     emrBox: computed.emrBox,
-    korItems: hasCaseKorLock
-      ? computed.korItems
-      : representative.korItems?.length
-        ? representative.korItems
-        : representative.source !== 'ai' || representative.kor === computed.kor
-          ? computed.korItems
-          : undefined,
-    naranjoItems: hasCaseNaranjoLock
-      ? computed.naranjoItems
-      : representative.naranjoItems?.length
-        ? representative.naranjoItems
-        : representative.source !== 'ai' || representative.naranjo === computed.naranjo
-          ? computed.naranjoItems
-          : undefined,
+    korItems: kor.items,
+    naranjoItems: naranjo.items,
   };
 }
 
@@ -279,14 +274,11 @@ export async function applyCaseCausalityFromFacts(
     computed,
     nextPairEvals,
   });
-  const repAuthFacts = resolveRepresentativePairFacts(merged, nextPairEvals)?.authoritativeFacts
-    ?? caseFactsBundle.authoritativeFacts;
   const panelSummary = selectRepresentativeCausalitySummary({
     computed,
     existingLocked,
     nextPairEvals,
     ctcaeSummary,
-    authoritativeCaseWho: computeWhoGrade(repAuthFacts),
   });
   return rebuildCaseTexts(
     {
