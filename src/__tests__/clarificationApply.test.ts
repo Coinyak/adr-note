@@ -82,3 +82,13 @@ test('opposing confirmed stop and continue answers remain a visible unresolved c
  expect(reviewClarificationNotices(c).some(g => g.includes('충돌'))).toBe(true);
  expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
 });
+
+test('불완전한 리뷰의 안내는 답변을 저장하거나 표를 고쳐도 다시 리뷰하기 전까지 남는다', () => {
+ const c = createBlankCase(); c.suspectRows = [{ drug: '합성약 A', action: '투여중지' } as typeof c.suspectRows[number]]; c.adrRows = [{ term: '발진' } as typeof c.adrRows[number]];
+ c.editQuestionItems = [{ id: 'q', question: '재투여했나요?', options: [], status: 'open' as const }];
+ c.clarificationCoverage = { review: { basis: clarificationBasis(c), status: 'partial' } };
+ const answered = { ...c, editQuestionItems: [{ ...c.editQuestionItems[0], status: 'answered' as const, selectedOption: '아니오' }] };
+ const edited = { ...c, adrRows: [{ ...c.adrRows[0], term: '두드러기' }] };
+ for (const doc of [c, answered, edited]) expect(reviewClarificationNotices(doc)).toContain('확인 질문 검토가 완전하지 않습니다.');
+ expect(reviewClarificationNotices({ ...answered, clarificationCoverage: { review: { basis: clarificationBasis(answered), status: 'present' } } })).toEqual([]);
+});

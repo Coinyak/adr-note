@@ -305,7 +305,8 @@ export function reviewClarificationNotices(c: AdrCase): string[] {
   const pairs = new Set(questions.filter(q => q.targetDrug && q.targetAdr).map(q => JSON.stringify([q.targetDrug, q.targetAdr])));
   for (const pair of pairs) { const [drug, adr] = JSON.parse(pair) as [string, string]; if (continuedActionState(c, drug, adr).conflict) notices.push(`${drug} / ${adr}: 투여 조치와 확인 내용이 충돌합니다.`); }
   const coverage = c.clarificationCoverage?.review;
-  if (coverage?.basis === clarificationBasis(c) && coverage.status !== 'present' && coverage.status !== 'explicit_empty') notices.unshift('확인 질문 검토가 완전하지 않습니다.');
+  // 답변을 저장하거나 표를 고쳐도 다시 리뷰하기 전까지는 불완전한 검토다.
+  if (coverage && coverage.status !== 'present' && coverage.status !== 'explicit_empty') notices.unshift('확인 질문 검토가 완전하지 않습니다.');
   return notices;
 }
 
