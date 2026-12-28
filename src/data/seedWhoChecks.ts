@@ -4,11 +4,8 @@ import type { WhoCheckItem } from '../types/adr';
  * 시드 예시 문서(`c1`) 전용 사전 작성 체크 메모.
  * 코어 평가 엔진(`evalChecklist`)에는 사례별 분기를 두지 않고 시드 데이터 영역에서만 제공한다.
  */
-export function getSeedWhoChecks(
-  caseId: string,
-  overrideWhoKey?: string | null,
-): Record<string, WhoCheckItem[]> | null {
-  if (caseId !== 'c1' || overrideWhoKey !== 'Probable') return null;
+export function getSeedWhoChecks(caseId: string): Record<string, WhoCheckItem[]> | null {
+  if (caseId !== 'c1') return null;
   return {
     Certain: [
       { state: 'ok', note: '16:20 주입 시작 → 18:25 발열·오한 발현으로 시간적 선후성 성립' },

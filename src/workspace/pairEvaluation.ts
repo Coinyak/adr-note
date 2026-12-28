@@ -180,8 +180,32 @@ function hasPairSpecificTestPositive(
 }
 
 /**
- * 대표 등급을 소유한 쌍을 유일하게 식별해 쌍별 평가와 동일한 근거(확인 질문 답변·특이검사 잠금)를 반환한다.
+ * 대표 쌍의 이상반응 행과 약물 행. 쌍 평가가 없으면 이상반응 1건·의심약 1건 이하일 때만 특정한다.
  * 소유 쌍이나 약물을 명확히 식별할 수 없으면 첫 의심약으로 대체하지 않고 null을 반환한다.
+ */
+export function resolveRepresentativeRows(c: AdrCase, activePairs: readonly PairEval[]) {
+  const realAdrs = c.adrRows.filter((r) => !isPlaceholderText(r.term));
+  const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
+  if (activePairs.length === 0) {
+    if (realAdrs.length !== 1 || realSuspects.length > 1) return null;
+    return { pair: null, adr: realAdrs[0], suspect: realSuspects[0] ?? null };
+  }
+  const repPair = uniqueRepresentativePair(activePairs);
+  if (!repPair) return null;
+  const adrKey = normalizePairPart(repPair.term);
+  const matchedAdrs = realAdrs.filter((r) => normalizePairPart(r.term) === adrKey);
+  if (matchedAdrs.length !== 1) return null;
+  const pairDrug = repPair.drug ? normalizePairPart(repPair.drug) : '';
+  const drugs = [...realSuspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
+  const matchedSuspect = matchDrugForPair(drugs, pairDrug);
+  if (pairDrug && !matchedSuspect) return null;
+  if (!pairDrug && realSuspects.length > 1) return null;
+  const suspect = matchedSuspect ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
+  return { pair: repPair, adr: matchedAdrs[0], suspect };
+}
+
+/**
+ * 대표 등급을 소유한 쌍을 유일하게 식별해 쌍별 평가와 동일한 근거(확인 질문 답변·특이검사 잠금)를 반환한다.
  */
 export function resolveRepresentativePairFacts(
   c: AdrCase,
@@ -191,42 +215,16 @@ export function resolveRepresentativePairFacts(
   facts: ClinicalFactsPayload;
   authoritativeFacts: ClinicalFactsPayload;
 } | null {
-  const realAdrs = c.adrRows.filter((r) => !isPlaceholderText(r.term));
-  const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
-  const singlePairCase = isSinglePairCase({
-    adrRows: c.adrRows,
-    suspectRows: c.suspectRows,
-    pairEvals: activePairs.length > 0 ? activePairs : c.evalSummary.pairEvals,
-  });
-  if (activePairs.length > 0) {
-    const repPair = uniqueRepresentativePair(activePairs);
-    if (!repPair) return null;
-    const adrKey = normalizePairPart(repPair.term);
-    const matchedAdrs = realAdrs.filter((r) => normalizePairPart(r.term) === adrKey);
-    if (matchedAdrs.length !== 1) return null;
-    const pairDrug = repPair.drug ? normalizePairPart(repPair.drug) : '';
-    const drugs = [...realSuspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-    const matchedSuspect = matchDrugForPair(drugs, pairDrug);
-    if (pairDrug && !matchedSuspect) return null;
-    if (!pairDrug && realSuspects.length > 1) return null;
-    const suspect = matchedSuspect ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
-    const base = derivePairFactsWithSources(c, matchedAdrs[0], suspect);
-    const pairKorItems = matchedSuspect || (!pairDrug && singlePairCase) ? repPair.korItems : undefined;
-    const specificTestPositive = hasPairSpecificTestPositive(c, base.authoritativeFacts, pairKorItems, singlePairCase);
-    return {
-      pair: repPair,
-      facts: specificTestPositive ? { ...base.facts, specificTestPositive: true } : base.facts,
-      authoritativeFacts: specificTestPositive
-        ? { ...base.authoritativeFacts, specificTestPositive: true }
-        : base.authoritativeFacts,
-    };
-  }
-  if (realAdrs.length !== 1 || realSuspects.length > 1) return null;
-  const suspect = realSuspects[0] ?? null;
-  const base = derivePairFactsWithSources(c, realAdrs[0], suspect);
-  const specificTestPositive = hasPairSpecificTestPositive(c, base.authoritativeFacts, undefined, true);
+  const rows = resolveRepresentativeRows(c, activePairs);
+  if (!rows) return null;
+  const { pair, adr, suspect } = rows;
+  const singlePairCase = !pair || isSinglePairCase({ adrRows: c.adrRows, suspectRows: c.suspectRows, pairEvals: activePairs });
+  const base = derivePairFactsWithSources(c, adr, suspect);
+  // 약을 적지 않은 쌍의 잠금 문항은 단일 쌍 사례에서만 이 쌍의 근거로 인정한다.
+  const pairKorItems = pair && (normalizePairPart(pair.drug || '') || singlePairCase) ? pair.korItems : undefined;
+  const specificTestPositive = hasPairSpecificTestPositive(c, base.authoritativeFacts, pairKorItems, singlePairCase);
   return {
-    pair: null,
+    pair,
     facts: specificTestPositive ? { ...base.facts, specificTestPositive: true } : base.facts,
     authoritativeFacts: specificTestPositive
       ? { ...base.authoritativeFacts, specificTestPositive: true }
