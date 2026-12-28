@@ -49,10 +49,6 @@ static RE_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}").unwrap());
 static RE_TIME_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)((?:[01]?\d|2[0-3]):[0-5]\d)\b").unwrap());
-/// `[처방 14:00] …`처럼 줄 머리표가 처방인 줄. 시각과 경로가 함께 적혀 있어도 투여한 기록은 아니다.
-static RE_ORDER_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^[\s\[<(【*#-]*(?:정규|추가)?\s*(?:처방|오더|order)(?:[\s:\]>)】]|$)").unwrap()
-});
 static RE_TRAILING_X: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|\s)(?:[A-Za-z가-힣0-9() .-]{2,})?\s+[xX]\s*(?:$|[,;/])").unwrap()
 });
@@ -173,10 +169,6 @@ fn classify_admin_status(text: &str, span: &EmrSpan) -> &'static str {
         || span.doc_type == "order"
         || trimmed.starts_with("정규 오더")
         || trimmed.starts_with("추가 오더")
-        || (!trimmed.is_empty()
-            && trimmed
-                .lines()
-                .all(|line| line.trim().is_empty() || RE_ORDER_LABEL.is_match(line)))
     {
         return "ordered_only";
     }
@@ -499,13 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn an_order_line_with_a_clock_and_route_is_not_an_administration_record() {
+    fn a_clock_and_route_alone_are_not_an_administration_record() {
         for (raw, status) in [
-            ("[처방 11:00] synthalpha 10mg IV once", "ordered_only"),
-            ("<Order> 10:00 Synthalpha 1g IV q12h", "ordered_only"),
-            ("[처방 10:00] Synthalpha 1g IV\n[간호 10:30] 연결 부위 이상 없음.", "unknown"),
+            ("[처방 11:00] synthalpha 10mg IV once", "unknown"),
             ("14:00 active bleeding 없음. report 작성함.", "unknown"),
-            ("처방받은 약 10:00 복용함.", "administered"),
             ("[간호 10:30] Synthalpha 1g IV 투여함.", "administered"),
         ] {
             assert_eq!(tag_span(&span_of(raw, 0), None, None).admin_status, status, "{raw}");

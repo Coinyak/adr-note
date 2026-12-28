@@ -17,14 +17,14 @@ function classifyPolarity(text: string): EmrPolarity {
 }
 
 const MENTION_NEGATED_AFTER_RE =
-  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:(?:하|되)?지(?:는|도)?\s*(?:않|못)|못\s*(?:함|했|하였)|(?:한\s*적\s*(?:이|은|도)?\s*)?없(?:음|다|었|이)|안\s*(?:함|했|됨)|아님|불필요|미시행|배제|제외|부인(?:함|했|하|됨|되)|\(-\)|negative\b)/i;
+  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:(?:하|되)?지(?:는|도)?\s*(?:않|못)|(?:한\s*적\s*(?:이|은|도)?\s*)?없(?:음|다|었|이)|안\s*(?:함|했|됨)|아님|불필요|미시행|배제|제외|부인(?:함|했|하|됨|되)|\(-\)|negative\b)/i;
 const MENTION_NEGATED_BEFORE_RE = /(?:\b(?:no|not|never|without|denies|denied)\s+(?:been\s+|yet\s+)*|(?:^|\s)(?:안|못)\s*)$/i;
 /** '발진 발생 시 합성약 A 중단'처럼 같은 절 앞에 조건이 있으면 실제로 시행했는지 알 수 없다. */
 const MENTION_CONDITIONAL_BEFORE_RE = /(?:\s시|[가-힣](?:으면|하면|되면|지면|나면)|경우)(?:에는?)?\s[^.!?。\n,;]*$/;
 /** 이중 부정·조건·의문이 이어져 부정으로 확정할 수 없는 표현('중단하지 않을 수 없어'). */
 const NEGATION_REOPENED_RE = /^[^.\n]{0,12}(?:않|못하|없)(?:을\s*수\s*없|으면|았으면|는지|았는지|을지|도록)/;
 const MENTION_UNSETTLED_AFTER_RE =
-  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:[할한]\s*)?(?:예정|계획|고려|검토|권고|권유|권하|권했|권함|지시|여부|필요|거부|보류|취소|원하|원함|(?:이?력|병력)(?=[이은을]?(?:[\s.,]|$))|시\s|하면|할지|할\s*수\s*있)/;
+  /^\s*(?:을|를|은|는|이|가|도)?\s*(?:[할한]\s*)?(?:예정|계획|고려|검토|권고|권유|권하|권했|권함|지시|여부|필요|거부|보류|원하|원함|(?:이?력|병력)(?=[이은을]?(?:[\s.,]|$))|시\s|하면|할지|할\s*수\s*있)/;
 
 /**
  * 언급 하나에 직접 붙은 표현만 보고 실제 사건인지 판정한다. 같은 문장의 떨어진 부정은 다른 서술에 걸릴 수
@@ -56,11 +56,6 @@ function classifyTemporality(text: string, span: EmrSpan, referenceDate?: string
   return text.trim() ? 'current' : 'unknown';
 }
 
-const ORDER_LABEL_RE = /^[\s[<(【*#-]*(?:정규|추가)?\s*(?:처방|오더|order)(?=[\s:\]>)】]|$)/i;
-
-/** `[처방 14:00] …`처럼 줄 머리표가 처방인 줄. 시각과 경로가 함께 적혀 있어도 투여한 기록은 아니다. */
-export const isOrderLine = (line: string): boolean => ORDER_LABEL_RE.test(line);
-
 function classifyAdminStatus(text: string, span: EmrSpan): EmrAdminStatus {
   if (hasAny(text, ['hold', '보류', 'held'])) return 'held';
   if (text.includes('->') && hasAny(text, ['전환', '교체', 'switch', '변경'])) return 'switched';
@@ -72,8 +67,7 @@ function classifyAdminStatus(text: string, span: EmrSpan): EmrAdminStatus {
   }
   const trimmed = text.trim();
   if (span.sectionKind === 'order' || span.docType === 'order'
-    || trimmed.startsWith('정규 오더') || trimmed.startsWith('추가 오더')
-    || (trimmed !== '' && trimmed.split(/\r?\n/).every((line) => !line.trim() || isOrderLine(line)))) return 'ordered_only';
+    || trimmed.startsWith('정규 오더') || trimmed.startsWith('추가 오더')) return 'ordered_only';
   const hasClock = RE_TIME.test(trimmed);
   // 투여 경로(PO·IV·SC)는 처방에도 똑같이 적히므로 투여했다는 근거로 쓰지 않는다.
   if (hasClock && (hasAny(text, ['투여', '복용', 'admin', 'given'])

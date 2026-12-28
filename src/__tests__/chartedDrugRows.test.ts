@@ -72,7 +72,7 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(suspects).toEqual(['합성약 A 40mg']);
       expect(concoms).toEqual(['합성약 B 25mg', '합성약 K 100mg']);
       expect(repairs).toBe(0);
-      // 투여 기록을 함께 붙여 넣지 않은 처방 목록에서는 보류한 약만 묻는다. 약마다 따로 알리지 않고 한 건으로 모은다.
+      // 처방 줄만 인용한 약은 묻지 않고, 보류한 약만 한 건으로 묻는다.
       expect(v1).toHaveLength(1);
       expect(v1[0]).toMatchObject({ severity: 'warning' });
       expect(v1[0].message).toBe('원문을 확인해 주세요. 투약 여부: 합성약 K 100mg.');
