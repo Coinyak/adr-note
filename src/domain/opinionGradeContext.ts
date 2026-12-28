@@ -189,19 +189,21 @@ export function extractExplicitOpinionWhoKey(opinion?: string): WhoGradeKey | nu
   return affirmed.size === 1 ? [...affirmed][0] : null;
 }
 
+const SCALE_SCORE_RE = /^(?:점수(?:는|은)?)?\s*[:：]?\s*-?\d+(?:\.\d+)?\s*점/;
+
 /**
- * 척도 이름 없이 적힌 등급이 같은 문장의 Naranjo·한국형에 붙은 것인지 본다. CTCAE는 이 등급 말을 쓰지 않아 뺀다.
- * 뒤에 WHO-UMC가 다시 나오거나 두 척도를 묶어 한 등급으로 적었으면 WHO-UMC의 등급으로 둔다.
+ * 척도 이름 없이 적힌 등급이 `Naranjo 7점으로 Probable`처럼 다른 척도의 이름과 점수에 바로 붙은 것인지 본다.
+ * 사이에 다른 말이 있으면 새 결론일 수 있어 WHO-UMC 등급으로 두고, 두 척도를 묶어 한 등급으로 적은 것도 그대로 둔다.
  */
 function belongsToOtherScale(text: string, at: number): boolean {
   const sentence = text.slice(0, at).split(/[.!?。]+(?=\s)|\n+/).pop() ?? '';
-  const last = (anchor: RegExp) => [...sentence.matchAll(anchor)].filter((match) => !/CTCAE/i.test(match[0])).pop();
-  const other = last(OTHER_SCALE_ANCHOR_RE);
-  if (!other) return false;
-  const whoEnd = Math.max(...[last(WHO_SCALE_ANCHOR_RE), last(GENERIC_CAUSALITY_ANCHOR_RE)]
-    .map((match) => (match ? match.index + match[0].length : -1)));
-  if (whoEnd < 0) return true;
-  return whoEnd <= other.index && new RegExp(`${WHO_EN_TOKEN_SOURCE}|${WHO_KO_TOKEN_SOURCE}`, 'i').test(sentence.slice(whoEnd, other.index));
+  const other = [...sentence.matchAll(OTHER_SCALE_ANCHOR_RE)].pop();
+  if (!other || /CTCAE/i.test(other[0])) return false;
+  const rest = sentence.slice(other.index + other[0].length)
+    .replace(ANCHOR_GRADE_CONNECTOR_RE, '').replace(SCALE_SCORE_RE, '').replace(ANCHOR_GRADE_CONNECTOR_RE, '');
+  if (rest) return false;
+  const who = [...sentence.slice(0, other.index).matchAll(WHO_SCALE_ANCHOR_RE)].pop();
+  return !who || new RegExp(`${WHO_EN_TOKEN_SOURCE}|${WHO_KO_TOKEN_SOURCE}`, 'i').test(sentence.slice(who.index + who[0].length, other.index));
 }
 
 export function sentenceAround(text: string, start: number, end: number): string {
