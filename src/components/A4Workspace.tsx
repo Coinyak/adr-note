@@ -19,6 +19,7 @@ import { A4AdrTable } from './a4/A4AdrTable';
 import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyleEditor';
 import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
+import { A4EvidenceTable } from './a4/A4EvidenceTable';
 import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
 import { A4StepHeader } from './a4/A4StepHeader';
 import { EmrOriginBackFace } from './emr/EmrOriginBackFace';
@@ -1005,32 +1006,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <button type="button" className="btn-xs" onClick={onOpenEvidence}>근거표</button>
               </div>
             </div>
-            <div className="tbl-scroll">
-              <table className="a4-tight-tbl">
-                <thead>
-                  <tr>
-                    <th style={{ width: '23%' }}>성분</th>
-                    <th style={{ width: '19%' }}>출처</th>
-                    <th>근거</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {curCase.evidence.length === 0 && (
-                    <tr><td colSpan={3} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
-                  )}
-                  {curCase.evidence.map((r, i) => (
-                    <tr key={i}>
-                      <td><b>{r.drug}</b><br /><span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.role}</span></td>
-                      <td>
-                        <a href={r.url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700 }}>{r.sourceLabel}</a>
-                        <br /><span style={{ fontSize: 10, color: 'var(--green)' }}>{r.status}</span>
-                      </td>
-                      <td style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{r.quote}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <A4EvidenceTable curCase={curCase} />
           </div>
         )}
       </article>

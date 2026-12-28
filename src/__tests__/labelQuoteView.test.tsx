@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
+import { A4EvidenceTable } from '../components/a4/A4EvidenceTable';
 import { EvidenceModal } from '../components/modals/EvidenceModal';
 import { LiteratureSection } from '../components/rightpanel/LiteratureSection';
 import { createBlankCase } from '../data/seedCases';
@@ -17,6 +18,7 @@ describe('허가사항 문장을 보여 주는 화면', () => {
   test.each([
     ['근거 카드', <LiteratureSection key="card" curCase={curCase} litBusy={false} citationAuditBusy={false} onCopyText={vi.fn()} />],
     ['전체 근거표', <EvidenceModal key="modal" curCase={curCase} onClose={vi.fn()} />],
+    ['보고서의 참고 문헌', <A4EvidenceTable key="a4" curCase={curCase} />],
   ])('%s: AI가 찾은 문장과 색으로 표시한 말, 못 찾은 이름, 원문을 보여 준다', (_name, view) => {
     const { container } = render(view);
     expect(container.querySelector('.lit-quote')?.textContent).toBe('2) 소화기계 : 구역, 설사');
@@ -31,5 +33,15 @@ describe('허가사항 문장을 보여 주는 화면', () => {
     const { container } = render(<EvidenceModal curCase={{ ...curCase, evidence: [fda] }} onClose={vi.fn()} />);
     expect(Array.from(container.querySelectorAll('mark.lit-word'), (mark) => mark.textContent)).toEqual(['AST elevated']);
     expect(container.querySelector('.lit-quote')?.textContent).toBe(sentence);
+  });
+
+  test('고른 문장이 없으면 보고서 본문에는 긴 라벨 원문을 접어 두고, 다른 근거는 그대로 보여 준다', () => {
+    const dur = { ...curCase.evidence[0], role: '1순위 · 식약처 DUR 안전정보', quote: '[노인주의] 합성약 A', reactionQuotes: undefined };
+    const { container } = render(<A4EvidenceTable curCase={{ ...curCase, evidence: [{ ...curCase.evidence[0], reactionQuotes: undefined }, dur] }} />);
+    const details = container.querySelectorAll('details');
+    expect(details).toHaveLength(1);
+    expect(details[0].open).toBe(false);
+    expect(details[0]).toHaveTextContent('구역, 설사');
+    expect(screen.getByText('[노인주의] 합성약 A').closest('details')).toBeNull();
   });
 });
