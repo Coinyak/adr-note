@@ -1020,7 +1020,7 @@
 
       <div class="figure-card">
         <!-- DESKTOP PANORAMIC 2-ROW ARCHITECTURE -->
-        <svg class="fig-desktop" viewBox="0 0 1040 492" role="img" aria-label="ADR Note 전체 임상 알고리즘 와이드 모식도">
+        <svg class="fig-desktop" viewBox="0 0 1040 558" role="img" aria-label="ADR Note 전체 임상 알고리즘 와이드 모식도">
           <defs>
             <marker id="d1-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
@@ -1037,7 +1037,7 @@
           </defs>
 
           <!-- Outer Local Execution Boundary -->
-          <rect x="8" y="8" width="1024" height="476" rx="14" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="6 4" stroke-width="1.2" />
+          <rect x="8" y="8" width="1024" height="542" rx="14" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="6 4" stroke-width="1.2" />
           <text x="24" y="30" fill="var(--muted)" font-size="12" font-weight="600">로컬 실행 경계 (On-Device Rust + TS · 외부 전송은 승인 통과 가명 데이터만 허용)</text>
 
           <!-- Top Row: 01 -> 02 -> ◇ 승인? -> 03 -> ◇ 길이? -->
@@ -1141,30 +1141,42 @@
             <text x="830" y="307" fill="var(--ink-2)" font-size="12">확인 안내와 복사</text>
           </g>
 
+          <!-- 근거 문장 찾기: 리뷰를 보여 준 뒤 따로 도는 AI 호출 -->
+          <path d="M 170 328 L 170 380 L 508 380" fill="none" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+          <rect x="222" y="368" width="216" height="24" rx="12" fill="var(--surface)" stroke="var(--border)" />
+          <text x="330" y="384" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">라벨 원문 · 이상반응 이름만</text>
+          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 이상반응이 적힌 라벨 문장을 AI가 찾기 (개발 중)">
+            <rect class="node-shape" x="512" y="346" width="262" height="66" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
+            <text x="526" y="366" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행 · 개발 중</text>
+            <text x="526" y="386" fill="var(--ink)" font-size="13.5" font-weight="700">근거 문장 찾기</text>
+            <text x="526" y="403" fill="var(--ink-2)" font-size="12">AI는 번호와 단어 · 앱은 원문 확인</text>
+          </g>
+          <path d="M 774 380 L 860 380 L 860 332" fill="none" stroke="var(--claude)" stroke-width="1.5" marker-end="url(#d1-claude)" />
+
           <!-- Re-evaluation loop under Row 2 -->
-          <path d="M 916 328 L 916 364 L 121 364 L 121 332" fill="none" stroke="var(--teal)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d1-teal)" />
-          <rect x="372" y="352" width="296" height="24" rx="12" fill="var(--teal-soft)" stroke="var(--teal-border)" />
-          <text x="520" y="368" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="600">답변 반영 · 다시 리뷰 (최신 스냅샷 일치 시 커밋)</text>
+          <path d="M 916 328 L 916 430 L 121 430 L 121 332" fill="none" stroke="var(--teal)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d1-teal)" />
+          <rect x="372" y="418" width="296" height="24" rx="12" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="520" y="434" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="600">답변 반영 · 다시 리뷰 (최신 스냅샷 일치 시 커밋)</text>
 
           <!-- Bottom Cross-Cutting Local Rails -->
-          <rect x="24" y="394" width="992" height="74" rx="10" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.1" />
-          <text x="38" y="415" fill="var(--teal)" font-size="12" font-weight="700">상시 작동 로컬 기반 레일 (Cross-Cutting Local Rails)</text>
+          <rect x="24" y="460" width="992" height="74" rx="10" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.1" />
+          <text x="38" y="481" fill="var(--teal)" font-size="12" font-weight="700">상시 작동 로컬 기반 레일 (Cross-Cutting Local Rails)</text>
 
-          <rect x="38" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
-          <text x="154" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">SQLite 무손실 · FTS5 trigram</text>
+          <rect x="38" y="490" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="154" y="511" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">SQLite 무손실 · FTS5 trigram</text>
 
-          <rect x="282" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
-          <text x="398" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">CasePhiSession (LRU 20 · 파기)</text>
+          <rect x="282" y="490" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="398" y="511" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">CasePhiSession (LRU 20 · 파기)</text>
 
-          <rect x="526" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
-          <text x="642" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">RuleCompiler 6계층 · 7축 충돌</text>
+          <rect x="526" y="490" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="642" y="511" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">RuleCompiler 6계층 · 7축 충돌</text>
 
-          <rect x="770" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
-          <text x="886" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">Checkpoint · Undo · 평가 이력</text>
+          <rect x="770" y="490" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="886" y="511" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">Checkpoint · Undo · 평가 이력</text>
         </svg>
 
         <!-- MOBILE PORTRAIT VERTICAL ARCHITECTURE -->
-        <svg class="fig-mobile" viewBox="0 0 480 998" role="img" aria-label="ADR Note 전체 임상 알고리즘 모바일 세로 모식도">
+        <svg class="fig-mobile" viewBox="0 0 480 1092" role="img" aria-label="ADR Note 전체 임상 알고리즘 모바일 세로 모식도">
           <defs>
             <marker id="m1-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
@@ -1177,7 +1189,7 @@
             </marker>
           </defs>
 
-          <rect x="6" y="8" width="468" height="982" rx="12" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="5 4" stroke-width="1.2" />
+          <rect x="6" y="8" width="468" height="1076" rx="12" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="5 4" stroke-width="1.2" />
           <text x="20" y="29" fill="var(--muted)" font-size="12" font-weight="600">로컬 실행 경계 (Rust + TS)</text>
 
           <!-- Feedback rails -->
@@ -1270,6 +1282,15 @@
             <text x="102" y="942" fill="var(--ink)" font-size="14" font-weight="700">H.1 · 확인 질문 · KAERS 8탭</text>
             <text x="102" y="960" fill="var(--ink-2)" font-size="12">확인 안내와 KAERS 복사</text>
           </g>
+          <line x1="200" y1="972" x2="200" y2="996" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 이상반응이 적힌 라벨 문장을 AI가 찾기 (개발 중)">
+            <rect class="node-shape" x="88" y="1000" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
+            <text x="102" y="1022" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행 · 개발 중</text>
+            <text x="102" y="1042" fill="var(--ink)" font-size="14" font-weight="700">근거 문장 찾기</text>
+            <text x="102" y="1059" fill="var(--ink-2)" font-size="12">AI는 번호와 단어 · 앱은 원문 확인</text>
+          </g>
+          <path d="M 392 1034 L 424 1034 L 424 936 L 396 936" fill="none" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
         </svg>
 
         <div class="figure-caption">
@@ -1316,6 +1337,7 @@
           <button type="button" class="node-chip" data-jump="n6">06</button>
           <button type="button" class="node-chip" data-jump="d3">오류◇</button>
           <button type="button" class="node-chip" data-jump="n7">07</button>
+          <button type="button" class="node-chip" data-jump="n8">08</button>
         </div>
       </aside>
     </section>
@@ -2087,6 +2109,16 @@
           how: '첫 리뷰에서 한 번만 상세내용을 H.1 형식으로 정리합니다. 복사 전에는 현재 문서·공식 문헌·사용자 참고자료로 V3·V5를 다시 대조합니다. 표에 선택지 밖 문구가 있어도 추가 확인 창 없이 KAERS 글을 한 번에 복사할 수 있습니다. 확인 사유는 리뷰 화면과 KAERS의 복사 전 확인에 표시하고, 복사 글에서는 AI 추정과 등급 확인 사유를 뺍니다. 규칙 계산으로 나온 등급은 복사 글에 들어가며 화면에 붙는 규칙 계산 출처 표시는 생략합니다.',
           guard: '사용자 참고자료는 화면의 복사 전 대조에만 일시 쓰이고 공식 문헌·저장 파일·KAERS 참고문헌 출력에는 섞이지 않으므로, 자료를 삭제하면 다음 복사 시 경고가 다시 표시됩니다.',
           example: '합성 예. AI가 결과를 회복하지 않음이라고 쓰면 표에 그대로 표시하고 회복으로 세지 않습니다. 복사 전 확인에서 해당 표 칸을 한 줄로 알리며, 복사 버튼을 누르면 바로 복사됩니다.'
+        },
+        n8: {
+          step: '08',
+          role: 'AI 추론 · 앱 확인 · 개발 중',
+          title: '이상반응이 적힌 라벨 문장 찾기',
+          module: 'labelQuotePick.ts · labelQuote.ts · LabelQuote.tsx',
+          summary: '보고한 이상반응이 식약처 허가사항과 FDA 라벨의 어디에 적혀 있는지 AI가 찾아 원문 문장 그대로 보여 줍니다. 다음 버전에 들어갈 기능으로 개발 중입니다.',
+          how: '리뷰 결과를 먼저 보여 준 뒤 따로 부릅니다. 앱이 라벨 문장에 번호를 붙이고, AI는 이상반응마다 문장 번호와 그 문장의 해당 단어를 답합니다. 이름이 그대로 적힌 문장을 먼저, 같은 뜻의 다른 말로 적힌 문장을 다음에 놓고 해당 단어를 색으로 표시합니다. 찾은 문장은 KAERS 참고문헌 복사에도 들어가며, 없으면 출처 링크만 남깁니다.',
+          guard: '라벨 원문과 이상반응 이름만 보내고 차트 내용은 보내지 않습니다. 답한 단어가 그 문장에 실제로 있을 때만 받으며, 찾은 문장으로 검토의견·점수·등급을 바꾸지 않습니다. 전송 전 확인을 켠 사용자에게는 외부 AI를 부르지 않고 가져온 원문을 보여 줍니다.',
+          example: '합성 예. 간효소 상승을 보고하면 허가사항의 "간장 : AST, ALT의 상승"과 FDA 라벨의 "Elevated hepatic enzymes have been reported."를 찾아 해당 단어를 색으로 표시합니다.'
         }
       };
 
