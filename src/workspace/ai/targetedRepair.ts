@@ -17,7 +17,7 @@ export interface TargetedRepairInput {
   opinion?: string;
   detail?: string;
   reasoning?: unknown;
-  /** V5 자기모순 수리일 때만 전달하는 원래 causality 응답(응답 스키마 유지). */
+  /** V5 자기모순 수리일 때만 전달하는 원래 등급·쌍별 평가. 의견 단계처럼 pairs·who를 최상위에 싣는다. */
   causality?: { who?: string; pairs?: readonly unknown[] };
   /** 수리 중에도 유지해야 할 활성 사용자 작성 규칙. */
   ruleBlock?: string;
@@ -54,7 +54,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
       clinicalReasoning: input.reasoning,
       opinion: input.opinion,
       ...(input.detail ? { detail: input.detail } : {}),
-      ...(input.causality ? { causality: input.causality } : {}),
+      ...input.causality,
     })}`,
     '[수리 원칙]',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',

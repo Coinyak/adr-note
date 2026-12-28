@@ -10,8 +10,10 @@ import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/cli
 import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
+import { repairJsonBrackets } from '../../utils/jsonStringRepair';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
+import { extractWhoKey } from '../../domain/evalChecklistOpinion';
 import {
   verifyFullTemporalGuard,
   verifyNumericFormulationGuard,
@@ -83,7 +85,10 @@ export interface StepCReply {
 }
 
 
-export function extractJsonFromReply<T = Record<string, unknown>>(reply: string): T | null {
+export function extractJsonFromReply<T = Record<string, unknown>>(
+  reply: string,
+  { repairBrackets = false }: { repairBrackets?: boolean } = {},
+): T | null {
   const text = (reply || '').trim();
   if (!text) return null;
   const fenced = text.match(/```(?:json|adr-update)?\s*([\s\S]*?)```/i);
@@ -96,6 +101,16 @@ export function extractJsonFromReply<T = Record<string, unknown>>(reply: string)
       // 중괄호 균형 스캔으로 코드 펜스 누락 응답도 복구한다.
       const start = trimmed.indexOf('{');
       if (start < 0) continue;
+      // 균형 스캔은 일찍 닫힌 앞부분만 돌려줄 수 있어 괄호 복구를 먼저 시도한다.
+      const rebuilt = repairBrackets ? repairJsonBrackets(trimmed.slice(start)) : null;
+      if (rebuilt === false) return null;
+      if (rebuilt) {
+        try {
+          return JSON.parse(repairJsonStrings(rebuilt)) as T;
+        } catch {
+          // 복구해도 읽히지 않으면 아래 스캔을 쓴다.
+        }
+      }
       let depth = 0;
       let inString = false;
       let escaped = false;
@@ -345,15 +360,24 @@ export function parseStepCReply(
   previousDetail = '',
   previous: { opinion: string; aiWho: string } = { opinion: '', aiWho: '' },
 ): StepCReply {
-  const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-  const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? normalizeModelText(parsed.opinion.trim()) : '';
-  const parsedDetail = trimmedText(parsed?.detail);
+  const parsed = extractJsonFromReply<Record<string, unknown>>(reply, { repairBrackets: true });
   const causality = parsed?.causality;
   const record = causality && typeof causality === 'object' && !Array.isArray(causality)
     ? causality as Record<string, unknown>
     : null;
-  const aiWho = record ? trimmedText(record.who) : '';
-  const aiPairs = record ? parseStepCPairs(record.pairs) : [];
+  // 새 형식은 pairs·who가 최상위에 있고, 예전 형식과 괄호가 어긋난 답은 causality 안에 있다.
+  // 두 곳의 값이 다르면 하나를 말없이 고르지 않고 읽지 못한 답으로 둔다.
+  const both = ['pairs', 'who', 'detail', 'opinion'].map((key) => (key === 'who' ? [record?.[key], parsed?.[key]] : [parsed?.[key], record?.[key]])
+    .filter((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value))));
+  // 같은 등급의 다른 표기와 공백만 다른 글은 같은 값이다. 값은 고치지 않고 한쪽 원문을 그대로 쓴다.
+  const spaced = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : JSON.stringify(value);
+  const sameAs = [spaced, (value: unknown) => extractWhoKey(spaced(value)) ?? spaced(value), spaced, spaced];
+  const conflicted = both.some((values, index) => values.length > 1 && sameAs[index](values[0]) !== sameAs[index](values[1]));
+  const [pairs, who, detail, opinion] = conflicted ? [] : both.map((values) => values[0]);
+  const parsedOpinion = trimmedText(opinion);
+  const parsedDetail = trimmedText(detail);
+  const aiWho = trimmedText(who);
+  const aiPairs = parseStepCPairs(pairs);
   // 보완 답이 표만 고쳐 보내면 의견이 빠진다. JSON 답 자체를 의견으로 쓰지 않고 앞의 의견을 남긴다. 앞의 의견도 없으면 비운다.
   const isJsonReply = Boolean(parsed) || /```|^\s*\{/.test(reply);
   const opinionWithoutField = isJsonReply ? previous.opinion : normalizeModelText(reply.trim());
