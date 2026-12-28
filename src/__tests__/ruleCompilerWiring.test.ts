@@ -82,7 +82,8 @@ describe('C2/M8 — RuleCompiler safety single path and WritingSettings/caseRule
     expect(prompt).toContain('평가 도구 이름(WHO-UMC·CTCAE)');
     expect(prompt).not.toContain('판정 도구 약어 없이 등급과 근거를');
     expect(prompt).not.toContain('검토의견에서 서술하지 않을 구성:');
-    expect(prompt).toContain('"causality":{');
+    expect(prompt).toContain('{"pairs":[{');
+    expect(prompt).not.toContain('causality');
     expect(prompt).toContain('"who":"Certain (확실함)');
     const noTools = buildStepCPrompt({
       rows: {},

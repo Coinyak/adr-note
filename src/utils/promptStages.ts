@@ -230,12 +230,12 @@ export function buildStepCPrompt(params: {
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
     '- 검토의견은 활성화된 구성 항목과 사용자 지정 설정에서 요구하는 핵심 임상 근거를 빠뜨리지 않되 중복 서술 없이 간결하게 작성한다.',
     '- 검토의견은 보고서에 그대로 실리는 최종 임상 서술로 쓴다. "표를 유지한다" 같은 내부 검수 문구나 의료진·작성자 실명은 쓰지 않는다(필요하면 "담당의", "의료진"으로 적는다).',
-    '- 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 판단해 causality.who에 적는다.',
+    '- 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 판단해 who에 적는다.',
     '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
     CAUSALITY_CHECKLIST_RULE,
     CAUSALITY_SCALE_GUIDANCE_RULE,
-    '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
+    '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
     '- 점검 문항(korItems, naranjoItems)을 먼저 채우고, 그 답에 맞는 등급을 고른 뒤, 마지막에 같은 판단으로 검토의견을 쓴다.',
-    `반환 형식(이 순서대로): {"causality":{"pairs":[{"term":"이상반응","drug":"의심약","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"}${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
+    `반환 형식(이 순서대로): {"pairs":[{"term":"이상반응","drug":"의심약","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
   ].filter(Boolean).join('\n\n');
 }

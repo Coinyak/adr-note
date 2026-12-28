@@ -235,7 +235,8 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
       repairReply: JSON.stringify({ opinion: 'WHO-UMC Probable로 판단함.', causality: { who: 'Probable (상당히 확실함)', pairs: [{ term: '설사', drug: '합성약 A', who: 'Probable (상당히 확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, 1, 0, 0, 0]) }] } }),
     });
     expect(bothZero.repairCalls).toBe(1);
-    expect(seenPrompts[seenPrompts.length - 1]).toContain('"causality"');
+    expect(seenPrompts[seenPrompts.length - 1]).toContain('"pairs":[{"term":"설사"');
+    expect(seenPrompts[seenPrompts.length - 1]).not.toContain('"causality"');
     const missingK8 = await runCase({
       raw: rawOk, opinion: 'WHO-UMC Certain으로 판단함.',
       pairs: [{ term: '설사', drug: '합성약 A', who: 'Certain (확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, 1, 0, 0, 0]).slice(0, 7) }],
