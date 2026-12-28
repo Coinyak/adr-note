@@ -13,6 +13,7 @@ import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonString
 import { repairJsonBrackets } from '../../utils/jsonStringRepair';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
+import { extractWhoKey } from '../../domain/evalChecklistOpinion';
 import {
   verifyFullTemporalGuard,
   verifyNumericFormulationGuard,
@@ -366,9 +367,12 @@ export function parseStepCReply(
     : null;
   // 새 형식은 pairs·who가 최상위에 있고, 예전 형식과 괄호가 어긋난 답은 causality 안에 있다.
   // 두 곳의 값이 다르면 하나를 말없이 고르지 않고 읽지 못한 답으로 둔다.
-  const both = ['pairs', 'who', 'detail', 'opinion'].map((key) => [parsed?.[key], record?.[key]]
+  const both = ['pairs', 'who', 'detail', 'opinion'].map((key) => (key === 'who' ? [record?.[key], parsed?.[key]] : [parsed?.[key], record?.[key]])
     .filter((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value))));
-  const conflicted = both.some((values) => values.length > 1 && JSON.stringify(values[0]) !== JSON.stringify(values[1]));
+  // 같은 등급의 다른 표기와 공백만 다른 글은 같은 값이다. 값은 고치지 않고 한쪽 원문을 그대로 쓴다.
+  const spaced = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : JSON.stringify(value);
+  const sameAs = [spaced, (value: unknown) => extractWhoKey(spaced(value)) ?? spaced(value), spaced, spaced];
+  const conflicted = both.some((values, index) => values.length > 1 && sameAs[index](values[0]) !== sameAs[index](values[1]));
   const [pairs, who, detail, opinion] = conflicted ? [] : both.map((values) => values[0]);
   const parsedOpinion = trimmedText(opinion);
   const parsedDetail = trimmedText(detail);

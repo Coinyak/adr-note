@@ -44,6 +44,17 @@ describe('검토의견 답의 괄호 복구', () => {
     expectRead(reply);
   });
 
+  test.each(['Probable (상당히 확실함)', 'probable'])('두 위치의 등급 표기만 다르면 읽는다: %s', (who) => {
+    const read = parseStepCReply(`{"causality":{"pairs":${pairs},"who":${j(who)}},"who":"Probable",${tail}}`);
+    expect([read.aiWho, read.opinion, read.detail]).toEqual([who, OPINION, DETAIL]);
+    expect(read.aiPairs).toEqual([pair('오심')]);
+  });
+
+  test('두 위치의 글이 공백만 다르면 최상위 원문을 쓴다', () => {
+    const read = parseStepCReply(`{"causality":{"pairs":${pairs},"who":"Probable","detail":${j(`  ${DETAIL} `)},"opinion":${j(OPINION.replace('\n', ' '))}},${tail}}`);
+    expect([read.aiWho, read.opinion, read.detail]).toEqual(['Probable', OPINION, DETAIL]);
+  });
+
   test.each([
     ['문자열 중간에서 끊김', valid.slice(0, valid.indexOf('둘째') + 1)],
     ['pairs 배열 중간에서 끊김', `{"causality":{"pairs":[{"term":"오심","drug":"합성약 A","korItems":[${j(items(1)[0])}`],
