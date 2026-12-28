@@ -1,3 +1,4 @@
+import { isKeptValue } from './kaersValues';
 import type { AdrCase, KopsWarning, MetaField, PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
@@ -209,8 +210,8 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
   if (reportConfig.opinionParts.clinical && (suspectNames.length > 0 || reactionNames.length > 0)) {
     const suspectText = suspectNames.length > 0 ? suspectNames.join(', ') : '의심의약품';
     const reactionText = reactionNames.length > 0 ? reactionNames.join('·') : '이상반응';
-    const outcomes = c.adrRows.map((r) => r.outcome.trim()).filter(Boolean);
-    const hasStopped = c.suspectRows.some((r) => r.action.includes('투여중지'));
+    const outcomes = c.adrRows.map((r) => r.outcome.trim()).filter((o) => o && !isKeptValue('outcome', o));
+    const hasStopped = c.suspectRows.some((r) => !isKeptValue('action', r.action) && r.action.includes('투여중지'));
     // 표의 결과 칸이 비어 있어도 본문에 해소·회복 경과가 있으면 "정보 부족"으로 서술하지 않는다.
     const detailShowsRecovery = hasExplicitRecoveryEvidence(c.detail);
     const allRecovered = outcomes.length > 0 && outcomes.every((o) => o === '회복됨');

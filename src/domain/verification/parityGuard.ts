@@ -1,4 +1,5 @@
 import { deriveSaeStatus } from '../../constants/ctcaeGuideline';
+import { isKeptValue } from '../../utils/kaersValues';
 import type {
   ParityConflict,
   ParityInput,
@@ -44,7 +45,7 @@ export function verifyParity(input: ParityInput): ParityResult {
     for (const row of adrs) {
       const term = String(row.term ?? '').trim();
       const outcome = String(row.outcome ?? '').trim();
-      if (!term || !outcome) continue;
+      if (!term || !outcome || isKeptValue('outcome', outcome)) continue;
       const sentence = splitSentences(opinion).find(
         (item) => nameMatches(item, term) && /(?:회복됨|회복중|회복되지\s*않|미회복|사망|치명적\(사망\))/.test(item),
       );

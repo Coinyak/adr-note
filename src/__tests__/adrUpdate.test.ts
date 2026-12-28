@@ -160,9 +160,8 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(parsed.data.title).toBe('Vancomycin 유발 발진');
     expect(parsed.data.detail).toContain('첫째 줄\n둘째 줄');
     expect(parsed.data.adrRows?.[0]?.outcome).toBe('회복중');
-    // '경미'는 증상의 세기이지 중대성이 아니다. 비중대로 추측하지 않고 확인을 부탁한다.
-    expect(parsed.data.adrRows?.[0]?.sae).toBe('');
-    expect(parsed.warnings.join()).toContain('중대성("경미") 확인 필요');
+    // '경미'는 증상의 세기이지 중대성이 아니다. 비중대로 추측하지 않고 AI의 문구를 그대로 둔다.
+    expect(parsed.data.adrRows?.[0]?.sae).toBe('경미');
     expect(parsed.data.suspectRows?.[0]?.action).toBe('투여중지');
     expect(parsed.data.suspectRows?.[0]?.rechallenge).toBe('재투여하지 않음');
 
@@ -176,7 +175,7 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
 
     const unknownEnum = parseAdrUpdateResponse('```adr-update\n{"adrRows":[{"term":"발진","outcome":"이상한값"}]}\n```');
     expect(unknownEnum.ok).toBe(true);
-    if (unknownEnum.ok) expect(unknownEnum.warnings.some((w) => w.includes('확인 필요'))).toBe(true);
+    if (unknownEnum.ok) expect(unknownEnum.data.adrRows?.[0].outcome).toBe('이상한값');
   });
 
   test('generates Korean typo & diff suggestions with offset-safe apply and undo', () => {
@@ -689,9 +688,8 @@ test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자�
     '회복되었으나 후유증 남음',
     '치명적(사망)',
     '알 수 없음',
-    '',
+    '비치명적',
   ]);
-  expect(parsed.warnings.some((w) => w.includes('이상반응 4'))).toBe(true);
   expect(parsed.data.adrRows?.[0]?.sae).toBe('중대 (선천적 기형)');
 
   const report = {

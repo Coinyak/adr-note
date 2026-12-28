@@ -1,3 +1,4 @@
+import { isKeptValue } from '../utils/kaersValues';
 import { CLAUSE_SPLIT_RE } from './evalContext';
 import { clauseMentionsTerm } from './severityInference';
 
@@ -60,7 +61,7 @@ function classifySubject(
 /** 이상반응 표의 결과 문자열을 호전/회복(true), 미회복/지속/악화(false), 미상/빈값(null)으로 해석한다. */
 export function parseOutcomeState(outcome?: string): boolean | null {
   const o = (outcome || '').trim();
-  if (!o || /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) || /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)) {
+  if (!o || isKeptValue('outcome', o) || /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) || /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)) {
     return null;
   }
   if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) return false;

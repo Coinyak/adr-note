@@ -1,3 +1,4 @@
+import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { describe, expect, it } from 'vitest';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { clarificationQueue, mergeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
@@ -120,7 +121,8 @@ describe('scoped transition review', () => {
  });
 });
 
-test('explicit unknown seriousness remains blank', () => {
+test('explicit unknown seriousness keeps the wording and is not read as serious', () => {
  const result = parse({ adrRows: [{ term: '발진', sae: '중대성 미상' }] });
- expect(result.ok && result.data.adrRows?.[0].sae).toBe('');
+ expect(result.ok && result.data.adrRows?.[0].sae).toBe('중대성 미상');
+ expect(result.ok && deriveSaeStatus(result.data.adrRows!)).toBe('unconfirmed');
 });

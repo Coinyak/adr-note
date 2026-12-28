@@ -1,3 +1,4 @@
+import { saeKind, seriousText } from '../utils/kaersValues';
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, CtcaeGradeCheck, SaeCriterionCheck } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
@@ -225,13 +226,10 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
 export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   const ctx = extractCaseContext(curCase);
-  const saeRowsText = curCase.adrRows.map((r) => r.sae).join(' ');
+  const saeRowsText = curCase.adrRows.map((r) => seriousText(r.sae)).join(' ');
   const ctcaeText = curCase.evalSummary.ctcae || '';
   const hasSerious =
-    curCase.adrRows.some((row) => {
-      const sae = row.sae.trim();
-      return Boolean(sae) && /중대/.test(sae) && !/^비중대$/.test(sae);
-    }) ||
+    curCase.adrRows.some((row) => saeKind(row.sae) === 'serious') ||
     (/중대/.test(ctcaeText) && !/비중대/.test(ctcaeText));
   const death = /사망|생명/.test(saeRowsText);
   const hosp = /입원/.test(saeRowsText);
@@ -250,7 +248,7 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
 }
 
 function isUnratedRow(row: AdrCase['adrRows'][number]): boolean {
-  return !isPlaceholderText(row.term) && (!row.sae.trim() || row.sae.trim() === '비중대');
+  return !isPlaceholderText(row.term) && saeKind(row.sae) !== 'serious';
 }
 
 /** 측정된 ANC가 500 미만인 호중구 행만 중대로 올린다. '재입원' 같은 서술은 뜻을 추측해 값을 바꾸지 않는다. */
@@ -267,7 +265,7 @@ export function clauseMentionsTerm(clause: string, term: string): boolean {
   return term.toLowerCase().split(/[\s,;/·()]+/).some((token) => token.length >= 2 && text.includes(token));
 }
 
-/** AI가 비중대로 둔 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */
+/** AI가 중대로 두지 않은 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */
 export function severityRecordNotices(c: AdrCase): string[] {
   const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
   return active.filter(isUnratedRow).flatMap((row) => {

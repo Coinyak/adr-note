@@ -1,3 +1,4 @@
+import { isKeptValue, normalizeOutcome } from '../utils/kaersValues';
 import type { CausalityChecklistItem, EvalCheckState } from '../types/adr';
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import { isPlaceholderText } from '../utils/casePlaceholder';
@@ -54,8 +55,9 @@ const RECOVERY_POSITIVE_OUTCOME_RE =
 
 /** 이상반응 outcome 문자열이 회복·호전을 양성으로 나타내는지 판정한다(부정·미상 우선). */
 export function isPositiveRecoveryOutcome(outcome?: string): boolean {
-  const text = (outcome || '').trim();
-  if (!text || RECOVERY_NEGATIVE_OUTCOME_RE.test(text)) return false;
+  // 선택지·별칭은 선택지 이름으로 읽고('회복 안됨' → '회복되지 않음'), 선택지 밖의 문구는 회복으로 세지 않는다.
+  const text = normalizeOutcome(outcome);
+  if (!text || isKeptValue('outcome', text) || RECOVERY_NEGATIVE_OUTCOME_RE.test(text)) return false;
   return RECOVERY_POSITIVE_OUTCOME_RE.test(text);
 }
 

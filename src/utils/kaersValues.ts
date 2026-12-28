@@ -42,22 +42,6 @@ function pickOption(value: string, options: readonly string[], aliases: Aliases)
   return options.find((option) => [option, ...(aliases[option] ?? [])].some((word) => keyOf(word) === key));
 }
 
-function normalizeWith(
-  options: readonly string[],
-  aliases: Aliases,
-  fallback: { empty: string; unmatched: string },
-  describe: (value: string) => string,
-) {
-  return (raw: unknown, warnings: string[], label: string): string => {
-    const value = typeof raw === 'string' ? raw.trim() : '';
-    if (!value) return fallback.empty;
-    const option = pickOption(value, options, aliases);
-    if (option) return option;
-    warnings.push(`${label} ${describe(value)} 확인 필요`);
-    return fallback.unmatched;
-  };
-}
-
 const seriousAs = (...kinds: string[]) => kinds.flatMap((kind) => [kind, `중대 (${kind})`]);
 const SAE_ALIASES: Aliases = {
   '중대 (사망)': seriousAs('사망'),
@@ -67,17 +51,57 @@ const SAE_ALIASES: Aliases = {
   '중대 (선천적 기형)': seriousAs('선천적 기형', '선천성 기형'),
   '중대 (의학적으로 중요)': ['중대', ...seriousAs('의학적으로 중요', '의학적 중요')],
 };
-export const normalizeSae = normalizeWith(
-  KAERS_SAE_OPTS, SAE_ALIASES, { empty: '', unmatched: '' }, (value) => `중대성("${value}")`,
-);
+const CELLS = {
+  sae: { options: KAERS_SAE_OPTS, aliases: SAE_ALIASES, empty: '' },
+  outcome: { options: KAERS_OUTCOMES, aliases: OUTCOME_ALIASES, empty: '' },
+  action: { options: KAERS_DRUG_ACTIONS, aliases: DRUG_ACTION_ALIASES, empty: '알 수 없음' },
+  rechallenge: { options: KAERS_RECHALLENGE_OPTS, aliases: RECHALLENGE_ALIASES, empty: '모름' },
+} as const;
+export type KaersField = keyof typeof CELLS;
 
-/** 이상반응의 회복 결과. label은 `이상반응 "발진"`처럼 경고 앞에 붙는 대상이다. */
-export const normalizeOutcome = normalizeWith(
-  KAERS_OUTCOMES, OUTCOME_ALIASES, { empty: '', unmatched: '' }, (value) => `회복여부("${value}")`,
-);
-export const normalizeDrugAction = normalizeWith(
-  KAERS_DRUG_ACTIONS, DRUG_ACTION_ALIASES, { empty: '알 수 없음', unmatched: '알 수 없음' }, (value) => `투여 조치("${value}")`,
-);
-export const normalizeRechallenge = normalizeWith(
-  KAERS_RECHALLENGE_OPTS, RECHALLENGE_ALIASES, { empty: '모름', unmatched: '모름' }, (value) => `재투여 여부("${value}")`,
-);
+/** 선택지를 쓰는 표의 칸. adrRows.action은 서술 칸이라 넣지 않는다. */
+export const KAERS_TABLE_FIELDS: Readonly<Record<'adrRows' | 'suspectRows' | 'concomRows', readonly KaersField[]>> = {
+  adrRows: ['outcome', 'sae'],
+  suspectRows: ['action', 'rechallenge'],
+  concomRows: ['action'],
+};
+
+/** 선택지로 읽히면 선택지로 바꾸고, 아니면 AI가 쓴 문구를 그대로 남긴다. 빈 답만 기본값이 된다. */
+function normalizeWith(field: KaersField) {
+  const { options, aliases, empty } = CELLS[field];
+  return (raw: unknown): string => {
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    return value ? pickOption(value, options, aliases) ?? value : empty;
+  };
+}
+
+export const normalizeSae = normalizeWith('sae');
+export const normalizeOutcome = normalizeWith('outcome');
+export const normalizeDrugAction = normalizeWith('action');
+export const normalizeRechallenge = normalizeWith('rechallenge');
+
+/** 선택지로 읽을 수 없어 문구 그대로 남은 값. 판단 규칙은 이 값을 '알 수 없음'으로 본다. */
+export function isKeptValue(field: KaersField, value: string | undefined): boolean {
+  const text = (value ?? '').trim();
+  return Boolean(text) && !pickOption(text, CELLS[field].options, CELLS[field].aliases);
+}
+
+/**
+ * 선택지로 읽히지 않는 문구는 공식 형태인 '중대 (…)'일 때만 중대다.
+ * 그 밖의 문구('중대 아님', '경미')는 중대도 비중대도 아닌 미확인이다.
+ */
+export function saeKind(value: string | undefined): 'serious' | 'non-serious' | 'unknown' {
+  const text = (value ?? '').trim();
+  const option = pickOption(text, KAERS_SAE_OPTS, SAE_ALIASES);
+  if (option) return option === '비중대' ? 'non-serious' : 'serious';
+  return /^중대\s?[(（]/.test(text) ? 'serious' : 'unknown';
+}
+
+/**
+ * 중대한 선택지·별칭의 선택지 이름. 입원·사망 같은 세부 기준은 여기서만 읽는다.
+ * 선택지 밖의 '중대 (…)'는 괄호 안의 부정을 알 수 없어 중대라는 것만 알리고 빈 문자열을 준다.
+ */
+export function seriousText(value: string | undefined): string {
+  const option = pickOption((value ?? '').trim(), KAERS_SAE_OPTS, SAE_ALIASES);
+  return option && option !== '비중대' ? option : '';
+}

@@ -134,13 +134,13 @@ export const KaersTabPanel: React.FC<KaersTabPanelProps> = ({ curCase, audit, re
         <div className="review-check-head">
           <div className="review-check-hero">
             <Mascot className="speech-mascot" />
-            <div className="review-check-hero-title">선생님, 아래 항목을 한 번 확인해 보세요</div>
+            <div className="review-check-hero-title">KAERS 보고 항목</div>
           </div>
           <span className={`citation-badge ${tone === 'danger' ? 'fabricated' : tone === 'ok' ? 'ok' : 'mismatch'}`}>
             완성도 {audit.scorePercent}%
           </span>
         </div>
-        <div className="review-check-sub">KAERS / ICH E2B(R3) 보고 완성도 · 제출 전 확인</div>
+        <div className="review-check-sub">ICH E2B(R3) 기준</div>
 
         <div className="kaers-progress-track" aria-hidden="true">
           <div className={`kaers-progress-fill ${tone}`} style={{ width: `${audit.scorePercent}%` }} />

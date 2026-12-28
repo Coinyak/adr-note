@@ -38,29 +38,23 @@ const drugOf = (patch: Record<string, string>) => {
   return { row: parsed.data.suspectRows?.[0], warnings: parsed.warnings };
 };
 
-describe('AI가 문장으로 답한 값의 뜻을 추측하지 않는다', () => {
+describe('AI가 문장으로 답한 값의 뜻을 추측하지 않고 문구를 그대로 둔다', () => {
   test.each(['회복 여부 불명', '회복 여부 알 수 없음', '호전 여부 불명', '후유증 없음', '사망하지 않음', '비치명적',
     '회복(후유증 남음)', '회복(되지 않음)', '사망(하지 않음)'])(
-    '결과 "%s"는 비워 두고 원래 문구로 확인을 부탁한다', (phrase) => {
-      const { value, warnings } = outcomeOf(phrase);
-      expect(value).toBe('');
-      expect(warnings.join()).toContain(phrase);
+    '결과 "%s"는 그대로 둔다', (phrase) => {
+      expect(outcomeOf(phrase)).toEqual({ value: phrase, warnings: [] });
     },
   );
 
   test.each(['중단 여부 불명', '중단하지 않음', '중단 없이 계속 투여', '감량하지 않음', '유지하지 않고 중단', '중단(하지 않음)'])(
-    '조치 "%s"는 알 수 없음으로 두고 확인을 부탁한다', (phrase) => {
-      const { row, warnings } = drugOf({ action: phrase });
-      expect(row?.action).toBe('알 수 없음');
-      expect(warnings.join()).toContain(phrase);
+    '조치 "%s"는 그대로 둔다', (phrase) => {
+      expect(drugOf({ action: phrase })).toMatchObject({ row: { action: phrase }, warnings: [] });
     },
   );
 
   test.each(['재발 여부 불명', '재투여했으나 재발 여부 기록 없음', '재발 여부 확인되지 않음', '재발하지 않음'])(
     '재투여 "%s"를 재발로 바꾸지 않는다', (phrase) => {
-      const { row, warnings } = drugOf({ rechallenge: phrase });
-      expect(row?.rechallenge).toBe('모름');
-      expect(warnings.join()).toContain(phrase);
+      expect(drugOf({ rechallenge: phrase })).toMatchObject({ row: { rechallenge: phrase }, warnings: [] });
     },
   );
 });
@@ -104,7 +98,7 @@ describe('짧은 원문·긴 원문·재작성 요청이 같은 선택지를 AI�
   });
 });
 
-test('추측하지 않은 값은 리뷰 안내에 나오고 평가자가 표에 적은 값은 유지된다', () => {
+test('선택지 밖의 문구는 평가자가 표에 적은 값을 덮지 않고, 빈 표에는 그대로 남는다', () => {
   const source: AdrCase = {
     ...createBlankCase(), id: 'synth_value_options', isBlank: false,
     detail: '합성약 A 투여 후 발진이 발생하였고 이후 다시 투여하였다.',
@@ -118,11 +112,8 @@ test('추측하지 않은 값은 리뷰 안내에 나오고 평가자가 표에 
   }));
   expect(review.working.adrRows[0].outcome).toBe('회복중');
   expect(review.working.suspectRows[0].rechallenge).toBe('재투여함 - 재발 안됨');
-  const notices = review.guardrailWarnings.join('\n');
-  expect(notices).toContain('이상반응 "발진" 회복여부("회복 여부 불명") 확인 필요');
-  expect(notices).toContain('의심약 "합성약 A" 투여 조치("중단 여부 불명") 확인 필요');
-  expect(notices).toContain('의심약 "합성약 A" 재투여 여부("재발 여부 불명") 확인 필요');
-  expect(notices).toContain('병용약 "합성약 B" 투여 조치("중단 여부 불명") 확인 필요');
+  expect(review.working.concomRows[0].action).toBe('중단 여부 불명');
+  expect(review.guardrailWarnings.join('\n')).not.toContain('확인 필요');
 });
 
 describe('Naranjo 10번(객관적 증거)', () => {

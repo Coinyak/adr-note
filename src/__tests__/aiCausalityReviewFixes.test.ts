@@ -290,7 +290,9 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     for (const negative of ['회복되지 않음', '미회복', '호전 없음', '호전되지 않음', '미호전', '지속', '악화', '미상', '불명', '모름', '알 수 없음']) {
       expect(isPositiveRecoveryOutcome(negative)).toBe(false);
     }
-    for (const positive of ['회복됨', '회복중', '호전', '해소', '소실', '완화', '정상화', 'resolved', 'improved']) {
+    // 표의 결과 칸이 입력이므로 선택지·별칭이 아닌 낱말은 알 수 없음으로 본다.
+    for (const unread of ['해소', '완화', '정상화', 'resolved', 'improved']) expect(isPositiveRecoveryOutcome(unread)).toBe(false);
+    for (const positive of ['회복됨', '회복중', '호전', '소실']) {
       expect(isPositiveRecoveryOutcome(positive)).toBe(true);
     }
     expect(hasExplicitRecoveryEvidence('수술 후 회복실 경유')).toBe(false);

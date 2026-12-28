@@ -1,5 +1,6 @@
 import { isUnknownText } from '../../utils/casePlaceholder';
 import { cellLabel, type ClearedCell } from '../../utils/clearedCells';
+import { isKeptValue, KAERS_TABLE_FIELDS, saeKind, type KaersField } from '../../utils/kaersValues';
 import { normalizeModelText } from '../../utils/modelText';
 import { drugKeyForRow, hasConflictingDosageForm } from './numericEvidence';
 
@@ -72,9 +73,17 @@ export function clearedCellLabels(tables: DrugTables): string[] {
     .map((field) => cellLabel({ table: name, row: textOf(row, 'drug') || textOf(row, 'term'), field }))));
 }
 
+/** AI의 선택지 밖 문구 대신 이전 값을 남길지 정한다. 새로 나온 중대 판단은 중대가 아닌 이전 값에 가려지지 않는다. */
+function keepsOverUnread(field: KaersField, current: string, previous: string): boolean {
+  const official = !isKeptValue(field, previous);
+  if (field !== 'sae') return official && !isUnknownText(previous);
+  const serious = saeKind(current) === 'serious';
+  return saeKind(previous) === 'serious' ? official || !serious : official && !serious;
+}
+
 /**
  * AI가 비우거나 모른다고 한 칸에는 평가자가 적어 둔 값을 남긴다. 표는 AI의 행으로 통째로 바뀌므로 그대로 두면 값이 사라진다.
- * AI가 다른 값을 낸 칸, 사용자가 비우라고 한 칸, 새로 더한 행, 뺀 행은 건드리지 않고, 어느 행의 값인지 갈리면 고르지 않는다.
+ * AI가 다른 값을 낸 칸(선택지 밖의 문구는 keepsOverUnread), 사용자가 비우라고 한 칸, 새로 더한 행, 뺀 행은 건드리지 않고, 어느 행의 값인지 갈리면 고르지 않는다.
  */
 export function keepTableValues<T extends DrugTables>(tables: T, previous: DrugTables | undefined): T {
   const next: DrugTables = {};
@@ -91,9 +100,13 @@ export function keepTableValues<T extends DrugTables>(tables: T, previous: DrugT
       const newIndication = !isUnknownText(indication) && mates.some((mate) => textOf(mate, 'indication') !== indication);
       const kept: RowRecord = { ...row };
       for (const field of fields) {
-        if (!isUnknownText(textOf(row, field)) || isCleared(tables, name, row, field) || (field === 'meddraCode' && newIndication)) continue;
+        // 선택지로 읽히지 않는 AI의 문구는 평가자가 고른 선택지를 덮지 않는다.
+        const option = KAERS_TABLE_FIELDS[name].find((item) => item === field);
+        const unread = Boolean(option) && isKeptValue(option!, textOf(row, field));
+        if (!unread && (!isUnknownText(textOf(row, field)) || isCleared(tables, name, row, field))) continue;
+        if (field === 'meddraCode' && newIndication) continue;
         const [value, ...others] = new Set(mates.map((mate) => textOf(mate, field)));
-        if (value && others.length === 0) kept[field] = value;
+        if (value && others.length === 0 && (!unread || keepsOverUnread(option!, textOf(row, field), value))) kept[field] = value;
       }
       return kept;
     });
