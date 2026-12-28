@@ -49,6 +49,7 @@ export const areas = Object.fromEntries(Object.entries({
   ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalInvariants']],
   review: [[
     '평가 방식과 근거',
+    'WHO-UMC 기준표',
     '중립 거버넌스 · 비파괴 초장문 EMR',
     '리뷰 진행 · 재시도',
     '리뷰 실행 순서와 문헌 전달',
@@ -122,6 +123,7 @@ export const areas = Object.fromEntries(Object.entries({
   ], ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
   clinical: [[
     '평가 방식과 근거',
+    'WHO-UMC 기준표',
     '평가 문항 잠금',
     '중단 후 호전 계산',
     '인과성 동기화와 평가 불가 처리',

@@ -96,7 +96,7 @@ interface UseReviewWorkflowOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
   changeStep: (nextStep: WorkflowStep) => void;
   showToast: (message: string) => void;
@@ -223,7 +223,7 @@ export function useReviewWorkflow({
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let reviewMeddraExtraction: ReviewMeddraExtractionPayload | undefined;
-      let hasNewAiPairs = false;
+      let hasNewAiPairs = false, newAiReview = false; // 답을 읽어 반영한 때만 새 AI 리뷰다.
       let reviewDetailCandidate = '';
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
       let verificationSummary: ReviewVerificationSummary | undefined;
@@ -354,6 +354,7 @@ export function useReviewWorkflow({
             reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;
             hasNewAiPairs = applied.hasNewAiPairs;
+            newAiReview = true;
           } else {
             aiFormatError = true;
             reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
@@ -427,6 +428,7 @@ export function useReviewWorkflow({
         const ruleStarted = performance.now();
         working = await applyCaseCausalityFromFacts(working, policy, undefined, {
           recomputePairs: !hasNewAiPairs,
+          newAiReview,
           onProgress: reportProgress,
         });
         if (signal.aborted) return abortedResult();

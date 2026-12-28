@@ -21,6 +21,7 @@ import {
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
 import { CtcaeGuidelinePanel } from '../CtcaeGuidelinePanel';
+import { WrittenTableFacts } from './WrittenTableFacts';
 
 interface EvaluationModalProps {
   curCase: AdrCase;
@@ -68,13 +69,11 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           if (!curItem) return;
           list[idx] = { ...curItem, state: cycleCheckState(curItem.state) };
           cloned[catKey] = list;
-          const fullOk = WHO_OFFICIAL_CATS.find((cat) => {
-            const arr = cloned[cat.key] || [];
-            return arr.length > 0 && arr.every((x) => x.state === 'ok');
-          });
+          // 방금 누른 범주만 본다. 전에 다 채운 다른 범주가 평가자가 바꾼 등급을 되돌리지 않는다.
+          const fullOk = list.every((x) => x.state === 'ok');
           onUpdateEvalSummary?.({
             whoChecks: cloned,
-            ...(fullOk ? { who: formatWhoLabelFromKey(fullOk.key) } : {}),
+            ...(fullOk ? { who: formatWhoLabelFromKey(catKey) } : {}),
           });
         };
 
@@ -230,14 +229,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                             className="policy-select"
                             style={{ width: '100%', marginTop: 4 }}
                             value={normalizedWho}
-                            onChange={(e) => {
-                              const nextWho = e.target.value;
-                              const nextKey = extractWhoKey(nextWho);
-                              onUpdateEvalSummary({
-                                who: nextWho,
-                                whoChecks: buildDefaultWhoChecks(curCase, nextKey),
-                              });
-                            }}
+                            onChange={(e) => onUpdateEvalSummary({ who: e.target.value })}
                           >
                             {WHO_SELECT_OPTIONS.map((opt) => (
                               <option key={opt} value={opt}>{opt}</option>
@@ -254,7 +246,9 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                     </div>
                   )}
 
-                  <table className="wide-tbl">
+                  <WrittenTableFacts curCase={curCase} />
+
+                  <table className="wide-tbl who-tbl">
                     <thead>
                       <tr>
                         <th style={{ width: '24%' }}>인과성 용어</th>
@@ -279,13 +273,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                                   <button
                                     type="button"
                                     className="btn-xs"
-                                    onClick={() => {
-                                      const nextWho = formatWhoLabelFromKey(cat.key);
-                                      onUpdateEvalSummary?.({
-                                        who: nextWho,
-                                        whoChecks: buildDefaultWhoChecks(curCase, cat.key),
-                                      });
-                                    }}
+                                    onClick={() => onUpdateEvalSummary?.({ who: formatWhoLabelFromKey(cat.key) })}
                                   >
                                     이 범주로 판정
                                   </button>
