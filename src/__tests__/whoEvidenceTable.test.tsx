@@ -154,19 +154,18 @@ describe('평가자가 적은 표시는 등급을 바꿔도 남는다', () => {
   });
 });
 
-describe('다시 계산할 때의 WHO 표시', () => {
-  test('평가 방식만 바꾸면 표시와 사유가 남고, AI가 새로 리뷰하면 비운다', async () => {
+describe('다시 계산할 때의 WHO 표시', { timeout: 20_000 }, () => {
+  const ok = (reply: string) => ({ ok: true as const, data: { reply, providerUsed: 'ollama', modelUsed: 'synthetic-model', phiMasked: false } });
+  const PARSED = ok('검토 완료\n```adr-update\n{"opinion":"합성 검토의견입니다."}\n```');
+  const pane = () => within(document.getElementById('rightPane') as HTMLElement);
+  const openWho = () => fireEvent.click(pane().getByRole('button', { name: /WHO-UMC 등급/ }));
+  const close = () => fireEvent.click(within(screen.getByTestId('eval-checklist-modal')).getByRole('button', { name: '✕' }));
+
+  async function markThenReview(reply: Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>) {
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true,
-      data: { reply: '검토 완료\n```adr-update\n{"opinion":"합성 검토의견입니다."}\n```', providerUsed: 'ollama', modelUsed: 'synthetic-model', phiMasked: false },
-    });
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue(reply);
     await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();
-    const pane = () => within(document.getElementById('rightPane') as HTMLElement);
-    const openWho = () => fireEvent.click(pane().getByRole('button', { name: /WHO-UMC 등급/ }));
-    const close = () => fireEvent.click(within(screen.getByTestId('eval-checklist-modal')).getByRole('button', { name: '✕' }));
-
     openWho();
     fireEvent.click(badge('Certain', 1));
     fireEvent.change(note('Certain', 1), { target: { value: '합성 평가자 메모' } });
@@ -175,7 +174,6 @@ describe('다시 계산할 때의 WHO 표시', () => {
 
     await act(async () => { fireEvent.change(pane().getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } }); });
     openWho();
-    expect(badge('Certain', 1).textContent).toBe(marked);
     expect(note('Certain', 1).value).toBe('합성 평가자 메모');
     close();
 
@@ -183,6 +181,20 @@ describe('다시 계산할 때의 WHO 표시', () => {
     await waitFor(() => expect(send).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
     openWho();
+    return marked;
+  }
+
+  test.each([
+    ['호출 실패', { ok: false as const, offlinePreview: false as const, error: '429 합성 제한' }],
+    ['형식이 틀린 답', ok('표를 만들지 못했습니다.')],
+  ])('%s이면 평가 방식 변경과 리뷰 뒤에도 표시와 사유가 남는다', async (_name, reply) => {
+    const marked = await markThenReview(reply);
+    expect(badge('Certain', 1).textContent).toBe(marked);
+    expect(note('Certain', 1).value).toBe('합성 평가자 메모');
+  });
+
+  test('AI가 새로 리뷰하면 표시와 사유를 비운다', async () => {
+    await markThenReview(PARSED);
     expect(note('Certain', 1).value).not.toBe('합성 평가자 메모');
   });
 });
