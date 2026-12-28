@@ -89,8 +89,8 @@ export function summarizeToolMentionSlotValue(texts: readonly string[]): string 
   const parts: string[] = [];
   if (suppressed.length > 0) parts.push(`${suppressed.map((k) => TOOL_LABELS[k]).join('·')} 명칭·약어는 검토의견에서 생략한다`);
   if (mentioned.length > 0) parts.push(`${mentioned.map((k) => TOOL_LABELS[k]).join('·')} 명칭은 필요한 곳에 표기한다`);
-  if (parts.length === 0) return '판정 도구 표기는 사용자 지정 규칙을 따른다. JSON의 causality.who 형식은 유지한다.';
-  return `${parts.join(', ')}. JSON의 causality.who 형식은 유지한다.`;
+  if (parts.length === 0) return '판정 도구 표기는 사용자 지정 규칙을 따른다. JSON의 who 형식은 유지한다.';
+  return `${parts.join(', ')}. JSON의 who 형식은 유지한다.`;
 }
 
 /** 두 규칙의 toolMention 방향이 동일한 대상 도구에서 정면 충돌하는지 판정한다. */

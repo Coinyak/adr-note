@@ -194,7 +194,8 @@ describe('PR #130 후속 수정 — 1. 장문 분해 Step C 체크리스트·AI 
     });
     expect(prompts[0]).toContain('[Step A 쌍 연결]');
     expect(prompts[0]).toContain('- 발진 ↔ 합성약 A');
-    expect(prompts[0]).toContain('causality.pairs[]');
+    expect(prompts[0]).toContain('pairs[]를 빠짐없이');
+    expect(prompts[0]).not.toContain('causality');
     expect(prompts[0]).toContain(CAUSALITY_CHECKLIST_RULE);
     expect(prompts[0]).toContain(KOR_CHECKLIST_LABELS.join(' / '));
     expect(prompts[0]).toContain(NARANJO_CHECKLIST_LABELS.join(' / '));
