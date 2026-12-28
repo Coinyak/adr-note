@@ -146,6 +146,7 @@ export const areas = Object.fromEntries(Object.entries({
     '동시 투여 묶음과 문헌 매칭',
     '허가사항 문장 인용',
     '허가사항 본문 가져오기',
+    'DUR 안내',
     '날짜와 약물 표',
     '날짜와 제안 표시의 세부 조건',
   ], ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
