@@ -96,7 +96,7 @@ interface UseReviewWorkflowOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
   changeStep: (nextStep: WorkflowStep) => void;
   showToast: (message: string) => void;
@@ -427,6 +427,7 @@ export function useReviewWorkflow({
         const ruleStarted = performance.now();
         working = await applyCaseCausalityFromFacts(working, policy, undefined, {
           recomputePairs: !hasNewAiPairs,
+          newAiReview: !opts?.skipAi,
           onProgress: reportProgress,
         });
         if (signal.aborted) return abortedResult();
