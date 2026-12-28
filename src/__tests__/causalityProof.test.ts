@@ -184,7 +184,6 @@ describe('K1 — V5 Tier 1 불변식 보강', () => {
       item.code === 'V5' && item.severity === 'error'
       && item.message.includes('Certain') && item.message.includes('재투여'),
     )).toBe(true);
-    expect(audit.cards).toHaveLength(1);
   });
 
   test('재투여 재발이 확인된 Certain과 Probable은 통과한다', () => {
@@ -224,8 +223,8 @@ describe('K1 — V5 Tier 1 불변식 보강', () => {
       aiWho: 'Possible (가능함)',
     });
     expect(possibleAudit.violations.some((item) => item.severity === 'error')).toBe(false);
-    expect(possibleAudit.cards).toHaveLength(1);
-    expect(possibleAudit.warnings.some((item) => item.includes('다릅니다'))).toBe(true);
+    // 규칙 등급과 다르다는 것만으로는 알리지 않는다.
+    expect(possibleAudit.warnings.some((item) => item.includes('다릅니다'))).toBe(false);
     expect(verifyTier1GuidelineAudit({
       facts: conditional,
       ruleWho: 'Conditional (평가곤란)',

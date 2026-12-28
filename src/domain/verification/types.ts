@@ -1,6 +1,5 @@
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, EditQuestionItem } from '../../types/adr';
-import type { buildTemporalWhatIfMatrix } from '../causalityRules';
 
 export type VerifierCode = 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6';
 
@@ -67,17 +66,6 @@ export interface RowWithSpans {
   sae?: string;
 }
 
-export interface ComparisonCard {
-  kind: 'llm_vs_rule';
-  scope: string;
-  llmGrade: string;
-  ruleGrade: string;
-  llmSpans: string[];
-  missingCriteria: string[];
-  whatIf: ReturnType<typeof buildTemporalWhatIfMatrix>;
-  actionable: 'choose';
-}
-
 export interface Tier1AuditInput {
   facts: ClinicalFactsPayload;
   /** AI 판정의 오류 차단에만 쓰는 표·답변·잠금 기준 사실. 생략 시 facts를 사용한다. */
@@ -94,9 +82,7 @@ export interface Tier1AuditInput {
   policy?: 'clinical' | 'strict';
 }
 
-export interface Tier1AuditResult extends VerificationResult {
-  cards: ComparisonCard[];
-}
+export type Tier1AuditResult = VerificationResult;
 
 export interface ParityConflict {
   pairKey: string;
@@ -185,7 +171,6 @@ export interface CrossVerificationOutput {
   ok: boolean;
   results: VerificationResult[];
   violations: VerificationViolation[];
-  cards: ComparisonCard[];
   isolatedRowKeys: string[];
   questions: EditQuestionItem[];
   badges: CitationBadge[];

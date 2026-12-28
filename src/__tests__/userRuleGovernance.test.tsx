@@ -507,7 +507,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     expect(guarded.data.detail).toContain('ANC 350/µL');
     expect(guarded.data.opinion).toContain('ANC 350/µL');
     expect(guarded.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
-    expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('8점 (Definite)');
     expect(guarded.data.causality?.pairs?.[0].who).toBe('Possible (가능함)');
 
     const { applied } = await runReviewPath(working, parsed.data);

@@ -230,7 +230,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     const guardedB = holdUngroundedNumbers(working, response as never);
     expect(guardedB).toEqual(guardedA);
     expect(guardedB.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
-    expect(guardedB.data.causality?.pairs?.[0].naranjo).toBe('');
+    expect(guardedB.data.causality?.pairs?.[0].naranjo).toBe('8점 (Definite)');
     expect(guardedB.data.opinion).toBe(guardedA.data.opinion);
   });
 

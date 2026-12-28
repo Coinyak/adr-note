@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved } from '../domain/temporalFacts';
-import { filterAiChecklistAgainstFacts } from '../domain/causalityScoring';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildDrugIdentityIndex, canonicalModifiers, drugIdentityKey } from '../domain/verification/drugIdentity';
 import { buildDoseGrounding } from '../domain/verification/numericDosing';
@@ -288,12 +287,6 @@ describe('PR #219 추가 리뷰 — 약물·시간·경과 정밀도', () => {
     const prevObsFacts = deriveClinicalFactsForPair(prevDayObsCase, prevDayObsCase.adrRows[0], prevDayObsCase.suspectRows[0]);
     expect(prevObsFacts.temporalOk).toBeNull();
     expect(prevObsFacts.temporalState).not.toBe('contradictory');
-    const keptObsTime = filterAiChecklistAgainstFacts(
-      [{ label: '1. 시간적 선후관계', state: 'ok', score: 3, note: 'ai' }],
-      'kor',
-      prevObsFacts,
-    );
-    expect(keptObsTime).toHaveLength(1);
     const obsAudit = verifyTier1GuidelineAudit({
       facts: prevObsFacts,
       ruleWho: 'Conditional (평가곤란)',
@@ -363,12 +356,6 @@ describe('PR #219 추가 리뷰 — 약물·시간·경과 정밀도', () => {
       };
       const pairFacts = deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]);
       expect(pairFacts.dechallengeImproved, detail).toBeNull();
-      const filteredKor = filterAiChecklistAgainstFacts(
-        [{ label: '2. 투여중단 후 반응', state: 'ok', score: 3, note: 'ai' }],
-        'kor',
-        pairFacts,
-      );
-      expect(filteredKor, detail).toHaveLength(1);
       const audit = verifyTier1GuidelineAudit({
         facts: { ...pairFacts, concomCanExplain: false, nonDrugExplain: false },
         ruleWho: 'Possible (가능함)',

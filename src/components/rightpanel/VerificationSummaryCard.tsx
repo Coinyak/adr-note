@@ -89,8 +89,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   reviewBusy = false,
 }) => {
   const [detailsOpen, setDetailsOpen] = React.useState(false);
-  const violations = summary?.violations ?? [];
-  const comparisonCards = summary?.comparisonCards ?? [];
+  const allViolations = summary?.violations ?? [];
   const questions = summary?.questions ?? [];
   const repullHits = summary?.repullHits ?? [];
   const blockedRowKeys = summary?.blockedRowKeys ?? [];
@@ -122,7 +121,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     () => (curCase?.evalSummary.pairEvals ?? []).filter((pe) => Boolean(pe.scaleConflict) || needsGradeCheck(pe)),
     [curCase],
   );
-  const hasNonH1Chips = openQuestions.length > 0 || dateGapQuestions.length > 0 || comparisonCards.length > 0;
+  // 같은 쌍의 등급 안내가 이미 있으면 V5 공식 기준 문구를 겹쳐 보이지 않는다.
+  const violations = pairConflicts.some(needsGradeCheck)
+    ? allViolations.filter((item) => item.details?.kind !== 'official_v5')
+    : allViolations;
+  const hasNonH1Chips = openQuestions.length > 0 || dateGapQuestions.length > 0;
   const hasAnsweredAction = answeredQuestions.length > 0 && Boolean(onRerunReview);
   const fallbackSpanId = sortedHits[0]?.span.spanId
     ?? (curCase
@@ -148,12 +151,6 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       title: '질문 카드로 이동',
       onClick: scrollToQuestionCard,
     })),
-    ...comparisonCards.map((card, index) => ({
-      id: `c_${card.kind}_${index}`,
-      label: `평가 관점 · 보수적 ${card.ruleGrade} / AI ${card.llmGrade}`,
-      title: card.whatIf.length > 0 ? `변동 조건 ${card.whatIf.length}건` : '비교 카드 보기',
-      onClick: openSourceSpan,
-    })),
     ...h1Missing.map((item) => ({
       id: `h1_${item.id}`,
       label: `상세내용 누락 · ${item.label}`,
@@ -163,11 +160,10 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   ];
 
   if (!summary && !hasNonH1Chips && !hasAnsweredAction && pairConflicts.length === 0) return null;
-  const nothingToShow = violations.length === 0 && comparisonCards.length === 0
+  const nothingToShow = violations.length === 0
     && questions.length === 0 && sortedHits.length === 0 && causalityConflicts.length === 0
     && blockedRowKeys.length === 0 && pairConflicts.length === 0 && !hasNonH1Chips && !hasAnsweredAction;
   if (nothingToShow) return null;
-  const errorCount = violations.filter((item) => item.severity === 'error').length;
   const hasActionableCheck =
     violations.length > 0
     || blockedRowKeys.length > 0
@@ -177,10 +173,8 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     || dateGapQuestions.length > 0
     || h1Missing.length > 0
     || pairConflicts.length > 0;
-  const perspectiveOnly = errorCount === 0 && !hasActionableCheck;
-  const firstCard = comparisonCards[0];
   const hasSummaryContent = pairConflicts.length > 0 || (Boolean(summary) && (
-    violations.length > 0 || comparisonCards.length > 0 || questions.length > 0
+    violations.length > 0 || questions.length > 0
     || sortedHits.length > 0 || causalityConflicts.length > 0 || blockedRowKeys.length > 0
   ));
   return (
@@ -218,12 +212,6 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       )}
       {hasSummaryContent && (
       <ul className="verify-summary-list">
-        {firstCard && (
-          <li>
-            {perspectiveOnly ? '평가 관점 참고' : 'AI 판단과 공식 규칙 차이'} · 보수적 규칙 계산 {firstCard.ruleGrade} · AI 임상 판단 {firstCard.llmGrade}
-            {comparisonCards.length > 1 ? ` 외 ${comparisonCards.length - 1}건` : ''}
-          </li>
-        )}
         {violations.length > 0 && (
           <li>{violationHeadline(violations, blockedRowKeys)} {violations.length}건</li>
         )}
@@ -259,31 +247,6 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       >
         <summary>상세 내용 보기</summary>
         <div className="verify-detail-body">
-          {comparisonCards.map((card, index) => (
-            <div key={`${card.kind}-${index}`} className="verify-compare-card">
-              <div className="verify-compare-line">
-                <span>보수적 규칙 계산</span>
-                <strong>{card.ruleGrade}</strong>
-              </div>
-              <div className="verify-compare-line">
-                <span>AI 임상 판단</span>
-                <strong>{card.llmGrade}</strong>
-              </div>
-              {card.missingCriteria.length > 0 && (
-                <div className="verify-compare-missing">부족한 기준: {card.missingCriteria.join(', ')}</div>
-              )}
-              {card.whatIf.length > 0 && (
-                <ul className="verify-whatif-list">
-                  {card.whatIf.map((item, idx) => (
-                    <li key={idx}>
-                      {item.condition} → {item.ifSatisfied}
-                      {item.missingCriteria.length > 0 ? ` (필요: ${item.missingCriteria.join(', ')})` : ''}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
           {blockedRowKeys.length > 0 && (
             <p className="verify-blocked-note">
               원문 문맥을 확인해야 하는 표 항목: {blockedRowKeys.join(', ')}

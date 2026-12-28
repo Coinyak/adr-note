@@ -137,12 +137,13 @@ export function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | un
     const label = asTrimmedString(it.label);
     if (!label) continue;
     const stateRaw = asTrimmedString(it.state).toLowerCase();
-    const scoreRaw = Number(it.score);
+    const scoreRaw = typeof it.score === 'number' || (typeof it.score === 'string' && it.score.trim() !== '') ? Number(it.score) : NaN;
     items.push({
       label,
       state: stateRaw === 'ok' || stateRaw === 'no' || stateRaw === 'na' ? stateRaw : 'na',
       score: Number.isFinite(scoreRaw) ? scoreRaw : 0,
       note: asTrimmedString(it.note) || asTrimmedString(it.reason),
+      ...(Number.isFinite(scoreRaw) ? {} : { unanswered: true }),
     });
   }
   return items.length > 0 ? items : undefined;

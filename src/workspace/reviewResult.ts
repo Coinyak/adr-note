@@ -11,12 +11,11 @@ import {
   collectCaseDateAndFieldWarnings,
   isConfirmOnlyProposal,
   type ParseAdrUpdateResult,
-  type ParsedAdrUpdate,
 } from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
-import { isPositiveRecoveryOutcome, isValidScaleSummary } from '../domain/causalityScoring';
+import { isPositiveRecoveryOutcome } from '../domain/causalityScoring';
 import { parseOutcomeState } from '../domain/dechallengeFacts';
 import { hasExplicitRecoveryEvidence } from '../domain/temporalFacts';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
@@ -170,25 +169,6 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   };
 }
 
-/** 문항 없이 온 척도 요약 중 공식 배점 범위를 벗어난 무효 문자열만 비우고 정상 요약(예: `5점 (Probable)`)은 유지한다. */
-export function dropUnsupportedScores(data: ParsedAdrUpdate): ParsedAdrUpdate {
-  const unsupported = (score: string | undefined, items: readonly unknown[] | undefined, kind: 'kor' | 'naranjo') =>
-    Boolean(score && score !== '미평가') && !items?.length && !isValidScaleSummary(score, kind);
-  const pairs = data.causality?.pairs;
-  if (!pairs?.some((pair) => unsupported(pair.kor, pair.korItems, 'kor') || unsupported(pair.naranjo, pair.naranjoItems, 'naranjo'))) return data;
-  return {
-    ...data,
-    causality: {
-      ...data.causality,
-      pairs: pairs.map((pair) => ({
-        ...pair,
-        ...(unsupported(pair.kor, pair.korItems, 'kor') ? { kor: '' } : {}),
-        ...(unsupported(pair.naranjo, pair.naranjoItems, 'naranjo') ? { naranjo: '' } : {}),
-      })),
-    },
-  };
-}
-
 export function formatChatReviewReply(res: {
   offlinePreview?: boolean;
   formatError?: boolean;
@@ -228,18 +208,16 @@ export function applyParsedReview(args: {
     ),
   };
   const heldWarnings: string[] = [];
-  let parsedForApply = args.parsed;
+  const parsedForApply = args.parsed;
   if (args.parsed.data.patient && typeof args.parsed.data.patient === 'object') {
     const patient = { ...(args.parsed.data.patient as Record<string, unknown>) };
     const measureSource = [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n');
     const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(measureSource, working.meta), measureSource);
     if (checked.warnings.length > 0) heldWarnings.push(...checked.warnings);
   }
-  const scored = dropUnsupportedScores(parsedForApply.data);
-  if (scored !== parsedForApply.data) heldWarnings.push('유효하지 않은 한국형·Naranjo 점수 요약은 비웠습니다.');
   const preservedParsed = {
     ...parsedForApply,
-    data: preserveHeldRowEdits(working, scored),
+    data: preserveHeldRowEdits(working, parsedForApply.data),
   };
   const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');

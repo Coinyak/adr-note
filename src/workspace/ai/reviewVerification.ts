@@ -1,6 +1,6 @@
 import type { EditQuestionItem } from '../../types/adr';
 import type { EmrSpanSearchHit } from '../../types/emrIndex';
-import type { ComparisonCard, VerificationViolation } from '../../domain/verification/types';
+import type { VerificationViolation } from '../../domain/verification/types';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 
 export interface ReviewVerificationQuestion {
@@ -13,7 +13,6 @@ export interface ReviewVerificationSummary {
   caseId: string;
   source: 'decomposed' | 'single';
   violations: VerificationViolation[];
-  comparisonCards: ComparisonCard[];
   questions: ReviewVerificationQuestion[];
   repullHits: EmrSpanSearchHit[];
   blockedRowKeys: string[];
@@ -72,7 +71,6 @@ export function withReviewCausalityConflicts(
       caseId,
       source: 'single' as const,
       violations: [],
-      comparisonCards: [],
       questions: [],
       repullHits: [],
       blockedRowKeys: [],
@@ -87,7 +85,6 @@ export function buildReviewVerificationSummary(params: {
   caseId: string;
   source: 'decomposed' | 'single';
   violations: readonly VerificationViolation[];
-  comparisonCards: readonly ComparisonCard[];
   questions?: readonly unknown[];
   verificationQuestions?: readonly EditQuestionItem[];
   repullHits?: readonly EmrSpanSearchHit[];
@@ -99,7 +96,6 @@ export function buildReviewVerificationSummary(params: {
     caseId: params.caseId,
     source: params.source,
     violations: [...params.violations],
-    comparisonCards: [...params.comparisonCards],
     questions: normalizeVerificationQuestions(params.questions, params.verificationQuestions),
     repullHits: [...(params.repullHits ?? [])],
     blockedRowKeys: collectBlockedRowKeys(params.violations),

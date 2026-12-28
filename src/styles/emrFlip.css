@@ -292,14 +292,7 @@
   .verify-details { font-size: 11.5px; color: var(--ink-soft); }
   .verify-details > summary { cursor: pointer; font-weight: 650; color: var(--ink-soft); }
   .verify-detail-body { display: grid; gap: 8px; margin-top: 6px; }
-  .verify-compare-card {
-    display: grid; gap: 3px; padding: 7px 9px; border-radius: 7px;
-    border: 1px solid var(--border); background: var(--surface-sub);
-  }
-  .verify-compare-line { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
-  .verify-compare-line span { color: var(--ink-soft); min-width: 126px; }
-  .verify-compare-missing { color: var(--amber); font-size: 11px; }
-  .verify-whatif-list, .verify-detail-list { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
+  .verify-detail-list { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
   .verify-detail-list em { color: var(--ink-muted); font-style: normal; }
   .verify-detail-actions { margin-top: 4px; }
 

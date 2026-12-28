@@ -39,17 +39,17 @@ async function review(working: AdrCase, who: string, over?: Parameters<typeof re
 const recalculate = (c: AdrCase, opts?: { recomputePairs?: boolean }) => applyCaseCausalityFromFacts(c, 'clinical', DEFAULT_REPORT_CONFIG, undefined, opts);
 
 describe('AI 등급과 규칙 등급', () => {
-  test('발현일을 찾지 못했다는 이유로 AI 등급을 바꾸지 않고, 규칙 등급과 확인하지 못한 기준을 함께 남긴다', async () => {
+  test('발현일을 찾지 못했다는 이유로 AI 등급을 바꾸거나 알리지 않고, 규칙 등급은 비교용으로만 남긴다', async () => {
     const { final, violations } = await review(doc(), PROBABLE);
     expect(final.evalSummary.who).toBe(PROBABLE);
     expect(final.evalSummary.pairEvals?.[0]).toMatchObject({ who: PROBABLE, aiWho: PROBABLE, ruleWho: CONDITIONAL });
-    expect(final.evalSummary.pairEvals?.[0].gradeConflict).toContain('시간적 선후관계 미확인');
+    expect(final.evalSummary.pairEvals?.[0].gradeConflict).toBeUndefined();
     expect(violations.filter((item) => item.code === 'V5')).toEqual([]);
   });
 
-  test('날짜로 확인된 시간 역전과 어긋나면 규칙 등급을 쓰고 AI 등급도 남긴다', async () => {
+  test('날짜로 확인된 시간 역전과 어긋나도 AI 등급을 두고 확인 안내만 붙인다', async () => {
     const { final } = await review(doc(), PROBABLE, { adr: { startDate: '2026-08-20' } });
-    expect(final.evalSummary.pairEvals?.[0]).toMatchObject({ who: 'Unlikely (가능성 적음)', aiWho: PROBABLE, whoBlocked: true });
+    expect(final.evalSummary.pairEvals?.[0]).toMatchObject({ who: PROBABLE, aiWho: PROBABLE, ruleWho: 'Unlikely (가능성 적음)', gradeConflict: expect.stringContaining('투약 전에') });
   });
 
   test('긴 원문의 의견을 요청할 때 규칙 등급을 미리 알려 주지 않는다', () => {
@@ -91,9 +91,9 @@ describe('평가자가 고른 등급', () => {
   });
 
   test('KAERS 복사에는 고른 등급이 들어가고 해결된 안내는 빠진다', async () => {
-    const { final } = await review(doc(), PROBABLE);
+    const { final } = await review(doc(), PROBABLE, { suspect: { action: '용량변경없음' } });
     // 앱의 안내는 제출할 글에 섞지 않고 복사 전 경고로 알린다.
-    expect(buildKaersReportText(final).allText).not.toContain('확인하지 못한 기준');
+    expect(buildKaersReportText(final).allText).not.toContain('AI 등급 Probable 확인');
     expect(kaersCopyWarnings(final).join()).toContain('WHO-UMC 등급을 확인할 쌍이 있습니다(말초부종)');
     const chosen = choosePairWho(final, final.evalSummary.pairEvals![0].id, CONDITIONAL);
     const text = buildKaersReportText(chosen).allText;
@@ -161,7 +161,7 @@ describe('평가자가 고른 등급', () => {
   });
 
   test('화면에서 두 등급을 나란히 보고 고르면 요약과 의견 확인 안내에 바로 반영된다', async () => {
-    const { final } = await review(doc(), PROBABLE);
+    const { final } = await review(doc(), PROBABLE, { suspect: { action: '용량변경없음' } });
     vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify({ ...final, lastStep: 3 })]);
     vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);

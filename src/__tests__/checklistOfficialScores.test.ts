@@ -10,15 +10,13 @@ import {
   KOR_CHECKLIST_LABELS,
   NARANJO_ALLOWED_SCORES,
   NARANJO_CHECKLIST_LABELS,
-  OFF_SCALE_MARK,
   sanitizeAndScoreAiChecklist,
 } from '../domain/causalityScoring';
 import type { AdrCase, CausalityChecklistItem, EvalCheckState, PairEval } from '../types/adr';
-import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
 import { extractJsonFromReply } from '../workspace/ai/longEmrPipelineSupport';
 import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
 
-/** 앱은 날짜를 비교하거나 표를 읽어 확인한 사실로만 AI의 문항 점수를 바꾼다. 확인하지 못한 문항은 올리지 않는다. */
+/** 앱은 AI의 문항 점수를 바꾸지 않는다. 공식 배점에 없는 점수가 있으면 총점만 계산하지 않고, 빠뜨린 문항은 올리지 않는다. */
 const LINK_ONLY = '직접 링크 연결됨 (본문 미추출)';
 const caseOf = (over: { detail?: string; quote?: string; status?: string; drugDate?: string; adrDate?: string } = {}): AdrCase => ({
   ...createBlankCase(), id: 'synth_official_scores', isBlank: false,
@@ -45,15 +43,12 @@ const naranjoScore = (pair: PairEval, slot: number) => pair.naranjoItems?.[slot 
 
 describe('공식 배점에 없는 AI 점수', () => {
   test.each([
-    [6, 'ok', 1, 0], [8, 'ok', 1, 0], [1, 'ok', 5, 3], [4, 'ok', 3, 2], [6, 'ok', 2.5, 2],
-    [7, 'ok', -1, -2], [1, 'ok', -2, -3], [2, 'no', -1, -2], [7, 'no', -9, -2],
-  ] as const)('한국형 %i번에 %s %d점을 주면 더 높지 않은 공식 점수 %d점으로 바꾸고 표시를 남긴다', (slot, state, given, expected) => {
+    [6, 'ok', 1], [8, 'ok', 1], [1, 'ok', 5], [4, 'ok', 3], [6, 'ok', 2.5],
+    [7, 'ok', -1], [1, 'ok', -2], [2, 'no', -1], [7, 'no', -9],
+  ] as const)('한국형 %i번에 공식 배점에 없는 %s %d점을 주면 점수는 그대로 두고 총점만 미산정이다', (slot, state, given) => {
     const result = sanitizeAndScoreAiChecklist([{ label: KOR_CHECKLIST_LABELS[slot - 1], state, score: given, note: '합성 판단' }], 'kor')!;
-    expect(result.items[slot - 1]).toMatchObject({
-      score: expected, state: expected > 0 ? 'ok' : expected < 0 ? 'no' : 'na',
-      note: `합성 판단 (${OFF_SCALE_MARK} ${given}점을 ${expected}점으로 바꿈, 확인 필요)`,
-    });
-    expect(sanitizeAndScoreAiChecklist(result.items, 'kor')!.items).toEqual(result.items);
+    expect(result.items[slot - 1]).toMatchObject({ score: given, state, note: '합성 판단' });
+    expect([result.total, result.summary]).toEqual([null, '미산정']);
   });
 
   test('공식 점수는 그대로 두고 표시하지 않는다', () => {
@@ -71,25 +66,12 @@ describe('공식 배점에 없는 AI 점수', () => {
     }
   });
 
-  test('숫자형 문자열 점수는 숫자로 해석하고, 비숫자 문자열은 0점으로 바꾸며 표시를 남긴다', () => {
+  test('숫자형 문자열 점수는 숫자로 읽고, 숫자가 아니면 AI가 준 0점이 아니라 미응답이다', () => {
     const strOk = sanitizeAndScoreAiChecklist([{ label: KOR_CHECKLIST_LABELS[0], state: 'ok', score: '3' as unknown as number, note: '합성 판단' }], 'kor')!;
     expect(strOk.items[0]).toMatchObject({ score: 3, state: 'ok', note: '합성 판단' });
-    const strOff = sanitizeAndScoreAiChecklist([{ label: KOR_CHECKLIST_LABELS[5], state: 'ok', score: '1' as unknown as number, note: '합성 판단' }], 'kor')!;
-    expect(strOff.items[5]).toMatchObject({ score: 0, note: `합성 판단 (${OFF_SCALE_MARK} 1점을 0점으로 바꿈, 확인 필요)` });
     const nonNum = sanitizeAndScoreAiChecklist([{ label: KOR_CHECKLIST_LABELS[5], state: 'ok', score: '높음' as unknown as number, note: '합성 판단' }], 'kor')!;
-    expect(nonNum.items[5]).toMatchObject({ score: 0, state: 'na', note: `합성 판단 (${OFF_SCALE_MARK} 입력값(높음)을 0점으로 바꿈, 확인 필요)` });
-  });
-
-  test('바꾼 문항은 리뷰 안내에 나오고, 평가자가 잠근 문항은 나오지 않는다', async () => {
-    const c = caseOf();
-    const pair = await evaluate(c, { 6: 1 });
-    const noticesFor = (item: PairEval) => {
-      const warnings = new Set<string>();
-      applyReviewCausalityGuardrails({ ...c, evalSummary: { ...c.evalSummary, pairEvals: [item] } }, [], warnings);
-      return [...warnings].filter((warning) => warning.includes(OFF_SCALE_MARK));
-    };
-    expect(noticesFor(pair)).toEqual([expect.stringContaining('합성약 A — 두드러기의 한국형 6. 약물에 대해 알려진 정보')]);
-    expect(noticesFor({ ...pair, korItems: pair.korItems?.map((item) => ({ ...item, locked: true })) })).toEqual([]);
+    expect(nonNum.items[5]).toMatchObject({ score: 0, state: 'na', unanswered: true });
+    expect(nonNum.aiAuthoredItems).toEqual([]);
   });
 });
 
@@ -144,9 +126,9 @@ describe('그대로 유지하는 계산', () => {
     expect([korScore(omitted, 1), naranjoScore(omitted, 2)]).toEqual([0, 0]);
   });
 
-  test('표의 명시적 날짜 역전은 AI 점수보다 우선해 -3/-1로 바로잡는다', async () => {
+  test('표의 날짜가 역전돼도 AI 문항 점수는 그대로 둔다', async () => {
     const before = await evaluate(caseOf({ drugDate: '2026-03-03', adrDate: '2026-03-01' }), { 1: 3 }, { 2: 2 });
-    expect([korScore(before, 1), naranjoScore(before, 2)]).toEqual([-3, -1]);
+    expect([korScore(before, 1), naranjoScore(before, 2)]).toEqual([3, 2]);
   });
 
   test('AI 문항이 하나도 없으면 기존 규칙 계산을 쓰되, 본문이 없는 링크는 근거로 세지 않는다', async () => {

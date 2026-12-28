@@ -255,7 +255,6 @@ async function verifySingleReview(
     caseId: opts.working.id,
     source: 'single',
     violations: mergedViolations,
-    comparisonCards: verification.cards,
     questions: rows.questions,
     verificationQuestions: verification.questions,
     repullHits,

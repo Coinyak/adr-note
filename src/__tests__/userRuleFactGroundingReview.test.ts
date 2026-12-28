@@ -256,7 +256,7 @@ describe('U04 — B 사실 가드의 관측값·참고 수치·총량·빈도·�
     expect(allowed.warnings).toEqual([]);
   });
 
-  test('근거 없는 점수 요약은 규칙 판정과 무관하게 자동 확정하지 않는다', () => {
+  test('문항 없는 점수 요약은 AI가 쓴 그대로 둔다', () => {
     const working = sourceCase('합성약 A 10mg 투여 후 발진.');
     const guarded = holdUngroundedNumbers(working, {
       causality: {
@@ -271,7 +271,7 @@ describe('U04 — B 사실 가드의 관측값·참고 수치·총량·빈도·�
       },
     } as never);
     expect(guarded.data.causality?.pairs?.[0].kor).toBe('8점 (Probable)');
-    expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('8점 (Definite)');
     expect(guarded.data.causality?.pairs?.[1].kor).toBe('3점 (Possible)');
     expect(guarded.data.causality?.pairs?.[1].naranjo).toBe('3점 (Possible)');
 
@@ -290,6 +290,6 @@ describe('U04 — B 사실 가드의 관측값·참고 수치·총량·빈도·�
       sourceRawEmr: working.rawEmr,
       reportProgress: () => {},
     });
-    expect(applied.working.evalSummary.pairEvals?.some((pair) => pair.naranjo === '8점 (Definite)')).not.toBe(true);
+    expect(applied.working.evalSummary.pairEvals?.some((pair) => pair.naranjo === '8점 (Definite)')).toBe(true);
   });
 });

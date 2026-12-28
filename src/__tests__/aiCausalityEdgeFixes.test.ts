@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
-import { hasChecklistSelfContradiction, isPositiveRecoveryOutcome, sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
+import { isPositiveRecoveryOutcome, sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
 import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import type { AdrCase, AdrRow, CausalityChecklistItem, LlmConfig, PairEval, SuspectRow } from '../types/adr';
@@ -88,17 +88,6 @@ describe('PR #130 신규 소견 — 1. 희소 AI 체크리스트 위치 폴백 �
     expect(sanitized?.aiAuthoredItems.map((item) => item.label)).toEqual([
       '1. 시간적 선후관계', '2. 감량 또는 중단', '3. 이상사례 과거력', '4. 병용약물', '8. 특이적인 검사',
     ]);
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', sanitized?.aiAuthoredItems)).toBeNull();
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', [
-      korChecklist()[0], korChecklist()[1], korChecklist()[2],
-      korChecklist({ 4: { state: 'no', score: -3, note: 'AI 단독 설명 가능' } })[3],
-      korChecklist({ 8: { state: 'no', score: -1, note: 'AI 특이검사 음성' } })[7],
-    ])).toContain('병용약물 단독 설명 가능(-3)');
-    expect(hasChecklistSelfContradiction('Probable (상당히 확실함)', [
-      korChecklist()[0], korChecklist()[1], korChecklist()[2],
-      korChecklist()[3],
-      korChecklist({ 8: { state: 'no', score: -1, note: 'AI 특이검사 음성' } })[7],
-    ])).toBeNull();
   });
 });
 
@@ -153,16 +142,16 @@ describe('PR #130 신규 소견 — 3. 사례 8번 잠금 소유 쌍 제한과 V
     ];
     const isolated = await buildPairEvalsForCase(caseLocked(), 'clinical', multiCandidates);
     const matched = isolated.find((pair) => pair.drug === '합성약 A 10mg');
-    expect(matched?.who).not.toBe('Certain (확실함)');
-    expect(matched?.gradeConflict).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+    // 사례 잠금은 전파하지 않고, AI 등급은 그대로 둔다.
+    expect(matched?.korItems?.some((item) => item.locked)).toBeFalsy();
+    expect(matched?.who).toBe('Certain (확실함)');
 
     const single = await buildPairEvalsForCase(caseLocked(), 'clinical', [
       aiPair({ term: '발진', drug: '합성약 A 10mg' }),
     ]);
     expect(single[0].who).toBe('Certain (확실함)');
     expect(single[0].whoBlocked).toBeUndefined();
-    expect(single[0].gradeConflict).toContain('문항 없이 총점만 제시됨');
-    expect(single[0].gradeConflict).toBe(single[0].scaleConflict);
+    expect(single[0].gradeConflict).toBeUndefined();
   });
 
   test('단문 리뷰 V5는 단일 쌍에서만 사례 8번 잠금을 특이검사 근거로 인정한다', async () => {

@@ -9,7 +9,16 @@ export const needsGradeCheck = (pe: PairEval) =>
   Boolean(pe.gradeConflict) && !pe.whoLocked && pe.gradeConflict !== pe.scaleConflict;
 
 /** AI 등급 대신 규칙 등급을 표시하고 있는지. */
-export const showsRuleGrade = (pe: PairEval) => needsGradeCheck(pe) && extractWhoKey(pe.who) !== extractWhoKey(pe.aiWho ?? '');
+export const showsRuleGrade = (pe: PairEval) =>
+  needsGradeCheck(pe) && Boolean(pe.aiWho) && extractWhoKey(pe.who) !== extractWhoKey(pe.aiWho!);
+
+/** AI 값이 없어 규칙 계산을 보여 주는 범위. AI가 준 값처럼 보이지 않게 화면과 보고 문구에 적는다. */
+export function ruleOrigin(pe: PairEval): 'all' | 'who' | '' {
+  const aiAnswered = pe.aiWho !== undefined || pe.aiKor !== undefined || pe.aiNaranjo !== undefined
+    || Boolean(pe.aiKorItems || pe.aiNaranjoItems);
+  if (!aiAnswered) return pe.source === 'rule' ? 'all' : '';
+  return !pe.aiWho && !pe.whoLocked && extractWhoKey(pe.who) !== null ? 'who' : '';
+}
 
 /** 쌍별 등급의 상태. 화면, 채팅, 표가 같은 말을 쓰도록 여기서만 정한다. */
 export function gradeStatusLabel(pe: PairEval): string {

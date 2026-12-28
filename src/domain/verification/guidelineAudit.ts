@@ -1,5 +1,4 @@
 import {
-  buildTemporalWhatIfMatrix,
   computeWhoGrade,
   effectiveTemporalOk,
   resolveTemporalState,
@@ -7,7 +6,6 @@ import {
 import { findAiRepairableSelfContradiction } from '../causalityScoring';
 import { extractExplicitOpinionWhoKey } from '../opinionGradeContext';
 import type {
-  ComparisonCard,
   Tier1AuditInput,
   Tier1AuditResult,
   VerificationViolation,
@@ -29,16 +27,14 @@ function gradeKey(grade?: string): GradeKey | null {
   return key && key in GRADE_RANK ? key as GradeKey : null;
 }
 
-/** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 차단하고 LLM·규칙 차이는 비교 카드로 제출한다. */
+/** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 검사한다. 규칙 등급과 AI 등급이 다르다는 것만으로는 알리지 않는다. */
 export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
-  const cards: ComparisonCard[] = [];
   const state = resolveTemporalState(input.facts);
   const temporalOk = effectiveTemporalOk(input.facts);
   const aiFacts = input.authoritativeFacts ?? input.facts;
   const aiState = resolveTemporalState(aiFacts);
-  const aiTemporalOk = effectiveTemporalOk(aiFacts);
   const ruleGrade = input.ruleWho ?? input.ruleEval?.who ?? computeWhoGrade(input.facts);
   const llmGrade = input.aiWho ?? input.aiEval?.who ?? extractExplicitOpinionWhoKey(input.opinion) ?? undefined;
   const officialViolations: Array<{ message: string; source: '규칙' | 'AI'; ruleKey: string }> = [];
@@ -73,14 +69,14 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
       }
       continue;
     }
-    // AI 판정은 표·평가자 답변·잠금으로 확인된 객관적 모순만 차단하고 자유서술 단서는 비교 카드·경고로 남긴다.
+    // AI 판정은 표·평가자 답변·잠금으로 확인된 객관적 모순만 차단하고 자유서술 단서는 쓰지 않는다.
     if (aiState === 'contradictory' && key !== 'unlikely') {
       officialViolations.push({ source, ruleKey: 'temporal_reversal', message: `${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Unlikely로 평가하지 않았습니다.` });
     }
     if (aiState === 'missing_unverifiable' && key !== 'unassessable') {
       officialViolations.push({ source, ruleKey: 'missing_unverifiable', message: `${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.` });
     }
-    // 확인하지 못한 기준(미상)은 오류가 아니다. 아래 비교 카드의 부족한 기준으로만 보여 준다.
+    // 확인하지 못한 기준(미상)은 오류가 아니다.
     if (aiFacts.dechallengeImproved === false && rank >= 4) {
       officialViolations.push({ source, ruleKey: 'dechallenge_no', message: `${source} 판정 ${grade}: 중단·감량 후 호전되지 않았는데 Probable 이상입니다.` });
     }
@@ -117,26 +113,5 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
       details: { kind: 'official_v5', source: item.source, ruleKey: item.ruleKey },
     });
   }
-  if (llmGrade && ruleGrade && gradeKey(llmGrade) !== gradeKey(ruleGrade)) {
-    const current = computeWhoGrade(input.facts);
-    const whatIf = buildTemporalWhatIfMatrix(input.facts, current);
-    const missingCriteria: string[] = [];
-    if (aiTemporalOk !== true) missingCriteria.push('시간적 선후관계');
-    if (aiFacts.dechallengeImproved !== true) missingCriteria.push('중단 후 호전');
-    if (aiFacts.concomCanExplain !== false) missingCriteria.push('병용약 설명 배제');
-    if (aiFacts.nonDrugExplain !== false) missingCriteria.push('비약물 대체원인 배제');
-    if (aiFacts.rechallengeRecurred !== true) missingCriteria.push('재투여 재발');
-    cards.push({
-      kind: 'llm_vs_rule',
-      scope: 'causality',
-      llmGrade,
-      ruleGrade,
-      llmSpans: [],
-      missingCriteria,
-      whatIf,
-      actionable: 'choose',
-    });
-    warnings.push(`AI 추론(${llmGrade})과 공식 규칙 계산(${ruleGrade})이 다릅니다. 평가자가 근거 스팬과 미충족 기준을 비교해 선택하세요.`);
-  }
-  return { code: 'V5', ok: violations.length === 0, violations, warnings, cards };
+  return { code: 'V5', ok: violations.length === 0, violations, warnings };
 }

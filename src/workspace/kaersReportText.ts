@@ -1,6 +1,6 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
-import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
+import { needsGradeCheck, representativeNote, showsRuleGrade, ruleOrigin } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
@@ -68,7 +68,9 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
         evalTools.kor ? `한국형 ${pe.kor}` : '',
         evalTools.naranjo ? `Naranjo ${pe.naranjo}` : '',
       ].filter(Boolean).join(' / ');
-      return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}${aiNotice}${conflictNotice}`;
+      const origin = ruleOrigin(pe);
+      const originNotice = origin === 'all' ? ' / 규칙 계산' : origin === 'who' ? ' / WHO-UMC는 규칙 계산' : '';
+      return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}${aiNotice}${originNotice}${conflictNotice}`;
     })
     .join('\n');
   const evalLines = [
@@ -229,6 +231,7 @@ export function kaersCopyWarnings(
     detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     tableNumericSummary ? `표에 원문 대조가 필요한 수치가 있습니다(${tableNumericSummary})` : '',
     measureSummary,
-    hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
+    // 같은 쌍의 등급 안내가 이미 있으면 V5 문구를 겹쳐 올리지 않는다.
+    hasV5Fatal && bothUnchecked.length + whoUnchecked.length === 0 ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }

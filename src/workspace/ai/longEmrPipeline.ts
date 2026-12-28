@@ -22,7 +22,6 @@ import {
   verifyParity,
   verifySpanConTextGuard,
   verifyTier1GuidelineAudit,
-  type ComparisonCard,
   type VerificationResult,
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
@@ -139,7 +138,6 @@ export interface LongEmrPipelineOutput {
   compiledRules: CompiledRuleSet;
   evidence: LiteratureItem[];
   ruleEval: PipelineRuleEval | null;
-  comparisonCards: ComparisonCard[];
   violations: VerificationViolation[];
   verification: VerificationResult[];
   repullContext: string;
@@ -543,7 +541,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     compiledRules,
     evidence,
     ruleEval,
-    comparisonCards: opinionStage.v5.cards,
     violations,
     verification: results,
     repullContext,

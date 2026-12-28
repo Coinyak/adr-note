@@ -1,10 +1,9 @@
+import { findAiRepairableSelfContradiction } from '../domain/causalityScoring';
 import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import {
   KOR_CHECKLIST_LABELS,
   NARANJO_CHECKLIST_LABELS,
-  fallbackChecklistItems,
-  filterAiChecklistAgainstFacts,
 } from '../domain/causalityScoring';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import { deriveClinicalFacts, deriveClinicalFactsForPair, evaluateFactsLocalFallback } from '../domain/evalChecklist';
@@ -175,7 +174,7 @@ describe('AI 근거 출처 분리 — 본문 단서 불변성', () => {
     expect(conflictByLabel.get('본문만 중단 후 지속') ?? '').not.toContain('본문 단서');
   });
 
-  test('표가 정순 날짜일 때도 본문 단서(전언·대체원인·중단 지속)는 AI 평가와 차단된 Certain 대체 등급을 오염시키지 않는다', async () => {
+  test('표가 정순 날짜일 때도 본문 단서(전언·대체원인·중단 지속)는 AI 평가를 바꾸지 않는다', async () => {
     for (const detail of [
       '본원 처방 기록 없음. 환자 구두 진술.',
       '합성약 A 중단 후 설사 지속.',
@@ -207,14 +206,11 @@ describe('AI 근거 출처 분리 — 본문 단서 불변성', () => {
         evalSummary: { ...dated.evalSummary, who: probable.who, pairEvals: [probable] },
       }), detail).not.toContain('V5 치명 검증 오류가 남아 있습니다');
 
-      // 근거 없는 Certain은 차단하되 대체 등급에 본문 전언(Unassessable)을 유입시키지 않는다.
-      const [blockedCertain] = await buildPairEvalsForCase(dated, 'clinical', [
+      // 재투여 미확인 Certain도 AI 등급을 둔다.
+      const [certain] = await buildPairEvalsForCase(dated, 'clinical', [
         makeAiPair({ who: 'Certain (확실함)' }),
       ]);
-      expect(blockedCertain.whoBlocked, detail).toBe(true);
-      expect(blockedCertain.who, detail).toBe('Possible (가능함)');
-      expect(blockedCertain.ruleWho, detail).toBe('Possible (가능함)');
-      expect(blockedCertain.gradeConflict, detail).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+      expect(certain.who, detail).toBe('Certain (확실함)');
     }
   });
 
@@ -238,7 +234,7 @@ describe('AI 근거 출처 분리 — 본문 단서 불변성', () => {
 });
 
 describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () => {
-  test('표의 정순 날짜는 AI 0점/-3점을 올리지 않고, 역전 날짜만 본문 전언이 있어도 -3/-1·Unlikely를 강제한다', async () => {
+  test('표의 정순 날짜는 AI 0점/-3점을 올리지 않고, 역전 날짜에도 AI 점수와 등급은 두고 안내만 붙인다', async () => {
     const forward = makeCase({
       detail: '합성약 A 투여 후 설사 발생.',
       suspectRows: [makeSuspect({ startDate: '2026-03-01' })],
@@ -274,13 +270,9 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
         naranjoItems: checklist(NARANJO_CHECKLIST_LABELS, { 2: 2 }),
       }),
     ]);
-    expect([forced.korItems?.[0].score, forced.naranjoItems?.[1].score]).toEqual([-3, -1]);
-    expect(forced.who).toBe('Unlikely (가능성 적음)');
-    expect(forced.whoBlocked).toBe(true);
-    expect(kaersCopyWarnings({
-      ...reversedWithHearsay,
-      evalSummary: { ...reversedWithHearsay.evalSummary, who: 'Possible (가능함)', pairEvals: [{ ...forced, who: 'Possible (가능함)' }] },
-    })).toContain('V5 치명 검증 오류가 남아 있습니다');
+    expect([forced.korItems?.[0].score, forced.naranjoItems?.[1].score]).toEqual([3, 2]);
+    expect(forced.who).toBe('Possible (가능함)');
+    expect(forced.gradeConflict).toContain('투약 전에');
   });
 
   test('AI 부분 문항 응답에서 누락된 슬롯은 정순 날짜·본문 추정으로 +3/+2/+1을 재주입하지 않는다', async () => {
@@ -300,14 +292,9 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
     expect(partial.korItems?.map((item) => item.score)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
     expect(partial.naranjoItems?.map((item) => item.score)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
-    const bundle = derivePairFactsWithSources(c, c.adrRows[0], c.suspectRows[0]);
-    const onlyFirstKor = { label: KOR_CHECKLIST_LABELS[0], state: 'na' as const, score: 0, note: 'AI-1' };
-    expect(filterAiChecklistAgainstFacts([onlyFirstKor], 'kor', bundle.authoritativeFacts)).toEqual([onlyFirstKor]);
-    const localAuth = evaluateFactsLocalFallback(bundle.authoritativeFacts, 'clinical', c);
-    expect(fallbackChecklistItems(localAuth.korItems, 'kor', bundle.authoritativeFacts)).toEqual([]);
   });
 
-  test('척도 전체 누락(naranjoItems=[])은 미평가·빈 목록+안내로 두고, 전부 기각·WHO 차단은 정순 가점 없이 요약·rule 재평가를 보존한다', async () => {
+  test('척도 전체 누락(naranjoItems=[])은 안내 없이 미평가·빈 목록으로 두고, AI 문항·요약은 그대로 두며 rule 재평가를 보존한다', async () => {
     const korOnly = checklist(KOR_CHECKLIST_LABELS, { 1: 3, 2: 3, 4: 2, 5: 1 });
     const narratives = ['', '본원 처방 기록 없음. 환자 구두 진술.', '중단 후 발진 호전됨.', '병용약물이 원인으로 설명 가능함.'];
     const naranjoSnapshots = await Promise.all(narratives.map(async (detail) => {
@@ -319,9 +306,9 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
       const [pair] = await buildPairEvalsForCase(c, 'clinical', [
         makeAiPair({ term: '발진', who: 'Probable (상당히 확실함)', korItems: korOnly, naranjoItems: [] }),
       ]);
-      return { naranjo: pair.naranjo, naranjoItems: pair.naranjoItems, conflict: pair.gradeConflict?.includes('Naranjo 척도 미응답'), source: pair.source };
+      return { naranjo: pair.naranjo, naranjoItems: pair.naranjoItems, conflict: Boolean(pair.gradeConflict?.includes('Naranjo 척도 미응답')), source: pair.source };
     }));
-    expect(naranjoSnapshots).toEqual(narratives.map(() => ({ naranjo: '미평가', naranjoItems: undefined, conflict: true, source: 'ai' })));
+    expect(naranjoSnapshots).toEqual(narratives.map(() => ({ naranjo: '미평가', naranjoItems: undefined, conflict: false, source: 'ai' })));
 
     // AI 항목 전부 기각(전부 표 역전 모순)은 역전(-3/-1)만 강제하고, WHO 차단은 정순 가점을 재주입하지 않는다.
     const revCase = makeCase({
@@ -336,8 +323,8 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
         naranjoItems: [{ label: NARANJO_CHECKLIST_LABELS[1], state: 'ok', score: 2, note: 'AI' }],
       }),
     ]);
-    expect([allRejected.korItems?.[0].score, allRejected.naranjoItems?.[1].score]).toEqual([-3, -1]);
-    expect(allRejected.who).toBe('Unlikely (가능성 적음)');
+    expect([allRejected.korItems?.[0].score, allRejected.naranjoItems?.[1].score]).toEqual([3, 2]);
+    expect(allRejected.who).toBe('Probable (상당히 확실함)');
 
     const datedStop = makeCase({
       detail: '합성약 A 투여 후 설사 호전.',
@@ -348,7 +335,7 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
       id: 'ai_cert', term: '설사', drug: '합성약 A', who: 'Certain (확실함)',
       kor: '12점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'G1', sae: '비중대', outcome: '회복됨',
     }]);
-    expect(blockedSummaryOnly.whoBlocked).toBe(true);
+    expect(blockedSummaryOnly.who).toBe('Certain (확실함)');
     expect([blockedSummaryOnly.kor, blockedSummaryOnly.naranjo]).toEqual(['12점 (Certain)', '9점 (Definite)']);
     expect([blockedSummaryOnly.korItems, blockedSummaryOnly.naranjoItems]).toEqual([undefined, undefined]);
 
@@ -367,7 +354,7 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
     expect(ruleReeval.korItems?.[0].score).toBe(3);
   });
 
-  test('caseCausality는 AI Certain 기각으로 source=rule이 된 쌍도 본문 전언만으로 상단만 평가불가로 덮지 않는다', async () => {
+  test('caseCausality는 AI Certain 쌍을 본문 전언만으로 상단에서 평가불가로 덮지 않는다', async () => {
     vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     const detail = '본원 처방 기록 없음. 환자 구두 진술.';
     const c = makeCase({
@@ -383,15 +370,14 @@ describe('표 날짜 역전 강제 vs 정순 비가점 및 부분 응답', () =>
       },
     });
     const next = await applyCaseCausalityFromFacts(c, 'clinical', DEFAULT_REPORT_CONFIG);
-    expect(next.evalSummary.pairEvals?.[0].whoBlocked).toBe(true);
     expect(next.evalSummary.pairEvals?.[0].source).toBe('ai');
-    expect(next.evalSummary.who).toBe('Possible (가능함)');
-    expect(next.evalSummary.pairEvals?.[0].who).toBe('Possible (가능함)');
+    expect(next.evalSummary.who).toBe('Certain (확실함)');
+    expect(next.evalSummary.pairEvals?.[0].who).toBe('Certain (확실함)');
   });
 });
 
 describe('부분호전·미회복·평가자 답변·잠금 우선', () => {
-  test('표 미회복+투여중지에서는 부분호전·단순지속 모두 AI +3·Probable을 지키고 안내하며, 평가자 아니오만 차단한다', async () => {
+  test('표 미회복+투여중지에서는 부분호전·단순지속 모두 AI +3·Probable을 지키고 안내하며, 평가자 아니오만 그 문항을 바꾼다', async () => {
     const partialCase = makeCase({
       detail: '2026-01-01 합성약 A 투여 후 2026-01-02 설사 발생. 중단 후 설사 횟수 감소, 완전 회복은 되지 않음.',
       suspectRows: [makeSuspect({ startDate: '2026-01-01', action: '투여중지' })],
@@ -445,7 +431,7 @@ describe('부분호전·미회복·평가자 답변·잠금 우선', () => {
     expect([unblocked.korItems?.[1].score, unblocked.naranjoItems?.[2].score]).toEqual([3, 1]);
     expect(unblocked.who).toBe('Probable (상당히 확실함)');
     expect(unblocked.whoBlocked).toBeUndefined();
-    expect(unblocked.gradeConflict).toContain('표 결과(미회복)와 AI 호전 점수 충돌');
+    expect(unblocked.gradeConflict).toContain('표 결과가 미회복');
 
     const [blocked] = await buildPairEvalsForCase({
       ...persistentCase,
@@ -458,8 +444,8 @@ describe('부분호전·미회복·평가자 답변·잠금 우선', () => {
       }),
     ]);
     expect([blocked.korItems?.[1].score, blocked.naranjoItems?.[2].score]).toEqual([-2, 0]);
-    expect(blocked.who).toBe('Possible (가능함)');
-    expect(blocked.whoBlocked).toBe(true);
+    expect(blocked.who).toBe('Probable (상당히 확실함)');
+    expect(blocked.gradeConflict).toContain('중단 후 호전 없음');
   });
 
   test('미확정 확인 질문은 본문 단서(호전 없음·대체원인)를 권위 사실로 승격하지 않으며, 명시 답변·잠금이 우선한다', async () => {
@@ -516,7 +502,7 @@ describe('부분호전·미회복·평가자 답변·잠금 우선', () => {
         naranjoItems: checklist(NARANJO_CHECKLIST_LABELS, { 2: 2, 3: 1, 5: 2 }),
       }),
     ]);
-    expect(altBlocked.whoBlocked).toBe(true);
+    expect(altBlocked.gradeConflict).toContain('다른 원인');
     expect([altBlocked.korItems?.[4].score, altBlocked.naranjoItems?.[4].score]).toEqual([-1, -1]);
 
     const lockedKor5 = checklist(KOR_CHECKLIST_LABELS, { 1: 3, 2: 3, 4: 0, 5: 1 }).map((item, idx) =>
@@ -561,7 +547,6 @@ describe('장문 V5·단문 V5·AI 자체 모순·규칙 전용 보존', () => {
     });
     expect(repairCalls).toBe(0);
     expect(out.violations.filter((v) => v.code === 'V5' && v.severity === 'error')).toEqual([]);
-    expect(out.comparisonCards.length).toBeGreaterThan(0);
 
     // Step C 의견 실패 시 보존된 기존 의견 검증도 동일한 authoritativeFacts를 공유한다.
     const preserved = makeCase({
@@ -616,10 +601,9 @@ describe('장문 V5·단문 V5·AI 자체 모순·규칙 전용 보존', () => {
       aiWho: 'Probable (상당히 확실함)',
     });
     expect(v5.violations.filter((v) => v.code === 'V5' && v.severity === 'error')).toEqual([]);
-    expect(v5.cards).toHaveLength(1);
   });
 
-  test('AI 자체 모순(Kor 4=-3/Kor 5=-1)과 Certain 요건은 계속 차단하고 AI 없는 규칙 전용 평가는 변하지 않는다', async () => {
+  test('AI 자체 모순은 V5에서 잡되 등급은 두고 AI 없는 규칙 전용 평가는 변하지 않는다', async () => {
     const c = makeCase({
       detail: '합성약 A 투여 후 설사 발생. 중단 후 설사 지속. 본원 처방 기록 없음.',
       suspectRows: [makeSuspect({ startDate: '2026-01-01', action: '투여중지' })],
@@ -631,9 +615,9 @@ describe('장문 V5·단문 V5·AI 자체 모순·규칙 전용 보존', () => {
         korItems: checklist(KOR_CHECKLIST_LABELS, { 1: 3, 2: 3, 4: -3, 5: 0 }),
       }),
     ]);
-    expect(selfConflict.whoBlocked).toBe(true);
-    expect(selfConflict.who).toBe('Possible (가능함)');
-    expect(selfConflict.gradeConflict).toContain('AI 자기모순');
+    // 자기모순은 등급을 바꾸지 않고 V5 검증에서만 알린다.
+    expect(selfConflict.who).toBe('Probable (상당히 확실함)');
+    expect(findAiRepairableSelfContradiction(selfConflict.who, selfConflict.aiKorItems)?.message).toContain('AI 자기모순');
 
     const hearsayRule = makeCase({
       detail: '본원 처방 기록 없음. 환자 구두 진술.',
@@ -655,7 +639,8 @@ describe('장문 V5·단문 V5·AI 자체 모순·규칙 전용 보존', () => {
     const [ruleOnlyPair] = await buildPairEvalsForCase(narrativeRule, 'clinical');
     expect(ruleOnlyPair.source).toBe('rule');
     expect(ruleOnlyPair.korItems?.[0].score).toBe(3);
-    expect(ruleOnlyPair.korItems?.[1].score).toBe(-2);
+    // 표의 결과 칸이 비어 있으면 규칙 문항은 중단 후 경과를 만들지 않는다.
+    expect(ruleOnlyPair.korItems?.[1]).toMatchObject({ score: 0, note: expect.stringContaining('기록 없음') });
   });
 
   test('다중약물 V5는 대표 쌍 근거·잠금을 우선하고 모호한 교차곱·첫 의심약으로는 자동 차단하지 않으며 applyScopedAnswers와 결과를 공유한다', () => {
