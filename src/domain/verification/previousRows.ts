@@ -76,7 +76,7 @@ export function clearedCellLabels(tables: DrugTables): string[] {
 /** AI의 선택지 밖 문구 대신 이전 값을 남길지 정한다. 새로 나온 중대 판단은 중대가 아닌 이전 값에 가려지지 않는다. */
 function keepsOverUnread(field: KaersField, current: string, previous: string): boolean {
   const official = !isKeptValue(field, previous);
-  if (field !== 'sae') return official;
+  if (field !== 'sae') return official && !isUnknownText(previous);
   const serious = saeKind(current) === 'serious';
   return saeKind(previous) === 'serious' ? official || !serious : official && !serious;
 }

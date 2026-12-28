@@ -97,7 +97,11 @@ export function saeKind(value: string | undefined): 'serious' | 'non-serious' | 
   return /^중대\s?[(（]/.test(text) ? 'serious' : 'unknown';
 }
 
-/** 중대한 행의 문구만 돌려준다. 입원·사망 같은 세부 기준은 중대한 값에서만 읽는다. */
+/**
+ * 중대한 선택지·별칭의 선택지 이름. 입원·사망 같은 세부 기준은 여기서만 읽는다.
+ * 선택지 밖의 '중대 (…)'는 괄호 안의 부정을 알 수 없어 중대라는 것만 알리고 빈 문자열을 준다.
+ */
 export function seriousText(value: string | undefined): string {
-  return saeKind(value) === 'serious' ? (value ?? '').trim() : '';
+  const option = pickOption((value ?? '').trim(), KAERS_SAE_OPTS, SAE_ALIASES);
+  return option && option !== '비중대' ? option : '';
 }

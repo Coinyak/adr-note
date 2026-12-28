@@ -9,6 +9,7 @@ import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { KAERS_SAE_OPTS } from '../constants/kaers';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { getDerivedSeverityRank } from '../domain/adrUpdate';
+import { isPositiveRecoveryOutcome } from '../domain/causalityScoring';
 import { deriveDechallengeImproved, parseOutcomeState } from '../domain/dechallengeFacts';
 import { buildDefaultSaeItems, reconcileAdrSeverity, severityRecordNotices } from '../domain/severityInference';
 import { deriveClinicalFactsForPair, deriveHasStopped, deriveRechallengeRecurred } from '../domain/temporalFacts';
@@ -113,6 +114,56 @@ describe('AI가 선택지 밖의 문구로 쓴 값', () => {
     const first = await review(answer());
     const { final } = await review(answer({ sae: ai }), { adrRows: [{ ...first.final.adrRows[0], sae: before }] });
     expect(final.adrRows[0].sae).toBe(after);
+  });
+
+  test.each(['알 수 없음', '모름'])('다시 리뷰: 표의 "%s"는 AI가 새로 쓴 문구를 지우지 않는다', async (unknown) => {
+    const words = { outcome: '거의 다 나음', action: '투약 안 함', rechallenge: '시도 안 해봄' };
+    const first = await review(answer());
+    const { final } = await review(answer(words), {
+      adrRows: [{ ...first.final.adrRows[0], outcome: '알 수 없음' }],
+      suspectRows: [{ ...first.final.suspectRows[0], action: '알 수 없음', rechallenge: unknown }],
+    });
+    expect(cells(final)).toMatchObject(words);
+  });
+
+  test('다시 리뷰: 평가자가 고른 투여중지는 AI의 선택지 밖 문구에 가려지지 않는다', async () => {
+    const first = await review(answer());
+    const { final } = await review(answer({ action: '투약 안 함' }), { suspectRows: [{ ...first.final.suspectRows[0], action: '투여중지' }] });
+    expect(final.suspectRows[0].action).toBe('투여중지');
+  });
+
+  test.each(['중대 (사망 아님)', '중대 (입원하지 않음)', '중대 (생명위험)', '중대 (사망) 아님', '중대(생명에 지장 없음)', '중대 (재입원 없이 귀가', '중대 （장애는 남지 않음）', '중대 (선천 이상 배제)'])(
+    '선택지 밖의 "%s"는 중대라는 것만 알리고 세부 기준을 만들지 않는다', (sae) => {
+      const c = { ...createBlankCase(), severityRank: 1, adrRows: [{ term: '발진', sae }] } as AdrCase;
+      expect(deriveSaeStatus(c.adrRows)).toBe('serious');
+      expect(getDerivedSeverityRank(c)).toBe(3);
+      expect(buildDefaultSaeItems(c).slice(0, 4).map((item) => item.state)).toEqual(['no', 'no', 'no', 'no']);
+      const facts = deriveClinicalFactsForPair(c, { term: '발진', startDate: '', sae, outcome: '' });
+      expect([facts.saeHospitalization, facts.saeMedicallyImportant]).toEqual([false, true]);
+    },
+  );
+
+  test.each([
+    ['중대 (사망)', 4, 0], ['사망', 4, 0], ['중대 (생명을 위협함)', 4, 0], ['중대 (입원/연장)', 3, 1], ['입원', 3, 1],
+    ['중대 (장애/기능저하)', 3, 2], ['중대 (선천성 기형)', 3, 3],
+  ] as const)('선택지·별칭 "%s"는 해당 기준을 채운다', (sae, rank, criterion) => {
+    const c = { ...createBlankCase(), severityRank: 1, adrRows: [{ term: '발진', sae }] } as AdrCase;
+    expect(getDerivedSeverityRank(c)).toBe(rank);
+    expect(buildDefaultSaeItems(c)[criterion].state).toBe('ok');
+  });
+
+  test.each(['회복하지 않음', '회복 못함', '회복(되지 않음)', '회복 아님', '아직 덜 회복', '호전 기미 안 보임', 'not resolved', '회복됨?', '정상화 실패'])(
+    '선택지 밖의 결과 "%s"는 회복으로 세지 않는다', (outcome) => {
+      expect(isPositiveRecoveryOutcome(outcome)).toBe(false);
+    },
+  );
+
+  test.each(['회복됨', '회복중', '회복', '호전됨', '호전 중', '회복 중', '회복되었으나 후유증 남음'])('선택지·별칭 결과 "%s"는 회복이다', (outcome) => {
+    expect(isPositiveRecoveryOutcome(outcome)).toBe(true);
+  });
+
+  test.each(['회복되지 않음', '회복 안됨', '호전 안됨', '회복안됨', '사망', '알 수 없음', ''])('"%s"는 회복이 아니다', (outcome) => {
+    expect(isPositiveRecoveryOutcome(outcome)).toBe(false);
   });
 
   test.each(['중대 아님', '경미', '미상'])('"%s"는 빈칸처럼 미평가라 ANC 500 미만이면 중대로 올리고 안내 대상이다', (sae) => {
