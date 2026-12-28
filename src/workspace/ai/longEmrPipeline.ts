@@ -1,6 +1,6 @@
 import { pairKey } from '../pairEvaluation';
 import type {
-  CausalityChecklistItem, EditQuestionItem, LiteratureItem,
+  AdrCase, CausalityChecklistItem, EditQuestionItem, LiteratureItem,
   PolicyMode,
   ReportConfig,
   UserRefItem,
@@ -8,7 +8,8 @@ import type {
 } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { isSinglePairCase } from '../../domain/causalityScoring';
-import { maskNonGradeRepairFields, resolveSinglePairAiWho, selectOpinionRepairInput } from './stepCVerification';
+import { resolveSinglePairAiWho, selectOpinionRepairInput } from './stepCVerification';
+import { recheckGrades } from './gradeRecheck';
 import type {
   EmrIndexDocument,
   EmrPageIndexNode,
@@ -88,6 +89,8 @@ export interface LongEmrPipelineInput {
   userRefs?: readonly UserRefItem[];
   /** 같은 문서의 기존 수동 의견. Step C 의견 실패 시 검증된 표와의 모순을 읽기 전용으로 확인한다. */
   existingOpinion?: string;
+  /** 등급을 다시 물을 때 평가자의 잠금·답변을 보는 현재 보고서. */
+  evaluator?: AdrCase;
   /** 중단·전송 취소·오프라인·상한 거부 등 재시도·부분 보존하면 안 되는 오류 판별기. */
   isNonRecoverableError?: (error: unknown) => boolean;
   /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
@@ -109,7 +112,7 @@ export interface LongEmrPipelineInput {
   detailDistill?: boolean;
   callAi: (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ) => Promise<string>;
   fetchEvidence?: (
     rows: StepAExtraction,
@@ -342,7 +345,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let aiPairs: StepCAiPair[] = [];
   let opinionMissing = false;
   let opinionError = '';
-  let opinionRecovered = false;
   const askOpinionOnce = async (prompt: string) => {
     opinionCalls += 1;
     const reply = await input.callAi(prompt, { stage: 'opinion', wholeSourceChars });
@@ -359,7 +361,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       const retry = await askOpinionOnce(appendStepCRetryNotice(stepCPrompt, first.error));
       if (retry.ok) {
         ({ opinion, detail: aiDetail, aiWho, aiPairs } = retry.parsed);
-        opinionRecovered = true;
       } else {
         opinionMissing = true;
         opinionError = retry.error;
@@ -399,6 +400,20 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const meddraDictionary = await collectMeddraDictionaryForRows([
     ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
   ]);
+  // 문항과 등급이 어긋난 답은 검증 전에 그 등급만 다시 묻는다.
+  let recheckCalls = 0;
+  ({ pairs: aiPairs, who: aiWho = '' } = await recheckGrades({
+    source: sentText,
+    pairs: aiPairs,
+    who: aiWho,
+    opinion,
+    rows,
+    evaluator: input.evaluator ?? fallbackRule.caseLike,
+    ask: async (prompt) => {
+      recheckCalls += 1;
+      return input.callAi(prompt, { stage: 'recheck' }).catch(() => null);
+    },
+  }));
   const verifyOpinionStage = (
     candidateOpinion: string,
     candidateAiWho: string,
@@ -468,10 +483,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   };
   let opinionStage = verifyOpinionStage(opinion, aiWho);
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
-  const { repairable, hasGradeRepair } = selectOpinionRepairInput(fatalC);
-  if (repairable.length > 0 && (!opinionRecovered || repairCalls === 0)) {
-    // V4·V6 및 단일 쌍 AI 자기모순 V5만 같은 승인 게이트로 최대 1회 국소 수리한다.
-    const repaired = await runTargetedRepair<{ opinion: string; detail: string; aiWho: string; aiPairs: StepCAiPair[] }>({
+  const repairable = selectOpinionRepairInput(fatalC);
+  if (repairable.length > 0) {
+    // V4·V6만 같은 승인 게이트로 최대 1회 국소 수리한다. 수리 답이 바꾼 등급은 받지 않는다.
+    const repaired = await runTargetedRepair<{ opinion: string; detail: string }>({
       input: {
         stage: 'C',
         violations: repairable,
@@ -480,26 +495,23 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         spans,
         opinion,
         detail: aiDetail || undefined,
-        ...(hasGradeRepair ? { causality: { ...(aiPairs.length ? { pairs: aiPairs } : {}), ...(aiWho ? { who: aiWho } : {}) } } : {}),
         reasoning: rows.clinicalReasoning,
         ruleBlock: compiledRules.promptBlock,
         evidenceContext: evidence.length ? officialContext : undefined,
         userRefsBlock: buildUserRefsPromptBlock(input.userRefs) || undefined,
       },
-      initial: { opinion, detail: aiDetail, aiWho, aiPairs },
+      initial: { opinion, detail: aiDetail },
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = parseStepCReply(reply, aiPairs, aiDetail, { opinion, aiWho });
-        return maskNonGradeRepairFields(parsed, { aiWho, aiPairs }, hasGradeRepair);
+        return { opinion: parsed.opinion, detail: parsed.detail };
       },
-      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho, candidate.detail, candidate.aiPairs).violations,
+      verify: (candidate) => verifyOpinionStage(candidate.opinion, aiWho, candidate.detail).violations,
     });
     if (repaired.attempted) {
       opinion = repaired.result.opinion;
       aiDetail = repaired.result.detail;
-      aiWho = repaired.result.aiWho;
-      aiPairs = repaired.result.aiPairs;
       opinionStage = verifyOpinionStage(opinion, aiWho, aiDetail, aiPairs);
     }
   }
@@ -538,7 +550,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     extractCalls,
     repairCalls,
     opinionCalls,
-    llmCalls: mapCalls + extractCalls + repairCalls + opinionCalls,
+    llmCalls: mapCalls + extractCalls + repairCalls + opinionCalls + recheckCalls,
     spans: allSpans,
     annotations: allAnnotations,
     pageIndex: doc.pageIndex,

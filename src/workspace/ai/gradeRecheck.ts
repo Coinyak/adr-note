@@ -1,0 +1,247 @@
+/**
+ * AI 답이 WHO-UMC 등급에서 스스로 어긋나면 그 등급만 한 번 더 묻고, 더 낮은 답만 받는다.
+ * 평가자에게 새 안내를 내지 않으며, 읽지 못한 답·실패·취소는 첫 답을 그대로 둔다.
+ */
+import { isSinglePairCase, WHO_UMC_CRITERIA_RULE } from '../../domain/causalityScoring';
+import { gradeRecheckSignals } from '../../domain/gradeRecheckSignals';
+import { extractExplicitOpinionWhoKey } from '../../domain/opinionGradeContext';
+import { extractWhoKey } from '../../domain/evalChecklistOpinion';
+import { deriveRechallengeRecurred } from '../../domain/temporalFacts';
+import type { AdrCase, CausalityChecklistItem } from '../../types/adr';
+import { isPlaceholderText } from '../../utils/casePlaceholder';
+import { reasoningEffortNote } from '../../utils/chatPrompt';
+import { extractJsonFromReply } from './longEmrPipelineSupport';
+import { stageReasoningEffort } from '../../utils/stageEffort';
+import { resolveScopedAnswerOverrides } from '../clarificationApply';
+import { drugNameMatches, normalizePairPart } from '../pairEvaluation';
+import type { PreparedChatSession } from '../usePhiGate';
+import { resolveSinglePairAiWho } from './stepCVerification';
+import type { ReviewAiCallOptions } from './reviewAiCall';
+
+export const GRADE_RECHECK_PROGRESS = '등급 근거를 AI에 한 번 더 확인하는 중';
+const SYSTEM_PROMPT = '당신은 ADR Note의 임상약물감시 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
+
+export type GradeAsk = (prompt: string) => Promise<string | null>;
+
+/**
+ * 리뷰 한 번에 많아야 한 번 보내는 함수를 만든다. 첫 요청의 승인 세션이 없으면 보내지 않는다.
+ * 새 전송 확인이 필요한 수신처로는 보내지 않는다(`approvedOnly`).
+ */
+export function createGradeAsk(
+  opts: Pick<ReviewAiCallOptions, 'signal' | 'llmConfig' | 'reportProgress'>,
+): (session: PreparedChatSession | null | undefined) => GradeAsk | undefined {
+  let used = false;
+  return (session) => session
+    ? async (prompt) => {
+        if (used || opts.signal.aborted) return null;
+        used = true;
+        opts.reportProgress(GRADE_RECHECK_PROGRESS);
+        try {
+          const result = await session.send({
+            systemPrompt: SYSTEM_PROMPT,
+            userPrompt: prompt,
+            reasoningEffort: stageReasoningEffort(opts.llmConfig.reasoningEffort, 'review'),
+            injectStreamReviewBrief: false,
+            effortHint: reasoningEffortNote(opts.llmConfig.reasoningEffort),
+            approvedOnly: true,
+          });
+          return result.ok && !opts.signal.aborted ? result.data.reply : null;
+        } catch {
+          return null;
+        }
+      }
+    : undefined;
+}
+
+export interface RecheckPair {
+  term: string;
+  drug: string;
+  who?: string;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+  /** 다시 묻기 전에 AI가 처음 답한 등급. 등급이 바뀐 쌍에만 남는다. */
+  aiFirstWho?: string;
+}
+
+interface Rows {
+  adrRows: AdrCase['adrRows'];
+  suspectRows: AdrCase['suspectRows'];
+  concomRows: AdrCase['concomRows'];
+}
+
+export interface RecheckTarget {
+  index: number;
+  pair: RecheckPair;
+  /** 다시 묻는 대상이 되는 첫 등급. */
+  grade: string;
+}
+
+const RANK: Record<string, number> = { Certain: 4, Probable: 3, Possible: 2, Conditional: 2, Unlikely: 1, Unassessable: 1 };
+const rankOf = (grade: string | null | undefined) => (grade ? RANK[grade] ?? 0 : 0);
+const higherOf = (a: string | null, b: string | null) => (rankOf(a) >= rankOf(b) ? a : b);
+const sameDrug = (a: string, b: string) =>
+  normalizePairPart(a) === normalizePairPart(b) || drugNameMatches(a, b) || drugNameMatches(b, a);
+
+const realRows = (rows: Rows) => ({
+  adrs: rows.adrRows.filter((row) => !isPlaceholderText(row.term)),
+  suspects: rows.suspectRows.filter((row) => !isPlaceholderText(row.drug)),
+});
+
+/** 다시 물어야 할 쌍. 평가자가 정했거나 답한 것은 고르지 않는다. */
+export function gradeRecheckTargets(input: {
+  pairs: readonly RecheckPair[];
+  who?: string;
+  opinion: string;
+  rows: Rows;
+  evaluator: AdrCase;
+}): RecheckTarget[] {
+  const { pairs, rows, evaluator } = input;
+  const { adrs, suspects } = realRows(rows);
+  const single = pairs.length === 1 && isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: pairs });
+  const caseGrade = single
+    ? extractWhoKey(resolveSinglePairAiWho(input.who, pairs) ?? '') ?? extractExplicitOpinionWhoKey(input.opinion)
+    : null;
+  return pairs.flatMap((pair, index) => {
+    const grade = higherOf(extractWhoKey(pair.who ?? ''), caseGrade);
+    if (!grade) return [];
+    const matched = suspects.filter((row) => sameDrug(row.drug, pair.drug));
+    const owned = matched.length ? matched : single && suspects.length === 1 ? suspects : [];
+    const adr = adrs.find((row) => normalizePairPart(row.term) === normalizePairPart(pair.term));
+    const previous = evaluator.evalSummary.pairEvals?.find((old) =>
+      normalizePairPart(old.term) === normalizePairPart(pair.term) && sameDrug(old.drug, pair.drug));
+    const overrides = resolveScopedAnswerOverrides(
+      { ...evaluator, ...rows },
+      owned[0]?.drug ?? pair.drug,
+      adr?.term ?? pair.term,
+    );
+    const answered = (value: string) => value === 'yes' || value === 'no';
+    const locked = (kind: 'korItems' | 'naranjoItems') => [
+      ...(previous?.[kind] ?? []),
+      ...(single ? evaluator.evalSummary[kind] ?? [] : []),
+    ].filter((item) => item.locked);
+    const signals = gradeRecheckSignals({
+      grade,
+      korItems: pair.korItems,
+      naranjoItems: pair.naranjoItems,
+      actions: owned.length ? owned.map((row) => row.action) : undefined,
+      lockedKorItems: locked('korItems'),
+      lockedNaranjoItems: locked('naranjoItems'),
+      answered: {
+        dechallenge: answered(overrides.dechallenge),
+        rechallenge: answered(overrides.rechallenge),
+        alternativeCause: typeof overrides.alternativeCause === 'object',
+      },
+      rechallengeRecurred: overrides.rechallenge === 'yes'
+        || owned.some((row) => deriveRechallengeRecurred(row.rechallenge ?? '') === true),
+      whoLocked: previous?.whoLocked,
+    });
+    return signals.length ? [{ index, pair, grade }] : [];
+  });
+}
+
+const itemLines = (items: readonly CausalityChecklistItem[] | undefined) => (items ?? [])
+  .filter((item) => !item.unanswered)
+  .map((item) => `  ${item.label}: ${item.score}점 ${item.note}`)
+  .join('\n');
+
+const answerBlock = (target: RecheckTarget) =>
+  `한국형 문항\n${itemLines(target.pair.korItems)}\nNaranjo 문항\n${itemLines(target.pair.naranjoItems)}\nWHO-UMC: ${target.grade}`;
+
+const GRADES = 'Certain|Probable|Possible|Unlikely|Conditional|Unassessable';
+
+/** 쌍이 하나뿐인 보고서는 쌍 이름 없이 등급 하나를 묻고, 그 밖에는 쌍마다 약과 이상반응을 붙인다. */
+export function buildGradeRecheckPrompt(input: {
+  source: string;
+  targets: readonly RecheckTarget[];
+  onlyPair: boolean;
+}): string {
+  const { source, targets, onlyPair } = input;
+  const answers = onlyPair
+    ? answerBlock(targets[0])
+    : targets.map((target) => `약: ${target.pair.drug} / 이상반응: ${target.pair.term}\n${answerBlock(target)}`).join('\n\n');
+  const ask = `${onlyPair ? 'WHO-UMC 등급 하나만 다시 본다.' : 'WHO-UMC 등급만 위의 약–이상반응 쌍마다 다시 본다.'} 정의의 조건을 하나씩 기록과 맞춰 보고, 모든 조건을 채우는 등급을 고른다. 앞의 등급이 맞으면 그대로 둔다. 한국형·Naranjo 총점은 근거로 쓰지 않는다.`;
+  const format = onlyPair
+    ? `{"check":"조건별로 기록에 있는 사실을 한 줄씩","who":"${GRADES}"}`
+    : `{"pairs":[{"drug":"위에 적은 약","reaction":"위에 적은 이상반응","check":"조건별로 기록에 있는 사실을 한 줄씩","who":"${GRADES}"}]}`;
+  return [
+    `의무기록:\n"""${source}"""`,
+    WHO_UMC_CRITERIA_RULE,
+    `앞에서 같은 기록을 평가한 답:\n${answers}`,
+    `${ask}\nJSON만 답한다: ${format}`,
+  ].join('\n');
+}
+
+/** 영문 등급 낱말이 하나만 있는 값만 읽는다. 보기를 그대로 옮긴 답과 `Impossible`·`불가능함`처럼 낱말을 품은 말은 읽지 않는다. */
+function readGrade(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const words = new Set((value.match(new RegExp(`\\b(?:${GRADES})\\b`, 'gi')) ?? []).map((word) => word.toLowerCase()));
+  return words.size === 1 ? extractWhoKey([...words][0]) : null;
+}
+
+export function parseGradeRecheckReply(reply: string, targets: readonly RecheckTarget[], onlyPair: boolean): Map<number, string> {
+  const grades = new Map<number, string>();
+  const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
+  if (!parsed) return grades;
+  if (onlyPair) {
+    const grade = readGrade(parsed.who);
+    if (grade) grades.set(targets[0].index, grade);
+    return grades;
+  }
+  for (const entry of Array.isArray(parsed.pairs) ? parsed.pairs : []) {
+    const record = (entry ?? {}) as Record<string, unknown>;
+    const term = normalizePairPart(String(record.reaction ?? record.term ?? ''));
+    const drug = String(record.drug ?? '');
+    const sameTerm = targets.filter((target) => normalizePairPart(target.pair.term) === term);
+    const exact = sameTerm.filter((target) => normalizePairPart(target.pair.drug) === normalizePairPart(drug));
+    const matched = exact.length ? exact : sameTerm.filter((target) => drug && sameDrug(target.pair.drug, drug));
+    const grade = readGrade(record.who);
+    if (grade && matched.length === 1) grades.set(matched[0].index, grade);
+  }
+  return grades;
+}
+
+export interface GradeRecheckResult<P> {
+  pairs: P[];
+  who?: string;
+}
+
+/** 신호가 있는 쌍의 등급을 한 번의 요청으로 묻는다. 바뀐 것이 없으면 받은 값을 그대로 돌려준다. */
+export async function recheckGrades<P extends RecheckPair>(input: {
+  source: string;
+  pairs: readonly P[];
+  who?: string;
+  opinion: string;
+  rows: Rows;
+  evaluator: AdrCase;
+  ask?: GradeAsk;
+}): Promise<GradeRecheckResult<P>> {
+  const unchanged = { pairs: [...input.pairs], who: input.who };
+  if (!input.ask || !input.source.trim()) return unchanged;
+  const targets = gradeRecheckTargets(input);
+  if (targets.length === 0) return unchanged;
+  const { adrs, suspects } = realRows(input.rows);
+  // 쌍 이름 없이 묻는 것은 물을 쌍이 하나뿐일 때만이다.
+  const onlyPair = input.pairs.length === 1 && adrs.length <= 1 && suspects.length <= 1;
+  const reply = await input.ask(buildGradeRecheckPrompt({ source: input.source, targets, onlyPair }));
+  if (!reply) return unchanged;
+  const answer = parseGradeRecheckReply(reply, targets, onlyPair);
+
+  const pairs = [...input.pairs];
+  const lowered: Array<{ first: string; next: string }> = [];
+  for (const target of targets) {
+    const next = answer.get(target.index);
+    const own = extractWhoKey(target.pair.who ?? '');
+    const first = own ?? target.grade;
+    if (!next || rankOf(next) > rankOf(first)) continue;
+    // 사례 등급만 높았던 답은 쌍 등급이 같아도 그 사례 등급을 내린다.
+    if (rankOf(next) < rankOf(target.grade)) lowered.push({ first: target.grade, next });
+    if (next !== first) pairs[target.index] = { ...pairs[target.index], who: next, aiFirstWho: first };
+  }
+  let who = input.who;
+  const top = extractWhoKey(input.who ?? '');
+  if (top && lowered.some((item) => item.first === top)) {
+    const remaining = pairs.map((pair) => extractWhoKey(pair.who ?? '')).reduce(higherOf, null);
+    who = onlyPair ? lowered[0].next : remaining ?? input.who;
+  }
+  return { pairs, who };
+}

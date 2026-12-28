@@ -75,9 +75,9 @@ export async function runReview(working: AdrCase, ask: AskModel, userPrompt = RE
     callAiWithAdrJsonRetry: async (request: ModelRequest) => {
       const first = await live(request);
       const parsed = parseAdrUpdateResponse(first.data.reply);
-      if (parsed.ok) return { live: first, parsed };
+      if (parsed.ok) return { live: first, parsed, session: { send: live } };
       const retry = await live({ ...request, systemPrompt: `${request.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.` });
-      return { live: retry, parsed: parseAdrUpdateResponse(retry.data.reply) };
+      return { live: retry, parsed: parseAdrUpdateResponse(retry.data.reply), session: { send: live } };
     },
   } as unknown as ReviewAiCallOptions;
   const { parsed, verification } = await callReviewAi(options);

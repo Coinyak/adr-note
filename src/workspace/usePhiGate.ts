@@ -6,6 +6,7 @@ import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
   isCloudPhiConfirmNeeded,
+  isCloudRecipientNeedingConfirmation,
   resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { resolveEffectiveProviderConfig } from '../utils/stageEffort';
@@ -83,6 +84,8 @@ interface PreparedChatSend {
   allowCloudImages: boolean;
   caseId?: string;
   authorizeAttempt: ReturnType<typeof createPhiAttemptGate>;
+  /** 이 요청에서 이미 허용했거나 확인이 필요 없는 수신처만 통과시킨다. 새 확인 창은 띄우지 않는다. */
+  authorizeApprovedOnly: ReturnType<typeof createPhiAttemptGate>;
   proofread?: boolean;
   injectStreamReviewBrief: boolean;
   effortHint?: string;
@@ -97,6 +100,8 @@ export type ParsedAdrUpdate = ReturnType<typeof parseAdrUpdateResponse>;
 export interface AdrJsonRetryResult {
   live: LiveChatResult;
   parsed: ParsedAdrUpdate | null;
+  /** 같은 승인으로 이어 보낼 때 쓴다. */
+  session?: PreparedChatSession;
 }
 
 export interface PreparedChatSessionSendOptions {
@@ -105,6 +110,8 @@ export interface PreparedChatSessionSendOptions {
   reasoningEffort?: LlmConfig['reasoningEffort'];
   injectStreamReviewBrief: boolean;
   effortHint?: string;
+  /** 새 전송 확인이 필요한 수신처로는 보내지 않는다. */
+  approvedOnly?: boolean;
 }
 
 /** 한 번의 PHI 전송 승인과 동일한 시도 게이트를 여러 단계 호출에서 재사용한다. */
@@ -206,6 +213,29 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const approvedRecipient = preSendNeedsConfirmation
       ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, finalImages.length > 0)
       : { provider: undefined, model: '' };
+    const gate = createPhiAttemptGate({
+      llmConfig,
+      requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+      actionLabel,
+      caseId: opts.caseId,
+      patientNames: opts.patientNames,
+      structuredMaskTerms: opts.structuredMaskTerms,
+      signal: opts.signal,
+      previewText: phiPreviewText(opts),
+      seed: approvedRecipient.provider
+        ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+        : undefined,
+      initialExtraMaskTerms: extraMaskTerms,
+      initialImagesBase64: finalImages,
+      initialAllowCloudImages: allowCloudImages,
+    });
+    const approved = new Set<string>();
+    const recipientKey = (attempt: { provider: string; model: string }) => `${attempt.provider}\u0000${attempt.model}`;
+    const authorizeAttempt: typeof gate = async (attempt) => {
+      const authorization = await gate(attempt);
+      if (authorization.proceed) approved.add(recipientKey(attempt));
+      return authorization;
+    };
     return {
       actionLabel,
       requestConfig,
@@ -218,22 +248,10 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       imagesBase64: finalImages,
       allowCloudImages,
       caseId: opts.caseId,
-      authorizeAttempt: createPhiAttemptGate({
-        llmConfig,
-        requestPhiConfirmation: requestPhiConfirmationIfNeeded,
-        actionLabel,
-        caseId: opts.caseId,
-        patientNames: opts.patientNames,
-        structuredMaskTerms: opts.structuredMaskTerms,
-        signal: opts.signal,
-        previewText: phiPreviewText(opts),
-        seed: approvedRecipient.provider
-          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
-          : undefined,
-        initialExtraMaskTerms: extraMaskTerms,
-        initialImagesBase64: finalImages,
-        initialAllowCloudImages: allowCloudImages,
-      }),
+      authorizeAttempt,
+      authorizeApprovedOnly: (attempt) => approved.has(recipientKey(attempt)) || !isCloudRecipientNeedingConfirmation(
+        llmConfig, attempt.provider, attempt.model, attempt.imagesBase64.length > 0,
+      ) ? authorizeAttempt(attempt) : Promise.resolve({ proceed: false }),
       proofread: opts.proofread,
       injectStreamReviewBrief: opts.injectStreamReviewBrief,
       effortHint: opts.effortHint,
@@ -289,6 +307,32 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     });
   };
 
+  const sessionOf = (prepared: PreparedChatSend): PreparedChatSession => {
+    return {
+      send: (stage) => sendLlmChatSafe({
+        config: stage.reasoningEffort
+          ? { ...prepared.requestConfig, reasoningEffort: stage.reasoningEffort }
+          : prepared.requestConfig,
+        systemPrompt: stage.systemPrompt,
+        userPrompt: stage.userPrompt,
+        messages: prepared.messages,
+        patientNames: prepared.patientNames,
+        extraMaskTerms: prepared.extraMaskTerms,
+        structuredMaskTerms: prepared.structuredMaskTerms,
+        imagesBase64: prepared.imagesBase64,
+        allowCloudImages: prepared.allowCloudImages,
+        caseId: prepared.caseId,
+        authorizeAttempt: stage.approvedOnly ? prepared.authorizeApprovedOnly : prepared.authorizeAttempt,
+        proofread: prepared.proofread,
+        injectStreamReviewBrief: stage.injectStreamReviewBrief,
+        effortHint: stage.effortHint ?? prepared.effortHint,
+        signal: prepared.signal,
+        onProgress: prepared.onProgress,
+        onAttempt: prepared.onAttempt,
+      }),
+    };
+  };
+
   const sendChatRequest = async (opts: SendChatRequestOptions): Promise<LiveChatResult | null> => {
     const pending = prepareChatSend(opts);
     const prepared = pending instanceof Promise ? await pending : pending;
@@ -306,29 +350,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const pending = prepareChatSend(opts);
     const prepared = pending instanceof Promise ? await pending : pending;
     if (!prepared) return null;
-    return {
-      send: (stage) => sendLlmChatSafe({
-        config: stage.reasoningEffort
-          ? { ...prepared.requestConfig, reasoningEffort: stage.reasoningEffort }
-          : prepared.requestConfig,
-        systemPrompt: stage.systemPrompt,
-        userPrompt: stage.userPrompt,
-        messages: prepared.messages,
-        patientNames: prepared.patientNames,
-        extraMaskTerms: prepared.extraMaskTerms,
-        structuredMaskTerms: prepared.structuredMaskTerms,
-        imagesBase64: prepared.imagesBase64,
-        allowCloudImages: prepared.allowCloudImages,
-        caseId: prepared.caseId,
-        authorizeAttempt: prepared.authorizeAttempt,
-        proofread: prepared.proofread,
-        injectStreamReviewBrief: stage.injectStreamReviewBrief,
-        effortHint: stage.effortHint ?? prepared.effortHint,
-        signal: prepared.signal,
-        onProgress: prepared.onProgress,
-        onAttempt: prepared.onAttempt,
-      }),
-    };
+    return sessionOf(prepared);
   };
 
   const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
@@ -345,10 +367,11 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         parsed: null,
       };
     }
+    const session = sessionOf(prepared);
     const first = await dispatchChatSend(prepared, opts.systemPrompt);
-    if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null };
+    if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null, session };
     const p1 = parseAdrUpdateResponse(first.data.reply);
-    if (p1.ok) return { live: first, parsed: p1 };
+    if (p1.ok) return { live: first, parsed: p1, session };
 
     opts.onProgress?.('보고서 응답 형식을 다시 요청하는 중');
     const retry = await dispatchChatSend(
@@ -359,9 +382,9 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     if (opts.signal?.aborted) return { live: retry, parsed: null };
     if (retry.ok) {
       const p2 = parseAdrUpdateResponse(retry.data.reply);
-      return { live: retry, parsed: p2 };
+      return { live: retry, parsed: p2, session };
     }
-    return { live: first, parsed: p1 };
+    return { live: first, parsed: p1, session };
   };
 
   /** Resolves the pending confirmation, as the PhiConfirmModal approve/reject callbacks do. */

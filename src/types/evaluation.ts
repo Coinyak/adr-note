@@ -145,6 +145,8 @@ export interface PairEval {
   source?: 'ai' | 'rule';
   /** AI가 낸 WHO 등급과 앱이 공식 규칙으로 계산한 WHO 등급. 평가자가 비교해 고를 수 있게 둘 다 남긴다. */
   aiWho?: string;
+  /** 앱이 등급만 다시 물어 AI가 낮춘 쌍의 처음 답. */
+  aiFirstWho?: string;
   /** AI가 실제로 제출한 원요약(수동 잠금·규칙 병합 전 보존, 구문서는 미기재). */
   aiKor?: string;
   aiNaranjo?: string;
