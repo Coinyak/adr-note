@@ -37,11 +37,13 @@ export async function decomposedReviewCall(
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck' | 'opinionFix'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ): Promise<string> => {
     limit.sending(meta.wholeSourceChars ?? 0);
     // 다시 묻기의 실패는 리뷰의 취소·오프라인·오류 상태로 남기지 않는다.
-    if (meta.stage === 'recheck') return (await gradeAsk?.(session)?.(prompt)) ?? '';
+    if (meta.stage === 'recheck' || meta.stage === 'opinionFix') {
+      return (await gradeAsk?.(session)?.(prompt, meta.stage === 'recheck' ? 'grade' : 'opinion')) ?? '';
+    }
     const leaveMap = limit.trackMap(meta.stage === 'map');
     const linked = linkAbortSignal(opts.signal, meta.signal);
     const systemPrompt = meta.systemPrompt ?? '당신은 ADR Note의 임상약물감시 분해 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';

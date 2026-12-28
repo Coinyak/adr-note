@@ -20,11 +20,12 @@ export async function recheckSingleReview(
     suspectRows: parsed.data.suspectRows,
     concomRows: parsed.data.concomRows,
   }, { adrRows: working.adrRows, suspectRows: working.suspectRows, concomRows: working.concomRows });
+  const opinion = parsed.data.opinion ?? '';
   const result = await recheckGrades({
     source: sent.rawEmr.trim() ? sent.rawEmr : sent.detail,
     pairs: causality.pairs,
     who: causality.who,
-    opinion: parsed.data.opinion ?? '',
+    opinion,
     rows: {
       adrRows: (rows.adrRows ?? working.adrRows) as AdrCase['adrRows'],
       suspectRows: (rows.suspectRows ?? working.suspectRows) as AdrCase['suspectRows'],
@@ -37,6 +38,7 @@ export async function recheckSingleReview(
     ...parsed,
     data: {
       ...parsed.data,
+      ...(result.opinion !== opinion ? { opinion: result.opinion } : {}),
       causality: { ...causality, pairs: result.pairs, ...(result.who ? { who: result.who } : {}) },
     },
   };

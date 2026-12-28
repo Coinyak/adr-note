@@ -27,6 +27,8 @@ const PAIR = {
 };
 const OPINION = '합성약 A 투여 후 설사가 발생하여 WHO-UMC Probable로 판단함.';
 const RECHECK = '앞에서 같은 기록을 평가한 답';
+const OPFIX = '바뀌었다. 다시 평가한 근거';
+const FIXED = '합성약 A 투여 후 설사가 발생하여 WHO-UMC Possible로 판단함.';
 const answer = (patch: Record<string, unknown> = {}) => ({
   adrRows: [{ term: '설사', startDate: '2026-01-07', endDate: '', outcome: '', sae: '비중대', action: '' }],
   suspectRows: [{ drug: '합성약 A', startDate: '2026-01-05', action: '투여중지' }],
@@ -42,7 +44,9 @@ const long = `${Array.from({ length: 200 }, (_, i) => `2025-01-01 외래 ${i}번
 function model(seen: ModelRequest[]) {
   return async (request: ModelRequest) => {
     seen.push(request);
+    if (request.userPrompt.includes('"timeline"')) return JSON.stringify({ timeline: [{ time: '2026-01-07', event: '설사', quote: '설사 발생' }] });
     if (request.userPrompt.includes(RECHECK)) return '{"check":"합성","who":"Possible"}';
+    if (request.userPrompt.includes(OPFIX)) return JSON.stringify({ sentences: [{ before: OPINION, after: FIXED }] });
     return `\`\`\`adr-update\n${JSON.stringify(answer())}\n\`\`\``;
   };
 }
@@ -55,7 +59,12 @@ describe('두 리뷰 경로의 등급 다시 묻기', () => {
     expect(rechecks).toHaveLength(1);
     expect(rechecks[0].userPrompt).toContain('합성약 A 10mg 투여 후');
     expect(rechecks[0].injectStreamReviewBrief).toBe(false);
-    expect(seen.length > 2).toBe(name === '장문');
+    expect(seen.filter((request) => request.userPrompt.includes(OPFIX))).toHaveLength(1);
+    expect(rechecks[0].userPrompt).toContain(name === '장문' ? '의무기록에서 관련된 단락:' : '의무기록:');
+    if (name === '장문') expect(rechecks[0].userPrompt).not.toContain('100번째 정기 방문');
+    expect(result!.final.opinion).toContain('Possible');
+    expect(result!.final.opinion).not.toContain('Probable');
+    expect(seen.length > 3).toBe(name === '장문');
     expect(result!.final.evalSummary.pairEvals?.[0]).toMatchObject({ who: 'Possible', aiWho: 'Possible', aiFirstWho: 'Probable' });
     expect(result!.final.evalSummary.who).toBe('Possible');
     expect(result!.violations.filter((item) => item.code === 'V5')).toEqual([]);

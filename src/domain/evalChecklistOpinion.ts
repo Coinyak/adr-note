@@ -32,7 +32,7 @@ export function formatCausalityScaleSummary(score: number, grade: string): strin
   return `${score}점 (${clean})`;
 }
 
-const WHO_KO_LABEL: Record<string, string> = {
+export const WHO_KO_LABEL: Record<string, string> = {
   Certain: '확실함',
   Probable: '상당히 확실함',
   Possible: '가능함',

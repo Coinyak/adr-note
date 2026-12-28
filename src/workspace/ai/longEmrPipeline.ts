@@ -9,7 +9,7 @@ import type {
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { isSinglePairCase } from '../../domain/causalityScoring';
 import { resolveSinglePairAiWho, selectOpinionRepairInput } from './stepCVerification';
-import { recheckGrades } from './gradeRecheck';
+import { citedParagraphs, recheckGrades } from './gradeRecheck';
 import type {
   EmrIndexDocument,
   EmrPageIndexNode,
@@ -112,7 +112,7 @@ export interface LongEmrPipelineInput {
   detailDistill?: boolean;
   callAi: (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck' | 'opinionFix'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ) => Promise<string>;
   fetchEvidence?: (
     rows: StepAExtraction,
@@ -402,16 +402,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   ]);
   // 문항과 등급이 어긋난 답은 검증 전에 그 등급만 다시 묻는다.
   let recheckCalls = 0;
-  ({ pairs: aiPairs, who: aiWho = '' } = await recheckGrades({
+  ({ pairs: aiPairs, who: aiWho = '', opinion } = await recheckGrades({
     source: sentText,
+    cited: citedParagraphs(spans, timeline),
     pairs: aiPairs,
     who: aiWho,
     opinion,
     rows,
     evaluator: input.evaluator ?? fallbackRule.caseLike,
-    ask: async (prompt) => {
+    ask: async (prompt, kind) => {
       recheckCalls += 1;
-      return input.callAi(prompt, { stage: 'recheck' }).catch(() => null);
+      return input.callAi(prompt, { stage: kind === 'opinion' ? 'opinionFix' : 'recheck' }).catch(() => null);
     },
   }));
   const verifyOpinionStage = (

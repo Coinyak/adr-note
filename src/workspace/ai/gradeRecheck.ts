@@ -1,5 +1,6 @@
 /**
- * AI 답이 WHO-UMC 등급에서 스스로 어긋나면 그 등급만 한 번 더 묻고, 더 낮은 답만 받는다.
+ * AI 답이 WHO-UMC 등급에서 스스로 어긋나면 그 등급만 한 번 더 묻고, 더 높지 않은 답만 받는다.
+ * 등급이 바뀌면 검토의견의 등급 문장도 AI가 한 번 고친다(`gradeRecheckOpinion.ts`).
  * 평가자에게 새 안내를 내지 않으며, 읽지 못한 답·실패·취소는 첫 답을 그대로 둔다.
  */
 import { isSinglePairCase, WHO_UMC_CRITERIA_RULE } from '../../domain/causalityScoring';
@@ -15,27 +16,29 @@ import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveScopedAnswerOverrides } from '../clarificationApply';
 import { drugNameMatches, normalizePairPart } from '../pairEvaluation';
 import type { PreparedChatSession } from '../usePhiGate';
+import { buildOpinionFixPrompt, correctOpinion, type ChangedGrade } from './gradeRecheckOpinion';
 import { resolveSinglePairAiWho } from './stepCVerification';
 import type { ReviewAiCallOptions } from './reviewAiCall';
 
 export const GRADE_RECHECK_PROGRESS = '등급 근거를 AI에 한 번 더 확인하는 중';
+export const OPINION_FIX_PROGRESS = '바뀐 등급에 맞춰 AI가 검토의견 문장을 고치는 중';
 const SYSTEM_PROMPT = '당신은 ADR Note의 임상약물감시 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
 
-export type GradeAsk = (prompt: string) => Promise<string | null>;
+export type GradeAsk = (prompt: string, kind?: 'grade' | 'opinion') => Promise<string | null>;
 
 /**
- * 리뷰 한 번에 많아야 한 번 보내는 함수를 만든다. 첫 요청의 승인 세션이 없으면 보내지 않는다.
+ * 리뷰 한 번에 등급 질문과 의견 고치기를 각각 많아야 한 번 보내는 함수를 만든다. 첫 요청의 승인 세션이 없으면 보내지 않는다.
  * 새 전송 확인이 필요한 수신처로는 보내지 않는다(`approvedOnly`).
  */
 export function createGradeAsk(
   opts: Pick<ReviewAiCallOptions, 'signal' | 'llmConfig' | 'reportProgress'>,
 ): (session: PreparedChatSession | null | undefined) => GradeAsk | undefined {
-  let used = false;
+  const used = new Set<string>();
   return (session) => session
-    ? async (prompt) => {
-        if (used || opts.signal.aborted) return null;
-        used = true;
-        opts.reportProgress(GRADE_RECHECK_PROGRESS);
+    ? async (prompt, kind = 'grade') => {
+        if (used.has(kind) || opts.signal.aborted) return null;
+        used.add(kind);
+        opts.reportProgress(kind === 'grade' ? GRADE_RECHECK_PROGRESS : OPINION_FIX_PROGRESS);
         try {
           const result = await session.send({
             systemPrompt: SYSTEM_PROMPT,
@@ -149,9 +152,29 @@ const answerBlock = (target: RecheckTarget) =>
 
 const GRADES = 'Certain|Probable|Possible|Unlikely|Conditional|Unassessable';
 
+/**
+ * 사건표의 인용이 있는 원문 단락만 원문 순서대로 글자 그대로 모은다. 긴 기록을 통째로 보여 주면
+ * 중단 기록이 없다고 읽고도 `Probable`을 고르는 답이 많았다. 맞는 단락이 없으면 빈 글이다.
+ */
+export function citedParagraphs(spans: readonly { rawExcerpt: string }[], timeline: readonly { quote: string }[]): string {
+  const text = spans.map((span) => span.rawExcerpt).join('');
+  const found: Array<[number, number]> = [];
+  for (const { quote } of timeline) {
+    for (let at = quote ? text.indexOf(quote) : -1; at >= 0; at = text.indexOf(quote, at + 1)) found.push([at, at + quote.length]);
+  }
+  let start = 0;
+  return spans.filter((span) => {
+    const from = start;
+    start += span.rawExcerpt.length;
+    return found.some(([a, b]) => a < start && b > from);
+  }).map((span) => span.rawExcerpt).join('').trim();
+}
+
 /** 쌍이 하나뿐인 보고서는 쌍 이름 없이 등급 하나를 묻고, 그 밖에는 쌍마다 약과 이상반응을 붙인다. */
 export function buildGradeRecheckPrompt(input: {
   source: string;
+  /** 긴 기록에서 사건표가 인용한 단락. 있으면 원문 대신 보낸다. */
+  cited?: string;
   targets: readonly RecheckTarget[];
   onlyPair: boolean;
 }): string {
@@ -164,7 +187,7 @@ export function buildGradeRecheckPrompt(input: {
     ? `{"check":"조건별로 기록에 있는 사실을 한 줄씩","who":"${GRADES}"}`
     : `{"pairs":[{"drug":"위에 적은 약","reaction":"위에 적은 이상반응","check":"조건별로 기록에 있는 사실을 한 줄씩","who":"${GRADES}"}]}`;
   return [
-    `의무기록:\n"""${source}"""`,
+    input.cited ? `의무기록에서 관련된 단락:\n"""${input.cited}"""` : `의무기록:\n"""${source}"""`,
     WHO_UMC_CRITERIA_RULE,
     `앞에서 같은 기록을 평가한 답:\n${answers}`,
     `${ask}\nJSON만 답한다: ${format}`,
@@ -203,11 +226,13 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
 export interface GradeRecheckResult<P> {
   pairs: P[];
   who?: string;
+  opinion: string;
 }
 
-/** 신호가 있는 쌍의 등급을 한 번의 요청으로 묻는다. 바뀐 것이 없으면 받은 값을 그대로 돌려준다. */
+/** 신호가 있는 쌍의 등급을 한 번의 요청으로 묻고, 바뀌면 의견 문장을 한 번 고친다. 바뀐 것이 없으면 받은 값을 그대로 돌려준다. */
 export async function recheckGrades<P extends RecheckPair>(input: {
   source: string;
+  cited?: string;
   pairs: readonly P[];
   who?: string;
   opinion: string;
@@ -215,14 +240,14 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   evaluator: AdrCase;
   ask?: GradeAsk;
 }): Promise<GradeRecheckResult<P>> {
-  const unchanged = { pairs: [...input.pairs], who: input.who };
+  const unchanged = { pairs: [...input.pairs], who: input.who, opinion: input.opinion };
   if (!input.ask || !input.source.trim()) return unchanged;
   const targets = gradeRecheckTargets(input);
   if (targets.length === 0) return unchanged;
   const { adrs, suspects } = realRows(input.rows);
   // 쌍 이름 없이 묻는 것은 물을 쌍이 하나뿐일 때만이다.
   const onlyPair = input.pairs.length === 1 && adrs.length <= 1 && suspects.length <= 1;
-  const reply = await input.ask(buildGradeRecheckPrompt({ source: input.source, targets, onlyPair }));
+  const reply = await input.ask(buildGradeRecheckPrompt({ source: input.source, cited: input.cited, targets, onlyPair }));
   if (!reply) return unchanged;
   const answer = parseGradeRecheckReply(reply, targets, onlyPair);
 
@@ -243,5 +268,13 @@ export async function recheckGrades<P extends RecheckPair>(input: {
     const remaining = pairs.map((pair) => extractWhoKey(pair.who ?? '')).reduce(higherOf, null);
     who = onlyPair ? lowered[0].next : remaining ?? input.who;
   }
-  return { pairs, who };
+  const changed: ChangedGrade[] = pairs.flatMap((pair, index) => (pair === input.pairs[index] ? []
+    : [{ drug: pair.drug, term: pair.term, from: extractWhoKey(pair.aiFirstWho ?? '')!, to: extractWhoKey(pair.who ?? '')! }]));
+  let opinion = input.opinion;
+  if (changed.length && opinion.trim()) {
+    const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed, onlyPair, reason: reply }), 'opinion');
+    const drugs = [...input.rows.suspectRows, ...input.rows.concomRows, ...pairs].map((row) => row.drug);
+    if (fix) opinion = correctOpinion(opinion, fix, drugs);
+  }
+  return { pairs, who, opinion };
 }

@@ -6,7 +6,8 @@ import { createBlankCase } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS, WHO_UMC_CRITERIA_RULE } from '../domain/causalityScoring';
 import type { AdrCase, CausalityChecklistItem, PairEval } from '../types/adr';
-import { createGradeAsk, GRADE_RECHECK_PROGRESS, recheckGrades, type RecheckPair } from '../workspace/ai/gradeRecheck';
+import { citedParagraphs, createGradeAsk, GRADE_RECHECK_PROGRESS, recheckGrades, type RecheckPair } from '../workspace/ai/gradeRecheck';
+import { applyOpinionSentences } from '../workspace/ai/gradeRecheckOpinion';
 import { buildPairEvalsForCase, replaceAiPairEvals } from '../workspace/pairEvaluation';
 import type { PreparedChatSession } from '../workspace/usePhiGate';
 
@@ -30,14 +31,17 @@ const rows = (drugs: string[], terms: string[], action = '투여중지') => ({
 const one = { source: '합성 기록', opinion: '합성 의견', rows: rows(['합성약 A'], ['발진']), evaluator: createBlankCase() };
 const reply = (who: string) => JSON.stringify({ check: '합성', who });
 
+const options = (signal = new AbortController().signal, reportProgress = vi.fn()) =>
+  ({ signal, reportProgress, llmConfig: { reasoningEffort: 'auto' } as never });
+const session = (send: PreparedChatSession['send']): PreparedChatSession => ({ send });
+
 describe('등급 다시 묻기', () => {
   test('낮은 답을 받고 처음 답을 남긴다. 요청에는 앱의 WHO 정의와 AI 문항이 간다', async () => {
     const ask = vi.fn(async (_prompt: string) => reply('Possible'));
     const out = await recheckGrades({ ...one, pairs: [pair('합성약 A', '발진')], who: 'Probable', ask });
     expect(out.pairs[0]).toMatchObject({ who: 'Possible', aiFirstWho: 'Probable' });
     expect(out.who).toBe('Possible');
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask.mock.calls[0][0]).toContain(WHO_UMC_CRITERIA_RULE);
+    expect(ask.mock.calls.map((call) => String(call[0]).includes(WHO_UMC_CRITERIA_RULE))).toEqual([true, false]);
     expect(ask.mock.calls[0][0]).toContain('1. 시간적 선후관계: 3점 근거 1');
   });
 
@@ -94,7 +98,7 @@ describe('등급 다시 묻기', () => {
       { drug: '합성약 C', reaction: '어지럼', who: 'Unlikely' },
     ] }));
     const out = await recheckGrades({ ...input, ask });
-    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledTimes(2);
     expect(ask.mock.calls[0][0]).not.toContain('약: 합성약 A');
     expect(ask.mock.calls[0][0]).toContain('약: 합성약 B / 이상반응: 설사');
     expect(out.pairs.map((item) => item.who)).toEqual(['Probable (상당히 확실함)', 'Possible', 'Probable (상당히 확실함)']);
@@ -114,11 +118,7 @@ describe('등급 다시 묻기', () => {
     expect(same.pairs[0]).toBe(bare);
   });
 
-  const options = (signal = new AbortController().signal, reportProgress = vi.fn()) =>
-    ({ signal, reportProgress, llmConfig: { reasoningEffort: 'auto' } as never });
-  const session = (send: PreparedChatSession['send']): PreparedChatSession => ({ send });
-
-  test('한 리뷰에서 한 번만, 승인된 수신처로만 보낸다', async () => {
+  test('한 리뷰에서 질문은 한 번만, 승인된 수신처로만 보낸다', async () => {
     const send = vi.fn(async () => ({ ok: true as const, data: { reply: 'r' } }) as never);
     const progress = vi.fn();
     const ask = createGradeAsk(options(undefined, progress));
@@ -152,5 +152,89 @@ describe('등급 다시 묻기', () => {
     const [reopened] = await buildPairEvalsForCase(c, 'clinical', [saved as PairEval]);
     expect(reopened).not.toHaveProperty('aiFirstWho');
     expect(renderToStaticMarkup(React.createElement(PairEvalGrid, { pe: reopened }))).not.toContain('AI의 처음 답');
+  });
+});
+
+describe('장문에서 묻는 원문 단락', () => {
+  const spans = ['첫 단락. 합성약 A 투여.\n\n', '둘째 단락. 특이 호소 없음.\n\n', '셋째 단락. 발진 발생.\n'].map((rawExcerpt) => ({ rawExcerpt }));
+
+  test('사건표 인용이 있는 단락만 원문 순서대로 글자 그대로 모은다', () => {
+    expect(citedParagraphs(spans, [{ quote: '발진 발생' }, { quote: '합성약 A 투여' }])).toBe('첫 단락. 합성약 A 투여.\n\n셋째 단락. 발진 발생.');
+  });
+
+  test('단락에 걸친 인용은 걸친 단락을 모두 넣고, 맞는 인용이 없으면 비운다', () => {
+    expect(citedParagraphs(spans, [{ quote: '투여.\n\n둘째' }])).toContain('특이 호소 없음');
+    expect(citedParagraphs(spans, [{ quote: '원문에 없는 말' }, { quote: '' }])).toBe('');
+    expect(citedParagraphs(spans, [])).toBe('');
+  });
+
+  test('모은 단락이 있으면 그 단락과 제목으로, 없으면 전체 원문으로 묻는다', async () => {
+    const ask = vi.fn(async (_prompt: string) => null);
+    await recheckGrades({ ...one, cited: '인용 단락', pairs: [pair('합성약 A', '발진')], ask });
+    expect(ask.mock.calls[0][0]).toContain('의무기록에서 관련된 단락:\n"""인용 단락"""');
+    expect(ask.mock.calls[0][0]).not.toContain('합성 기록');
+    await recheckGrades({ ...one, cited: '', pairs: [pair('합성약 A', '발진')], ask });
+    expect(ask.mock.calls[1][0]).toContain('의무기록:\n"""합성 기록"""');
+  });
+});
+
+describe('바뀐 등급의 의견 문장 고치기', () => {
+  const opinion = '합성약 A 10mg 투여 3일 뒤 발진이 생겼다. 중단 후 호전되어 Probable로 평가한다. Naranjo 5점이다.';
+  const before = '중단 후 호전되어 Probable로 평가한다.';
+  const sentences = (after: string, target = before) => JSON.stringify({ sentences: [{ before: target, after }] });
+  const run = async (fix: string | null, extra: Partial<Parameters<typeof recheckGrades>[0]> = {}, first = reply('Possible')) => {
+    const ask = vi.fn(async (_prompt: string, kind?: string) => (kind === 'opinion' ? fix : first));
+    const out = await recheckGrades({ ...one, opinion, pairs: [pair('합성약 A', '발진')], ...extra, ask });
+    return { out, ask };
+  };
+
+  test('등급이 바뀌면 한 번 더 요청해 그 문장만 바꾼다', async () => {
+    const { out, ask } = await run(sentences('중단 후 경과가 불분명해 Possible로 평가한다.'));
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[1][0]).toContain('WHO-UMC 등급이 Probable (상당히 확실함)에서 Possible (가능함)(으)로 바뀌었다');
+    expect(out.opinion).toBe(opinion.replace(before, '중단 후 경과가 불분명해 Possible로 평가한다.'));
+  });
+
+  test('등급이 그대로거나 의견이 비었으면 요청하지 않는다', async () => {
+    expect((await run('', {}, reply('Probable'))).ask).toHaveBeenCalledTimes(1);
+    expect((await run('', { opinion: '' })).ask).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['실패·중단', null],
+    ['읽지 못한 답', 'Possible로 고쳤습니다.'],
+    ['빈 목록', '{"sentences":[]}'],
+    ['없는 문장', sentences('Possible로 평가한다.', '의견에 없는 문장.')],
+    ['수치를 더한 문장', sentences('2일 뒤 Possible로 평가한다.')],
+    ['빈 고친 문장', sentences('')],
+  ])('%s이면 의견을 그대로 둔다', async (_name, fix) => {
+    expect((await run(fix)).out.opinion).toBe(opinion);
+  });
+
+  test('두 번 나오는 문장, 수치나 약 이름을 잃는 문장은 적용하지 않는다', () => {
+    const drugs = ['합성약 A', '아스피린(aspirin) 100mg'];
+    const twice = '같은 문장. 같은 문장.';
+    expect(applyOpinionSentences(twice, [{ before: '같은 문장.', after: '다른 문장.' }], drugs)).toBe(twice);
+    const text = '아스피린 3일 복용. 아스피린 탓이다.';
+    expect(applyOpinionSentences(text, [{ before: '아스피린 3일 복용.', after: '아스피린 복용.' }], drugs)).toBe(text);
+    expect(applyOpinionSentences(text, [{ before: '아스피린 탓이다.', after: '그 약 탓이다.' }], drugs)).toBe(text);
+    expect(applyOpinionSentences(text, [{ before: '아스피린 탓이다.', after: '아스피린 탓일 수 있다.' }], drugs)).toBe('아스피린 3일 복용. 아스피린 탓일 수 있다.');
+  });
+
+  test('쌍이 여럿이면 바뀐 쌍의 약과 이상반응을 적는다', async () => {
+    const answer = JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Unlikely' }] });
+    const { ask } = await run(null, {
+      rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']),
+      pairs: [pair('합성약 A', '발진', response), pair('합성약 B', '설사')],
+    }, answer);
+    expect(ask.mock.calls[1][0]).toContain('약: 합성약 B / 이상반응: 설사');
+    expect(ask.mock.calls[1][0]).not.toContain('약: 합성약 A / 이상반응: 발진');
+  });
+
+  test('질문과 의견 요청은 각각 한 번까지만 보낸다', async () => {
+    const send = vi.fn(async () => ({ ok: true as const, data: { reply: 'r' } }) as never);
+    const ask = createGradeAsk(options())(session(send))!;
+    expect([await ask('a'), await ask('b', 'opinion'), await ask('c'), await ask('d', 'opinion')]).toEqual(['r', 'r', null, null]);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });
