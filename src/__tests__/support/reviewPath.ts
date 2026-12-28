@@ -6,7 +6,7 @@ import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../.
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { callReviewAi } from '../../workspace/ai/reviewAiCall';
 import { sanitizeNumericParsedReview, type ParsedReview } from '../../workspace/ai/reviewReplySpans';
-import { applyParsedReview, dropUnsupportedScores } from '../../workspace/reviewResult';
+import { applyParsedReview } from '../../workspace/reviewResult';
 
 const cloudConfig: LlmConfig = {
   provider: 'openAiApi', model: '', ollamaLocalUrl: 'http://127.0.0.1:11434',
@@ -65,7 +65,7 @@ export function holdUngroundedNumbers(working: AdrCase, data: ParsedAdrUpdate): 
   const patient = held.patient ? { ...held.patient } as Record<string, unknown> : undefined;
   const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(rawText, working.meta), rawText);
   return {
-    data: dropUnsupportedScores({ ...held, patient: patient && Object.keys(patient).length > 0 ? patient as ParsedAdrUpdate['patient'] : undefined }),
+    data: { ...held, patient: patient && Object.keys(patient).length > 0 ? patient as ParsedAdrUpdate['patient'] : undefined },
     warnings: [...violations.map((item) => item.message), ...checked.warnings],
   };
 }

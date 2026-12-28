@@ -1,7 +1,7 @@
+import { whoGradeNotice } from '../domain/gradeNotice';
 import { describe, expect, it } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import {
-  assessAiCausalityUpgrade,
   buildDeterministicTemporalFacts,
   checkDosageInvariants,
   checkRecoveryContradiction,
@@ -389,58 +389,17 @@ describe('clinicalInvariants P0 guardrails', () => {
     expect(facts.length).toBe(10);
   });
 
-  it('keeps AI Probable when a criterion is only unknown and blocks it when a confirmed fact contradicts it', () => {
-    const unknownRecovery = assessAiCausalityUpgrade(
-      'Possible (가능함)',
-      'Probable (상당히 확실함)',
-      { temporalOk: true, dechallengeImproved: null, concomCanExplain: null, nonDrugExplain: false },
-    );
-    expect(unknownRecovery.blocked).toBe(false);
-    expect(unknownRecovery.message).toContain('중단 후 호전 여부 미상');
-
-    const concomitantCause = assessAiCausalityUpgrade(
-      'Possible (가능함)',
-      'Certain (확실함)',
-      {
-        temporalOk: true,
-        dechallengeImproved: true,
-        concomCanExplain: true,
-        nonDrugExplain: false,
-        rechallengeRecurred: true,
-      },
-    );
-    expect(concomitantCause.blocked).toBe(true);
-    expect(concomitantCause.message).toContain('병용약으로 설명 가능');
-
-    const clearProbable = assessAiCausalityUpgrade(
-      'Probable (상당히 확실함)',
-      'Probable (상당히 확실함)',
-      { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false },
-    );
-    expect(clearProbable.blocked).toBe(false);
-
-    const clearCertain = assessAiCausalityUpgrade(
-      'Probable (상당히 확실함)',
-      'Certain (확실함)',
-      {
-        temporalOk: true,
-        dechallengeImproved: true,
-        concomCanExplain: false,
-        nonDrugExplain: false,
-        rechallengeRecurred: true,
-      },
-    );
-    expect(clearCertain.blocked).toBe(false);
-
-    for (const rechallenge of [null, false, undefined] as const) {
-      const unconfirmedCertain = assessAiCausalityUpgrade(
-        'Probable (상당히 확실함)',
-        'Certain (확실함)',
-        { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false, rechallengeRecurred: rechallenge },
-      );
-      expect(unconfirmedCertain.blocked).toBe(true);
-      expect(unconfirmedCertain.message).toContain('재투여 양성 또는 결정적 특이검사 미확인');
-    }
+  it('warns once with the strongest confirmed reason and never for a criterion the app merely could not find', () => {
+    const base = { temporalOk: null, temporalState: 'missing_supplementable' as const, dechallengeImproved: null, concomCanExplain: null, nonDrugExplain: null };
+    const notice = (aiWho: string, over: object = {}) => whoGradeNotice({
+      aiWho, facts: { ...base, ...over }, overrides: { rechallenge: 'none' }, continued: false, hasRecoveryEvidence: true,
+    });
+    expect(notice('Probable (상당히 확실함)')).toBe('');
+    expect(notice('Certain (확실함)')).toBe('');
+    expect(notice('Certain (확실함)', { concomCanExplain: true })).toContain('다른 원인');
+    expect(notice('Probable (상당히 확실함)', { temporalOk: false, dechallengeImproved: false })).toContain('투약 전에');
+    expect(notice('Possible (가능함)', { dechallengeImproved: false })).toBe('');
+    expect(notice('Unlikely (가능성 적음)', { temporalOk: false })).toBe('');
   });
 
   it('flags recovery and lab claims that the source does not support', () => {

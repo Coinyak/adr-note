@@ -156,7 +156,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     expect(result.verification?.questions.some((item) => item.question === '합성 추출 질문')).toBe(true);
   });
 
-  test('Step C causality.who is parsed from raw JSON and produces a V5 comparison card', async () => {
+  test('Step C causality.who is parsed from raw JSON without a rule-difference notice', async () => {
     const raw = '합성약 A 10mg 투여 후 발진이 발생하였다. 중단 후 호전되었다.';
     const { doc, rows } = simpleRowsWithSpan(raw, 'case_v5_card');
     const output = await runLongEmrPipeline({
@@ -169,11 +169,6 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
       },
     });
     expect(output.opinion).toBe('발진은 Possible로 판단합니다.');
-    expect(output.comparisonCards).toHaveLength(1);
-    expect(output.comparisonCards[0]).toMatchObject({
-      llmGrade: 'Possible (가능함)', ruleGrade: 'Conditional (평가곤란)', actionable: 'choose',
-    });
-    expect(output.comparisonCards[0].missingCriteria).toContain('시간적 선후관계');
     expect(output.violations.some((item) => item.code === 'V5' && item.severity === 'error')).toBe(false);
     expect(output.repairCalls).toBe(0);
   });
@@ -322,7 +317,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     }));
     act(() => {
       result.current.setReviewVerification({
-        caseId: working.id, source: 'single', violations: [], comparisonCards: [], questions: [],
+        caseId: working.id, source: 'single', violations: [], questions: [],
         repullHits: [], blockedRowKeys: [], causalityConflicts: guard.conflicts,
       });
     });

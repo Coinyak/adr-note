@@ -14,7 +14,6 @@ import { verifyLiteratureCitationAudit } from './citationAudit';
 import type { RowWithSpans } from './types';
 
 export type {
-  ComparisonCard,
   CrossVerificationInput,
   CrossVerificationOutput,
   VerificationResult,
@@ -68,6 +67,9 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
         facts: input.facts,
         authoritativeFacts: input.authoritativeFacts,
         aiKorItems: input.aiKorItems,
+        suspectRows: suspectRows as readonly { drug?: unknown; rechallenge?: unknown }[],
+        aiPairs: input.aiPairs,
+        pairKey: input.pairKey,
         lockedKorItems: input.lockedKorItems,
         alternativeCauseAnswered: input.alternativeCauseAnswered,
         ruleWho: input.ruleEval?.who,
@@ -75,7 +77,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
         opinion,
         policy: input.policy,
       })
-    : { code: 'V5' as const, ok: true, violations: [], warnings: [], cards: [] };
+    : { code: 'V5' as const, ok: true, violations: [], warnings: [] };
   const v6 = verifyLiteratureCitationAudit({
     opinion,
     detail,
@@ -94,7 +96,6 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     ok: violations.every((violation) => violation.severity !== 'error'),
     results,
     violations,
-    cards: v5.cards,
     isolatedRowKeys: v2.isolatedRowKeys,
     questions,
     badges: v6.badges,

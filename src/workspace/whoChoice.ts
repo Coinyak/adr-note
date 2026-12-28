@@ -9,7 +9,7 @@ const pairSetKey = (pairs: readonly PairEval[] = []) => pairs.map((pair) => pair
 export const CASE_GRADE = 'case';
 
 /** 평가자가 고르지 않았을 때 쓰는 등급. */
-const automaticWho = (pair: PairEval) => (pair.whoBlocked ? pair.ruleWho : pair.aiWho || pair.ruleWho) || pair.who;
+const automaticWho = (pair: PairEval) => pair.aiWho || pair.ruleWho || pair.who;
 
 /** 다시 계산해도 평가자가 고른 대표 등급을 지킨다. 약이나 이상반응이 바뀌면 이어 쓰지 않는다. */
 export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Partial<EvalSummary> {

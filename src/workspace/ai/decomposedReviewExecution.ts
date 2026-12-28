@@ -175,7 +175,6 @@ export async function decomposedReviewCall(
     caseId: opts.working.id,
     source: 'decomposed',
     violations: output.violations,
-    comparisonCards: output.comparisonCards,
     questions: output.rows.questions,
     verificationQuestions: v2?.questions,
     repullHits: output.repullHits,

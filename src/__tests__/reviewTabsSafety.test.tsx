@@ -225,7 +225,7 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     };
     expect(auditDetailH1Coverage(cleanCase.detail, cleanCase).some((item) => !item.present)).toBe(true);
     const cleanSummary: ReviewVerificationSummary = {
-      caseId: cleanCase.id, source: 'single', violations: [], comparisonCards: [], questions: [],
+      caseId: cleanCase.id, source: 'single', violations: [], questions: [],
       repullHits: [], blockedRowKeys: [], causalityConflicts: [],
     };
     const { container } = render(createElement(VerificationSummaryCard, { summary: cleanSummary, curCase: cleanCase }));
@@ -247,11 +247,6 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     const summary: ReviewVerificationSummary = {
       caseId: curCase.id, source: 'single', violations: [], blockedRowKeys: [], causalityConflicts: [], repullHits: [],
       questions: [],
-      comparisonCards: [{
-        kind: 'llm_vs_rule', scope: 'causality', llmGrade: 'Probable (상당히 확실함)',
-        ruleGrade: 'Conditional (평가곤란)', llmSpans: [], missingCriteria: ['시간적 선후관계'], actionable: 'choose',
-        whatIf: [{ condition: '추가 확인', current: 'Conditional', ifSatisfied: 'Possible', missingCriteria: ['중단 후 호전'] }],
-      }],
     };
     render(createElement(VerificationSummaryCard, {
       summary, curCase, onRerunReview, onOpenSpan,
@@ -259,7 +254,6 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     const card = screen.getByRole('region', { name: '검증 요약' });
     expect(card).toHaveTextContent('가정 · 예외');
     expect(card).toHaveTextContent('미확인 질문 · 발현일을 확인했나요?');
-    expect(card).toHaveTextContent('평가 관점 · 보수적 Conditional (평가곤란) / AI Probable (상당히 확실함)');
     expect(card).toHaveTextContent('상세내용 누락');
     fireEvent.click(within(card).getByRole('button', { name: '답변 반영 · 다시 리뷰' }));
     expect(onRerunReview).toHaveBeenCalledTimes(1);

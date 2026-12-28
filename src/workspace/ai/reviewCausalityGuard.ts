@@ -1,6 +1,5 @@
 import type { AdrCase } from '../../types/adr';
-import { OFF_SCALE_MARK, sanitizeAndScoreAiChecklist } from '../../domain/causalityScoring';
-import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
+import { reconcileOpinionCausality, shortWhoLabel } from '../../domain/evalChecklist';
 import { severityRecordNotices } from '../../domain/severityInference';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 import { drugNameMatches } from '../pairEvaluation';
@@ -20,14 +19,6 @@ export function applyReviewCausalityGuardrails(
 ): ReviewCausalityGuardResult {
       severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       for (const pair of working.evalSummary.pairEvals || []) {
-        for (const [scale, items] of [['한국형', pair.korItems], ['Naranjo', pair.naranjoItems]] as const) {
-          const changed = items?.filter((item) => !item.locked && item.note?.includes(OFF_SCALE_MARK)) ?? [];
-          if (changed.length > 0) {
-            guardrailWarnings.add(
-              `${pair.drug} — ${pair.term}의 ${scale} ${changed.map((item) => item.label).join(', ')}: AI가 ${OFF_SCALE_MARK}를 주어 더 높지 않은 공식 점수로 바꿨습니다. 평가표에서 확인하세요.`,
-            );
-          }
-        }
         // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
         const candidates = aiPairsBeforeRules.filter(
           (item) =>
@@ -38,28 +29,6 @@ export function applyReviewCausalityGuardrails(
         if (aiPair?.who && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
           guardrailWarnings.add(
             `${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`,
-          );
-        }
-      }
-      for (const pair of working.evalSummary.pairEvals || []) {
-        const candidates = aiPairsBeforeRules.filter(
-          (item) =>
-            item.term === pair.term &&
-            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
-        );
-        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
-        const sanitizedAiNaranjo = aiPair?.naranjoItems?.length
-          ? sanitizeAndScoreAiChecklist(
-              aiPair.naranjoItems,
-              'naranjo',
-              pair.naranjoItems?.filter((item) => item.locked),
-              pair.naranjoItems,
-            )?.summary
-          : undefined;
-        const aiNaranjo = sanitizedAiNaranjo || (aiPair?.naranjo !== '미평가' ? aiPair?.naranjo : '');
-        if (aiNaranjo && shortNaranjoScore(aiNaranjo) !== shortNaranjoScore(pair.naranjo)) {
-          guardrailWarnings.add(
-            `${pair.drug} — ${pair.term}의 AI Naranjo(${shortNaranjoScore(aiNaranjo)})와 최종 평가표(${shortNaranjoScore(pair.naranjo)})가 다릅니다.`,
           );
         }
       }

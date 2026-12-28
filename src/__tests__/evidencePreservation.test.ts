@@ -47,7 +47,7 @@ function question(over: Partial<EditQuestionItem> = {}): EditQuestionItem {
 }
 
 describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존', () => {
-  test('평가자 호전 없음으로 WHO 상향이 차단되어도 AI가 준 유효한 한국형·Naranjo 문항은 지우지 않는다', async () => {
+  test('평가자 호전 없음으로 AI 등급과 한국형·Naranjo 문항을 지우거나 바꾸지 않는다', async () => {
     const answerNo = question({
       id: 'q_no', slot: 'dechallenge', status: 'answered', selectedOption: '아니오',
       answerValue: { kind: 'dechallenge', value: 'no' },
@@ -69,8 +69,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       outcome: '회복되지 않음',
     }]);
     const pair = result[0];
-    expect(pair.who).toContain('Possible');
-    expect(pair.who).not.toMatch(/Probable|Certain/);
+    expect(pair.who).toBe('Probable (상당히 확실함)');
     expect(pair.gradeConflict).toContain('중단 후 호전 없음');
     expect(pair.korItems?.some((item) => item.note === 'AI 문항 보존')).toBe(true);
     expect(pair.naranjoItems?.some((item) => item.note === 'AI 나란조 보존')).toBe(true);
@@ -94,7 +93,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       expect(result).toHaveLength(1);
       expect(result[0].who, status).toBe('Probable (상당히 확실함)');
       expect(result[0].whoBlocked, status).toBeUndefined();
-      expect(result[0].gradeConflict, status).toContain('중단 후 호전 여부 미상');
+      expect(result[0].gradeConflict, status).toContain('표 결과가 미회복');
       expect(result[0].korItems?.some((item) => item.note === 'AI 문항 보존'), status).toBe(true);
       expect(result[0].naranjoItems?.some((item) => item.note === 'AI 나란조 보존'), status).toBe(true);
     }
@@ -203,10 +202,10 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     expect(recomputed.evalSummary.kor).toBe(pair.kor);
     expect(recomputed.evalSummary.naranjo).toBe(pair.naranjo);
     // 재계산 뒤 검토의견도 최종 등급과 같은 값을 가리킨다.
-    expect(recomputed.opinion).toContain('Possible');
+    expect(recomputed.opinion).toContain('Probable');
   });
 
-  test('확정된 dechallenge=no와 모순되는 AI 문항만 제외·재계산하고 WHO는 Possible로 유지한다', async () => {
+  test('확정된 dechallenge=no와 모순되는 문항 하나만 답변 값으로 바꾸고 AI 등급은 둔다', async () => {
     const answerNo = question({
       id: 'q_dechallenge_no', slot: 'dechallenge', status: 'answered', selectedOption: '아니오',
       answerValue: { kind: 'dechallenge', value: 'no' },
@@ -225,8 +224,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       korItems, naranjoItems, ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복되지 않음',
     }]);
     const pair = result[0];
-    expect(pair.who).toContain('Possible');
-    expect(pair.who).not.toMatch(/Probable|Certain/);
+    expect(pair.who).toBe('Probable (상당히 확실함)');
     expect(pair.gradeConflict).toContain('중단 후 호전 없음');
     const korDechallenge = pair.korItems?.find((item) => item.label.startsWith('2.'));
     expect(korDechallenge).toMatchObject({ state: 'no', score: -2 });
@@ -391,7 +389,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     expect(pairA?.korItems?.some((item) => item.note === 'A 모순 중단 호전')).toBe(false);
     expect(pairA?.korItems?.find((item) => item.label.startsWith('2.'))).toMatchObject({ score: -2 });
     expect(pairA?.naranjoItems?.some((item) => item.note === 'A 모순 중단 호전')).toBe(false);
-    expect(pairA?.who).toContain('Possible');
+    expect(pairA?.who).toBe('Probable (상당히 확실함)');
     expect(pairB?.korItems?.some((item) => item.note === 'B 정상 중단 호전')).toBe(true);
     expect(pairB?.naranjoItems?.some((item) => item.note === 'B 정상 중단 호전')).toBe(true);
     expect(pairB?.kor).toBe('6점 (Probable)');

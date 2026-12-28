@@ -29,7 +29,7 @@ describe('C 후속 — 같은 약물 언급 안 함량·제형·등급 연결과
     expect(open.dechallengeImproved).toBeNull();
   });
 
-  test('잠금 문항과 모순 비잠금 AI 문항이 함께 있고 비잠금이 모두 제외되면 규칙 출처로 표시한다', async () => {
+  test('잠금 문항과 모순 비잠금 AI 문항이 함께 있고 남는 AI 문항이 없으면 규칙 출처로 표시한다', async () => {
     const base = createBlankCase();
     const c: AdrCase = {
       ...base,

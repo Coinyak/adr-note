@@ -123,7 +123,7 @@ describe('Live-audit deterministic fixes (100% synthetic)', () => {
       compiledRules: {} as never,
       evidence: [],
       ruleEval: { who: 'Possible (가능함)', kor: '2점 (Possible)', naranjo: '1점 (Possible)', ctcae: '비중대' },
-      comparisonCards: [],
+
       violations: [],
       verification: [],
       repullContext: '',

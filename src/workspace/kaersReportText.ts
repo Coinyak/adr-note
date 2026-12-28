@@ -1,20 +1,17 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
-import { needsGradeCheck, representativeNote } from '../domain/gradeStatus';
+import { isOffTablePair, needsGradeCheck, representativeNote, representativePair } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { VerificationViolation } from '../domain/verification/types';
 import { normalizeClarificationQuestions } from './clarification';
-import { resolveRepresentativePairFacts } from './pairEvaluation';
+import { listedPairEvals, resolveRepresentativePairFacts } from './pairEvaluation';
 import { keptWho } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
-import { isPlaceholderText } from '../utils/casePlaceholder';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
 import { formatMeddraKoCode } from '../utils/ruleEngine';
-
-const normPairKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export interface KaersReportSection {
   /** KAERS 보고 화면의 탭 번호와 이름. */
@@ -26,19 +23,6 @@ export interface KaersReportSection {
 export interface KaersReportText {
   sections: KaersReportSection[];
   allText: string;
-}
-
-/** 지금 표에 있는 약과 이상반응의 쌍별 평가. 지운 행의 이전 평가는 뺀다. */
-function currentPairEvals(curCase: AdrCase): PairEval[] {
-  const activeAdrTerms = new Set(curCase.adrRows.map((r) => normPairKey(r.term)).filter((t) => t && !isPlaceholderText(t)));
-  const activeSuspectDrugs = new Set(curCase.suspectRows.map((r) => normPairKey(r.drug)).filter((d) => d && !isPlaceholderText(d)));
-  return (curCase.evalSummary.pairEvals || []).filter((pe) => {
-    const termKey = normPairKey(pe.term || '');
-    const drugKey = normPairKey(pe.drug || '');
-    if (!termKey || !activeAdrTerms.has(termKey)) return false;
-    if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
-    return !drugKey;
-  });
 }
 
 /** 현재 보고서를 KAERS 입력 화면의 8개 탭 순서로 옮긴 글. 표와 본문은 바꾸지 않는다. */
@@ -55,7 +39,7 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
     curCase.adrRows
       .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
       .join('\n') || '입력된 이상반응 없음';
-  const validPairEvals = currentPairEvals(curCase);
+  const validPairEvals = listedPairEvals(curCase);
   const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
   const pairLines = validPairEvals
     .map((pe) => {
@@ -125,27 +109,39 @@ function summarizeNumericLabels(
 }
 
 function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): boolean {
-  const resolved = resolveRepresentativePairFacts(curCase, activePairs);
+  // 근거는 표의 쌍에서만 읽는다. 표 밖 쌍의 등급은 대조할 행이 없으므로 의견 판정만 한다.
+  const resolved = resolveRepresentativePairFacts(curCase, activePairs.filter((pair) => !isOffTablePair(pair)));
+  const overall = representativePair(activePairs);
+  const offTableGrade = Boolean(overall && isOffTablePair(overall));
   if (!resolved) return false;
   const { pair: repPair, facts, authoritativeFacts } = resolved;
+  // 재투여 근거는 대표 쌍의 약에 적힌 것만 본다.
+  const ownRows = curCase.suspectRows.filter((row) => !repPair || row.drug.trim() === repPair.drug.trim());
+  const ownPairs = repPair ? [repPair] : activePairs;
   const validCaseLock = activePairs.length > 0
     ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
     : Boolean(curCase.evalSummary.whoLockedFor);
   const isManuallyLocked = validCaseLock || Boolean(repPair?.whoLocked);
   const lockedKey = isManuallyLocked ? extractWhoKey(curCase.evalSummary.who) : null;
-  if (!isManuallyLocked && curCase.evalSummary.who && curCase.evalSummary.who !== '미평가') {
+  if (!offTableGrade && !isManuallyLocked && curCase.evalSummary.who && curCase.evalSummary.who !== '미평가') {
     const gradeFatal = verifyTier1GuidelineAudit({
       facts,
       authoritativeFacts,
+      suspectRows: ownRows,
+      aiPairs: ownPairs,
       aiWho: curCase.evalSummary.who,
     }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
-    if (gradeFatal) return true;
+    // 같은 대표 쌍의 같은 등급에 확인 안내가 이미 있을 때만 겹쳐 알리지 않는다. 소유 쌍을 모르면 남긴다.
+    const noticed = repPair && needsGradeCheck(repPair) && extractWhoKey(repPair.who) === extractWhoKey(curCase.evalSummary.who);
+    if (gradeFatal && !noticed) return true;
   }
   const opinionWhoKey = extractExplicitOpinionWhoKey(curCase.opinion);
   if (!opinionWhoKey) return false;
   const opinionFatal = verifyTier1GuidelineAudit({
     facts,
     authoritativeFacts,
+    suspectRows: ownRows,
+    aiPairs: ownPairs,
     opinion: curCase.opinion,
   }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
   if (!opinionFatal) return false;
@@ -169,7 +165,7 @@ export function kaersCopyWarnings(
     && q.status !== 'not_applicable'
     && !q.resolved);
   const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
-  const activePairs = currentPairEvals(curCase);
+  const activePairs = listedPairEvals(curCase);
   const bothUnchecked = activePairs.filter((pe) => needsGradeCheck(pe) && Boolean(pe.scaleConflict));
   const whoUnchecked = activePairs.filter((pe) => needsGradeCheck(pe) && !pe.scaleConflict);
   const scaleUnchecked = activePairs.filter((pe) => !needsGradeCheck(pe) && Boolean(pe.scaleConflict));

@@ -77,7 +77,7 @@ describe('CodeRabbit UI fixes (synthetic)', () => {
 
   test('검증 요약의 등급 충돌 항목은 약물과 이상반응을 함께 표시한다', () => {
     const summary: ReviewVerificationSummary = {
-      caseId: 'case_ui', source: 'single', violations: [], comparisonCards: [], questions: [],
+      caseId: 'case_ui', source: 'single', violations: [], questions: [],
       repullHits: [], blockedRowKeys: [],
       causalityConflicts: [{
         pairKey: '합성약 A::발진', term: '발진', drug: '합성약 A', field: 'who',
