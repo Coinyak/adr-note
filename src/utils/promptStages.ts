@@ -4,6 +4,7 @@ import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/r
 import {
   CAUSALITY_CHECKLIST_RULE,
   CAUSALITY_SCALE_GUIDANCE_RULE,
+  EXPOSURE_FIELD,
 } from '../domain/causalityScoring';
 import { isLinkOnlyLiteratureItem } from './drugQuery';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
@@ -236,6 +237,6 @@ export function buildStepCPrompt(params: {
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
     '- 점검 문항(korItems, naranjoItems)을 먼저 채우고, 그 답에 맞는 등급을 고른 뒤, 마지막에 같은 판단으로 검토의견을 쓴다.',
-    `반환 형식(이 순서대로): {"pairs":[{"term":"이상반응","drug":"의심약","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
+    `반환 형식(이 순서대로): {"pairs":[{"term":"이상반응","drug":"의심약",${EXPOSURE_FIELD},"korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
   ].filter(Boolean).join('\n\n');
 }

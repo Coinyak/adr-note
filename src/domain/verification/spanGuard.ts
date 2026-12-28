@@ -1,6 +1,7 @@
 import type { EmrSpan } from '../../types/emrIndex';
 import { drugNameMatches } from '../../utils/drugNameMatch';
 import { judgeMention, tagEmrSpan } from '../emrIndex/contextTagger';
+import { readAdministrationRecords } from './administrationRecord';
 import { deriveKnownDrugs } from './numericEvidence';
 import type {
   AnnotationLike,
@@ -144,6 +145,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (id) spans.set(id, span);
   }
   const annotations = annotationMap(input.annotations);
+  let records: ReturnType<typeof readAdministrationRecords> | undefined;
   const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>(), uncited: new Set<string>() };
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[], rowIndex: number) => {
@@ -154,7 +156,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       warnings.push(`${rowKey}: 원문 스팬 근거가 연결되지 않았습니다.`);
       return;
     }
-    const cited: Array<{ text: string; lines: string; tag: AnnotationLike | undefined }> = [];
+    const cited: Array<{ spanId: string; text: string; lines: string; tag: AnnotationLike | undefined }> = [];
     const missing: VerificationViolation[] = [];
     // 문구를 하나라도 적은 행에서는 번호만 적은 인용을 근거로 세지 않는다.
     const quoted = refs.filter((ref) => (ref.quote ?? '').trim());
@@ -177,7 +179,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       } else {
         const lines = citedLines(text, quote);
         // 문단이 인용한 줄뿐이면 이미 그 줄을 분류한 결과다.
-        cited.push({ text, lines, tag: !span || lines.trim() === text.trim() ? annotations.get(spanId) : tagEmrSpan({ ...(span as EmrSpan), rawExcerpt: lines }) });
+        cited.push({ spanId, text, lines, tag: !span || lines.trim() === text.trim() ? annotations.get(spanId) : tagEmrSpan({ ...(span as EmrSpan), rawExcerpt: lines }) });
       }
     }
     if (cited.length === 0) {
@@ -189,8 +191,11 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     const own = cited.filter(({ lines }) => (kind === 'adr' ? lines.toLowerCase().includes(name) : drugNameMatches(lines, name)));
     const basis = own.length > 0 ? own : cited;
     if (kind !== 'adr') {
-      const unconfirmed = ['held', 'ordered_only', 'not_administered', 'scheduled_future'];
-      if (basis.every(({ tag }) => tag?.temporality === 'scheduled_future' || unconfirmed.includes(tag?.adminStatus ?? tag?.admin_status ?? ''))) {
+      const statusOf = ({ tag }: (typeof cited)[number]) => tag?.adminStatus ?? tag?.admin_status ?? '';
+      const ordered = cited.filter((item) => statusOf(item) === 'ordered_only').map((item) => item.spanId);
+      const notUsed = (item: (typeof cited)[number]) => item.tag?.temporality === 'scheduled_future' || ['held', 'not_administered'].includes(statusOf(item));
+      if (basis.every(notUsed) || (ordered.length > 0
+        && (records ??= readAdministrationRecords(input.spans ?? [])).orderedWithoutRecord(rowKey, ordered, basis.some(notUsed)))) {
         unsure.administration.add(rowKey);
       }
       return;

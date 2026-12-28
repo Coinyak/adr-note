@@ -36,6 +36,9 @@ export interface SpanLike {
   charEnd?: number;
   char_start?: number;
   char_end?: number;
+  eventDate?: string | null;
+  docType?: string;
+  sectionKind?: string;
 }
 
 export interface AnnotationLike {
