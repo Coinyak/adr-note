@@ -83,7 +83,7 @@ export interface UseAiWorkflowOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
   curStep: WorkflowStep;
   chatScope: ChatScope;

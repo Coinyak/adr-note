@@ -193,7 +193,8 @@ export async function applyCaseCausalityFromFacts(
   targetPolicy: PolicyMode,
   reportConfig: ReportConfig,
   extraPatch?: Partial<AdrCase>,
-  opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+  /** newAiReview: AI가 새로 검토한 결과일 때만 WHO 기준표의 표시를 비운다. */
+  opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
 ): Promise<AdrCase> {
   // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
   // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
@@ -288,7 +289,7 @@ export async function applyCaseCausalityFromFacts(
         ...keptWho(merged.evalSummary, nextPairEvals),
         conditions: nextConditions,
         pairEvals: nextPairEvals,
-        whoChecks: undefined,
+        ...(opts?.newAiReview ? { whoChecks: undefined } : {}),
         ctcaeGrades: undefined,
         saeItems: undefined,
       },
