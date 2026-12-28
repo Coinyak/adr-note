@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { groupLiteratureByDrug, isLinkOnlyLiteratureItem } from '../../utils/drugQuery';
-import { LabelQuote, visibleLabelQuote } from '../LabelQuote';
+import { LabelQuote, copyableLabelQuote } from '../LabelQuote';
 import { CitationAuditSection } from './CitationAuditSection';
 
 interface LiteratureSectionProps {
@@ -80,7 +80,7 @@ export const LiteratureSection: React.FC<LiteratureSectionProps> = ({
                                     type="button"
                                     className="ico-btn"
                                     title="문헌 인용 복사"
-                                    onClick={() => onCopyText(visibleLabelQuote(item, reactionTerms), '문헌 인용문을 복사했습니다.')}
+                                    onClick={() => onCopyText(copyableLabelQuote(item, reactionTerms), '문헌 인용문을 복사했습니다.')}
                                   >
                                     <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                                   </button>

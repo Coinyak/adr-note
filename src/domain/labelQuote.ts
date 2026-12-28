@@ -93,7 +93,7 @@ export function carryReactionQuotes(next: readonly LiteratureItem[], previous: r
   }
   return next.map((item) => {
     const carried = known.get(item.quote);
-    return carried ? { ...item, reactionQuotes: { ...item.reactionQuotes, ...carried } } : item;
+    return carried ? { ...item, reactionQuotes: { ...carried, ...item.reactionQuotes } } : item;
   });
 }
 

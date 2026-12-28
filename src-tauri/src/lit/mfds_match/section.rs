@@ -31,16 +31,20 @@ pub fn slice_adverse_reactions_from_doc(xml_or_html: &str) -> Option<String> {
     numbered_section(&plain_lines(xml_or_html)?)
 }
 
-/// 항목 태그가 없는 웹페이지는 `4. 이상반응`부터 다음 번호 제목 앞까지만 읽는다.
+/// 항목 태그가 없는 웹페이지는 `4. 이상반응`부터 다음 번호인 `5.` 제목 앞까지만 읽는다. 본문의 `1.` 목록은 제목이 아니다.
 /// 두 제목을 모두 찾지 못하면 메뉴나 금기 항목을 이상반응으로 인용할 수 있으므로 읽지 않는다.
 fn numbered_section(text: &str) -> Option<String> {
-    static START_RE: OnceLock<Regex> = OnceLock::new();
-    static NEXT_RE: OnceLock<Regex> = OnceLock::new();
-    let start = START_RE.get_or_init(|| Regex::new(r"^\d{1,2}\.\s*(?:(?:약물\s?)?이상\s?반응|부작용)").unwrap());
-    let next = NEXT_RE.get_or_init(|| Regex::new(r"^\d{1,2}\.\s*[가-힣]").unwrap());
-    let lines: Vec<&str> = text.lines().skip_while(|line| !start.is_match(line)).collect();
-    let end = lines.iter().skip(1).position(|line| next.is_match(line))? + 1;
-    Some(lines[..end].join("\n"))
+    static HEADING_RE: OnceLock<Regex> = OnceLock::new();
+    let heading = HEADING_RE.get_or_init(|| Regex::new(r"^(\d{1,2})\.\s*([가-힣].*)").unwrap());
+    let parse = |line: &str| heading.captures(line).and_then(|caps| Some((caps[1].parse::<u32>().ok()?, caps[2].to_string())));
+    let lines: Vec<&str> = text.lines().collect();
+    let (start, number) = lines.iter().enumerate().find_map(|(index, line)| {
+        let (number, title) = parse(line)?;
+        let title = title.replace(' ', "");
+        ["이상반응", "약물이상반응", "부작용"].iter().any(|name| title.starts_with(name)).then_some((index, number))
+    })?;
+    let end = lines.iter().skip(start + 1).position(|line| parse(line).is_some_and(|(next, _)| next == number + 1))?;
+    Some(lines[start..=start + end].join("\n"))
 }
 
 #[cfg(test)]
@@ -66,6 +70,8 @@ mod tests {
         let section = slice_adverse_reactions_from_doc(&page("4. 이상반응", "5. 일반적 주의"));
         assert_eq!(section.as_deref(), Some("4. 이상반응\n1) 피부 : 드물게 발진\n2) 0.5% 두통"));
         assert!(slice_adverse_reactions_from_doc(&page("3. 약물이상반응", "4. 일반적 주의")).is_some_and(|text| text.starts_with("3. 약물이상반응")));
+        let listed = "<h3>4. 이상반응</h3><p>1. 피부: 발진</p><p>2. 신경계: 두통</p><h3>5. 일반적 주의</h3>";
+        assert_eq!(slice_adverse_reactions_from_doc(listed).as_deref(), Some("4. 이상반응\n1. 피부: 발진\n2. 신경계: 두통"));
         assert_eq!(slice_adverse_reactions_from_doc(&page("이상반응", "5. 일반적 주의")), None);
         assert_eq!(slice_adverse_reactions_from_doc(&page("4. 이상반응", "일반적 주의")), None);
     }

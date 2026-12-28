@@ -1,6 +1,6 @@
 import type { AdrCase, LabelQuotePick, LiteratureItem, LlmConfig } from '../../types/adr';
 import { carryReactionQuotes, findWord, isLabelItem, isSameWord, labelSentences } from '../../domain/labelQuote';
-import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
+import { collectPatientNames, collectStructuredPhiTerms, isCloudRecipientNeedingConfirmation } from '../../utils/phiMask';
 import { WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
 import type { LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
@@ -39,26 +39,20 @@ export interface LabelBatch {
   sentences: Map<string, { label: number; sentence: string }>;
 }
 
-/** 라벨을 되도록 나누지 않고 묶는다. 한 라벨이 상한보다 길 때만 나누며 문장 번호는 그대로 둔다. */
+/** 상한까지 라벨을 묶는다. 한 라벨은 나누지 않는다. 나누면 뒤쪽 줄에서 `위약군에서만` 같은 표 제목이 보이지 않는다. */
 export function buildLabelBatches(labels: readonly NumberedLabel[], terms: readonly string[], maxChars = WHOLE_SOURCE_MAX_CHARS): LabelBatch[] {
-  const batches: { lines: string[]; used: number; sentences: LabelBatch['sentences'] }[] = [];
-  const open = () => batches[batches.push({ lines: [], used: 0, sentences: new Map() }) - 1];
-  let batch = open();
+  const batches: { blocks: string[]; used: number; sentences: LabelBatch['sentences'] }[] = [];
   labels.forEach((label, index) => {
-    const heading = `[라벨 ${index + 1}: ${label.drug}]`;
     const lines = label.sentences.map((sentence, order) => ({ id: `${index + 1}-${order + 1}`, sentence }));
-    const sizeOf = (line: typeof lines[number]) => line.id.length + line.sentence.length + 2;
-    if (batch.used > 0 && batch.used + lines.reduce((sum, line) => sum + sizeOf(line), 0) > maxChars) batch = open();
-    batch.lines.push(heading);
-    for (const line of lines) {
-      if (batch.used > 0 && batch.used + sizeOf(line) > maxChars) { batch = open(); batch.lines.push(heading); }
-      batch.lines.push(`${line.id} ${line.sentence}`);
-      batch.used += sizeOf(line);
-      batch.sentences.set(line.id, { label: index, sentence: line.sentence });
-    }
+    const block = [`[라벨 ${index + 1}: ${label.drug}]`, ...lines.map(({ id, sentence }) => `${id} ${sentence}`)].join('\n');
+    let batch = batches[batches.length - 1];
+    if (!batch || batch.used + block.length > maxChars) batch = batches[batches.push({ blocks: [], used: 0, sentences: new Map() }) - 1];
+    batch.blocks.push(block);
+    batch.used += block.length;
+    lines.forEach(({ id, sentence }) => batch.sentences.set(id, { label: index, sentence }));
   });
-  return batches.filter(({ sentences }) => sentences.size > 0).map(({ lines, sentences }) => ({
-    prompt: `${PICK_RULES}\n\n[보고된 이상반응]\n${terms.join('\n')}\n\n${lines.join('\n')}`,
+  return batches.map(({ blocks, sentences }) => ({
+    prompt: `${PICK_RULES}\n\n[보고된 이상반응]\n${terms.join('\n')}\n\n${blocks.join('\n')}`,
     sentences,
   }));
 }
@@ -91,10 +85,11 @@ export function readLabelPicks(reply: string, batch: Pick<LabelBatch, 'sentences
 }
 
 /** 한 라벨에서 쓸 문장. 이름이 그대로 적힌 문장을 먼저 두고 두 문장까지만 남긴다. 확실하지 않으면 null이다. */
-function picksForLabel(answers: readonly (LabelAnswer | undefined)[], label: number, term: string): LabelQuotePick[] | null {
-  const picks = answers.flatMap((answer) => answer?.picks ?? []).filter((pick) => pick.label === label)
+function picksForLabel(answer: LabelAnswer | undefined, label: number, term: string): LabelQuotePick[] | null {
+  if (!answer) return null;
+  const picks = answer.picks.filter((pick) => pick.label === label)
     .sort((left, right) => Number(isSameWord(right.word, term)) - Number(isSameWord(left.word, term)));
-  if (picks.length === 0) return answers.every((answer) => answer && !answer.doubtful) ? [] : null;
+  if (picks.length === 0) return answer.doubtful ? null : [];
   const kept = [...new Set(picks.map(({ sentence }) => sentence))].slice(0, MAX_QUOTES_PER_LABEL);
   return picks.filter(({ sentence }) => kept.includes(sentence)).map(({ sentence, word }) => ({ sentence, word }));
 }
@@ -115,11 +110,11 @@ export interface LabelQuotePickOptions {
 export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateCaseById'>): Promise<LiteratureItem[] | null> {
   const { caseItem, llmConfig, signal } = opts;
   // 전송 전 확인을 켠 사용자에게 확인 창을 한 번 더 띄우지 않는다.
-  if (llmConfig.maskPhiForCloud && llmConfig.confirmPhiBeforeSend && llmConfig.provider !== 'ollamaLocal') return null;
+  if (isCloudRecipientNeedingConfirmation(llmConfig, llmConfig.provider, llmConfig.model ?? '')) return null;
   const terms = reactionTerms(caseItem);
   const labels = terms.length > 0 ? labelsToAsk(caseItem.evidence, terms) : [];
   if (labels.length === 0) return null;
-  const answers: ReturnType<typeof readLabelPicks>[] = [];
+  const answers = new Map<number, ReturnType<typeof readLabelPicks>>();
   for (const batch of buildLabelBatches(labels, terms)) {
     const live = await opts.send({
       actionLabel: '허가사항 문장 찾기',
@@ -133,13 +128,15 @@ export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateC
       injectStreamReviewBrief: false,
     }).catch(() => null);
     if (signal.aborted || !live?.ok) return null;
-    answers.push(readLabelPicks(live.data.reply, batch, terms));
+    const answer = readLabelPicks(live.data.reply, batch, terms);
+    for (const { label } of batch.sentences.values()) answers.set(label, answer);
   }
   return caseItem.evidence.map((item) => {
     const label = isLabelItem(item) ? labels.findIndex(({ quote }) => quote === item.quote) : -1;
     if (label < 0) return item;
-    const found = terms.flatMap((term) => {
-      const picks = picksForLabel(answers.map((answer) => answer.get(term)), label, term);
+    // 이미 찾아 둔 이상반응은 새 답으로 바꾸지 않는다.
+    const found = terms.filter((term) => !item.reactionQuotes?.[term]).flatMap((term) => {
+      const picks = picksForLabel(answers.get(label)?.get(term), label, term);
       return picks ? [[term, picks] as const] : [];
     });
     return found.length > 0 ? { ...item, reactionQuotes: { ...item.reactionQuotes, ...Object.fromEntries(found) } } : item;

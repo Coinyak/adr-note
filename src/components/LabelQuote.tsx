@@ -1,10 +1,10 @@
 import React from 'react';
-import { findWord, isLabelItem, matchLabelReactions, type LabelQuote as Quote } from '../domain/labelQuote';
+import { exportableLabelSentences, findWord, isLabelItem, matchLabelReactions, type LabelQuote as Quote } from '../domain/labelQuote';
 import type { LiteratureItem } from '../types/adr';
 
-/** 근거 카드와 전체 근거표가 함께 쓰는 인용. 복사할 글도 화면과 같은 문장이어야 한다. */
-export function visibleLabelQuote(item: LiteratureItem, terms: readonly string[]): string {
-  return matchLabelReactions(item, terms).quotes.map(({ sentence }) => sentence).join('\n') || item.quote;
+/** 근거 카드에서 복사할 인용. 내보낼 수 있는 문장이 없으면 앞뒤 조건이 남아 있는 원문을 준다. */
+export function copyableLabelQuote(item: LiteratureItem, terms: readonly string[]): string {
+  return exportableLabelSentences(item, terms).join('\n') || item.quote;
 }
 
 /** 보고한 이상반응에 해당하는 말을 색으로 표시한다. */

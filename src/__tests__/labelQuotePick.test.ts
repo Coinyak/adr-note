@@ -14,7 +14,7 @@ const caseOf = (terms: string[], evidence: LiteratureItem[]): AdrCase => ({
   ...createBlankCase(), id: 'synth_pick', isBlank: false, patientName: '합성환자', rawEmr: '합성환자 간수치 상승 기록', detail: '합성 상세내용', evidence,
   adrRows: terms.map((term) => ({ term, meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' })),
 });
-const config = { provider: 'ollamaCloud', maskPhiForCloud: true, confirmPhiBeforeSend: false } as unknown as LlmConfig;
+const config = { provider: 'ollamaCloud', model: '', maskPhiForCloud: true, confirmPhiBeforeSend: false } as unknown as LlmConfig;
 const reply = (value: unknown): LiveChatResult => ({ ok: true, data: { reply: typeof value === 'string' ? value : JSON.stringify(value) } } as LiveChatResult);
 const run = (caseItem: AdrCase, send: (opts: { userPrompt: string }) => Promise<LiveChatResult | null>, over: Partial<LlmConfig> = {}, signal = new AbortController().signal) => (
   pickLabelQuotes({ caseItem, llmConfig: { ...config, ...over } as LlmConfig, signal, send: send as never })
@@ -77,27 +77,25 @@ describe('라벨에서 이상반응 문장을 AI가 고르기', () => {
     ]);
   });
 
-  test('라벨은 되도록 나누지 않고, 한 라벨이 상한보다 길 때만 번호를 유지한 채 나눈다', () => {
-    const labelOf = (drug: string, count: number) => ({ drug, quote: '가'.repeat(count * 100), sentences: Array.from({ length: count }, (_, index) => `${index}${'가'.repeat(98)}`) });
-    const together = buildLabelBatches([labelOf('A', 6), labelOf('B', 6)], ['오심'], 1_000);
-    expect(together.map(({ sentences }) => [...new Set([...sentences.keys()].map((id) => id.split('-')[0]))])).toEqual([['1'], ['2']]);
-    const split = buildLabelBatches([labelOf('A', 25)], ['오심'], 1_000);
-    expect(split.length).toBeGreaterThan(2);
-    expect(split.flatMap(({ sentences }) => [...sentences.keys()])).toEqual(Array.from({ length: 25 }, (_, index) => `1-${index + 1}`));
-    expect(split.every(({ prompt }) => prompt.includes('[라벨 1: A]'))).toBe(true);
+  test('상한까지 라벨을 묶고, 상한보다 긴 라벨도 나누지 않아 표 제목이 함께 간다', async () => {
+    const labelOf = (drug: string, count: number) => ({ drug, quote: drug, sentences: Array.from({ length: count }, (_, index) => `${index}${'가'.repeat(98)}`) });
+    const batches = buildLabelBatches([labelOf('A', 4), labelOf('B', 4), labelOf('C', 25), labelOf('D', 2)], ['오심'], 1_000);
+    expect(batches.map(({ sentences }) => [...new Set([...sentences.keys()].map((id) => id.split('-')[0]))])).toEqual([['1', '2'], ['3'], ['4']]);
+    expect([...batches[1].sentences.keys()]).toEqual(Array.from({ length: 25 }, (_, index) => `3-${index + 1}`));
     expect(buildLabelBatches([], ['오심'])).toEqual([]);
+
+    const long = item({ quote: ['위약군에서만 관찰된 이상반응 목록이다.', ...Array.from({ length: 300 }, (_, index) => `${index}) 구역 ${'가'.repeat(200)}`)].join('\n') });
+    const send = vi.fn(async (_: { userPrompt: string }) => reply({ 오심: [] }));
+    await run(caseOf(['오심'], [item(), long]), send);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].userPrompt).toContain('위약군에서만 관찰된');
+    expect(send.mock.calls[1][0].userPrompt).toContain('2-301 299) 구역');
   });
 
-  test('나눠 물었으면 모든 묶음이 없다고 답해야 없는 것으로 저장하고, 라벨별로 두 문장까지 쓴다', async () => {
-    const quote = Array.from({ length: 300 }, (_, index) => `${index + 1}) 구역 두통 ${'가'.repeat(250)}`).join('\n');
-    const send = vi.fn(async ({ userPrompt }: { userPrompt: string }) => {
-      const ids = userPrompt.match(/^1-\d+(?= )/gm)!;
-      return reply({ 오심: [`${ids[0]} 구역`, `${ids[1]} 구역`], ...(send.mock.calls.length === 1 ? { 두통: [] } : {}) });
-    });
-    const evidence = await run(caseOf(['오심', '두통'], [item({ quote })]), send);
-    expect(send.mock.calls.length).toBeGreaterThan(1);
-    expect(Object.keys(evidence?.[0].reactionQuotes ?? {})).toEqual(['오심']);
-    expect(evidence?.[0].reactionQuotes?.오심).toHaveLength(2);
+  test('이상반응을 더해 다시 물어도 이미 찾은 문장을 지우거나 바꾸지 않는다', async () => {
+    const kept = { 오심: [{ sentence: '1) 소화기 : 구역', word: '구역' }] };
+    const evidence = await run(caseOf(['오심', '간효소 상승'], [item({ reactionQuotes: kept })]), async () => reply({ 오심: [], '간효소 상승': ['1-2 AST, ALT의 상승'] }));
+    expect(evidence?.[0].reactionQuotes).toEqual({ ...kept, '간효소 상승': [{ sentence: LIVER, word: 'AST, ALT의 상승' }] });
   });
 
   test.each([
@@ -118,8 +116,9 @@ describe('라벨에서 이상반응 문장을 AI가 고르기', () => {
     await run(caseOf([], [item()]), send);
     await run(caseOf(['오심'], [dur]), send);
     await run(caseOf(['오심'], [item()]), send, { confirmPhiBeforeSend: true });
+    await run(caseOf(['오심'], [item()]), send, { confirmPhiBeforeSend: true, provider: 'ollamaLocal', model: 'synthetic:cloud' });
     expect(send).not.toHaveBeenCalled();
-    await run(caseOf(['오심'], [item()]), send, { confirmPhiBeforeSend: true, provider: 'ollamaLocal' });
+    await run(caseOf(['오심'], [item()]), send, { confirmPhiBeforeSend: true, provider: 'ollamaLocal', model: 'synthetic:4b' });
     expect(send).toHaveBeenCalledTimes(1);
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { copyableLabelQuote } from '../components/LabelQuote';
 import { DEFAULT_REPORT_CONFIG, createBlankCase } from '../data/seedCases';
 import { carryReactionQuotes, evidenceFingerprint, exportableLabelSentences, findWord, isLabelItem, labelSentences, matchLabelReactions } from '../domain/labelQuote';
 import type { AdrCase, LiteratureItem } from '../types/adr';
@@ -85,6 +86,8 @@ describe('이상반응이 적힌 문장', () => {
     expect(part).not.toContain('위약군');
     expect(matchLabelReactions(picked, ['두통']).quotes).toHaveLength(2);
     expect(exportableLabelSentences(picked, ['두통'])).toEqual(['시판 후 두통이 보고되었다.']);
+    expect(copyableLabelQuote(picked, ['두통'])).toBe('시판 후 두통이 보고되었다.');
+    expect(copyableLabelQuote({ ...picked, reactionQuotes: { 두통: [{ sentence: part, word: '두통' }] } }, ['두통'])).toBe(quote);
   });
 
   test('같은 라벨을 다시 조회하면 앞서 고른 문장을 이어 쓰고, 원문이 바뀌면 버린다', () => {
