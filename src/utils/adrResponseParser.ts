@@ -17,6 +17,7 @@ import { parseClearedCells, type ClearedCell } from './clearedCells';
 import { hyphenateCompactDate } from './dateValidation';
 import { repairJsonStrings } from './jsonStringRepair';
 import { normalizeModelText } from './modelText';
+import { splitDrugRoles } from './drugRoleRows';
 export { normalizeModelText, repairJsonStrings };
 
 export interface ParsedAdrEdit {
@@ -251,6 +252,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     return { ok: false, reason: 'parse_error', rawReply, cleanReply };
   }
+  obj = splitDrugRoles(obj);
 
   const warnings: string[] = [];
   const data: ParsedAdrUpdate = { questionsStatus: !Object.prototype.hasOwnProperty.call(obj, 'questions') ? 'omitted' : Array.isArray(obj.questions) ? (obj.questions.length ? 'present' : 'explicit_empty') : 'invalid' };

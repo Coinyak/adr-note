@@ -1,5 +1,6 @@
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import type { CausalityChecklistItem } from '../../types/adr';
+import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
@@ -236,8 +237,9 @@ function replyJsonObject(reply: string): Record<string, unknown> | null {
 
 /** 단문 리뷰 응답 JSON의 evidenceSpans를 파서가 보존한 표 행에 다시 연결한다. */
 export function attachReplyEvidenceSpans(parsed: ParsedReview, reply: string): void {
-  const raw = replyJsonObject(reply);
-  if (!raw) return;
+  const answer = replyJsonObject(reply);
+  if (!answer) return;
+  const raw = splitDrugRoles(answer);
   const rawRows = (key: string) => {
     const value = raw[key];
     if (!Array.isArray(value)) return undefined;

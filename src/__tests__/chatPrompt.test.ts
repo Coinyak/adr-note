@@ -314,7 +314,8 @@ test('edit and review request decision questions and fresh confirmed answers wit
 test.each(['edit', 'review'] as const)('%s 표 예시의 용량·횟수·간격에 베낄 수 있는 숫자를 넣지 않는다', (scope) => {
   const prompt = buildReportSystemPrompt({ history: '', scope, reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: createBlankCase() });
   const cells = [...prompt.matchAll(/"(?:dose|freq|interval)":\s*"([^"]*)"/g)].map((match) => match[1]);
-  expect(cells).toHaveLength(6);
+  // 교정은 두 표, 리뷰는 약 목록 하나를 예시로 보여 준다.
+  expect(cells).toHaveLength(scope === 'edit' ? 6 : 3);
   expect(cells.filter((value) => /\d/.test(value))).toEqual([]);
 });
 
