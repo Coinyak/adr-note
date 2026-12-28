@@ -5,6 +5,7 @@ import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
 import { resolveToolMentionPolicy } from '../domain/governance/toolMentionPolicy';
+import { exactLabelQuotes } from '../domain/labelQuote';
 import { maskProtectedText } from './protectedText';
 
 export function formatDateDigits(raw: string): string {
@@ -244,11 +245,11 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
     }
   }
 
-  const hasVerifiedEvidence = c.evidence.some(
-    (e) => e.quote.trim() && !e.status.includes('본문 미추출')
-  );
-  if (reportConfig.opinionParts.literature && hasVerifiedEvidence) {
-    segs.push('조회된 공식 허가사항·문헌 근거에서도 관련 이상반응 기재가 확인됨');
+  if (reportConfig.opinionParts.literature) {
+    for (const item of c.evidence) {
+      const quotes = exactLabelQuotes(item, reactionNames);
+      if (quotes.length > 0) segs.push(`${item.drug} 허가사항 기재: "${quotes.join(' / ')}"`);
+    }
   }
 
   if (reportConfig.opinionParts.causality) {

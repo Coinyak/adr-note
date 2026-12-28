@@ -2,7 +2,7 @@ import type { MeddraDecision, MeddraLltRow, MeddraRowStatus, MeddraTermRole } fr
 import type { BilingualMeddraHit, ChatMeddraLookupItem } from './meddraTypes';
 import type { MeddraSearcher } from './meddraAutoMatch';
 import { compactMeddraKey, foldMeddraSpelling } from './meddraLexical';
-import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL } from './meddraSynonyms';
+import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL } from '../domain/meddraSynonyms';
 import { expandChatMeddraQueries, lookupMeddraItemForChat } from './meddraQueryLookup';
 import { groupKeyForRow, stripMeddraCodeTokens } from '../domain/meddraTable';
 import { meddraConfirmationBases, meddraConfirmationBlockReason, meddraInterpretationBlockReason } from '../domain/meddraEvidence';

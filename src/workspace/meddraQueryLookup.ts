@@ -7,7 +7,7 @@ import {
   foldMeddraSpelling,
   normalizeMeddraLexical as normalize,
 } from './meddraLexical';
-import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL, CHAT_MEDDRA_SYNONYM_GROUPS } from './meddraSynonyms';
+import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL, CHAT_MEDDRA_SYNONYM_GROUPS } from '../domain/meddraSynonyms';
 import { pairBilingualMeddraHit } from './meddraStem';
 import { stripMeddraLeadingQualifier, stripMeddraQualifierSuffix } from '../domain/meddraEvidence';
 

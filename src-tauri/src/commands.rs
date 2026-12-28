@@ -177,7 +177,7 @@ pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
     }
 }
 
-pub const LITERATURE_CACHE_VERSION: &str = "label-v4";
+pub const LITERATURE_CACHE_VERSION: &str = "label-v5";
 
 pub fn literature_cache_scope(mfds_enabled: bool) -> &'static str {
     if mfds_enabled {
@@ -484,7 +484,7 @@ mod tests {
     fn separates_reaction_scoped_cache_keys_and_preserves_live_pubmed_items() {
         assert_eq!(
             build_label_cache_key("Daratumumab", Some("주입관련반응"), true),
-            "label-v4:mfds-v08:daratumumab:주입관련반응"
+            "label-v5:mfds-v08:daratumumab:주입관련반응"
         );
         assert_ne!(
             build_label_cache_key("Daratumumab", Some("주입관련반응"), true),
@@ -492,7 +492,7 @@ mod tests {
         );
         assert_eq!(
             build_label_cache_key("Daratumumab", None, false),
-            "label-v4:nomfds:daratumumab"
+            "label-v5:nomfds:daratumumab"
         );
         assert_ne!(
             build_label_cache_key("Daratumumab", None, true),

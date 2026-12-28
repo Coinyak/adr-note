@@ -66,7 +66,7 @@ pub fn strip_korean_salts(name: &str) -> String {
 pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> LiteratureItem {
     let is_search_fallback = url.contains("nedrug.mfds.go.kr/searchDrug");
     if !is_search_fallback {
-        if let Some(snippet) = slice_adverse_reactions_from_doc(body, 500) {
+        if let Some(snippet) = slice_adverse_reactions_from_doc(body) {
             return LiteratureItem {
                 drug: drug_name.to_string(),
                 role: "1순위 · 약학정보원 / 식약처".into(),
@@ -712,9 +712,9 @@ mod tests {
     }
 
     #[test]
-    fn extracts_and_bounds_adverse_reaction_section() {
+    fn extracts_adverse_reaction_section() {
         let doc = "<DOC><SECTION title='효능효과'><P>치료</P></SECTION><SECTION title='사용상의 주의사항'><ARTICLE title='이상반응'><P>첫번째 주입 시 37%에서 발열 및 오한 발생.</P></ARTICLE></SECTION></DOC>";
-        let excerpt = slice_adverse_reactions_from_doc(doc, 1500).unwrap();
+        let excerpt = slice_adverse_reactions_from_doc(doc).unwrap();
         assert!(excerpt.contains("37%"));
         assert!(!excerpt.contains("<ARTICLE"));
     }

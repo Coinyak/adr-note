@@ -9,7 +9,7 @@ import {
   equivalentMeddraKeys,
   normalizeMeddraLexical as normalize,
 } from './meddraLexical';
-import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL, MEDDRA_EQUIVALENT_GROUPS } from './meddraSynonyms';
+import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL, MEDDRA_EQUIVALENT_GROUPS } from '../domain/meddraSynonyms';
 
 export type MeddraSearcher = (query: string) => Promise<MeddraSearchHit[] | null>;
 
