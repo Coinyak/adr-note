@@ -2,7 +2,7 @@ import { isClarificationJudgmentRequest } from './domain/chatActions';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
-import { appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
+import { appliedClarificationAnswerIds } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
@@ -73,7 +73,7 @@ import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
 import { buildRerunEditWithAnswersPrompt } from './workspace/editAnswerPrompt';
-import { isDiscardedBlankCase } from './workspace/caseBlank';
+import { blankAdrRow, isDiscardedBlankCase } from './workspace/caseBlank';
 import { useEmrRepullUi } from './workspace/useEmrRepullUi';
 import { applyEmrIndexStamp, stampForRawEmr } from './workspace/emrIndexSync';
 import { loadSampleCasesIntoCases } from './workspace/sampleCases';
@@ -152,7 +152,6 @@ export const App: React.FC = () => {
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
-  const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -279,7 +278,6 @@ export const App: React.FC = () => {
     setCurStep(normalized);
     setRightTab('review');
     setChatScope(normalized === 1 ? 'write' : 'review');
-    setPendingStepConfirm(null);
     if (Boolean(getCaseById(curCase.id))) {
       updateCaseById(curCase.id, (p) => {
         return {
@@ -557,10 +555,8 @@ export const App: React.FC = () => {
     evaluationWorkSeq,
     trackBackgroundWork,
     applyCaseCausalityFromFacts,
-    curStep,
     chatScope,
     changeStep,
-    setPendingStepConfirm,
     updateReportConfig,
     showToast,
   });
@@ -611,7 +607,7 @@ export const App: React.FC = () => {
           : setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
       return { ...p, editQuestionItems: answered.map(item => item.id === questionId
         ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
-        : item), clarificationEnding: undefined };
+        : item) };
     }, true);
     showToast('확인한 답변을 저장했습니다.');
   };
@@ -1035,11 +1031,6 @@ export const App: React.FC = () => {
           editBusy={editBusy}
           reviewBusy={reviewBusy}
           reviewError={reviewError}
-          pendingStepConfirm={pendingStepConfirm}
-          onConfirmStepJump={() => {
-            if (pendingStepConfirm) changeStep(pendingStepConfirm.targetStep);
-          }}
-          onDismissStepJump={() => setPendingStepConfirm(null)}
           setStep={changeStep}
           onClose={() => setRightOpen(false)}
           onRunEdit={() => { void runEditProofread(); }}
@@ -1085,7 +1076,6 @@ export const App: React.FC = () => {
           onUndoDetailProposal={handleUndoDetailProposal}
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onApplyAnswer={handleApplyAnswer}
-          onFinishClarifications={() => updateCurCase(p => ({ ...p, clarificationEnding: { basis: clarificationBasis(p), status: reviewClarificationGaps(p).length ? 'unconfirmed' : 'verified', gaps: reviewClarificationGaps(p) } }), true)}
           onDeferOpenQuestions={() => {
             updateCurCase((p) => {
               const items = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
@@ -1160,7 +1150,7 @@ export const App: React.FC = () => {
                   ? p.adrRows.map((row, idx) => (idx === resolvedIdx ? { ...row, term, meddra: code } : row))
                   : [
                       ...p.adrRows,
-                      { term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '', action: '' },
+                      blankAdrRow(term, code),
                     ];
               return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
             }, true);
@@ -1290,7 +1280,7 @@ export const App: React.FC = () => {
             const nextAdrRows =
               p.adrRows.length > 0
                 ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
-                : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '', action: '' }];
+                : [blankAdrRow(term, code)];
             return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
           }, true);
           showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);

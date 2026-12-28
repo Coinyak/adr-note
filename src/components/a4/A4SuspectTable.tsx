@@ -24,7 +24,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                       ...p,
                       suspectRows: [
                         ...p.suspectRows,
-                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
+                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '' },
                       ],
                     }))
                   }
@@ -196,6 +196,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
                           }}
                         >
+                          <option value="">선택 안 함</option>
                           {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                         </WrappedCellSelect>
                       </td>
@@ -209,6 +210,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, rechallenge: v } : x)) }));
                           }}
                         >
+                          <option value="">선택 안 함</option>
                           {KAERS_RECHALLENGE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
                         </WrappedCellSelect>
                       </td>

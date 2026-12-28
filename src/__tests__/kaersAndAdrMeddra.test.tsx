@@ -54,15 +54,15 @@ describe('KaersTabPanel and A4AdrTable MedDRA consistency', () => {
     expect(copyText).not.toContain('등록번호:');
     expect(copyText).toContain('CTCAE Grade 2');
     expect(copyText).toContain('가상약A — 발진');
-    expect(copyText).toContain('AI 추정·근거 확인 필요');
-    expect(copyText).toContain('AI 상향 근거 불일치, 규칙 등급 유지');
+    expect(copyText).not.toContain('AI 추정·근거 확인 필요');
+    expect(copyText).not.toContain('AI 상향 근거 불일치, 규칙 등급 유지');
     expect(copyText).not.toContain('삭제된이상반응');
 
     fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
     expect(onCopyText).toHaveBeenCalledTimes(1);
     expect(onCopyText.mock.calls[0][0]).toContain('발진(10037844)');
     expect(onCopyText.mock.calls[0][0]).toContain('CTCAE: CTCAE Grade 2');
-    expect(onCopyText.mock.calls[0][0]).toContain('AI 추정·근거 확인 필요');
+    expect(onCopyText.mock.calls[0][0]).not.toContain('AI 추정·근거 확인 필요');
     expect(onCopyText.mock.calls[0][0]).not.toContain('삭제된이상반응');
   });
 

@@ -84,10 +84,8 @@ function setup(curCase: AdrCase, thread: ChatThread) {
     evaluationWorkSeq: { current: 0 },
     trackBackgroundWork: async <T,>(work: () => Promise<T>) => work(),
     applyCaseCausalityFromFacts: vi.fn(async (target: AdrCase) => target),
-    curStep: 3,
     chatScope: 'write',
     changeStep: vi.fn(),
-    setPendingStepConfirm: vi.fn(),
     updateReportConfig: vi.fn(),
     showToast: vi.fn(),
   };

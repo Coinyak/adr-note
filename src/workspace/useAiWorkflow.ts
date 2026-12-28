@@ -26,12 +26,10 @@ import type {
   SendChatRequestOptions,
 } from './usePhiGate';
 import { useChatProposalActions } from './ai/useChatProposalActions';
-import { useChatSendWorkflow, type PendingStepConfirm } from './ai/useChatSendWorkflow';
+import { useChatSendWorkflow } from './ai/useChatSendWorkflow';
 import { useMascotWorkState } from './ai/useMascotWorkState';
 import { useProofreadingWorkflow } from './ai/useProofreadingWorkflow';
 import { useReviewWorkflow } from './ai/useReviewWorkflow';
-
-export type { PendingStepConfirm };
 
 export interface UseAiWorkflowOptions {
   curCase: AdrCase;
@@ -85,10 +83,8 @@ export interface UseAiWorkflowOptions {
     extraPatch?: Partial<AdrCase>,
     opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
-  curStep: WorkflowStep;
   chatScope: ChatScope;
   changeStep: (nextStep: WorkflowStep) => void;
-  setPendingStepConfirm: (value: PendingStepConfirm | null) => void;
   updateReportConfig: (next: ReportConfig) => void;
   showToast: (message: string) => void;
 }
@@ -128,10 +124,8 @@ export function useAiWorkflow({
   evaluationWorkSeq,
   trackBackgroundWork,
   applyCaseCausalityFromFacts,
-  curStep,
   chatScope,
   changeStep,
-  setPendingStepConfirm,
   updateReportConfig,
   showToast,
 }: UseAiWorkflowOptions) {
@@ -252,9 +246,7 @@ export function useAiWorkflow({
     callAiWithAdrJsonRetry,
     sendChatRequest,
     trackBackgroundWork,
-    curStep,
     chatScope,
-    setPendingStepConfirm,
     updateReportConfig,
     showToast,
     startMascotWork,

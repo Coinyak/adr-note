@@ -503,7 +503,6 @@ export function useReviewWorkflow({
           status: reviewQuestionsStatus,
         },
       };
-      finalCase.clarificationEnding = undefined;
       // 리뷰가 실제로 반영한 답변만 변경 감지에서 면제한다. 완료된 답변 전체가 아니라
       // 리뷰 결과로 대상 행·본문이 달라진 답변을 비교해 충돌 시 다시 연다.
       updateCaseById(
