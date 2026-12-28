@@ -586,10 +586,8 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
         captured = target;
         return target;
       },
-      curStep: 3,
       chatScope: 'review',
       changeStep: vi.fn(),
-      setPendingStepConfirm: vi.fn(),
       updateReportConfig: vi.fn(),
       showToast: vi.fn(),
     }));

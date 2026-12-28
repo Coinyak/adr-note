@@ -302,11 +302,6 @@
     background: transparent; border-bottom: 1px solid var(--border);
   }
   .right-pane-body > .card + .card { padding-top: 8px; }
-  .clarification-status-pill {
-    padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap;
-  }
-  .clarification-status-pill.is-ok { background: var(--green-bg); color: var(--green); }
-  .clarification-status-pill.is-warn { background: var(--amber-bg); color: var(--amber); }
   .clarification-gap-list {
     list-style: none; display: flex; flex-direction: column; gap: 5px; margin: 6px 0 8px; padding: 0;
   }
@@ -317,8 +312,6 @@
     content: ''; position: absolute; left: 2px; top: 0.55em; width: 4px; height: 4px;
     border-radius: 50%; background: var(--amber);
   }
-  .clarification-empty-note { margin: 4px 0 8px; font-size: 12px; color: var(--ink-soft); }
-  .clarification-status-foot { display: flex; justify-content: flex-end; }
   .evaluation-card-badges {
     display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap;
   }

@@ -77,6 +77,20 @@
     padding: 10px; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.5;
   }
 
+  /* 평가 창: 표에 적힌 내용 */
+  .written-facts { margin-bottom: 12px; font-size: 12px; }
+  .written-facts p { margin: 4px 0 0; color: var(--ink-muted); }
+  .written-facts dl { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 6px 0 0; }
+  .written-facts dl > div { display: flex; gap: 5px; min-width: 0; }
+  .written-facts dt { color: var(--ink-muted); flex-shrink: 0; }
+  .written-facts dd { margin: 0; overflow-wrap: anywhere; }
+  /* 좁은 화면에서는 WHO 기준표의 두 열을 위아래로 쌓아 사유 칸 너비를 확보한다. */
+  @media (max-width: 680px) {
+    .who-tbl, .who-tbl tbody, .who-tbl tr, .who-tbl td { display: block; }
+    .who-tbl thead { display: none; }
+    .who-tbl td:first-child { border-bottom: none; padding-bottom: 0; }
+  }
+
   /* FORM CONTROLS INSIDE MODALS */
   .field-inp {
     width: 100%; padding: 7px 10px; border-radius: 7px;

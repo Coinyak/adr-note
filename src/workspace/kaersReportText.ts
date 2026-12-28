@@ -1,6 +1,6 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
-import { needsGradeCheck, representativeNote, showsRuleGrade } from '../domain/gradeStatus';
+import { needsGradeCheck, representativeNote } from '../domain/gradeStatus';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
@@ -74,14 +74,12 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
     .map((pe) => {
       const drugLabel = pe.drug?.trim() || '의심약 미지정';
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
-      const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
-      const conflictNotice = showsRuleGrade(pe) ? ` / ${pe.gradeConflict}` : '';
       const grades = [
         evalTools.who ? `WHO-UMC ${pe.who}` : '',
         evalTools.kor ? `한국형 ${pe.kor}` : '',
         evalTools.naranjo ? `Naranjo ${pe.naranjo}` : '',
       ].filter(Boolean).join(' / ');
-      return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}${aiNotice}${conflictNotice}`;
+      return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}`;
     })
     .join('\n');
   const evalLines = [

@@ -351,7 +351,7 @@ export function formatReviewOutcomeSummary(args: {
     gradePartsOf(pair)[0] ?? '평가 결과';
   const pairLines = pairEvals.map((p, i) => {
     const gradeParts = gradePartsOf(p);
-    return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
+    return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
   });
   const summaryParts = [
     toolSelection.who && args.finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${args.finalCase.evalSummary.who}` : '',

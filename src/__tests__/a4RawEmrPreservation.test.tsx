@@ -104,7 +104,6 @@ describe('C6 — chat write / .txt attachment / adopt_emr_write preserve rawEmr 
     const updated: AdrCase[] = [];
     const setupCase = () => setupWorkflow({
       curCase: empty,
-      curStep: 1,
       chatScope: 'write',
       callAiWithAdrJsonRetry: vi.fn(async () => ({
         live: { ok: true as const, data: { reply, providerUsed: 'test', phiMasked: false } },
@@ -144,7 +143,6 @@ describe('C6 — chat write / .txt attachment / adopt_emr_write preserve rawEmr 
     const adoptEmpty = makeCase({ id: 'case_chat_adopt_write', isBlank: true, title: '', detail: '', rawEmr: '' });
     harness = setupWorkflow({
       curCase: adoptEmpty,
-      curStep: 1,
       chatScope: 'write',
       callAiWithAdrJsonRetry: vi.fn(async () => ({
         live: { ok: true as const, data: { reply, providerUsed: 'test', phiMasked: false } },

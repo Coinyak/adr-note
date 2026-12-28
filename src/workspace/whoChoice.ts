@@ -41,7 +41,7 @@ export function choosePairWho(c: AdrCase, pairId: string, who: string | null): A
     : who === null ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : { ...pair, who, whoLocked: true }));
   const only = pairEvals.length === 1 ? pairEvals[0] : null;
   const whoLockedFor = only ? (only.whoLocked ? pairSetKey(pairEvals) : undefined) : pairId === CASE_GRADE ? undefined : c.evalSummary.whoLockedFor;
-  return { ...c, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, Boolean(whoLockedFor && !only)), whoLockedFor, whoChecks: undefined } };
+  return { ...c, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, Boolean(whoLockedFor && !only)), whoLockedFor } };
 }
 
 /** 평가 창에서 고친 값을 반영한다. 직접 고른 WHO 등급은 다시 계산해도 남도록 표시한다. */

@@ -1,4 +1,4 @@
-import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
+import { reviewClarificationNotices } from '../workspace/reviewSnapshot';
 import { appliedClarificationQuestionIds, normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import React from 'react';
@@ -61,9 +61,6 @@ interface RightPanelProps {
   litBusy?: boolean;
   citationAuditBusy?: boolean;
   reviewError?: string;
-  pendingStepConfirm?: { targetStep: WorkflowStep; label: string } | null;
-  onConfirmStepJump?: () => void;
-  onDismissStepJump?: () => void;
   setStep: (s: WorkflowStep) => void;
   onClose: () => void;
   onRunEdit: () => void;
@@ -86,7 +83,6 @@ interface RightPanelProps {
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
   onRerunEditWithAnswers?: () => void;
   onApplyAnswer?: (id: string) => void;
-  onFinishClarifications?: () => void;
   onDeferOpenQuestions?: () => void;
   onAddDictWord: (id: string) => void;
   onApplySafeAbbr: (orig: string, safe: string) => void;
@@ -123,9 +119,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   litBusy = false,
   citationAuditBusy = false,
   reviewError = '',
-  pendingStepConfirm = null,
-  onConfirmStepJump,
-  onDismissStepJump,
   setStep,
   onClose,
   onRunEdit,
@@ -148,7 +141,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onAnswerEditQuestion,
   onRerunEditWithAnswers,
   onApplyAnswer,
-  onFinishClarifications,
   onDeferOpenQuestions,
   onAddDictWord,
   onApplySafeAbbr,
@@ -182,6 +174,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const openQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'open' || q.status === 'reopened').length;
   const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
+  const clarificationNotices = reviewClarificationNotices(curCase);
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
@@ -241,22 +234,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
       <div className="right-pane-body" id="rightPaneBody">
         {patientInfoTools}
-        {pendingStepConfirm && (
-          <div className="card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)' }}>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
-              {pendingStepConfirm.label} 단계로 이동할까요?
-            </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn-xs primary" onClick={onConfirmStepJump}>
-                {pendingStepConfirm.label}(으)로 이동
-              </button>
-              <button type="button" className="btn-xs" onClick={onDismissStepJump}>
-                유지
-              </button>
-            </div>
-          </div>
-        )}
-
         {curStep === 1 && (
           <div className="card">
             <div className="card-head">
@@ -266,14 +243,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <p style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, marginBottom: 10 }}>
               왼쪽 <b>A4 용지</b>에 경과 내용을 직접 쓰거나, <b>AI 도우미</b>에 EMR 원문·이미지를 넣어 초안을 생성하세요.
             </p>
-            <div className="cond-box" style={{ background: 'var(--surface-sub)', borderColor: 'var(--border)' }}>
-              <div className="cond-title" style={{ color: 'var(--accent)' }}>작성 확인 체크리스트</div>
-              <div className="cond-list">
-                <div className="cond-item">• EMR 원문·경과 내용을 본문에 붙여넣거나 자유 작성</div>
-                <div className="cond-item">• ② 리뷰에서 환자 정보·약물·이상반응 표 구조화 및 교정</div>
-                <div className="cond-item">• 증상 발현 시점, 대증 처치, 회복(중단) 경과 정리</div>
-              </div>
-            </div>
             <button
               type="button"
               className="btn-primary-sm"
@@ -510,39 +479,16 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onRerunEditWithAnswers={onRunReview}
               onApplyAnswer={onApplyAnswer}
             />
-            {(() => {
-              const gaps = reviewClarificationGaps(curCase);
-              const synced = curCase.clarificationEnding?.basis === clarificationBasis(curCase);
-              const verified = synced && curCase.clarificationEnding?.status === 'verified';
-              const heading = synced
-                ? (verified ? '확인 완료' : '미확인 항목을 남기고 종료')
-                : '확인 상태 검토 필요';
-              const pill = synced ? (verified ? '완료' : '미확인 남김') : '미완료';
-              const tone = verified ? 'ok' : 'warn';
-              return (
-                <div className="card clarification-status-card">
-                  <div className="card-head">
-                    <div className="card-title">
-                      <span className={`dot-ind ${tone === 'ok' ? 'green' : 'amber'}`} />
-                      <span>{heading}</span>
-                    </div>
-                    <span className={`clarification-status-pill is-${tone}`}>{pill}</span>
-                  </div>
-                  {gaps.length > 0 ? (
-                    <ul className="clarification-gap-list">
-                      {gaps.map((gap, i) => <li key={i}>{gap}</li>)}
-                    </ul>
-                  ) : (
-                    <p className="clarification-empty-note">남은 미확인 질문이 없습니다.</p>
-                  )}
-                  <div className="clarification-status-foot">
-                    <button type="button" className="btn-ghost-sm" onClick={onFinishClarifications}>
-                      {gaps.length ? '미확인 항목을 남기고 종료' : '확인 완료'}
-                    </button>
-                  </div>
+            {clarificationNotices.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <div className="card-title"><span className="dot-ind amber" />리뷰 확인 범위</div>
                 </div>
-              );
-            })()}
+                <ul className="clarification-gap-list">
+                  {clarificationNotices.map((notice) => <li key={notice}>{notice}</li>)}
+                </ul>
+              </div>
+            )}
 
             <TimelineSection curCase={curCase} onOpenTimelineModal={onOpenTimelineModal} />
 
