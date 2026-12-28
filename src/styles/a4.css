@@ -230,6 +230,8 @@
     vertical-align: top; word-break: keep-all; overflow-wrap: anywhere;
   }
   .a4-tight-tbl tr:last-child td { border-bottom: none; }
+  /* 보고서 본문에서는 고른 문장을 스크롤 없이 모두 보여 준다. 접어 둔 원문만 높이를 제한한다. */
+  .a4-tight-tbl td > .lit-quote { max-height: none; }
   .a4-tight-tbl td[contenteditable="true"] { outline: none; }
   .a4-tight-tbl td[contenteditable="true"]:focus { background: var(--accent-soft); }
   .cell-sel {
