@@ -1,4 +1,4 @@
-import { MEDDRA_EQUIVALENT_GROUPS } from '../domain/meddraSynonyms';
+import { MEDDRA_EQUIVALENT_GROUPS } from './meddraSynonyms';
 
 /** 공백 차이를 같은 표기로 비교하기 위한 키. */
 export const normalizeMeddraLexical = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();

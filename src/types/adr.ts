@@ -329,6 +329,12 @@ export interface FixSuggestion {
   offset?: number;
 }
 
+/** 라벨에서 고른 원문 문장과, 그 문장에서 이상반응에 해당하는 말. */
+export interface LabelQuotePick {
+  sentence: string;
+  word: string;
+}
+
 export interface LiteratureItem {
   drug: string;
   role: string;
@@ -336,6 +342,8 @@ export interface LiteratureItem {
   quote: string;
   sourceLabel: string;
   url: string;
+  /** 보고한 이상반응별로 AI가 이 라벨에서 고른 원문 문장. 빈 배열은 찾아봤지만 없었다는 뜻이다. */
+  reactionQuotes?: Record<string, LabelQuotePick[]>;
 }
 
 export type CitationAuditStatus = 'ok' | 'mismatch' | 'unverified' | 'fabricated';

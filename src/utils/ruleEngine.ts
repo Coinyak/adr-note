@@ -5,7 +5,6 @@ import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
 import { resolveToolMentionPolicy } from '../domain/governance/toolMentionPolicy';
-import { matchLabelReactions } from '../domain/labelQuote';
 import { maskProtectedText } from './protectedText';
 
 export function formatDateDigits(raw: string): string {
@@ -242,16 +241,6 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
       segs.push(`함께 투여된 ${concomNames.join(', ')} 및 기저 질환 등 대체 원인에 대한 감별 고려가 필요함`);
     } else if (reactionNames.length > 0) {
       segs.push('기저 질환이나 병발 요인 등 비약물성 대체 원인의 기여 여부도 함께 감별할 필요가 있음');
-    }
-  }
-
-  if (reportConfig.opinionParts.literature) {
-    // 같은 허가사항을 두 곳에서 가져오면 문장이 겹친다.
-    const quoted = new Set<string>();
-    for (const item of c.evidence) {
-      const sentences = matchLabelReactions(item, reactionNames).sentences.filter((sentence) => !quoted.has(sentence));
-      sentences.forEach((sentence) => quoted.add(sentence));
-      if (sentences.length > 0) segs.push(`${item.drug} 허가사항 기재: "${sentences.join(' / ')}"`);
     }
   }
 

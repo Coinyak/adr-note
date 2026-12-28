@@ -108,3 +108,12 @@ export function startReviewFromWrite() {
   const toolbar = document.querySelector('.workspace-toolbar') as HTMLElement;
   fireEvent.click(within(toolbar).getByRole('button', { name: '리뷰 →' }));
 }
+
+type SentRequest = { systemPrompt: string; userPrompt: string };
+type SendSpy = { mock: { calls: unknown[][] } };
+const sentRequests = (send: SendSpy) => send.mock.calls.map(([params]) => params as SentRequest);
+const isLabelPick = ({ systemPrompt }: SentRequest) => systemPrompt.startsWith('당신은 의약품 라벨에서 문장을 찾는');
+
+/** 리뷰 요청. 리뷰를 반영한 뒤 따로 도는 근거 문장 찾기는 세지 않는다. */
+export const reviewRequests = (send: SendSpy) => sentRequests(send).filter((request) => !isLabelPick(request));
+export const labelPickRequests = (send: SendSpy) => sentRequests(send).filter(isLabelPick);

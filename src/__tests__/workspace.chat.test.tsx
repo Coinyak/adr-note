@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 
-import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks, startReviewFromWrite, startProofreadInReview } from './support/workspaceTestHarness';
+import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks, startReviewFromWrite, startProofreadInReview, reviewRequests } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
@@ -1300,7 +1300,7 @@ test('전송 전 마스킹 확인이 켜져 있어도 Ollama 로컬 제공자는
       loadSamplesAndOpenFirstFromHome();
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-      await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(reviewRequests(chat)).toHaveLength(1));
       expect(screen.queryByTestId('phi-confirm-modal')).not.toBeInTheDocument();
       expect(chat.mock.calls[0][0].extraMaskTerms).toEqual([]);
     } finally {

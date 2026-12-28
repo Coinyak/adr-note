@@ -13,7 +13,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone, startReviewFromWrite, startProofreadInReview } from './support/workspaceTestHarness';
+import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone, startReviewFromWrite, startProofreadInReview, reviewRequests } from './support/workspaceTestHarness';
 import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 
 const modalTestLlmConfig: LlmConfig = {
@@ -578,7 +578,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       expect(within(rightPane).getAllByText(/재투여력이 없으면 불확실성을 명시/).length).toBeGreaterThanOrEqual(1);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(reviewRequests(send)).toHaveLength(1));
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 외래 신속 검토]');
       expect(send.mock.calls[0][0].systemPrompt).toContain('재투여력이 없으면 불확실성을 명시하고 첫 투여 반응 여부를 우선 구분한다.');
 
@@ -850,7 +850,7 @@ test('기존 방식 수정 영역의 저장 후 적용은 프로필 연결을 �
       fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
       fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(reviewRequests(send)).toHaveLength(1));
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 엄격 합성]\n편집창에서 바로 적용한 기준');
       expect(send.mock.calls[0][0].systemPrompt).toContain('정중한 임상 서술문');
     } finally {
@@ -977,7 +977,7 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
       fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
       fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(reviewRequests(send)).toHaveLength(1));
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n기존 적용 기준 A');
       expect(send.mock.calls[0][0].systemPrompt).not.toContain('미적용 새 기준 B');
@@ -991,9 +991,9 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
       fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-      expect(send.mock.calls[1][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n미적용 새 기준 B');
-      expect(send.mock.calls[1][0].systemPrompt).toContain('정중한 임상 서술문');
+      await waitFor(() => expect(reviewRequests(send)).toHaveLength(2));
+      expect(reviewRequests(send)[1].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n미적용 새 기준 B');
+      expect(reviewRequests(send)[1].systemPrompt).toContain('정중한 임상 서술문');
     } finally {
       send.mockRestore();
     }

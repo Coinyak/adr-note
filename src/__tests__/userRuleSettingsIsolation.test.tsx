@@ -8,6 +8,7 @@ import {
   openNewBlankInEditor,
   seedEvaluationProfileSettings,
   syntheticProfile,
+  reviewRequests,
 } from './support/workspaceTestHarness';
 
 installWorkspaceTestHooks();
@@ -62,8 +63,8 @@ async function runReviewAndCapturePrompt(send: ReturnType<typeof vi.spyOn>, call
   await waitFor(() => expect(screen.getByRole('button', { name: '② 리뷰' })).toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
   fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-  await waitFor(() => expect(send).toHaveBeenCalledTimes(callIndex + 1));
-  return (send.mock.calls[callIndex] as unknown[])[0] as { systemPrompt: string };
+  await waitFor(() => expect(reviewRequests(send)).toHaveLength(callIndex + 1));
+  return reviewRequests(send)[callIndex];
 }
 
 describe('B4 — 격리된 합성 설정의 저장·전환·재시작 보존', { timeout: 15000 }, () => {

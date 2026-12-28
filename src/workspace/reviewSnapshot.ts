@@ -5,6 +5,7 @@ import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { deriveDechallengeImproved } from '../domain/evalChecklist';
 import { isKeptValue } from '../utils/kaersValues';
+import { evidenceFingerprint } from '../domain/labelQuote';
 import { deriveHasStopped } from '../domain/temporalFacts';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 
@@ -14,12 +15,12 @@ export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => bo
   const rawEmr = source.rawEmr;
   const evaluation = JSON.stringify(source.evalSummary);
   const proposals = JSON.stringify(source.pendingProposals || []);
-  const evidence = JSON.stringify(source.evidence);
+  const evidence = evidenceFingerprint(source.evidence);
   const questions = JSON.stringify([source.editQuestionItems || [], source.editQuestions || []]);
   return (current) => computeReviewHash(current) !== hash || current.rawEmr !== rawEmr ||
     JSON.stringify(current.evalSummary) !== evaluation ||
     JSON.stringify(current.pendingProposals || []) !== proposals ||
-    JSON.stringify(current.evidence) !== evidence ||
+    evidenceFingerprint(current.evidence) !== evidence ||
     JSON.stringify([current.editQuestionItems || [], current.editQuestions || []]) !== questions;
 }
 
@@ -345,7 +346,7 @@ export function createReviewBaseline(source: AdrCase): {
   const baseline: ReviewBaseline = {
     hash: computeReviewHash(source),
     evalSummary: JSON.stringify(source.evalSummary),
-    evidence: JSON.stringify(source.evidence),
+    evidence: evidenceFingerprint(source.evidence),
     proposals: JSON.stringify(source.pendingProposals || []),
     questions: JSON.stringify([source.editQuestionItems || [], source.editQuestions || []]),
   };
@@ -353,7 +354,7 @@ export function createReviewBaseline(source: AdrCase): {
     current.rawEmr === initialRawEmr &&
     computeReviewHash(current) === baseline.hash &&
     JSON.stringify(current.evalSummary) === baseline.evalSummary &&
-    JSON.stringify(current.evidence) === baseline.evidence &&
+    evidenceFingerprint(current.evidence) === baseline.evidence &&
     JSON.stringify(current.pendingProposals || []) === baseline.proposals &&
     JSON.stringify([current.editQuestionItems || [], current.editQuestions || []]) === baseline.questions;
   return { baseline, onlyMetadataChanged };

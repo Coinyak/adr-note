@@ -9,6 +9,7 @@ import type {
 } from '../types/adr';
 import { shortWhoLabel } from '../domain/evalChecklist';
 import { computeReviewHash } from '../domain/adrUpdate';
+import { evidenceFingerprint } from '../domain/labelQuote';
 import { getActiveEvaluationProfile } from '../utils/reportConfig';
 import { analyzeRuleApplicationPlan } from '../utils/ruleApplication';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
@@ -171,12 +172,12 @@ export function evaluationSnapshot(source: AdrCase): EvaluationSnapshot {
   return {
     hash: computeReviewHash(source),
     evalSummary: JSON.stringify(source.evalSummary),
-    evidence: JSON.stringify(source.evidence),
+    evidence: evidenceFingerprint(source.evidence),
   };
 }
 
 export function evaluationSnapshotMatches(snapshot: EvaluationSnapshot, current: AdrCase): boolean {
   return computeReviewHash(current) === snapshot.hash &&
     JSON.stringify(current.evalSummary) === snapshot.evalSummary &&
-    JSON.stringify(current.evidence) === snapshot.evidence;
+    evidenceFingerprint(current.evidence) === snapshot.evidence;
 }

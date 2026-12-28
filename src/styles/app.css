@@ -557,6 +557,7 @@
     background: var(--surface-sub); padding: 8px; border-radius: 6px; border-left: none;
     overflow-wrap: anywhere; white-space: pre-wrap; max-height: 260px; overflow-y: auto;
   }
+  .lit-word { background: var(--accent-soft); color: var(--accent); font-weight: 700; border-radius: 3px; padding: 0 2px; }
   .lit-source > summary { cursor: pointer; font-size: 10.5px; color: var(--ink-muted); }
   .lit-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; }
 

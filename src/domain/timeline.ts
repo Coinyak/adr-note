@@ -42,7 +42,7 @@ function compareTimelineSortKeys(a: string, b: string): number {
   return 0;
 }
 
-export const SYMPTOM_TIMELINE_ALIASES: Array<[string[], string[]]> = [
+const SYMPTOM_TIMELINE_ALIASES: Array<[string[], string[]]> = [
   [['오심', '구역'], ['오심', '구역', '울렁', 'nausea']],
   [['구토'], ['구토', 'vomit', 'emesis']],
   [['어지러움', '어지럼'], ['어지러움', '어지럼', '현기증', 'dizziness', 'dizzy']],
