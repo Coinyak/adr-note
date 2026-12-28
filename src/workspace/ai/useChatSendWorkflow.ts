@@ -14,7 +14,6 @@ import type {
   ProviderStatus,
   ReportConfig,
   UserRefItem,
-  WorkflowStep,
   WritingSettings,
 } from '../../types/adr';
 import type { WritingDraftResult } from '../../utils/a4Writing';
@@ -66,11 +65,6 @@ import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
 import { runA4WritingDraft } from './a4WritingDraftRunner';
-export interface PendingStepConfirm {
-  targetStep: WorkflowStep;
-  label: string;
-}
-
 interface UseChatSendWorkflowOptions {
   curCase: AdrCase;
   curCaseIdRef: { current: string };
@@ -97,9 +91,7 @@ interface UseChatSendWorkflowOptions {
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   sendChatRequest: (opts: SendChatRequestOptions) => Promise<Awaited<ReturnType<typeof sendLlmChatSafe>> | null>;
   trackBackgroundWork: <T>(work: () => Promise<T>) => Promise<T>;
-  curStep: WorkflowStep;
   chatScope: ChatScope;
-  setPendingStepConfirm: (value: PendingStepConfirm | null) => void;
   updateReportConfig: (next: ReportConfig) => void;
   showToast: (message: string) => void;
   startMascotWork: (work: MascotWork) => () => void;
@@ -156,9 +148,7 @@ export function useChatSendWorkflow({
   callAiWithAdrJsonRetry,
   sendChatRequest,
   trackBackgroundWork,
-  curStep,
   chatScope,
-  setPendingStepConfirm,
   updateReportConfig,
   showToast,
   startMascotWork,
@@ -701,7 +691,6 @@ export function useChatSendWorkflow({
           meta: res.meta,
           ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
         });
-        if (res.ok && curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
         return;
       }
 
@@ -720,7 +709,6 @@ export function useChatSendWorkflow({
             ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
             : {}),
         });
-        if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
         return;
       }
 
@@ -982,19 +970,7 @@ export function useChatSendWorkflow({
       const offlineReply =
         effectiveScope === 'write'
           ? '웹 미리보기 모드여서 AI 초안 생성은 실행되지 않습니다. 데스크톱 앱에서 AI를 연결해 사용해 주세요.'
-          : '리뷰 단계로 전환하려면 아래 [리뷰로 이동]을 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
-      if (
-        curStep !== 1 &&
-        isLatestScopedRequest({
-          signal: controller.signal,
-          caseId: targetCaseId,
-          curCaseIdRef,
-          threadId,
-          activeThreadIdRef,
-        })
-      ) {
-        setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
-      }
+          : '리뷰 단계로 전환하려면 위의 [② 리뷰]를 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
       appendReplyToThread(threadId, afterUser, {
         id: `a_${crypto.randomUUID()}`,
         sender: 'ai',

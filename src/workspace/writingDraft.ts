@@ -57,7 +57,7 @@ export async function generateWritingDraft(body: string, memo: string, settings:
 
 export function applyWritingDraftWithClarifications(current: import('../types/adr').AdrCase, text: string): import('../types/adr').AdrCase {
   const questions = reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions), current.originalDetail ?? current.detail, text).questions;
-  return { ...applyA4WritingDraft(current, text), editQuestions: current.editQuestions, editQuestionItems: questions, clarificationCoverage: undefined, clarificationEnding: undefined };
+  return { ...applyA4WritingDraft(current, text), editQuestions: current.editQuestions, editQuestionItems: questions, clarificationCoverage: undefined };
 }
 
 /** A4 본문에 직접 붙여넣은 원문은 AI 작성·정리본 적용 전에 rawEmr로 자동 보존한다. */

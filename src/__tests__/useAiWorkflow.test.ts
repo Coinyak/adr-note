@@ -919,12 +919,10 @@ describe('useAiWorkflow', () => {
       data: { reply: '임상 경과 요약 설명입니다.', providerUsed: 'stub', phiMasked: false },
     } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
-    const setPendingStepConfirm = vi.fn();
     const { result, updateCaseById } = setup({
       curCase: makeCase({ id: 'blank_ask', isBlank: true, detail: '' }),
       chatScope: 'ask',
       callAiWithAdrJsonRetry: callAi,
-      setPendingStepConfirm,
     });
 
     await act(async () => {
@@ -933,7 +931,6 @@ describe('useAiWorkflow', () => {
 
     expect(callAi).not.toHaveBeenCalled();
     expect(updateCaseById).not.toHaveBeenCalled();
-    expect(setPendingStepConfirm).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
   });
@@ -1684,7 +1681,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
     );
     const updateCaseById = vi.fn();
     const commitMessagesToThread = vi.fn();
-    const setPendingStepConfirm = vi.fn();
     const activeThreadIdRef = { current: 't_review_1' };
 
     const { result, curCase } = setup({
@@ -1692,7 +1688,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
       chatScope: 'review',
       updateCaseById,
       commitMessagesToThread,
-      setPendingStepConfirm,
       applyCaseCausalityFromFacts,
       callAiWithAdrJsonRetry: vi.fn(async (): Promise<AdrJsonRetryResult> => ({
         live: { ok: false, offlinePreview: true },
@@ -1713,7 +1708,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
     });
 
     expect(updateCaseById).not.toHaveBeenCalled();
-    expect(setPendingStepConfirm).not.toHaveBeenCalled();
     expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
   });
 
@@ -1724,16 +1718,13 @@ describe('useAiWorkflow H18 regression invariants', () => {
     );
     const updateCaseById = vi.fn();
     const commitMessagesToThread = vi.fn();
-    const setPendingStepConfirm = vi.fn();
     const curCaseIdRef = { current: '' };
 
     const { result, curCase } = setup({
       curCaseIdRef,
       chatScope: 'edit',
-      curStep: 1,
       updateCaseById,
       commitMessagesToThread,
-      setPendingStepConfirm,
       callAiWithAdrJsonRetry,
     });
     curCaseIdRef.current = curCase.id;
@@ -1767,7 +1758,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
     });
 
     expect(updateCaseById).not.toHaveBeenCalled();
-    expect(setPendingStepConfirm).not.toHaveBeenCalled();
     expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
   });
 
@@ -1957,7 +1947,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
       '원래 대화',
     );
     const updateCaseById = vi.fn();
-    const setPendingStepConfirm = vi.fn();
 
     const { result } = setup({
       curCase: originCase,
@@ -1966,7 +1955,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
       activeThreadIdRef,
       commitMessagesToThread,
       updateCaseById,
-      setPendingStepConfirm,
       sendChatRequest,
       chatScope: 'ask',
     });
@@ -1990,7 +1978,6 @@ describe('useAiWorkflow H18 regression invariants', () => {
     });
 
     expect(updateCaseById).not.toHaveBeenCalled();
-    expect(setPendingStepConfirm).not.toHaveBeenCalled();
     expect(curCaseIdRef.current).toBe('case_other');
     expect(activeThreadIdRef.current).toBe('thread_other');
     expect(chatThreadsRef.current.find((t) => t.id === 'thread_origin')?.messages).toEqual(
@@ -2343,10 +2330,8 @@ describe('useAiWorkflow H18 regression invariants', () => {
         evaluationWorkSeq: { current: 0 },
         trackBackgroundWork: async (work) => work(),
         applyCaseCausalityFromFacts: async (target) => target,
-        curStep: 1,
         chatScope: 'write',
         changeStep: vi.fn(),
-        setPendingStepConfirm: vi.fn(),
         updateReportConfig: vi.fn(),
         showToast,
       });
@@ -2441,10 +2426,8 @@ describe('useAiWorkflow H18 regression invariants', () => {
         evaluationWorkSeq: { current: 0 },
         trackBackgroundWork: async (work) => work(),
         applyCaseCausalityFromFacts: async (target) => target,
-        curStep: 1,
         chatScope: 'write',
         changeStep: vi.fn(),
-        setPendingStepConfirm: vi.fn(),
         updateReportConfig: vi.fn(),
         showToast,
       });
@@ -2522,10 +2505,8 @@ describe('useAiWorkflow H18 regression invariants', () => {
         evaluationWorkSeq: { current: 0 },
         trackBackgroundWork: async (work) => work(),
         applyCaseCausalityFromFacts: async (target) => target,
-        curStep: 3,
         chatScope: 'ask',
         changeStep: vi.fn(),
-        setPendingStepConfirm: vi.fn(),
         updateReportConfig: vi.fn(),
         showToast: vi.fn(),
       });
@@ -2616,10 +2597,8 @@ describe('useAiWorkflow H18 regression invariants', () => {
           evaluationWorkSeq: { current: 0 },
           trackBackgroundWork: async (work) => work(),
           applyCaseCausalityFromFacts: async (target) => target,
-          curStep: 2,
           chatScope: 'edit',
           changeStep: vi.fn(),
-          setPendingStepConfirm: vi.fn(),
           updateReportConfig: vi.fn(),
           showToast: vi.fn(),
         }),

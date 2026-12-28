@@ -104,7 +104,6 @@ export function useA4DetailCommit(options: {
             text,
           ).questions,
           clarificationCoverage: undefined,
-          clarificationEnding: undefined,
           pendingProposals: [],
           reviewedHash: undefined,
           aiCausalityNote: undefined,
@@ -125,7 +124,6 @@ export function useA4DetailCommit(options: {
           text,
         ).questions,
         clarificationCoverage: undefined,
-        clarificationEnding: undefined,
       };
     }, pushUndo);
   };

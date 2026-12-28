@@ -1026,7 +1026,6 @@ test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 �
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
-      expect(within(document.getElementById('rightPane') as HTMLElement).getByRole('button', { name: '확인 완료' })).toBeInTheDocument();
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -2576,8 +2575,6 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
 
       const causalityCard = container.querySelector('.review-causality-card') as HTMLElement;
       expect(causalityCard).not.toBeNull();
-      const endingCard = within(rightPane).getByText('확인 상태 검토 필요').closest('.card') as HTMLElement;
-      expect(causalityCard.compareDocumentPosition(endingCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       expect(within(causalityCard).getAllByText('합성약 알파 50mg')).toHaveLength(1);
       expect(within(causalityCard).getByText('2건')).toBeInTheDocument();

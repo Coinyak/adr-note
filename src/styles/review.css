@@ -37,7 +37,6 @@
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .pair-grade-chip.serious { background: var(--red-bg); color: var(--red); border-color: transparent; }
-.pair-grade-chip.ai { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .pair-grade-chip.warn { background: var(--red-bg); color: var(--red); border-color: transparent; }
 .pair-grade-chip.note { background: var(--amber-bg); color: var(--amber); border-color: transparent; }
 .pair-who-choice { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
