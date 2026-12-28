@@ -2,7 +2,8 @@
  * 등급을 다시 물어 바뀐 뒤, 검토의견에서 그 등급과 이유를 말한 문장만 AI가 고치게 한다.
  * 앱은 수치와 약 이름을 지킨 문장만 옮기고, 그 밖에는 의견을 쓴 그대로 둔다.
  */
-import { WHO_KO_LABEL } from '../../domain/evalChecklistOpinion';
+import { extractWhoKey, WHO_KO_LABEL } from '../../domain/evalChecklistOpinion';
+import { extractWhoMentions } from '../../domain/opinionGradeContext';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 
 export interface ChangedGrade {
@@ -13,6 +14,11 @@ export interface ChangedGrade {
 }
 
 const named = (grade: string) => `${grade} (${WHO_KO_LABEL[grade]})`;
+
+/** 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내를 내는 것과 같은 판독기로 본다. */
+export function namesOldGrade(opinion: string, changed: readonly ChangedGrade[]): boolean {
+  return extractWhoMentions(opinion).some((mention) => changed.some((item) => item.from === extractWhoKey(mention.grade)));
+}
 
 export function buildOpinionFixPrompt(input: {
   opinion: string;

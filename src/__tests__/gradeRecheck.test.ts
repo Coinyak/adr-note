@@ -41,7 +41,8 @@ describe('등급 다시 묻기', () => {
     const out = await recheckGrades({ ...one, pairs: [pair('합성약 A', '발진')], who: 'Probable', ask });
     expect(out.pairs[0]).toMatchObject({ who: 'Possible', aiFirstWho: 'Probable' });
     expect(out.who).toBe('Possible');
-    expect(ask.mock.calls.map((call) => String(call[0]).includes(WHO_UMC_CRITERIA_RULE))).toEqual([true, false]);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask.mock.calls[0][0]).toContain(WHO_UMC_CRITERIA_RULE);
     expect(ask.mock.calls[0][0]).toContain('1. 시간적 선후관계: 3점 근거 1');
   });
 
@@ -98,7 +99,7 @@ describe('등급 다시 묻기', () => {
       { drug: '합성약 C', reaction: '어지럼', who: 'Unlikely' },
     ] }));
     const out = await recheckGrades({ ...input, ask });
-    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0][0]).not.toContain('약: 합성약 A');
     expect(ask.mock.calls[0][0]).toContain('약: 합성약 B / 이상반응: 설사');
     expect(out.pairs.map((item) => item.who)).toEqual(['Probable (상당히 확실함)', 'Possible', 'Probable (상당히 확실함)']);
@@ -193,6 +194,11 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
     expect(ask).toHaveBeenCalledTimes(2);
     expect(ask.mock.calls[1][0]).toContain('WHO-UMC 등급이 Probable (상당히 확실함)에서 Possible (가능함)(으)로 바뀌었다');
     expect(out.opinion).toBe(opinion.replace(before, '중단 후 경과가 불분명해 Possible로 평가한다.'));
+  });
+
+  test('옛 등급이 적혀 있지 않으면 요청하지 않는다', async () => {
+    expect((await run('', { opinion: '합성약 A 투여 뒤 발진이 생겼다.' })).ask).toHaveBeenCalledTimes(1);
+    expect((await run('', { opinion: 'WHO-UMC Possible이며 Naranjo 점수는 6점으로 Probable이다.' })).ask).toHaveBeenCalledTimes(1);
   });
 
   test('등급이 그대로거나 의견이 비었으면 요청하지 않는다', async () => {

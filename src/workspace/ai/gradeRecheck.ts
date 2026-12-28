@@ -16,7 +16,7 @@ import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveScopedAnswerOverrides } from '../clarificationApply';
 import { drugNameMatches, normalizePairPart } from '../pairEvaluation';
 import type { PreparedChatSession } from '../usePhiGate';
-import { buildOpinionFixPrompt, correctOpinion, type ChangedGrade } from './gradeRecheckOpinion';
+import { buildOpinionFixPrompt, correctOpinion, namesOldGrade, type ChangedGrade } from './gradeRecheckOpinion';
 import { resolveSinglePairAiWho } from './stepCVerification';
 import type { ReviewAiCallOptions } from './reviewAiCall';
 
@@ -271,7 +271,8 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   const changed: ChangedGrade[] = pairs.flatMap((pair, index) => (pair === input.pairs[index] ? []
     : [{ drug: pair.drug, term: pair.term, from: extractWhoKey(pair.aiFirstWho ?? '')!, to: extractWhoKey(pair.who ?? '')! }]));
   let opinion = input.opinion;
-  if (changed.length && opinion.trim()) {
+  // 옛 등급이 적혀 있지 않으면 표와 어긋나는 것이 없으므로 요청하지 않는다.
+  if (namesOldGrade(opinion, changed)) {
     const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed, onlyPair, reason: reply }), 'opinion');
     const drugs = [...input.rows.suspectRows, ...input.rows.concomRows, ...pairs].map((row) => row.drug);
     if (fix) opinion = correctOpinion(opinion, fix, drugs);
