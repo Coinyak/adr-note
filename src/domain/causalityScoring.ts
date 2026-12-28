@@ -53,7 +53,7 @@ const allowedScoreList = (allowed: Record<number, readonly number[]>) =>
 
 /** 채팅·리뷰·장문 분해 Step C가 공유하는 문항별 체크리스트 작성 규칙. */
 export const CAUSALITY_CHECKLIST_RULE =
-  `- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 causality.pairs[]마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: ${KOR_CHECKLIST_LABELS.join(' / ')}. Naranjo: ${NARANJO_CHECKLIST_LABELS.join(' / ')}. score에는 문항별 공식 점수만 쓴다. 한국형 v2.0: ${allowedScoreList(KOR_ALLOWED_SCORES)}. Naranjo: ${allowedScoreList(NARANJO_ALLOWED_SCORES)}. 한국형 6번은 허가사항에 반영되어 있으면 3, 허가사항에는 없으나 증례보고가 있으면 2, 알려진 바 없으면 0이다.`;
+  `- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 pairs[]의 쌍마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: ${KOR_CHECKLIST_LABELS.join(' / ')}. Naranjo: ${NARANJO_CHECKLIST_LABELS.join(' / ')}. score에는 문항별 공식 점수만 쓴다. 한국형 v2.0: ${allowedScoreList(KOR_ALLOWED_SCORES)}. Naranjo: ${allowedScoreList(NARANJO_ALLOWED_SCORES)}. 한국형 6번은 허가사항에 반영되어 있으면 3, 허가사항에는 없으나 증례보고가 있으면 2, 알려진 바 없으면 0이다.`;
 /** WHO-UMC 공식 정의. 정의 없이 등급 이름만 물으면 예시로 적힌 등급에 쏠린다. */
 export const WHO_UMC_CRITERIA_RULE = [
   '- WHO-UMC 등급은 아래 공식 정의에 맞는 것을 고르고, 의견에 쓴 시간관계·대체원인 판단과 같은 등급을 준다.',

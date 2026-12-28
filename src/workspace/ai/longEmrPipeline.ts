@@ -478,7 +478,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         spans,
         opinion,
         detail: aiDetail || undefined,
-        ...(hasGradeRepair ? { causality: { ...(aiWho ? { who: aiWho } : {}), ...(aiPairs.length ? { pairs: aiPairs } : {}) } } : {}),
+        ...(hasGradeRepair ? { causality: { ...(aiPairs.length ? { pairs: aiPairs } : {}), ...(aiWho ? { who: aiWho } : {}) } } : {}),
         reasoning: rows.clinicalReasoning,
         ruleBlock: compiledRules.promptBlock,
         evidenceContext: evidence.length ? officialContext : undefined,

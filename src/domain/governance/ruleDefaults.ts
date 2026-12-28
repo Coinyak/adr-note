@@ -67,8 +67,8 @@ export function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, s
     length,
     // 활성 평가 도구가 있으면 약어 생략 폴백 대신 도구 이름을 자연스럽게 연결한다.
     toolMention: activeToolNames.length > 0
-      ? `평가 도구 이름(${activeToolNames.join('·')})을 필요한 곳에 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.`
-      : '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
+      ? `평가 도구 이름(${activeToolNames.join('·')})을 필요한 곳에 자연스럽게 연결한다. JSON의 who 형식은 유지한다.`
+      : '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 who 형식은 유지한다.',
     // 상세 구성은 buildEvaluationPromptBlock이 한 번만 출력한다. 슬롯은 사용자 지정 여부만 표시한다.
     opinionSections: '검토의견 구성은 현재 평가 도구·검토의견 구성 설정을 따른다.',
     extractionScope: `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings?.extractionScope ?? 'balanced']}`,

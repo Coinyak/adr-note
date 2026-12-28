@@ -166,7 +166,8 @@ describe('chatPrompt evidence injection', () => {
     });
     expect(prompt).toContain('평가 도구 이름(WHO-UMC·CTCAE)을 필요한 곳에 자연스럽게 연결한다');
     expect(prompt).not.toContain('판정 도구 약어 없이 등급과 근거를');
-    expect(prompt).toContain('causality.who');
+    expect(prompt).toContain('JSON의 who 형식은 유지한다');
+    expect(prompt).toContain('"causality": {');
     expect(prompt).not.toContain('인과성(WHO-UMC)');
   });
 
