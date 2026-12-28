@@ -95,7 +95,7 @@ test.each([
 
 test('짧은 원문과 긴 원문의 평가가 처방·투여 구분과 의심약 추가 기준을 한 번씩 받는다', () => {
   const rule = '처방과 처방 시각은 근거가 아니다';
-  const extra = '원인으로 판단했으면 suspectRows에 함께 적는다';
+  const extra = '원인으로 판단한 약은 suspectRows에 함께 적는다';
   const short = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: createBlankCase() });
   const opinion = buildStepCPrompt({ rows: {}, officialContext: '', reportConfig: DEFAULT_REPORT_CONFIG });
   for (const prompt of [short, opinion]) {
