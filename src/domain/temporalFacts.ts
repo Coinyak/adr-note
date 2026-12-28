@@ -22,6 +22,7 @@ import {
 import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 import { CONTRAST_SPLIT_RE, deriveDechallengeImproved } from './dechallengeFacts';
+import { isKeptValue, saeKind, seriousText } from '../utils/kaersValues';
 
 export { deriveDechallengeImproved } from './dechallengeFacts';
 
@@ -117,6 +118,7 @@ export function deriveHasStopped(action: string | undefined, detail: string): bo
     isExplicitStopAction(action) ||
     (!isExplicitNonStopAction(action) &&
       !isExplicitUnknownAction(action) &&
+      !isKeptValue('action', action) &&
       detailIndicatesStop(detail))
   );
 }
@@ -456,9 +458,9 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
           : null;
   const rechallengeRecurred = deriveRechallengeRecurred(firstSuspect?.rechallenge);
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
-  const saeHosp = saeFlags.some((s) => /입원/.test(s));
+  const saeHosp = saeFlags.some((s) => /입원/.test(seriousText(s)));
   const saeMedImp =
-    saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
+    saeFlags.some((s) => saeKind(s) === 'serious') ||
     realAdrs.some((row) => hasSevereLabForTerm(c.detail, row.term));
   const suspectDates = realSuspects
     .map((s) => combineDateAndClock(cleanDateValue(s.startDate), s.startTime, 'admin'))
@@ -536,9 +538,9 @@ export function deriveClinicalFactsForPair(
   );
   const objectiveEvidence = hasObjectiveClinicalEvidence(scopedCase, hearsayOnly);
   const sae = adr.sae || '';
-  const saeHosp = /입원/.test(sae);
+  const saeHosp = /입원/.test(seriousText(sae));
   const saeMedImp =
-    (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
+    saeKind(sae) === 'serious' ||
     hasSevereLabForTerm(pairDetail, adr.term);
   return {
     temporalOk: temporal.temporalOk,

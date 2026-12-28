@@ -1,4 +1,5 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { saeKind, seriousText } from '../utils/kaersValues';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
@@ -74,11 +75,9 @@ export function getDerivedDrug(c: AdrCase): string {
 export function getDerivedSeverityRank(c: AdrCase): number {
   // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
   const rowRank = (sae: string): number => {
-    const s = sae.trim();
+    const s = seriousText(sae);
     if (!s) return 0;
-    if (/사망|생명/.test(s)) return 4;
-    if (/중대/.test(s) && !/비중대/.test(s)) return 3;
-    return 0;
+    return /사망|생명/.test(s) ? 4 : 3;
   };
   const maxRowRank = c.adrRows.reduce((m, r) => Math.max(m, rowRank(r.sae)), 0);
   if (maxRowRank >= 3) return Math.max(maxRowRank, c.severityRank > 3 ? c.severityRank : 3);
@@ -827,13 +826,13 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       }
       // 묶은 진단의 중대성은 증상들 중 가장 무거운 값을 따른다.
       const saeRank = (sae: string) => {
-        const s = sae.trim();
-        if (!s) return 0;
+        const s = seriousText(sae);
+        // 읽지 못한 문구는 비중대보다 앞세워 합칠 때 사라지지 않게 한다.
+        if (!s) return !sae.trim() ? 0 : saeKind(sae) === 'non-serious' ? 1 : 1.5;
         if (/사망/.test(s)) return 5;
         if (/생명위협/.test(s)) return 4;
         if (/장애|기형/.test(s)) return 3;
-        if (/중대/.test(s) && !/비중대/.test(s)) return 2;
-        return 1;
+        return 2;
       };
       const merged: AdrRow = {
         ...matched[0],

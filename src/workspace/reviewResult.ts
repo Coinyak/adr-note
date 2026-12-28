@@ -24,6 +24,7 @@ import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
+import { isKeptValue } from '../utils/kaersValues';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
@@ -104,7 +105,7 @@ export function applyReviewResponse(
     // AI 평가에서는 본문 추정 호전 여부를 점수·차단·모순 경고 근거로 쓰지 않고,
     // 표가 미회복이 아닐 때만 본문 호전 기록으로 '근거가 없습니다' 경고 생략에만 참고한다.
     const authDechallenge = deriveCaseFactsWithSources(working)?.authoritativeFacts.dechallengeImproved ?? null;
-    const allRecovered = working.adrRows.length > 0 && working.adrRows.every((row) => isPositiveRecoveryOutcome(row.outcome));
+    const allRecovered = working.adrRows.length > 0 && working.adrRows.every((row) => !isKeptValue('outcome', row.outcome) && isPositiveRecoveryOutcome(row.outcome));
     const hasUnrecoveredRow = working.adrRows.some((row) => parseOutcomeState(row.outcome) === false);
     const effective = authDechallenge !== null ? authDechallenge : (allRecovered ? true : undefined);
     const narrativeFacts = effective === undefined && !hasUnrecoveredRow ? deriveClinicalFacts(working) : null;

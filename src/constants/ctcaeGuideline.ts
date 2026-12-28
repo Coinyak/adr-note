@@ -1,3 +1,4 @@
+import { saeKind } from '../utils/kaersValues';
 export const CTCAE_VERSION = 'v6.0';
 export const CTCAE_RELEASE_DATE = '2025-07-22';
 export const CTCAE_MEDDRA_VERSION = 'MedDRA v28.0';
@@ -169,9 +170,9 @@ export function deriveSaeStatus(
 ): SaeStatus {
   if (seriousEvidence) return 'serious';
   if (rows.length === 0) return 'unconfirmed';
-  const values = rows.map(row => (row.sae ?? '').trim());
-  if (values.some(value => value && value !== '비중대' && /중대|사망|생명|장애|기형|입원/.test(value))) return 'serious';
-  if (values.every(value => value === '비중대')) return 'non-serious';
+  const kinds = rows.map(row => saeKind(row.sae));
+  if (kinds.includes('serious')) return 'serious';
+  if (kinds.every(kind => kind === 'non-serious')) return 'non-serious';
   return 'unconfirmed';
 }
 

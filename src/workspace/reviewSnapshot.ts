@@ -4,6 +4,7 @@ import type { AdrCase, EditQuestionItem, ReportConfig } from '../types/adr';
 import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { deriveDechallengeImproved } from '../domain/evalChecklist';
+import { isKeptValue } from '../utils/kaersValues';
 import { deriveHasStopped } from '../domain/temporalFacts';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 
@@ -160,7 +161,9 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
   if (q.slot === 'sae' && q.targetAdr) {
     const row = findUniqueRow(c.adrRows, q.targetAdr);
     if (!row || !('sae' in row)) return false;
-    const current = normalizedText((row as AdrCase['adrRows'][number]).sae);
+    const sae = (row as AdrCase['adrRows'][number]).sae;
+    if (isKeptValue('sae', sae)) return null;
+    const current = normalizedText(sae);
     const answer = normalizedText(q.selectedOption);
     return current && answer ? current === answer : null;
   }
@@ -168,7 +171,7 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const row = findUniqueRow(c.suspectRows, q.targetDrug);
     if (!row) return false;
     const action = normalizedText(row.action);
-    if (!action) return null;
+    if (!action || isKeptValue('action', row.action)) return null;
     if (q.answerValue.value === 'continued') return action !== '투여중지' && action !== '용량감소';
     if (q.answerValue.value === 'stopped') return action === '투여중지';
     if (q.answerValue.value === 'reduced') return action === '용량감소';
@@ -177,7 +180,7 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const row = findUniqueRow(c.suspectRows, q.targetDrug);
     if (!row || !('rechallenge' in row)) return false;
     const rechallenge = normalizedText((row as AdrCase['suspectRows'][number]).rechallenge);
-    if (!rechallenge) return null;
+    if (!rechallenge || isKeptValue('rechallenge', rechallenge)) return null;
     return q.answerValue.value === 'yes' ? /재투여함/.test(rechallenge) : /재투여하지\s*않/.test(rechallenge);
   }
   if ((q.slot === 'dechallenge' || q.slot === 'dechallenge_result') && q.answerValue?.kind === 'dechallenge') {

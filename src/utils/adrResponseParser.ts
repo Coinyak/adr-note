@@ -15,7 +15,6 @@ import type {
 import { isPlaceholderText, isUnknownText } from './casePlaceholder';
 import { parseClearedCells, type ClearedCell } from './clearedCells';
 import { hyphenateCompactDate } from './dateValidation';
-import { drugKeyForRow } from '../domain/verification/numericEvidence';
 import { repairJsonStrings } from './jsonStringRepair';
 import { normalizeModelText } from './modelText';
 export { normalizeModelText, repairJsonStrings };
@@ -393,16 +392,6 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     if (Object.values(patient).some(Boolean)) data.patient = patient;
   }
 
-  /** 선택지 밖의 문장이라 읽지 못한 칸. AI가 비웠다고 표시했어도 비운 칸으로 보지 않는다. */
-  const unread: string[] = [];
-  const cellKey = ({ table, row, field }: ClearedCell) => [table, table === 'adrRows' ? normalizeModelText(row.trim()) : drugKeyForRow(row), field].join('|');
-  const readOption = (normalize: typeof normalizeOutcome, raw: unknown, label: string, cell: ClearedCell): string => {
-    const before = warnings.length;
-    const value = normalize(raw, warnings, `${label} "${cell.row}"`);
-    if (warnings.length > before) unread.push(cellKey(cell));
-    return value;
-  };
-
   if (Array.isArray(obj.adrRows)) {
     const rows: AdrRow[] = [];
     for (const item of obj.adrRows) {
@@ -418,8 +407,8 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         endDate: asTrimmedString(r.endDate),
         ...(endTime ? { endTime } : {}),
         timeNote: asTrimmedString(r.timeNote),
-        outcome: readOption(normalizeOutcome, r.outcome, '이상반응', { table: 'adrRows', row: term, field: 'outcome' }),
-        sae: readOption(normalizeSae, r.sae, '이상반응', { table: 'adrRows', row: term, field: 'sae' }),
+        outcome: normalizeOutcome(r.outcome),
+        sae: normalizeSae(r.sae),
         action: asTrimmedString(r.action),
       });
     }
@@ -453,8 +442,8 @@ function cleanOptionalField(v: unknown): string {
         ...(endTime ? { endTime } : {}),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: readOption(normalizeDrugAction, r.action, '의심약', { table: 'suspectRows', row: drug, field: 'action' }),
-        rechallenge: readOption(normalizeRechallenge, r.rechallenge, '의심약', { table: 'suspectRows', row: drug, field: 'rechallenge' }),
+        action: normalizeDrugAction(r.action),
+        rechallenge: normalizeRechallenge(r.rechallenge),
         lot: asTrimmedString(r.lot),
       });
     }
@@ -483,13 +472,13 @@ function cleanOptionalField(v: unknown): string {
         ...(endTime ? { endTime } : {}),
         indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
-        action: readOption(normalizeDrugAction, r.action, '병용약', { table: 'concomRows', row: drug, field: 'action' }),
+        action: normalizeDrugAction(r.action),
         note: asTrimmedString(r.note),
       });
     }
     if (rows.length > 0) data.concomRows = rows;
   }
-  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells).filter((cell) => !unread.includes(cellKey(cell)));
+  if (Array.isArray(obj.clearedCells)) data.clearedCells = parseClearedCells(obj.clearedCells);
 
   if (obj.causality && typeof obj.causality === 'object' && !Array.isArray(obj.causality)) {
     const c = obj.causality as Record<string, unknown>;
@@ -516,8 +505,8 @@ function cleanOptionalField(v: unknown): string {
           kor: asTrimmedString(pr.kor) || '미평가',
           naranjo: asTrimmedString(pr.naranjo) || '미평가',
           ctcae: asTrimmedString(pr.ctcae) || '미평가',
-          sae: normalizeSae(pr.sae, warnings, `이상반응 "${term}"`),
-          outcome: normalizeOutcome(pr.outcome, warnings, `이상반응 "${term}"`),
+          sae: normalizeSae(pr.sae),
+          outcome: normalizeOutcome(pr.outcome),
           naranjoItems: parseChecklistItems(pr.naranjoItems),
           korItems: parseChecklistItems(pr.korItems),
         });

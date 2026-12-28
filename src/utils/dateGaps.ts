@@ -1,3 +1,4 @@
+import { isKeptValue, seriousText } from './kaersValues';
 import type { AdrCase, AdrRow, EditQuestionItem, EditQuestionOption, SuspectRow } from '../types/adr';
 import { KAERS_OUTCOMES } from '../constants/kaers';
 import { isPlaceholderText } from './casePlaceholder';
@@ -191,7 +192,7 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
   }
 
   for (const { row, index } of adrs) {
-    if ((row.outcome ?? '').trim() === '치명적(사망)' && !(row.sae ?? '').includes('사망')) {
+    if ((row.outcome ?? '').trim() === '치명적(사망)' && !seriousText(row.sae).includes('사망')) {
       issues.push({ kind: 'death_sae', adrIndex: index, term: row.term.trim(), sae: row.sae.trim() });
     }
   }
@@ -204,7 +205,8 @@ function questionOptionsForGap(kind: DateRowKind, field: DateField, index: numbe
     { label: '날짜 입력', value: '날짜 입력', focusTargetAriaLabel: ariaLabel(kind, field, index) },
   ];
   if (kind === 'suspect' && field === 'endDate') {
-    if (!/(?:중단|중지)/.test(((row as SuspectRow).action ?? '').trim())) {
+    const action = ((row as SuspectRow).action ?? '').trim();
+    if (isKeptValue('action', action) || !/(?:중단|중지)/.test(action)) {
       options.push({ label: '현재까지 복용 중', value: '현재까지 복용 중', resolution: 'not_applicable' });
     }
   } else if (kind === 'adr' && field === 'endDate') {

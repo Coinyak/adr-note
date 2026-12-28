@@ -1,3 +1,4 @@
+import { isKeptValue, type KaersField } from '../utils/kaersValues';
 import { CTCAE_V6_GENERAL_GRADES } from '../constants/ctcaeGuideline';
 import type { AdrCase } from '../types/adr';
 import { isPlaceholderText } from './adrUpdate';
@@ -14,6 +15,8 @@ export const SAE_CRITERIA_LABELS: string[] = [
   '④ 선천적 기형 또는 이상',
   '⑤ 기타 의학적으로 중요한 상태',
 ];
+
+const optionOnly = (field: KaersField, value?: string) => (isKeptValue(field, value) ? '' : value || '');
 
 export interface CaseSummaryContext {
   suspectNames: string;
@@ -49,9 +52,10 @@ export function extractCaseContext(c?: AdrCase): CaseSummaryContext {
     adrNames: realAdrs.map((a) => a.term).join(', ') || '이상반응',
     concomNames: realConcoms.map((x) => x.drug.split('(')[0].trim()).join(', '),
     concomNote: realConcoms.map((x) => x.note).filter(Boolean).join('; '),
-    firstAction: realSuspects[0]?.action || '',
-    rechallengeText: realSuspects[0]?.rechallenge || '',
-    outcomeText: realAdrs.map((a) => a.outcome).filter(Boolean).join(', '),
+    // 규칙 계산의 문항 설명에는 선택지로 읽히지 않는 문구를 끼워 넣지 않는다.
+    firstAction: optionOnly('action', realSuspects[0]?.action),
+    rechallengeText: optionOnly('rechallenge', realSuspects[0]?.rechallenge),
+    outcomeText: realAdrs.map((a) => optionOnly('outcome', a.outcome)).filter(Boolean).join(', '),
     adrActionText: realAdrs.map((a) => a.action).filter(Boolean).join(', '),
     evidenceSources: (() => {
       const norm = (value: string) => (value || '')
