@@ -3,14 +3,8 @@ import type { PairEval } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { gradeStatusLabel, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
+import { saeKind } from '../utils/kaersValues';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
-
-function formatShortSae(sae: string): string {
-  const trimmed = (sae || '').trim();
-  if (!trimmed) return '-';
-  if (/비중대|non[- ]?serious/i.test(trimmed)) return '비중대';
-  return trimmed;
-}
 
 /** 접힌 쌍별 평가 행 하나. 선택한 평가 도구만 등급 칩과 펼친 상세에 표시한다. */
 export const PairEvalListItem: React.FC<{
@@ -21,7 +15,7 @@ export const PairEvalListItem: React.FC<{
   onToggle: (index: number) => void;
   onSelectWho?: (pairId: string, who: string | null) => void;
 }> = ({ pe, origIdx, isOpen, tools, onToggle, onSelectWho }) => {
-  const isSerious = /중대|serious|입원|사망|생명/i.test(pe.sae) && !/비중대/i.test(pe.sae);
+  const isSerious = saeKind(pe.sae) === 'serious';
   return (
     <div className={`pair-eval-item ${isOpen ? 'open' : ''}`}>
       <button
@@ -36,7 +30,7 @@ export const PairEvalListItem: React.FC<{
             {tools.who && <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>}
             {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>}
             {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
-            <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
+            <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{pe.sae?.trim() || '-'}</span>
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
             )}

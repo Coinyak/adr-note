@@ -5,6 +5,7 @@ import { runReview } from '../../evals/seriousness/harness';
 import { A4AdrTable } from '../components/a4/A4AdrTable';
 import { A4ConcomTable } from '../components/a4/A4ConcomTable';
 import { A4SuspectTable } from '../components/a4/A4SuspectTable';
+import { PairEvalListItem } from '../components/PairEvalListItem';
 import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { KAERS_SAE_OPTS } from '../constants/kaers';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
@@ -230,6 +231,26 @@ describe('중대성 상태', () => {
   test('공식 선택지를 빠짐없이 적었다', () => {
     expect(official.map(([value]) => value).sort()).toEqual([...KAERS_SAE_OPTS].sort());
   });
+  test.each([
+    ['비중대 아님', '비중대 아님', false],
+    ['non-serious unknown', 'non-serious unknown', false],
+    ['입원하지 않음', '입원하지 않음', false],
+    ['미상', '미상', false],
+    ['중대 (생명위험)', '중대 (생명위험)', true],
+    ['중대 (생명위협)', '중대 (생명위협)', true],
+    ['비중대', '비중대', false],
+    ['   ', '-', false],
+  ])('접힌 평가의 중대성 칩 "%s"는 "%s"로 보인다', (sae, label, serious) => {
+    render(<PairEvalListItem
+      pe={{ id: 'synthetic', term: '발진', drug: '합성약 A', who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', sae, outcome: '' }}
+      origIdx={0}
+      isOpen={false}
+      tools={{ who: false, kor: false, naranjo: false, ctcae: false }}
+      onToggle={() => {}}
+    />);
+    expect(screen.getByText(label).classList.contains('serious')).toBe(serious);
+  });
+
   test.each([
     ...official,
     ['중대', 'serious'], ['입원', 'serious'], ['생명을 위협함', 'serious'],
