@@ -75,6 +75,20 @@ describe('표 밖 쌍과 사례 대표', () => {
 describe('표를 고친 뒤의 표 밖 쌍', () => {
   const start = () => review([ai(), ai({ term: '간수치 상승', who: CERTAIN })]);
 
+  test.each([
+    ['약 추가', { suspectRows: [suspect(), suspect('합성약 B')] }],
+    ['이상반응 추가', { adrRows: [adr(), adr('두통')] }],
+  ])('%s: 표 밖 AI 쌍을 복사와 대표 평가에 남긴다', async (_name, patch) => {
+    const c = await review([ai({ term: '간수치 상승', who: CERTAIN })]);
+    const edited = { ...c, ...patch };
+    const offTableLine = line('합성약 A', '간수치 상승', CERTAIN);
+    expect.soft(listed(edited)).toContain(offTableLine);
+    const next = await recalculate(edited);
+    expect.soft(pairOf(next, '합성약 A', '간수치 상승')).toMatchObject({ who: CERTAIN, aiWho: CERTAIN });
+    expect.soft(next.evalSummary.who).toBe(CERTAIN);
+    expect.soft(listed(next)).toContain(offTableLine);
+  });
+
   test('이상반응 행을 지우면 옛 표 밖 쌍이 남아 사례를 정하지 않는다', async () => {
     const next = await recalculate(await start(), { adrRows: [] });
     expect(pairOf(next, '합성약 A', '간수치 상승')).toBeUndefined();

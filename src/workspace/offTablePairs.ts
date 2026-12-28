@@ -26,6 +26,19 @@ export function tableNamesOf(c: AdrCase, normalize: (value: string) => string) {
   return { terms, drugs, key: JSON.stringify([terms, drugs]) };
 }
 
+/** 저장 당시의 약·이상반응 이름이 모두 남아 있으면 표 밖 쌍을 이어 쓴다. */
+export function retainsTableNames(saved: string | undefined, current: ReturnType<typeof tableNamesOf>): boolean {
+  if (saved === undefined || saved === current.key) return true;
+  try {
+    const previous: unknown = JSON.parse(saved);
+    return Array.isArray(previous) && previous.length === 2
+      && Array.isArray(previous[0]) && previous[0].every((name) => current.terms.includes(name))
+      && Array.isArray(previous[1]) && previous[1].every((name) => current.drugs.includes(name));
+  } catch {
+    return false;
+  }
+}
+
 export function splitOffTablePairs(
   c: AdrCase,
   pairs: readonly PairEval[],
@@ -37,16 +50,14 @@ export function splitOffTablePairs(
   const fits = (pair: PairEval) => terms.some(([key]) => key === normalize(pair.term))
     && (pair.drug ? Boolean(findDrug(normalize(pair.drug))) : singleSuspect);
   const aiTerms = new Set(pairs.filter(isFreshAiPair).map((pair) => normalize(pair.term)));
-  const tableNames = tableNamesOf(c, normalize).key;
+  const tableNames = tableNamesOf(c, normalize);
   const rowPairs: PairEval[] = [];
   const offTable: PairEval[] = [];
   for (const pair of pairs) {
     if (fits(pair)) {
       rowPairs.push(pair);
     } else if (isOffTablePair(pair)) {
-      // 새 답이 아닌 표 밖 쌍은 표 이름이 그대로일 때만 잇는다. 행 쌍이 행과 함께 지워지는 것과 같다.
-      const unchanged = pair.tableNames === undefined || pair.tableNames === tableNames;
-      if (unchanged && (isFreshAiPair(pair) || isLockedPair(pair))) offTable.push(pair);
+      if (retainsTableNames(pair.tableNames, tableNames) && (isFreshAiPair(pair) || isLockedPair(pair))) offTable.push(pair);
     } else if (!isFreshAiPair(pair)) {
       rowPairs.push(pair);
     } else {
@@ -58,7 +69,7 @@ export function splitOffTablePairs(
       else offTable.push(pair);
     }
   }
-  return { rowPairs, offTable, tableNames };
+  return { rowPairs, offTable, tableNames: tableNames.key };
 }
 
 /** 표 밖 쌍은 규칙 계산 없이 AI가 쓴 값과 평가자 잠금만 담는다. */

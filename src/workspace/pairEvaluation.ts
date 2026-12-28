@@ -12,7 +12,7 @@ import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
 import { summaryConflict } from '../domain/summaryValidity';
 import { resolvePairScale } from './pairScale';
-import { offTablePairEval, splitOffTablePairs, tableNamesOf } from './offTablePairs';
+import { offTablePairEval, retainsTableNames, splitOffTablePairs, tableNamesOf } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
 import { NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
 import {
@@ -178,10 +178,11 @@ function hasPairSpecificTestPositive(
 
 /** 지금 문서가 말하는 쌍. 표의 행 쌍과 AI가 적은 표 밖 쌍이며, 지운 행이나 이름이 바뀐 표의 옛 평가는 뺀다. */
 export function listedPairEvals(c: AdrCase): PairEval[] {
-  const { terms, drugs, key } = tableNamesOf(c, normalizePairPart);
+  const tableNames = tableNamesOf(c, normalizePairPart);
+  const { terms, drugs } = tableNames;
   const hasSuspect = c.suspectRows.some((row) => !isPlaceholderText(row.drug));
   return (c.evalSummary.pairEvals ?? []).filter((pair) => {
-    if (isOffTablePair(pair)) return pair.tableNames === undefined || pair.tableNames === key;
+    if (isOffTablePair(pair)) return retainsTableNames(pair.tableNames, tableNames);
     const drug = normalizePairPart(pair.drug || '');
     return terms.includes(normalizePairPart(pair.term || '')) && (drug ? drugs.includes(drug) : !hasSuspect);
   });
