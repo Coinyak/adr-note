@@ -6,7 +6,6 @@ import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
   isCloudPhiConfirmNeeded,
-  isCloudRecipientNeedingConfirmation,
   resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { resolveEffectiveProviderConfig } from '../utils/stageEffort';
@@ -84,7 +83,7 @@ interface PreparedChatSend {
   allowCloudImages: boolean;
   caseId?: string;
   authorizeAttempt: ReturnType<typeof createPhiAttemptGate>;
-  /** 이 요청에서 이미 허용했거나 확인이 필요 없는 수신처만 통과시킨다. 새 확인 창은 띄우지 않는다. */
+  /** 이 요청에서 이미 보낸 수신처만 통과시킨다. 새 확인 창은 띄우지 않는다. */
   authorizeApprovedOnly: ReturnType<typeof createPhiAttemptGate>;
   proofread?: boolean;
   injectStreamReviewBrief: boolean;
@@ -110,7 +109,7 @@ export interface PreparedChatSessionSendOptions {
   reasoningEffort?: LlmConfig['reasoningEffort'];
   injectStreamReviewBrief: boolean;
   effortHint?: string;
-  /** 새 전송 확인이 필요한 수신처로는 보내지 않는다. */
+  /** 이 요청에서 아직 보내지 않은 수신처로는 보내지 않는다. */
   approvedOnly?: boolean;
 }
 
@@ -249,9 +248,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       allowCloudImages,
       caseId: opts.caseId,
       authorizeAttempt,
-      authorizeApprovedOnly: (attempt) => approved.has(recipientKey(attempt)) || !isCloudRecipientNeedingConfirmation(
-        llmConfig, attempt.provider, attempt.model, attempt.imagesBase64.length > 0,
-      ) ? authorizeAttempt(attempt) : Promise.resolve({ proceed: false }),
+      authorizeApprovedOnly: (attempt) => (approved.has(recipientKey(attempt)) ? authorizeAttempt(attempt) : Promise.resolve({ proceed: false })),
       proofread: opts.proofread,
       injectStreamReviewBrief: opts.injectStreamReviewBrief,
       effortHint: opts.effortHint,

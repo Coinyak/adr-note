@@ -52,6 +52,9 @@ describe('등급 다시 묻기', () => {
     ['보기를 그대로 옮긴 답', reply('Certain|Probable|Possible|Unlikely|Conditional|Unassessable')],
     ['등급 낱말을 품은 다른 말', reply('Impossible')],
     ['한글만 적은 답', reply('불가능함')],
+    ['부정한 답', reply('Not Possible')],
+    ['뒤에 다른 말이 붙은 답', reply('Possible 아님')],
+    ['괄호 안이 다른 등급인 답', reply('Possible (상당히 확실함)')],
     ['JSON이 아닌 답', 'Possible로 생각합니다.'],
     ['등급이 없는 답', '{"check":"x"}'],
     ['빈 답', ''],
@@ -103,6 +106,26 @@ describe('등급 다시 묻기', () => {
     expect(ask.mock.calls[0][0]).not.toContain('약: 합성약 A');
     expect(ask.mock.calls[0][0]).toContain('약: 합성약 B / 이상반응: 설사');
     expect(out.pairs.map((item) => item.who)).toEqual(['Probable (상당히 확실함)', 'Possible', 'Probable (상당히 확실함)']);
+  });
+
+  test.each([
+    ['같은 쌍에 서로 다른 등급', [{ drug: '합성약 B', reaction: '설사', who: 'Certain' }, { drug: '합성약 B', reaction: '설사', who: 'Possible' }]],
+    ['약 칸이 글이 아님', [{ drug: { toString: null }, reaction: '설사', who: 'Possible' }, null, 3]],
+  ])('%s인 답은 받지 않고 첫 답을 둔다', async (_name, answers) => {
+    const pairs = [pair('합성약 A', '발진', response), pair('합성약 B', '설사')];
+    const input = { ...one, rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']), pairs };
+    for (const list of [answers, [...answers].reverse()]) {
+      expect((await recheckGrades({ ...input, ask: async () => JSON.stringify({ pairs: list }) })).pairs).toEqual(pairs);
+    }
+  });
+
+  test('다른 쌍이 더 높아도 AI가 말한 사례 등급을 올리지 않는다', async () => {
+    const pairs = [pair('합성약 A', '발진', { ...response, who: 'Certain' }), pair('합성약 B', '설사')];
+    const out = await recheckGrades({
+      ...one, rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']), pairs, who: 'Probable',
+      ask: async () => JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Possible' }] }),
+    });
+    expect([out.pairs[1].who, out.who]).toEqual(['Possible', 'Probable']);
   });
 
   test('쌍 하나만 신호가 있어도 보고서에 쌍이 여럿이면 이름 없는 답을 붙이지 않는다', async () => {
@@ -218,13 +241,59 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
   });
 
   test('두 번 나오는 문장, 수치나 약 이름을 잃는 문장은 적용하지 않는다', () => {
-    const drugs = ['합성약 A', '아스피린(aspirin) 100mg'];
-    const twice = '같은 문장. 같은 문장.';
-    expect(applyOpinionSentences(twice, [{ before: '같은 문장.', after: '다른 문장.' }], drugs)).toBe(twice);
-    const text = '아스피린 3일 복용. 아스피린 탓이다.';
-    expect(applyOpinionSentences(text, [{ before: '아스피린 3일 복용.', after: '아스피린 복용.' }], drugs)).toBe(text);
-    expect(applyOpinionSentences(text, [{ before: '아스피린 탓이다.', after: '그 약 탓이다.' }], drugs)).toBe(text);
-    expect(applyOpinionSentences(text, [{ before: '아스피린 탓이다.', after: '아스피린 탓일 수 있다.' }], drugs)).toBe('아스피린 3일 복용. 아스피린 탓일 수 있다.');
+    const scope = { changed: [{ drug: '아스피린', term: '발진', from: 'Probable', to: 'Possible' }], pairs: [{ drug: '아스피린', term: '발진' }], drugs: ['아스피린(aspirin) 100mg'] };
+    const twice = 'Probable로 본다. Probable로 본다.';
+    expect(applyOpinionSentences(twice, [{ before: 'Probable로 본다.', after: 'Possible로 본다.' }], scope)).toBe(twice);
+    const text = '아스피린 3일 복용. 아스피린은 3일 만에 발진이 나서 Probable로 본다.';
+    const target = '아스피린은 3일 만에 발진이 나서 Probable로 본다.';
+    const fix = (after: string, before = target) => applyOpinionSentences(text, [{ before, after }], scope);
+    expect(fix('아스피린은 발진이 나서 Possible로 본다.')).toBe(text);
+    expect(fix('그 약은 3일 만에 발진이 나서 Possible로 본다.')).toBe(text);
+    expect(fix('아스피린은 3일 만에 발진이 났고 경과가 불분명해 Possible로 본다.')).toBe('아스피린 3일 복용. 아스피린은 3일 만에 발진이 났고 경과가 불분명해 Possible로 본다.');
+  });
+
+  test.each([
+    ['등급이 없는 임상 사실', '호흡곤란은 없었다.', '호흡곤란은 있었다.'],
+    ['문장의 일부인 임상 사실', '없었다', '있었다'],
+    ['여러 문장을 한꺼번에', '인과성은 Probable로 평가한다. 호흡곤란은 없었다.', '인과성은 Possible로 평가한다. 호흡곤란은 있었다.'],
+    ['처음보다 높은 등급', '인과성은 Probable로 평가한다.', '인과성은 Certain으로 평가한다.'],
+    ['등급을 뺀 문장', '인과성은 Probable로 평가한다.', '인과성을 평가한다.'],
+  ])('%s은 고치지 않는다', async (_name, target, after) => {
+    const text = '합성약 A 투여 뒤 발진이 생겼다. 인과성은 Probable로 평가한다. 호흡곤란은 없었다.';
+    expect((await run(sentences(after, target), { opinion: text })).out.opinion).toBe(text);
+  });
+
+  test('쌍이 여럿이면 바뀐 쌍을 가리키는 문장만 고친다', async () => {
+    const text = '합성약 A에 의한 발진은 Probable로 평가한다. 합성약 B에 의한 설사는 Probable로 평가한다. 종합하면 Probable로 평가한다.';
+    const fix = JSON.stringify({ sentences: ['합성약 A에 의한 발진은', '합성약 B에 의한 설사는', '종합하면'].map((head) => (
+      { before: `${head} Probable로 평가한다.`, after: `${head} Possible로 평가한다.` })) });
+    const { out } = await run(fix, {
+      opinion: text,
+      rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']),
+      pairs: [pair('합성약 A', '발진', response), pair('합성약 B', '설사')],
+    }, JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Possible' }] }));
+    expect(out.opinion).toBe(text.replace('설사는 Probable', '설사는 Possible'));
+  });
+
+  test('사례 등급만 내려가도 의견의 처음 등급을 고친다', async () => {
+    const low = [pair('합성약 A', '발진', { who: 'Possible' })];
+    const { out } = await run(sentences('중단 후 호전되어 Possible로 평가한다.'), { pairs: low, who: 'Probable' });
+    expect([out.who, out.pairs[0], out.opinion]).toEqual(['Possible', low[0], opinion.replace('Probable', 'Possible')]);
+  });
+
+  test('순위가 같은 다른 등급은 더 낮은 답이 아니므로 받지 않는다', async () => {
+    const low = [pair('합성약 A', '발진', { who: 'Possible' })];
+    const { out } = await run(null, { pairs: low, who: 'Probable' }, reply('Conditional'));
+    expect([out.who, out.pairs[0], out.opinion]).toEqual(['Probable', low[0], opinion]);
+  });
+
+  test('모든 쌍이 똑같이 바뀌었으면 쌍을 적지 않은 결론 문장도 고친다', async () => {
+    const text = '두 이상반응 모두 시간관계가 맞는다. 종합하면 Probable로 평가한다.';
+    const fix = sentences('종합하면 Possible로 평가한다.', '종합하면 Probable로 평가한다.');
+    const answer = (second: string) => JSON.stringify({ pairs: [{ drug: '합성약 A', reaction: '발진', who: 'Possible' }, { drug: '합성약 A', reaction: '설사', who: second }] });
+    const extra = { opinion: text, rows: rows(['합성약 A'], ['발진', '설사']), pairs: [pair('합성약 A', '발진'), pair('합성약 A', '설사')] };
+    expect((await run(fix, extra, answer('Possible'))).out.opinion).toBe(text.replace('Probable', 'Possible'));
+    expect((await run(fix, extra, answer('Unlikely'))).out.opinion).toBe(text);
   });
 
   test('쌍이 여럿이면 바뀐 쌍의 약과 이상반응을 적는다', async () => {

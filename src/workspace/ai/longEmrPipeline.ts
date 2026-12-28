@@ -402,9 +402,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   ]);
   // 문항과 등급이 어긋난 답은 검증 전에 그 등급만 다시 묻는다.
   let recheckCalls = 0;
+  const cited = citedParagraphs(spans, timeline);
   ({ pairs: aiPairs, who: aiWho = '', opinion } = await recheckGrades({
-    source: sentText,
-    cited: citedParagraphs(spans, timeline),
+    // 다른 단계처럼 상한을 넘는 글은 통째로 보내지 않는다. 그때는 묻지 않고 첫 답을 둔다.
+    source: (cited || sentText).length <= (input.wholeSourceMaxChars ?? WHOLE_SOURCE_MAX_CHARS) ? sentText : '',
+    cited,
     pairs: aiPairs,
     who: aiWho,
     opinion,

@@ -70,6 +70,21 @@ describe('두 리뷰 경로의 등급 다시 묻기', () => {
     expect(result!.violations.filter((item) => item.code === 'V5')).toEqual([]);
   });
 
+  test.each([['상한 안이면 전체 원문으로 묻고', 32_000, 1], ['상한을 넘으면 묻지 않는다', 1_000, 0]])('인용이 원문과 맞지 않을 때 %s', async (_name, wholeSourceMaxChars, asked) => {
+    const doc = indexEmrLocal(long, 'recheck_limit');
+    const prompts: string[] = [];
+    await runLongEmrPipeline({
+      rawEmr: long, caseId: 'recheck_limit', reportConfig: DEFAULT_REPORT_CONFIG,
+      doc, spans: doc.spans, annotations: doc.annotations, skipLiterature: true, enableChunkMap: false, wholeSourceMaxChars,
+      callAi: async (prompt, { stage }) => {
+        if (stage === 'recheck') { prompts.push(prompt); return '{"who":"Probable"}'; }
+        return JSON.stringify(stage === 'opinion' ? { opinion: OPINION, pairs: [PAIR] } : answer());
+      },
+    });
+    expect(prompts).toHaveLength(asked);
+    if (asked) expect(prompts[0]).toContain('의무기록:\n');
+  });
+
   test('다시 묻는 요청이 실패해도 리뷰는 첫 답으로 끝난다', async () => {
     for (const raw of [source, long]) {
       const result = await runReview(caseOf(raw), async (request) => {
@@ -128,7 +143,7 @@ afterEach(() => {
 });
 
 describe('다시 묻기는 새 전송 확인 창을 띄우지 않는다', () => {
-  test('첫 요청을 받은 AI가 실패해 확인이 필요한 AI로 넘어가야 하면 보내지 않는다', async () => {
+  test.each([['확인이 필요한', true], ['확인을 꺼 둔', false]])('첫 요청을 받은 AI가 실패해 %s 다른 AI로 넘어가야 하면 보내지 않는다', async (_name, confirmPhiBeforeSend) => {
     (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     let localFails = false;
     const external: unknown[] = [];
@@ -139,7 +154,7 @@ describe('다시 묻기는 새 전송 확인 창을 띄우지 않는다', () => 
       else if (localFails) throw 'Ollama 오류 (503)';
       return { reply: '```adr-update\n{"opinion":"합성 의견"}\n```', providerUsed: 'x', phiMasked: false };
     });
-    const { result } = renderHook(() => usePhiGate({ llmConfig: config, providerStatuses: statuses }));
+    const { result } = renderHook(() => usePhiGate({ llmConfig: { ...config, confirmPhiBeforeSend }, providerStatuses: statuses }));
     await act(async () => {
       const first = await result.current.callAiWithAdrJsonRetry({ systemPrompt: 'S', userPrompt: 'P', patientNames: [], injectStreamReviewBrief: true });
       localFails = true;

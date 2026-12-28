@@ -5,7 +5,7 @@
  */
 import { isSinglePairCase, WHO_UMC_CRITERIA_RULE } from '../../domain/causalityScoring';
 import { gradeRecheckSignals } from '../../domain/gradeRecheckSignals';
-import { extractExplicitOpinionWhoKey } from '../../domain/opinionGradeContext';
+import { extractExplicitOpinionWhoKey, koreanWhoKey } from '../../domain/opinionGradeContext';
 import { extractWhoKey } from '../../domain/evalChecklistOpinion';
 import { deriveRechallengeRecurred } from '../../domain/temporalFacts';
 import type { AdrCase, CausalityChecklistItem } from '../../types/adr';
@@ -194,11 +194,11 @@ export function buildGradeRecheckPrompt(input: {
   ].join('\n');
 }
 
-/** 영문 등급 낱말이 하나만 있는 값만 읽는다. 보기를 그대로 옮긴 답과 `Impossible`·`불가능함`처럼 낱말을 품은 말은 읽지 않는다. */
+/** `Possible`이나 `Possible (가능함)`처럼 등급 하나만 적은 값만 읽는다. 다른 말이 붙은 답(`Not Possible`, 보기를 옮긴 답)은 읽지 않는다. */
 function readGrade(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const words = new Set((value.match(new RegExp(`\\b(?:${GRADES})\\b`, 'gi')) ?? []).map((word) => word.toLowerCase()));
-  return words.size === 1 ? extractWhoKey([...words][0]) : null;
+  const [, word, name] = (typeof value === 'string' ? value.trim() : '').match(new RegExp(`^(${GRADES})(?:\\s*\\(([^()]*)\\))?$`, 'i')) ?? [];
+  const grade = word ? extractWhoKey(word) : null;
+  return grade && (name === undefined || koreanWhoKey(name) === grade) ? grade : null;
 }
 
 export function parseGradeRecheckReply(reply: string, targets: readonly RecheckTarget[], onlyPair: boolean): Map<number, string> {
@@ -210,16 +210,23 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
     if (grade) grades.set(targets[0].index, grade);
     return grades;
   }
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const disputed = new Set<number>();
   for (const entry of Array.isArray(parsed.pairs) ? parsed.pairs : []) {
     const record = (entry ?? {}) as Record<string, unknown>;
-    const term = normalizePairPart(String(record.reaction ?? record.term ?? ''));
-    const drug = String(record.drug ?? '');
+    const term = normalizePairPart(text(record.reaction ?? record.term));
+    const drug = text(record.drug);
     const sameTerm = targets.filter((target) => normalizePairPart(target.pair.term) === term);
     const exact = sameTerm.filter((target) => normalizePairPart(target.pair.drug) === normalizePairPart(drug));
     const matched = exact.length ? exact : sameTerm.filter((target) => drug && sameDrug(target.pair.drug, drug));
     const grade = readGrade(record.who);
-    if (grade && matched.length === 1) grades.set(matched[0].index, grade);
+    if (!grade || matched.length !== 1) continue;
+    const { index } = matched[0];
+    if ((grades.get(index) ?? grade) !== grade) disputed.add(index);
+    grades.set(index, grade);
   }
+  // 같은 쌍에 서로 다른 등급을 답했으면 어느 쪽도 받지 않는다.
+  disputed.forEach((index) => grades.delete(index));
   return grades;
 }
 
@@ -252,30 +259,29 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   const answer = parseGradeRecheckReply(reply, targets, onlyPair);
 
   const pairs = [...input.pairs];
-  const lowered: Array<{ first: string; next: string }> = [];
+  const lowered: ChangedGrade[] = [];
   for (const target of targets) {
     const next = answer.get(target.index);
     const own = extractWhoKey(target.pair.who ?? '');
     const first = own ?? target.grade;
-    if (!next || rankOf(next) > rankOf(first)) continue;
+    if (!next || (next !== first && rankOf(next) >= rankOf(first))) continue;
     // 사례 등급만 높았던 답은 쌍 등급이 같아도 그 사례 등급을 내린다.
-    if (rankOf(next) < rankOf(target.grade)) lowered.push({ first: target.grade, next });
+    if (rankOf(next) < rankOf(target.grade)) lowered.push({ drug: target.pair.drug, term: target.pair.term, from: target.grade, to: next });
     if (next !== first) pairs[target.index] = { ...pairs[target.index], who: next, aiFirstWho: first };
   }
   let who = input.who;
   const top = extractWhoKey(input.who ?? '');
-  if (top && lowered.some((item) => item.first === top)) {
+  if (top && lowered.some((item) => item.from === top)) {
     const remaining = pairs.map((pair) => extractWhoKey(pair.who ?? '')).reduce(higherOf, null);
-    who = onlyPair ? lowered[0].next : remaining ?? input.who;
+    // 사례 등급은 내리기만 한다. 다른 쌍이 더 높아도 AI가 말한 사례 등급을 올리지 않는다.
+    who = onlyPair ? lowered[0].to : remaining && rankOf(remaining) < rankOf(top) ? remaining : input.who;
   }
-  const changed: ChangedGrade[] = pairs.flatMap((pair, index) => (pair === input.pairs[index] ? []
-    : [{ drug: pair.drug, term: pair.term, from: extractWhoKey(pair.aiFirstWho ?? '')!, to: extractWhoKey(pair.who ?? '')! }]));
   let opinion = input.opinion;
   // 옛 등급이 적혀 있지 않으면 표와 어긋나는 것이 없으므로 요청하지 않는다.
-  if (namesOldGrade(opinion, changed)) {
-    const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed, onlyPair, reason: reply }), 'opinion');
+  if (namesOldGrade(opinion, lowered)) {
+    const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed: lowered, onlyPair, reason: reply }), 'opinion');
     const drugs = [...input.rows.suspectRows, ...input.rows.concomRows, ...pairs].map((row) => row.drug);
-    if (fix) opinion = correctOpinion(opinion, fix, drugs);
+    if (fix) opinion = correctOpinion(opinion, fix, { changed: lowered, pairs, drugs });
   }
   return { pairs, who, opinion };
 }
