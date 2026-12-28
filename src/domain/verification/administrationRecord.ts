@@ -31,10 +31,9 @@ export interface AdministrationRecords {
    * 처방만 있고 투여 기록이 없는 약인지 본다. 같은 시기에 다른 약의 투여 기록도 없으면 투여 기록을 빼고 붙여 넣은
    * 원문으로 보고 묻지 않는다. 보류·거부 기록이 있는 약(`refused`)은 다른 약과 견주지 않는다.
    */
-  orderedWithoutRecord(drug: string, orderSpanIds: readonly string[], refused: boolean): boolean;
+  orderedWithoutRecord(drug: string, refused: boolean): boolean;
 }
 
-const idOf = (span: SpanLike) => String(span.spanId ?? span.span_id ?? '');
 const verdictsOf = (line: string, words: RegExp) => [...line.matchAll(words)].map((match) => judgeMention(line, match.index, match.index + match[0].length));
 const saysGiven = (line: string) => GIVEN_MARK_RE.test(line) || verdictsOf(line, GIVEN_RE).includes('confirmed');
 
@@ -47,11 +46,9 @@ function mayBeUsed({ text, ordered, charted }: ChartLine): boolean {
 
 /** 원문에 적힌 투여 기록을 모아 둔다. AI가 인용하지 않은 줄의 기록도 함께 본다. */
 export function readAdministrationRecords(spans: readonly SpanLike[]): AdministrationRecords {
-  const periods = new Map<string, string>();
   const lines: ChartLine[] = [];
   for (const span of spans) {
-    const period = span.eventDate || idOf(span);
-    periods.set(idOf(span), period);
+    const period = span.eventDate || String(span.spanId ?? span.span_id ?? '');
     for (const text of String(span.rawExcerpt ?? span.raw_excerpt ?? '').split(/\r?\n/)) {
       if (!text.trim()) continue;
       const last = lines[lines.length - 1];
@@ -62,15 +59,15 @@ export function readAdministrationRecords(spans: readonly SpanLike[]): Administr
   const sourceText = lines.map((line) => line.text).join('\n');
   const recorded = lines.filter(({ text, ordered }) => GIVEN_MARK_RE.test(text) || (!ordered && RE_TIME.test(text) && saysGiven(text)));
   return {
-    orderedWithoutRecord(drug, orderSpanIds, refused) {
-      const during = new Set(orderSpanIds.map((id) => periods.get(id)));
-      if (!refused && !recorded.some((line) => during.has(line.period))) return false;
+    orderedWithoutRecord(drug, refused) {
       const base = deriveKnownDrugs([{ drug }])[0] ?? drug;
       // 간호기록에는 `Vancomycin HCl`을 `vancomycin`처럼 줄여 적는다.
       const names = [base, ...(base.match(/^[a-z]{5,}(?=\s)/i) ?? []), ...buildDrugIdentityIndex({ sourceText, knownDrugs: [drug] }).knownMatchTerms];
       const own = lines.filter(({ text }) => names.some((name) => drugNameMatches(text, name)));
       // AI가 원문과 다른 이름을 적어 처방 줄에서 찾지 못하면 투여 기록도 찾을 수 없으므로 묻지 않는다.
-      if (!own.some((line) => line.ordered) || own.some((line) => saysGiven(line.text) || mayBeUsed(line))) return false;
+      const during = new Set(own.filter((line) => line.ordered).map((line) => line.period));
+      if (during.size === 0 || (!refused && !recorded.some((line) => during.has(line.period)))) return false;
+      if (own.some((line) => saysGiven(line.text) || mayBeUsed(line))) return false;
       return own.some(({ text }) => NOT_GIVEN_MARK_RE.test(text)) || !own.some(({ text, ordered }) => !ordered && STOPPED_RE.test(text));
     },
   };

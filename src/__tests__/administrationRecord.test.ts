@@ -76,6 +76,16 @@ describe('줄 머리표가 처방인 기록', () => {
     expect(notice(chart(GIVEN_OTHER), '신타감마', ORDER)).toBe('');
   });
 
+  test('인용이 없는 짧은 원문의 답도 원문에서 찾아 같은 기준으로 묻는다', () => {
+    const uncited = (source: string) => {
+      const { spans, annotations } = indexEmrLocal(source, 'uncited');
+      return verifySpanConTextGuard({ suspectRows: [{ drug: 'synthalpha' }], spans, annotations }).violations.map((item) => item.message).join();
+    };
+    expect(uncited(chart(GIVEN_OTHER))).toBe(ASK('synthalpha'));
+    expect(uncited(chart(GIVEN_OTHER, '[간호 11:15] synthalpha 10mg IV 투여함.'))).toBe('');
+    expect(uncited(chart('[간호 12:20] 안절부절못함.'))).toBe('');
+  });
+
   test('무관한 본문이 늘어나도 판정이 같다', () => {
     const extra = ['[간호 15:00] active하게 움직임. report 작성함.', '식사 절반 섭취함.'];
     expect(notice(chart(GIVEN_OTHER, ...extra), 'synthalpha', ORDER)).toBe(ASK('synthalpha'));

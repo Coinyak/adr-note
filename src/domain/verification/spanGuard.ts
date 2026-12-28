@@ -146,17 +146,20 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
   }
   const annotations = annotationMap(input.annotations);
   let records: ReturnType<typeof readAdministrationRecords> | undefined;
+  const orderedOnly = (drug: string, refused = false) => (records ??= readAdministrationRecords(input.spans ?? [])).orderedWithoutRecord(drug, refused);
   const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>(), uncited: new Set<string>() };
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[], rowIndex: number) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
     if (!rowKey.trim()) return;
     if (refs.length === 0) {
+      // 짧은 원문의 리뷰는 인용을 요구하지 않으므로 원문에서 직접 찾는다.
+      if (kind !== 'adr' && orderedOnly(rowKey)) unsure.administration.add(rowKey);
       if (input.citationsRequired) unsure.uncited.add(rowKey);
       warnings.push(`${rowKey}: 원문 스팬 근거가 연결되지 않았습니다.`);
       return;
     }
-    const cited: Array<{ spanId: string; text: string; lines: string; tag: AnnotationLike | undefined }> = [];
+    const cited: Array<{ text: string; lines: string; tag: AnnotationLike | undefined }> = [];
     const missing: VerificationViolation[] = [];
     // 문구를 하나라도 적은 행에서는 번호만 적은 인용을 근거로 세지 않는다.
     const quoted = refs.filter((ref) => (ref.quote ?? '').trim());
@@ -179,7 +182,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       } else {
         const lines = citedLines(text, quote);
         // 문단이 인용한 줄뿐이면 이미 그 줄을 분류한 결과다.
-        cited.push({ spanId, text, lines, tag: !span || lines.trim() === text.trim() ? annotations.get(spanId) : tagEmrSpan({ ...(span as EmrSpan), rawExcerpt: lines }) });
+        cited.push({ text, lines, tag: !span || lines.trim() === text.trim() ? annotations.get(spanId) : tagEmrSpan({ ...(span as EmrSpan), rawExcerpt: lines }) });
       }
     }
     if (cited.length === 0) {
@@ -192,10 +195,9 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     const basis = own.length > 0 ? own : cited;
     if (kind !== 'adr') {
       const statusOf = ({ tag }: (typeof cited)[number]) => tag?.adminStatus ?? tag?.admin_status ?? '';
-      const ordered = cited.filter((item) => statusOf(item) === 'ordered_only').map((item) => item.spanId);
       const notUsed = (item: (typeof cited)[number]) => item.tag?.temporality === 'scheduled_future' || ['held', 'not_administered'].includes(statusOf(item));
-      if (basis.every(notUsed) || (ordered.length > 0
-        && (records ??= readAdministrationRecords(input.spans ?? [])).orderedWithoutRecord(rowKey, ordered, basis.some(notUsed)))) {
+      // 투여한 줄을 인용했으면 이름이 달라 원문에서 못 찾은 것일 수 있으므로 묻지 않는다.
+      if (basis.every(notUsed) || (!cited.some((item) => statusOf(item) === 'administered') && orderedOnly(rowKey, basis.some(notUsed)))) {
         unsure.administration.add(rowKey);
       }
       return;
