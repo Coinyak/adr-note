@@ -4,6 +4,7 @@ import {
   resolveTemporalState,
 } from '../causalityRules';
 import { findAiRepairableSelfContradiction } from '../causalityScoring';
+import { deriveRechallengeRecurred } from '../temporalFacts';
 import { extractExplicitOpinionWhoKey } from '../opinionGradeContext';
 import type {
   Tier1AuditInput,
@@ -27,13 +28,27 @@ function gradeKey(grade?: string): GradeKey | null {
   return key && key in GRADE_RANK ? key as GradeKey : null;
 }
 
+/** 표의 재투여 칸이나 AI의 한국형 7번·Naranjo 4번이 재발을 적었는지. 의심약이 여럿이면 약마다 있어야 한다. */
+function recurrenceRecorded(input: Tier1AuditInput): boolean {
+  const scored = (items: readonly { label: string; score: number }[] | undefined, slot: number) =>
+    Boolean(items?.some((item) => Number.parseInt(item.label, 10) === slot && item.score > 0));
+  if (scored(input.aiKorItems, 7)) return true;
+  const name = (drug: unknown) => String(drug ?? '').trim().toLowerCase();
+  const fromRows = (input.suspectRows ?? []).filter((row) => deriveRechallengeRecurred(String(row.rechallenge ?? '')) === true);
+  const fromPairs = (input.aiPairs ?? []).filter((pair) => scored(pair.korItems, 7) || scored(pair.naranjoItems, 4));
+  const supported = [...fromRows, ...fromPairs].map((entry) => name(entry.drug));
+  const drugs = new Set((input.suspectRows?.length ? input.suspectRows : input.aiPairs ?? []).map((entry) => name(entry.drug)));
+  return drugs.size <= 1 ? supported.length > 0 : [...drugs].every((drug) => supported.includes(drug));
+}
+
 /** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 검사한다. 규칙 등급과 AI 등급이 다르다는 것만으로는 알리지 않는다. */
 export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
   const state = resolveTemporalState(input.facts);
   const temporalOk = effectiveTemporalOk(input.facts);
-  const aiFacts = input.authoritativeFacts ?? input.facts;
+  const confirmed = input.authoritativeFacts ?? input.facts;
+  const aiFacts = recurrenceRecorded(input) ? { ...confirmed, rechallengeRecurred: true } : confirmed;
   const aiState = resolveTemporalState(aiFacts);
   const ruleGrade = input.ruleWho ?? input.ruleEval?.who ?? computeWhoGrade(input.facts);
   const llmGrade = input.aiWho ?? input.aiEval?.who ?? extractExplicitOpinionWhoKey(input.opinion) ?? undefined;
@@ -110,7 +125,10 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
       code: 'V5',
       severity: 'error',
       message: item.message,
-      details: { kind: 'official_v5', source: item.source, ruleKey: item.ruleKey },
+      details: {
+        kind: 'official_v5', source: item.source, ruleKey: item.ruleKey,
+        ...(item.source === 'AI' && input.pairKey && (input.aiWho ?? input.aiEval?.who) ? { pairKey: input.pairKey } : {}),
+      },
     });
   }
   return { code: 'V5', ok: violations.length === 0, violations, warnings };

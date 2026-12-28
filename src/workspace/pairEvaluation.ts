@@ -10,7 +10,9 @@ import { uniqueRepresentativePair } from '../domain/gradeStatus';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
+import { summaryConflict } from '../domain/summaryValidity';
 import { resolvePairScale } from './pairScale';
+import { offTablePairEval, splitOffTablePairs } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
 import { NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
 import {
@@ -65,7 +67,8 @@ export function strengthsCompatible(a: string, b: string): boolean {
 function matchDrugForPair<T extends { drug: string }>(drugs: T[], pairDrug: string): T | undefined {
   if (!pairDrug) return undefined;
   const exact = drugs.filter((s) => normalizePairPart(s.drug) === pairDrug);
-  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  // 같은 이름의 행이 여럿이면(투여 회차별 행) 같은 약이므로 첫 행을 쓴다.
+  if (exact.length > 0) return exact[0];
   const byName = drugs.filter((s) => drugNameMatches(s.drug, pairDrug));
   if (byName.length > 0) return byName.length === 1 ? byName[0] : undefined;
   const strippedPair = stripParentheticalModifiers(pairDrug);
@@ -232,9 +235,9 @@ export async function buildPairEvalsForCase(
   prevPairs?: PairEval[]
 ): Promise<PairEval[]> {
   const rows = c.adrRows.filter((r) => !isPlaceholderText(r.term));
-  if (rows.length === 0) return [];
   const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
-  const prevList = prevPairs || [];
+  const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
+  const { rowPairs: prevList, offTable } = splitOffTablePairs(c, prevPairs || [], normalizePairPart, (drug) => matchDrugForPair(drugs, drug));
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
@@ -242,7 +245,6 @@ export async function buildPairEvalsForCase(
     const termPairs = prevList.filter((p) => normalizePairPart(p.term) === adrKey);
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
-      const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
       const matchedSuspect = matchDrugForPair(drugs, pairDrug);
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
       // 기존 규칙 전용 쌍(source === 'rule'이고 저장된 AI 원답 없음)은 AI 응답으로 취급하지 않고 잠금만 유지한다.
@@ -345,6 +347,8 @@ export async function buildPairEvalsForCase(
           pairConflicts.push('표 날짜(정순)와 AI 시간 역전 점수 충돌 — 확인 필요');
         }
       }
+      const impossible = summaryConflict(kor.items ? '' : kor.summary, naranjo.items ? '' : naranjo.summary);
+      if (impossible) pairConflicts.push(impossible);
       // 쌍마다 한 줄만 알린다. 등급 안내가 있으면 문항 안내보다 먼저다.
       const gradeNotice = suspect && rawAiWho
         ? whoGradeNotice({ aiWho: rawAiWho, facts: authoritativeFacts, overrides, continued, hasRecoveryEvidence, notRecovered: outcomeState === false })
@@ -383,5 +387,5 @@ export async function buildPairEvalsForCase(
       });
     }
   }
-  return dedupePairEvals(out);
+  return dedupePairEvals([...out, ...offTable.map(offTablePairEval)]);
 }

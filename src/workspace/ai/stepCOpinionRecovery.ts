@@ -41,6 +41,7 @@ export function verifyPreservedTableWithExistingOpinion(params: {
   const v5 = verifyTier1GuidelineAudit({
     facts: params.facts,
     authoritativeFacts: params.authoritativeFacts,
+    suspectRows: params.rows.suspectRows,
     ruleWho: params.ruleWho,
     aiWho: undefined,
     opinion: manualOpinion,

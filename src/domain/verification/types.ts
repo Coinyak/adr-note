@@ -74,6 +74,11 @@ export interface Tier1AuditInput {
   aiKorItems?: readonly CausalityChecklistItem[];
   lockedKorItems?: readonly CausalityChecklistItem[];
   alternativeCauseAnswered?: boolean;
+  /** AI 등급의 소유 쌍. 하나로 특정될 때만 준다. */
+  pairKey?: string;
+  /** 표의 재투여 칸과 AI의 재투여 문항. 여기에 재발이 있으면 '재발 미확인 Certain'으로 보지 않는다. */
+  suspectRows?: readonly { drug?: unknown; rechallenge?: unknown }[];
+  aiPairs?: readonly { drug?: string; korItems?: readonly CausalityChecklistItem[]; naranjoItems?: readonly CausalityChecklistItem[] }[];
   ruleWho?: string;
   aiWho?: string;
   ruleEval?: { who: string };
@@ -147,6 +152,8 @@ export interface CrossVerificationInput {
   facts?: ClinicalFactsPayload;
   authoritativeFacts?: ClinicalFactsPayload;
   aiKorItems?: readonly CausalityChecklistItem[];
+  aiPairs?: Tier1AuditInput['aiPairs'];
+  pairKey?: string;
   lockedKorItems?: readonly CausalityChecklistItem[];
   alternativeCauseAnswered?: boolean;
   spans?: readonly SpanLike[];

@@ -341,7 +341,9 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     ]);
     // 재투여 미확인 Certain은 등급을 바꾸지 않는다. V5 검증에서만 알린다.
     expect(certain[0].who).toBe('Certain (확실함)');
-    expect(certain[0].gradeConflict).toBeUndefined();
+    // 8점은 Naranjo Probable이라 'Definite' 표기와 맞지 않는다. 글은 두고 알린다.
+    expect(certain[0].naranjo).toBe('8점 (Definite)');
+    expect(certain[0].gradeConflict).toContain('총점 표기');
 
     const rechallengeCase = {
       ...c,

@@ -1,3 +1,4 @@
+import { pairKey } from '../pairEvaluation';
 import type { AdrCase } from '../../types/adr';
 import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
@@ -223,6 +224,8 @@ async function verifySingleReview(
     facts,
     authoritativeFacts: pairAuthFacts,
     aiKorItems: singlePairAiKorItems,
+    aiPairs,
+    pairKey: singlePair && aiPairs?.length === 1 ? pairKey(aiPairs[0].term, aiPairs[0].drug) : undefined,
     lockedKorItems: singlePair ? opts.working.evalSummary.korItems : undefined,
     alternativeCauseAnswered,
     ruleEval: { who: ruleEval.who },

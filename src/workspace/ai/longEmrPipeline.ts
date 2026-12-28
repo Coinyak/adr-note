@@ -1,3 +1,4 @@
+import { pairKey } from '../pairEvaluation';
 import type {
   CausalityChecklistItem, EditQuestionItem, LiteratureItem,
   PolicyMode,
@@ -442,6 +443,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       facts,
       authoritativeFacts: pairAuthFacts,
       aiKorItems: singlePairAiKorItems,
+      suspectRows: rows.suspectRows,
+      aiPairs: opinionPairs,
+      pairKey: singlePair && opinionPairs.length === 1 ? pairKey(opinionPairs[0].term, opinionPairs[0].drug) : undefined,
       lockedKorItems: singlePair ? input.lockedKorItems : undefined,
       alternativeCauseAnswered: altCauseAnswered,
       ruleWho: ruleEval.who,

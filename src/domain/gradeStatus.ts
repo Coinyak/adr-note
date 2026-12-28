@@ -1,6 +1,7 @@
 import type { PairEval } from '../types/adr';
 import { extractWhoKey } from './evalChecklist';
 import { WHO_GRADE_ORDER } from './evalChecklistOpinion';
+import { isImpossibleSummary } from './summaryValidity';
 
 const differs = (pe: PairEval) => Boolean(pe.aiWho && pe.ruleWho) && extractWhoKey(pe.aiWho!) !== extractWhoKey(pe.ruleWho!);
 
@@ -30,21 +31,33 @@ export function gradeStatusLabel(pe: PairEval): string {
 /** AI 등급과 규칙 등급이 다르거나 평가자가 등급을 골랐으면 비교해서 보여 줄 내용이 있다. */
 export const hasGradeChoice = (pe: PairEval) => Boolean(pe.whoLocked || pe.gradeConflict) || differs(pe);
 
-const scoreOf = (summary: string) => Number(/-?\d+/.exec(summary)?.[0] ?? -99);
+// 척도에 있을 수 없는 AI 총점은 대표 쌍을 고를 때 세지 않는다.
+const scoreOf = (summary: string, kind: 'kor' | 'naranjo') =>
+  Number((isImpossibleSummary(summary, kind) ? null : /-?\d+/.exec(summary)?.[0]) ?? -99);
 const whoIndex = (who: string) => WHO_GRADE_ORDER.indexOf(extractWhoKey(who) as (typeof WHO_GRADE_ORDER)[number]);
 const isHigher = (a: PairEval, b: PairEval) =>
   (whoIndex(a.who) - whoIndex(b.who)
-    || scoreOf(a.kor) - scoreOf(b.kor) || scoreOf(a.naranjo) - scoreOf(b.naranjo)) > 0;
+    || scoreOf(a.kor, 'kor') - scoreOf(b.kor, 'kor') || scoreOf(a.naranjo, 'naranjo') - scoreOf(b.naranjo, 'naranjo')) > 0;
 
-/** 상단 판정 카드의 대표 쌍. 등급을 매길 수 있는 쌍 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */
+/** 앱이 규칙 계산 등급을 보여 주고 있는 쌍. */
+const ruleGraded = (pe: PairEval) => !pe.whoLocked && !pe.aiWho && pe.ruleWho !== undefined
+  && extractWhoKey(pe.who) === extractWhoKey(pe.ruleWho);
+
+/** 대표가 될 수 있는 쌍. AI나 평가자가 등급을 준 쌍이 있으면 규칙 등급 쌍은 빼며, AI의 표기는 읽지 못해도 남긴다. */
+function candidates(pairs: readonly PairEval[]): PairEval[] {
+  const judged = pairs.filter((pe) => !ruleGraded(pe) && pe.who && pe.who !== '미평가');
+  return judged.length > 0 ? judged : pairs.filter((pe) => extractWhoKey(pe.who) !== null);
+}
+
+/** 상단 판정 카드의 대표 쌍. 후보 중 WHO, 한국형, Naranjo 순으로 가장 높은 쌍이다. */
 export function representativePair(pairs: readonly PairEval[] = []): PairEval | null {
-  return pairs.filter((pe) => extractWhoKey(pe.who) !== null)
+  return candidates(pairs)
     .reduce<PairEval | null>((best, pe) => (!best || isHigher(pe, best) ? pe : best), null);
 }
 
 /** 최고 등급이 동점 없이 한 쌍으로 특정될 때만 대표 쌍을 돌려준다. 소유가 모호하면 null이다. */
 export function uniqueRepresentativePair(pairs: readonly PairEval[] = []): PairEval | null {
-  const graded = pairs.filter((pe) => extractWhoKey(pe.who) !== null);
+  const graded = candidates(pairs);
   const best = representativePair(graded);
   if (!best) return null;
   const tiedCount = graded.filter((pe) => !isHigher(best, pe)).length;

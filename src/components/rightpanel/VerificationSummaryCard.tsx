@@ -1,3 +1,4 @@
+import { pairKey } from '../../workspace/pairEvaluation';
 import React from 'react';
 
 import type { AdrCase } from '../../types/adr';
@@ -121,10 +122,10 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     () => (curCase?.evalSummary.pairEvals ?? []).filter((pe) => Boolean(pe.scaleConflict) || needsGradeCheck(pe)),
     [curCase],
   );
-  // 같은 쌍의 등급 안내가 이미 있으면 V5 공식 기준 문구를 겹쳐 보이지 않는다.
-  const violations = pairConflicts.some(needsGradeCheck)
-    ? allViolations.filter((item) => item.details?.kind !== 'official_v5')
-    : allViolations;
+  // 같은 쌍의 AI 등급 안내가 이미 있으면 그 쌍의 AI 등급 V5 문구만 겹쳐 보이지 않는다. 소유 쌍을 모르면 보인다.
+  const noticedPairs = new Set(pairConflicts.filter(needsGradeCheck).map((pair) => pairKey(pair.term, pair.drug)));
+  const violations = allViolations.filter((item) => !(item.details?.kind === 'official_v5' && item.details.source === 'AI'
+    && noticedPairs.has(String(item.details.pairKey))));
   const hasNonH1Chips = openQuestions.length > 0 || dateGapQuestions.length > 0;
   const hasAnsweredAction = answeredQuestions.length > 0 && Boolean(onRerunReview);
   const fallbackSpanId = sortedHits[0]?.span.spanId

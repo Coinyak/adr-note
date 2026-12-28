@@ -223,11 +223,13 @@ describe('PR #130 신규 소견 — 4. 축약 약명 AI 쌍 1:1 매칭', () => {
     expect(parsed?.ok).toBe(true);
     if (!parsed?.ok) return;
     const pairs = parsed.data.causality?.pairs ?? [];
-    expect(pairs).toHaveLength(2);
-    for (const pair of pairs) {
+    // 어느 용량인지 모르는 AI 쌍은 표의 쌍에 복사하지 않고 AI의 이름으로 따로 남긴다.
+    expect(pairs).toHaveLength(3);
+    for (const pair of pairs.filter((p) => p.drug !== '합성약 A')) {
       expect(pair.korItems).toBeUndefined();
       expect(pair.who).toBe('미평가');
     }
+    expect(pairs.find((p) => p.drug === '합성약 A')?.korItems).toHaveLength(1);
   });
 
   test('대응하는 기존 쌍이 정확히 1건이고 함량이 호환될 때만 축약 약명 AI 쌍을 병합한다', () => {
@@ -249,8 +251,7 @@ describe('PR #130 신규 소견 — 4. 축약 약명 AI 쌍 1:1 매칭', () => {
     expect(incompatible?.ok).toBe(true);
     if (!incompatible?.ok) return;
     const incompatiblePairs = incompatible.data.causality?.pairs ?? [];
-    expect(incompatiblePairs).toHaveLength(1);
-    expect(incompatiblePairs[0].korItems).toBeUndefined();
+    expect(incompatiblePairs.map((p) => [p.drug, Boolean(p.korItems)])).toEqual([['합성약 A 50mg', false], ['합성약 A 100mg', true]]);
     expect(strengthsCompatible('합성약 A 50mg', '합성약 A 100mg')).toBe(false);
     expect(strengthsCompatible('합성약 A 50mg', '합성약 A')).toBe(true);
   });

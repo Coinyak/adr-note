@@ -132,6 +132,9 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
   const resolved = resolveRepresentativePairFacts(curCase, activePairs);
   if (!resolved) return false;
   const { pair: repPair, facts, authoritativeFacts } = resolved;
+  // 재투여 근거는 대표 쌍의 약에 적힌 것만 본다.
+  const ownRows = curCase.suspectRows.filter((row) => !repPair || row.drug.trim() === repPair.drug.trim());
+  const ownPairs = repPair ? [repPair] : activePairs;
   const validCaseLock = activePairs.length > 0
     ? Boolean(keptWho(curCase.evalSummary, activePairs).whoLockedFor)
     : Boolean(curCase.evalSummary.whoLockedFor);
@@ -141,15 +144,21 @@ function hasCurrentV5Fatal(curCase: AdrCase, activePairs: readonly PairEval[]): 
     const gradeFatal = verifyTier1GuidelineAudit({
       facts,
       authoritativeFacts,
+      suspectRows: ownRows,
+      aiPairs: ownPairs,
       aiWho: curCase.evalSummary.who,
     }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
-    if (gradeFatal) return true;
+    // 같은 대표 쌍의 같은 등급에 확인 안내가 이미 있을 때만 겹쳐 알리지 않는다. 소유 쌍을 모르면 남긴다.
+    const noticed = repPair && needsGradeCheck(repPair) && extractWhoKey(repPair.who) === extractWhoKey(curCase.evalSummary.who);
+    if (gradeFatal && !noticed) return true;
   }
   const opinionWhoKey = extractExplicitOpinionWhoKey(curCase.opinion);
   if (!opinionWhoKey) return false;
   const opinionFatal = verifyTier1GuidelineAudit({
     facts,
     authoritativeFacts,
+    suspectRows: ownRows,
+    aiPairs: ownPairs,
     opinion: curCase.opinion,
   }).violations.some((item) => item.code === 'V5' && item.severity === 'error');
   if (!opinionFatal) return false;
@@ -231,7 +240,6 @@ export function kaersCopyWarnings(
     detailNumericSummary ? `상세내용에 원문 대조가 필요한 수치가 있습니다(${detailNumericSummary})` : '',
     tableNumericSummary ? `표에 원문 대조가 필요한 수치가 있습니다(${tableNumericSummary})` : '',
     measureSummary,
-    // 같은 쌍의 등급 안내가 이미 있으면 V5 문구를 겹쳐 올리지 않는다.
-    hasV5Fatal && bothUnchecked.length + whoUnchecked.length === 0 ? 'V5 치명 검증 오류가 남아 있습니다' : '',
+    hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
   ].filter(Boolean);
 }
