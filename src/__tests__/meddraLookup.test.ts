@@ -515,6 +515,14 @@ describe('MedDRA follow-up lookup arguments', () => {
     expect(dm.reply).toContain('| 당뇨 | 당뇨 (10018473) | Glycosuria |');
     expect(dm.meddraTable?.rows.find((row) => row.code === '10012601')?.status).toBe('confirmed');
 
+    // 제1형 당뇨병은 제2형과 다른 병이므로 제2형 코드를 권하지 않는다.
+    const type1 = await lookupMeddraItemForChat('T1DM', async (query) => [
+      ...(await searchDb(query)),
+      ...(query === '제1형 당뇨병' ? [{ code: '10067584', term: '제1형 당뇨병', ptCode: '10067584', currency: 'Y', lang: 'ko' } as MeddraSearchHit] : []),
+    ]);
+    expect(JSON.stringify(type1)).toContain('10067584');
+    expect(JSON.stringify(type1)).not.toMatch(/10045242|10012601/);
+
     // 2. "가려움증"도 대표 일치 외에 다른 후보(가려움 10023084, 소양감 10037087)를 함께 추천한다.
     const itch = await resolveLocalMeddraChat('가려움증', caseWith({}), {
       getStatus: async () => dbStatus,
