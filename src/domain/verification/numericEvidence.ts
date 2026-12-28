@@ -476,10 +476,9 @@ export function validatePatientNumericFields(
   patient: Record<string, unknown> | undefined,
   grounding: ReadonlySet<string>,
   source: string,
-): { cleared: boolean; warnings: string[] } {
-  if (!patient || typeof patient !== 'object') return { cleared: false, warnings: [] };
+): { warnings: string[] } {
+  if (!patient || typeof patient !== 'object') return { warnings: [] };
   const warnings: string[] = [];
-  let cleared = false;
   for (const [field, label] of [['weight', '체중'], ['height', '신장']] as const) {
     const value = patient[field];
     if (typeof value !== 'string' || !value.trim()) continue;
@@ -487,9 +486,7 @@ export function validatePatientNumericFields(
     if (!rawNumber) continue;
     const unit = field === 'weight' ? 'kg' : 'cm';
     if (grounding.has(`measure:${normalizeNumberToken(rawNumber)}:${unit}`) && !measureExpressionDiffers(value, unit, source)) continue;
-    delete patient[field];
-    cleared = true;
-    warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
+    warnings.push(`환자 ${label} 수치(${value.trim()})를 원문에서 확인하지 못했습니다. 맞는지 확인해 주세요.`);
   }
-  return { cleared, warnings };
+  return { warnings };
 }

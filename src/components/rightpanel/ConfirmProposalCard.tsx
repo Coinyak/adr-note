@@ -28,8 +28,6 @@ export const ConfirmProposalCard: React.FC<{
   useEffect(() => {
     setDraft(payloadText);
   }, [proposal.id, payloadText]);
-  const candidateBlocked = Boolean(proposal.blocked) && draft === payloadText;
-  const blockedReason = proposal.blocked ? proposal.warning : undefined;
 
   if (isNumericTableHoldAck(proposal)) {
     const holdRows = Array.isArray(proposal.payload.holdRows) ? proposal.payload.holdRows as NumericHoldRow[] : [];
@@ -67,7 +65,7 @@ export const ConfirmProposalCard: React.FC<{
     const fieldLabel = isDetail ? '상세내용 후보' : '검토의견 후보';
     const stateText = applied
       ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓')
-      : candidateBlocked ? '적용 보류' : '선택 적용';
+      : proposal.blocked ? '확인 필요' : '선택 적용';
     return (
       <div className={`fix-card proposal-candidate-card ${isDetail ? 'detail-proposal-card ' : 'opinion-proposal-card '}${applied ? 'done' : ''}`}>
         <div className="fix-head">
@@ -90,15 +88,8 @@ export const ConfirmProposalCard: React.FC<{
             onChange={(event) => setDraft(event.target.value)}
           />
         </div>
-        {(proposal.warning || blockedReason) && (
-          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>
-            {candidateBlocked ? `적용 보류: ${blockedReason || proposal.warning}` : `확인 필요: ${proposal.warning}`}
-          </div>
-        )}
-        {candidateBlocked && (
-          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-            근거와 다른 값을 수정하면 다시 검증합니다. 수정하거나 거부해 주세요.
-          </div>
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
         )}
         <div className="fix-btns">
           {!applied ? (
@@ -106,8 +97,7 @@ export const ConfirmProposalCard: React.FC<{
               <button
                 type="button"
                 className="fix-sugg"
-                disabled={candidateBlocked}
-                title={candidateBlocked ? '근거와 다른 후보는 수정하거나 거부해 주세요' : '현재 원문·인용으로 다시 검증한 뒤 적용합니다'}
+                title="현재 원문·인용과 다시 대조한 뒤 적용합니다"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onApplyProposal(proposal.id, isDetail ? { revisedDetail: draft } : { opinion: draft })}
               >

@@ -142,7 +142,7 @@ describe.each([['한 번에 들어가는 원문', 12_500, true], ['더 긴 원�
   });
 });
 
-test('보완 답에 의견이 빠져도 앞에서 받은 정상 의견과 등급을 남긴다', async () => {
+test('V3 detail 위반이 있어도 국소 수리를 부르지 않고 의견·등급·상세내용을 모두 남긴다', async () => {
   const raw = [NURSING, ORDERS, filler(9_000)].join('\n\n');
   const doc = indexEmrLocal(raw, 'repair_without_opinion');
   const cite = (quote: string) => [{ spanId: doc.spans.find((span) => span.rawExcerpt.includes(quote))!.spanId, quote }];
@@ -152,18 +152,20 @@ test('보완 답에 의견이 빠져도 앞에서 받은 정상 의견과 등급
     suspectRows: [{ drug: '합성약 A', startDate: '2026-12-03', evidenceSpans: cite('합성약 A 50mg inj') }],
   };
   const opinion = '오심은 합성약 A 첫 투여보다 먼저 기록되었다.';
+  const detail = '합성약 A 75mg 투여 후 오심이 발생하였다.';
   const output = await runLongEmrPipeline({
     rawEmr: raw, caseId: 'repair_without_opinion', reportConfig: DEFAULT_REPORT_CONFIG, doc, skipLiterature: true, detailDistill: true,
     callAi: async (_prompt, { stage }) => {
       if (stage === 'map') return '{"timeline":[]}';
-      if (stage === 'opinion') return JSON.stringify({ opinion, detail: '합성약 A 75mg 투여 후 오심이 발생하였다.', causality: { who: 'Unlikely', pairs: [] } });
+      if (stage === 'opinion') return JSON.stringify({ opinion, detail, causality: { who: 'Unlikely', pairs: [] } });
       return `\`\`\`json\n${JSON.stringify(rows)}\n\`\`\``;
     },
   });
-  expect(output.repairCalls).toBe(1);
+  expect(output.repairCalls).toBe(0);
   expect(output.opinion).toBe(opinion);
   expect(output.aiWho).toBe('Unlikely');
-  expect(output.detail).toBe('');
+  expect(output.detail).toBe(detail);
+  expect(output.violations.some((v) => v.code === 'V3')).toBe(true);
   const parsed = buildParsedReview(output);
   expect(parsed?.ok && parsed.data.opinion).toBe(opinion);
 });
@@ -285,7 +287,8 @@ test('32,000자를 넘는 원문에서도 검증된 환자 진단·진료과를 
   expect(opinionPrompt).toContain('[환자·진단 추출 정보 — 원문과 다르면 원문 우선]');
   expect(opinionPrompt).toContain('"dept":"정형외과"');
   expect(opinionPrompt).toContain('"dx":"합성 진단명"');
-  expect(opinionPrompt).not.toContain('99kg');
+  expect(opinionPrompt).toContain('"weight":"99kg"');
+  expect(output.violations.some((v) => v.message.includes('99kg'))).toBe(true);
 });
 
 test('사건 하나를 잘못 적어 JSON이 깨져도 나머지 사건은 남긴다', async () => {

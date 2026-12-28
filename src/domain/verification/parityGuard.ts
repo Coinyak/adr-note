@@ -1,3 +1,4 @@
+import { deriveSaeStatus } from '../../constants/ctcaeGuideline';
 import type {
   ParityConflict,
   ParityInput,
@@ -32,11 +33,7 @@ export function verifyParity(input: ParityInput): ParityResult {
   const adrs = input.adrRows ?? [];
 
   if (opinion.trim()) {
-    const anySerious = adrs.some((row) => {
-      const sae = String(row.sae ?? '').trim();
-      return Boolean(sae) && sae !== '비중대';
-    });
-    if (!anySerious && /\[\s*중대한\s*이상사례\s*\]/.test(opinion)) {
+    if (deriveSaeStatus(adrs) === 'non-serious' && /\[\s*중대한\s*이상사례\s*\]/.test(opinion)) {
       violations.push({
         code: 'V4',
         severity: 'error',

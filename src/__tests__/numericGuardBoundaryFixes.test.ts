@@ -135,7 +135,8 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     });
     const badProposal = makeProposal('80mg');
     const bad = applyStructuredProposalGuarded(workingCase(raw, { pendingProposals: [badProposal] }), badProposal);
-    expect(bad.suspectRows[0].doseNote).not.toBe('80mg');
+    expect(bad.suspectRows[0].doseNote).toBe('80mg');
+    expect(bad.pendingProposals?.find((item) => item.id === 'sp_suspect_scope')?.applied).toBe(true);
     expect(bad.pendingProposals?.find((item) => item.id === 'sp_suspect_scope')?.warning).toBeTruthy();
 
     const good = applyStructuredProposalGuarded(workingCase(raw), makeProposal('20mg'));
@@ -170,13 +171,12 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     expect(result.parsed?.ok).toBe(true);
     if (!result.parsed?.ok) return;
     expect(result.parsed.data.detail).toBe('합성약 A 10mg 투여 후 발진이 발생하였다.');
-    expect(result.parsed.data.revisedDetail).toBeUndefined();
-    expect((result.parsed as { numericHold?: { detail?: string } }).numericHold?.detail).toContain('240');
+    expect(result.parsed.data.revisedDetail).toBe('합성약 A 10mg 투여 후 발진이 발생했고 ANC 240/µL로 감소하였다.');
     expect(result.verification?.violations.some((item) =>
-      item.code === 'V3' && item.details?.kind === 'detail' && item.details?.field === 'revisedDetail')).toBe(true);
+      item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail' && item.details?.field === 'revisedDetail')).toBe(true);
   });
 
-  test('격리 중 먼저 지운 필드 때문에 같은 행의 다른 위반 필드가 남지 않는다', () => {
+  test('평가자가 적은 값이 없는 위반 필드는 지우지 않고 이전 확정값이 있는 경우에만 되돌린다', () => {
     const suspect = quarantineStructuredRows(
       { suspectRows: [{ drug: '합성약 A 20mg', doseNote: '20mg', action: '투여중지' }], adrRows: [], concomRows: [] },
       [
@@ -184,7 +184,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
         { code: 'V3', severity: 'error', message: 'dose', details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A 20mg', field: 'doseNote', value: '20mg', reason: 'dosage' } },
       ],
     );
-    expect(suspect.rows.suspectRows?.[0]).toMatchObject({ drug: '', doseNote: '', action: '투여중지' });
+    expect(suspect.rows.suspectRows?.[0]).toMatchObject({ drug: '합성약 A 20mg', doseNote: '20mg', action: '투여중지' });
 
     const adr = quarantineStructuredRows(
       { adrRows: [{ term: '발진 240mg', timeNote: 'ANC 240/µL', outcome: '회복됨' }], suspectRows: [], concomRows: [] },
@@ -193,7 +193,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
         { code: 'V3', severity: 'error', message: 'time', details: { kind: 'adr', rowIndex: 0, rowKey: '발진 240mg', field: 'timeNote', analyte: 'ANC', value: '240/ul', reason: 'contradiction' } },
       ],
     );
-    expect(adr.rows.adrRows?.[0]).toMatchObject({ term: '', timeNote: '', outcome: '회복됨' });
+    expect(adr.rows.adrRows?.[0]).toMatchObject({ term: '발진 240mg', timeNote: 'ANC 240/µL', outcome: '회복됨' });
 
     const sameField = quarantineStructuredRows(
       { adrRows: [{ term: '발진', timeNote: 'AST 100 U/L, ALT 200 U/L', outcome: '회복됨' }], suspectRows: [], concomRows: [] },
@@ -234,8 +234,8 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
         { term: '발진', timeNote: 'ANC 240/µL' },
       ] },
     );
-    expect(ambiguous.rows.adrRows?.[0].timeNote).toBe('');
-    expect(ambiguous.quarantined[0].restoredFromPrevious).toBe(false);
+    expect(ambiguous.rows.adrRows?.[0].timeNote).toBe('ANC 999/µL');
+    expect(ambiguous.quarantined).toEqual([]);
   });
 
   test('수리 결과가 행 순서를 바꿔도 기존 오류를 새 오류로 판단하지 않는다', async () => {
@@ -247,7 +247,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
       { code: 'V3' as const, severity: 'error' as const, message: 'B CK 999', details: { kind: 'adr', rowIndex: 0, rowKey: '발진 B', field: 'timeNote', analyte: 'CK', value: '999/ul', reason: 'contradiction' } },
     ];
     const accepted = await runTargetedRepair({
-      input: { stage: 'A', violations: original, rows: { adrRows: [{ term: '발진 A', timeNote: 'ANC 420/µL' }, { term: '발진 B', timeNote: 'CK 999' }] } },
+      input: { stage: 'C', violations: original, rows: { adrRows: [{ term: '발진 A', timeNote: 'ANC 420/µL' }, { term: '발진 B', timeNote: 'CK 999' }] } },
       initial: { rows: ['B', 'A'] },
       repair: async () => ({ rows: ['B', 'A'] }),
       verify: () => remaining,
@@ -266,7 +266,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
       details: { ...originalA.details, rowIndex: 1, rowSignature: 'rowB', citedSpanIds: ['S2'] },
     };
     const moved = await runTargetedRepair({
-      input: { stage: 'A', violations: [originalA], rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240/µL', startDate: '2026-12-01' }, { term: '발진', timeNote: 'ANC 420/µL', startDate: '2026-12-02' }] } },
+      input: { stage: 'C', violations: [originalA], rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240/µL', startDate: '2026-12-01' }, { term: '발진', timeNote: 'ANC 420/µL', startDate: '2026-12-02' }] } },
       initial: { rows: ['A'] },
       repair: async () => ({ rows: ['B'] }),
       verify: () => [movedToB],

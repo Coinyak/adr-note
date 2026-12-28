@@ -54,20 +54,6 @@ export function rowSpanSignature(row: RowWithSpans): string {
     .join('\u0001');
 }
 
-/** 행 인용 목록에 지정한 (spanId, quote) 근거가 실제로 들어 있는지 확인한다. */
-export function rowHasSpanQuote(row: RowWithSpans, spanId: string, quote: string): boolean {
-  const wantId = spanId.trim();
-  const wantQuote = quote.trim();
-  return refsOfRow(row).some((ref) => (
-    (!wantId || refId(ref).trim() === wantId)
-    && (!wantQuote || (ref.quote ?? '').trim() === wantQuote)
-  ));
-}
-
-export function rowHasAnySpanRef(row: RowWithSpans): boolean {
-  return refsOfRow(row).length > 0;
-}
-
 export interface SpanContextInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
@@ -145,8 +131,8 @@ function isDenied(term: string, text: string): boolean {
 const namesOf = (names: ReadonlySet<string>) => [...names].slice(0, 3).join(', ') + (names.size > 3 ? ` 외 ${names.size - 3}개` : '');
 
 /**
- * V1. Span & ConText Guard: 원문에 있는 인용이 하나도 없는 행만 오류로 막는다.
- * 투약 여부·부정·과거력은 단어로 추측한 것이라 행을 지우거나 AI에게 고치게 하지 않고, 확인할 이름만 안내 한 건으로 모은다.
+ * V1. Span & ConText Guard: 인용을 원문에서 찾지 못해도 행을 지우거나 오류로 막지 않고 경고("인용 확인 필요")만 남긴다.
+ * 투약 여부·부정·과거력은 단어로 추측한 것이라 확인할 이름만 안내 한 건으로 모은다.
  */
 export function verifySpanConTextGuard(input: SpanContextInput): VerificationResult {
   const violations: VerificationViolation[] = [];
@@ -183,10 +169,10 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
       const quote = (ref.quote ?? '').trim();
       const details = { kind, rowIndex, rowKey, quote, citedSpanIds, ...(rowSignature ? { rowSignature } : {}) };
       if (hasSpanPool && !span) {
-        missing.push({ code: 'V1', severity: 'error', message: `인용한 원문 스팬 ${spanId}이(가) 인덱스에 존재하지 않습니다.`, rowKey, spanId, details });
+        missing.push({ code: 'V1', severity: 'warning', message: `인용 확인 필요: 인용한 원문 스팬 ${spanId}이(가) 인덱스에 존재하지 않습니다.`, rowKey, spanId, details });
       } else if (span && !text.includes(quote)) {
         missing.push({
-          code: 'V1', severity: 'error', message: `${rowKey}의 인용 근거가 스팬 ${spanId} 원문과 일치하지 않습니다.`, rowKey, spanId, details,
+          code: 'V1', severity: 'warning', message: `인용 확인 필요: ${rowKey}의 인용 근거가 스팬 ${spanId} 원문과 일치하지 않습니다.`, rowKey, spanId, details,
         });
       } else {
         const lines = citedLines(text, quote);
@@ -221,8 +207,8 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (hasSpanPool && spanId && !spans.has(spanId)) {
       violations.push({
         code: 'V1',
-        severity: 'error',
-        message: `인용한 원문 스팬 ${spanId}을(를) 찾을 수 없습니다.`,
+        severity: 'warning',
+        message: `인용 확인 필요: 인용한 원문 스팬 ${spanId}을(를) 찾을 수 없습니다.`,
         rowKey: ref.rowKey,
         spanId,
         details: {

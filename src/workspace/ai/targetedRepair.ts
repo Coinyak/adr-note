@@ -1,5 +1,4 @@
-import type { RowWithSpans, VerificationViolation } from '../../domain/verification/types';
-import { rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spanGuard';
+import type { VerificationViolation } from '../../domain/verification/types';
 import { KAERS_VALUE_RULE } from '../../constants/kaers';
 import type { EmrSpan } from '../../types/emrIndex';
 import { formatSpanBlock } from '../../utils/promptStages';
@@ -8,7 +7,7 @@ export const MAX_REPAIR_CALLS = 1;
 export const MAX_REPAIR_VIOLATIONS = 12;
 
 export interface TargetedRepairInput {
-  stage: 'A' | 'C';
+  stage: 'C';
   /** 수리 프롬프트에 지시할 대상 위반 목록. */
   violations: readonly VerificationViolation[];
   /** 재검증 신규 오류 비교 기준이 될 전체 기존 위반 목록(생략 시 violations 사용). */
@@ -28,7 +27,7 @@ export interface TargetedRepairInput {
   userRefsBlock?: string;
 }
 
-/** 치명적 V1~V3 위반 항목만 지적해 1회 국소 수리 프롬프트를 만든다. */
+/** 치명적 V4·V6 및 단일 쌍 AI 자기모순 V5 위반 항목을 지적해 1회 국소 수리 프롬프트를 만든다. */
 export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
   const violations = input.violations
     .filter((item) => item.severity === 'error')
@@ -65,9 +64,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     ...(violations.some((line) => line.includes('[V5]'))
       ? ['- V5 자기모순 수리에서는 등급을 일방적으로 낮추지 말고, 원문 기록을 다시 확인해 문항 점수와 WHO 등급이 서로 일치하도록 바로잡는다.']
       : []),
-    ...(input.stage === 'A'
-      ? ['- 수정할 행은 입력의 _rowId를 그대로 유지해 바꿀 필드만 반환한다. 생략한 표·행·필드는 삭제되지 않고 유지되며, V1 오류 행을 삭제할 때만 해당 행에 "delete": true를 명시한다.']
-      : ['- 동일한 JSON 구조와 필드를 유지해 반환한다.']),
+    '- 동일한 JSON 구조와 필드를 유지해 반환한다.',
   ].join('\n\n');
 }
 
@@ -77,7 +74,7 @@ export interface TargetedRepairResult<T> {
   attempted: boolean;
   violations: readonly VerificationViolation[];
   /** 수리 거절 사유(새 오류 도입 등). 없으면 undefined. */
-  rejectedReason?: 'new_error_introduced' | 'error_count_increased' | 'repair_unavailable' | 'unstable_row_identity';
+  rejectedReason?: 'new_error_introduced' | 'error_count_increased' | 'repair_unavailable';
 }
 
 /** 같은 위반인지 단계·대상·필드·값 기준으로 비교하기 위한 정규 키. */
@@ -106,101 +103,6 @@ export function violationIdentity(violation: VerificationViolation): string {
     ].join('|');
   }
   return [violation.code, violation.severity, violation.rowKey ?? '', violation.spanId ?? '', violation.message].join('|');
-}
-
-const ROW_KINDS = new Set(['adr', 'suspect', 'concom']);
-
-function isRowViolation(violation: VerificationViolation): boolean {
-  return ROW_KINDS.has(String(violation.details?.kind ?? ''));
-}
-
-function citedSpanIdsOfViolation(violation: VerificationViolation): string[] {
-  const ids = violation.details?.citedSpanIds;
-  return Array.isArray(ids) ? ids.map(String).filter(Boolean) : [];
-}
-
-function rowCitedSpanIds(row: unknown): string[] {
-  const record = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
-  const ids = new Set<string>();
-  for (const field of ['evidenceSpans', 'spanRefs'] as const) {
-    const refs = record[field];
-    if (!Array.isArray(refs)) continue;
-    for (const ref of refs) {
-      const id = String((ref as Record<string, unknown>)?.spanId ?? (ref as Record<string, unknown>)?.span_id ?? '');
-      if (id) ids.add(id);
-    }
-  }
-  if (Array.isArray(record.spanIds)) record.spanIds.forEach((id) => ids.add(String(id)));
-  if (typeof record.spanId === 'string' && record.spanId) ids.add(record.spanId);
-  return Array.from(ids).sort();
-}
-
-function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
-  const a = Array.from(new Set(left)).sort();
-  const b = Array.from(new Set(right)).sort();
-  return a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
-function rowsByIdentity(rows: TargetedRepairInput['rows']): Map<string, unknown[]> {
-  const map = new Map<string, unknown[]>();
-  const add = (kind: string, row: unknown, key: unknown) => {
-    const id = `${kind}|${String(key ?? '').trim()}`;
-    const list = map.get(id) ?? [];
-    list.push(row);
-    map.set(id, list);
-  };
-  for (const row of rows.adrRows ?? []) add('adr', row, (row as Record<string, unknown>)?.term);
-  for (const row of rows.suspectRows ?? []) add('suspect', row, (row as Record<string, unknown>)?.drug);
-  for (const row of rows.concomRows ?? []) add('concom', row, (row as Record<string, unknown>)?.drug);
-  return map;
-}
-
-function resultRowsOf(value: unknown, fallback: TargetedRepairInput['rows']): TargetedRepairInput['rows'] {
-  if (!value || typeof value !== 'object') return fallback;
-  const record = value as Record<string, unknown>;
-  if (Array.isArray(record.adrRows) || Array.isArray(record.suspectRows) || Array.isArray(record.concomRows)) {
-    return {
-      adrRows: Array.isArray(record.adrRows) ? record.adrRows : [],
-      suspectRows: Array.isArray(record.suspectRows) ? record.suspectRows : [],
-      concomRows: Array.isArray(record.concomRows) ? record.concomRows : [],
-    };
-  }
-  return fallback;
-}
-
-/** 같은 이름의 행이 여럿인데 인용 스팬으로 구분되지 않으면 자동 수리 결과를 확정하지 않는다. */
-function hasUnstableRowIdentity(
-  violations: readonly VerificationViolation[],
-  rows: TargetedRepairInput['rows'],
-): boolean {
-  const byIdentity = rowsByIdentity(rows);
-  return violations.some((violation) => {
-    if (!isRowViolation(violation)) return false;
-    const kind = String(violation.details?.kind ?? '');
-    const key = String(violation.details?.rowKey ?? violation.rowKey ?? '').trim();
-    const sameKeyRows = byIdentity.get(`${kind}|${key}`) ?? [];
-    if (sameKeyRows.length <= 1) return false;
-    const tableKey = kind === 'adr' ? 'adrRows' : kind === 'suspect' ? 'suspectRows' : kind === 'concom' ? 'concomRows' : null;
-    const rowIndex = typeof violation.details?.rowIndex === 'number' ? violation.details.rowIndex : -1;
-    if (violation.code === 'V1' && tableKey && rowIndex >= 0) {
-      const table = rows[tableKey];
-      const candidate = Array.isArray(table) ? (table[rowIndex] as Record<string, unknown> | undefined) : undefined;
-      const candidateKey = String(candidate?.[kind === 'adr' ? 'term' : 'drug'] ?? '').trim();
-      if (candidate && (!key || candidateKey === key)) return false;
-    }
-    const cited = citedSpanIdsOfViolation(violation);
-    if (cited.length === 0) return true;
-    let matches = sameKeyRows.filter((row) => sameStringSet(rowCitedSpanIds(row), cited));
-    if (matches.length !== 1 && violation.code === 'V1') {
-      const signature = typeof violation.details?.rowSignature === 'string' ? violation.details.rowSignature : '';
-      const quote = typeof violation.details?.quote === 'string' ? violation.details.quote.trim() : '';
-      if (signature) matches = sameKeyRows.filter((row) => rowSpanSignature(row as RowWithSpans) === signature);
-      else if (violation.spanId && quote) {
-        matches = sameKeyRows.filter((row) => rowHasSpanQuote(row as RowWithSpans, violation.spanId!, quote));
-      }
-    }
-    return matches.length !== 1;
-  });
 }
 
 /**
@@ -270,16 +172,6 @@ export async function runTargetedRepair<T>(params: {
       attempted: true,
       violations: params.input.violations,
       rejectedReason: 'error_count_increased',
-    };
-  }
-  if (hasUnstableRowIdentity(fatal, params.input.rows)
-    || hasUnstableRowIdentity(remainingErrorItems, resultRowsOf(value, params.input.rows))) {
-    return {
-      result: fallback,
-      calls: 1,
-      attempted: true,
-      violations: params.input.violations,
-      rejectedReason: 'unstable_row_identity',
     };
   }
   return { result: value, calls: 1, attempted: true, violations: remaining };

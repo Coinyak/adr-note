@@ -1,11 +1,14 @@
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpdate';
+import { keepMeasures } from '../domain/patientMeasures';
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
+import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
 import { keepTableValues } from '../domain/verification/previousRows';
 import type { SpanLike } from '../domain/verification/types';
+import type { ParsedPatientPatch } from '../utils/adrResponseParser';
 
 export interface GuardedProposalResult {
   proposal: StructuredProposal;
@@ -30,8 +33,8 @@ function sourceSpansOf(prev: AdrCase, source: string): SpanLike[] | undefined {
 }
 
 /**
- * 적용 직전 후보를 현재 원문과 대조해 수치·함량·날짜가 어긋난 필드만 보류한다.
- * 오래된 확인 카드·일괄 적용·재시도로 잘못된 값이 다시 들어오지 않게 한다.
+ * 적용 직전 후보를 현재 원문과 대조해 V3 오류가 있는지 표시하고, 평가자가 적어 둔 칸은 기존 값을 유지한다.
+ * 평가자 값이 없던 칸은 AI 값을 지우지 않는다.
  * tables는 평가자가 적어 둔 표다. 여러 제안을 이어서 적용할 때는 첫 제안을 적용하기 전의 표를 넘긴다.
  */
 export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal, tables: AdrCase = prev): GuardedProposalResult {
@@ -57,13 +60,16 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
       suspectRows: candidate.suspectRows as never,
       concomRows: candidate.concomRows as never,
     });
+    const hasError = guard.violations.some((item) => item.code === 'V3' && item.severity === 'error');
     const cleaned = quarantineStructuredRows(candidate, guard.violations, {
       adrRows: tables.adrRows,
       suspectRows: tables.suspectRows,
       concomRows: tables.concomRows,
     });
-    if (cleaned.quarantined.length === 0) return { proposal, blocked: false };
-    const warning = '수치·함량·날짜 근거가 원문과 달라 해당 필드를 보류했습니다.';
+    if (!hasError && cleaned.quarantined.length === 0) return { proposal, blocked: false };
+    const warning = cleaned.quarantined.length > 0
+      ? '수치·함량·날짜 근거가 원문과 달라 평가자가 적은 값을 유지했습니다. 의심되는 값을 확인해 주세요.'
+      : '수치·함량·날짜 근거가 원문과 다릅니다. 적용 전에 확인해 주세요.';
     return {
       proposal: {
         ...proposal,
@@ -75,9 +81,16 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
         },
         warning,
       },
-      blocked: false,
+      blocked: hasError,
       warning,
     };
+  }
+  if (proposal.kind === 'patient') {
+    // 적어 둔 값과 달라 넣지 않는 체중·키는 빼고, 실제로 들어갈 값만 원문과 대조한다.
+    const kept = keepMeasures(prev.meta, (proposal.payload.patient ?? {}) as ParsedPatientPatch);
+    const missing = validatePatientNumericFields({ ...kept.rest }, buildPatientMeasureGrounding(source, prev.meta), source).warnings;
+    const warning = [kept.warning, ...missing].filter(Boolean).join(' ');
+    if (warning) return { proposal: { ...proposal, warning }, blocked: missing.length > 0, warning };
   }
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;
@@ -87,15 +100,15 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
     if ((proposal.kind === 'opinion' && textKinds.has('opinion'))
       || (proposal.kind === 'detail' && textKinds.has('detail'))) {
       const warning = proposal.kind === 'opinion'
-        ? '수치·날짜 근거가 원문과 달라 검토의견 제안을 보류했습니다.'
-        : '수치·날짜 근거가 원문과 달라 상세내용 제안을 보류했습니다.';
-      return { proposal, blocked: true, warning };
+        ? '수치·날짜 근거가 원문과 다릅니다. 검토의견을 확인해 주세요.'
+        : '수치·날짜 근거가 원문과 다릅니다. 상세내용을 확인해 주세요.';
+      return { proposal: { ...proposal, warning }, blocked: true, warning };
     }
   }
   return { proposal, blocked: false };
 }
 
-/** 개별 확인 카드·채팅 적용: 보류된 필드는 빈 값/기존 확정값으로 적용하고 경고를 남긴다. */
+/** 개별 확인 카드·채팅 적용: V3 오류가 있어도 막지 않고 경고와 함께 적용한다. 평가자가 적어 둔 칸은 유지한다. */
 export function applyStructuredProposalGuarded(prev: AdrCase, proposal: StructuredProposal, tables: AdrCase = prev): AdrCase {
   if (isNumericTableHoldAck(proposal)) {
     const next = applyStructuredProposal(prev, proposal);
@@ -108,22 +121,14 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
   // AI의 답변으로 만든 제안에는 사용자가 비우라고 한 칸의 목록이 있다. 목록이 없으면 평가자가 정한 내용이므로 빈칸도 그대로 적용한다.
   const payload = Array.isArray(proposal.payload.clearedCells) ? keepTableValues(proposal.payload, tables) : proposal.payload;
   const checked = guardProposalNumeric(prev, { ...proposal, payload }, tables);
-  if (checked.blocked) {
-    return {
-      ...prev,
-      pendingProposals: (prev.pendingProposals || []).map((item) =>
-        item.id === proposal.id
-          ? { ...item, payload: proposal.payload, applied: false, blocked: true, warning: checked.warning }
-          : item),
-    };
-  }
   const next = applyStructuredProposal(prev, checked.proposal);
   const warning = checked.warning ?? (proposal.blocked ? undefined : proposal.warning);
   return {
     ...next,
     pendingProposals: (next.pendingProposals || []).map((item) =>
+      // 적용 단계가 이유를 남기고 보류한 제안은 적용된 것으로 바꾸지 않는다.
       item.id === proposal.id
-        ? { ...item, payload: proposal.payload, applied: true, rejected: false, blocked: false, warning }
+        ? { ...item, payload: proposal.payload, blocked: false, ...(item.applied ? { rejected: false, warning } : {}) }
         : item),
   };
 }
@@ -151,12 +156,24 @@ export function applyStructuredProposalWithOverride(
   return applyStructuredProposalGuarded(base, merged);
 }
 
-/** 일괄 적용: 확인 전용 제안은 건너뛰고 나머지도 같은 V3 보류를 거친다. */
+/** 일괄 적용: 확인 전용 제안과 V3 오류가 있는 제안은 적용하지 않고 남긴다. */
 export function applyAllStructuredProposalsGuarded(prev: AdrCase): AdrCase {
   let next = prev;
   for (const proposal of prev.pendingProposals || []) {
     if (isConfirmOnlyProposal(proposal)) continue;
     if (!proposal.applied && !proposal.rejected) {
+      const payload = Array.isArray(proposal.payload.clearedCells) ? keepTableValues(proposal.payload, prev) : proposal.payload;
+      const checked = guardProposalNumeric(next, { ...proposal, payload }, prev);
+      if (checked.blocked) {
+        next = {
+          ...next,
+          pendingProposals: (next.pendingProposals || []).map((item) =>
+            item.id === proposal.id
+              ? { ...item, applied: false, blocked: true, warning: checked.warning }
+              : item),
+        };
+        continue;
+      }
       next = applyStructuredProposalGuarded(next, proposal, prev);
     }
   }

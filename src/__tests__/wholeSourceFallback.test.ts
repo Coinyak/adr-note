@@ -42,7 +42,13 @@ async function review(
       if (failure) throw failure instanceof Error ? failure : new Error('503 합성 장애');
     }
     sent.push({ provider: used.provider, prompt });
-    const reply = prompt.includes('"timeline"') ? '{"timeline":[]}' : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."' + (badDetail && !prompt.includes('[위반 항목') ? ',"detail":"합성약 A 75mg 투여 후 발진."' : '') + '}';
+    const reply = prompt.includes('"timeline"')
+      ? '{"timeline":[]}'
+      : badDetail && prompt.includes('검토의견 합성기') && !prompt.includes('[위반 항목')
+        ? '{"opinion":"[중대한 이상사례] 합성 의견입니다."}'
+        : badDetail && !prompt.includes('[위반 항목')
+          ? '{"adrRows":[{"term":"발진","sae":"비중대"}],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}'
+          : '{"adrRows":[],"suspectRows":[],"concomRows":[],"questions":[],"opinion":"합성 의견입니다."}';
     return { reply, providerUsed: used.provider, phiMasked: false };
   });
   const raw = LINE.repeat(Math.ceil(length / LINE.length)).slice(0, length) + (excluded ? `\n\n간호일지 (2026-01-11)\n${HIDDEN.repeat(Math.ceil(excluded / HIDDEN.length))}` : '');

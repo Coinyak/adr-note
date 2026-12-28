@@ -13,7 +13,7 @@ describe('verifyNumericFormulationGuard own-row evidence', () => {
       adrRows: [feverRow],
     });
     expect(rangeRes.ok).toBe(true);
-    expect(rangeRes.needsTargetedRepair).toBe(false);
+    expect(rangeRes.violations.some((v) => v.severity === 'error')).toBe(false);
     expect(rangeRes.tamperedTokens).toEqual([]);
     expect(rangeRes.violations.map((v) => v.severity)).toEqual(['warning']);
     expect(rangeRes.violations[0].message).toContain('평가자가 적은 BT 범위(36.7~37.2°c)');
@@ -24,7 +24,7 @@ describe('verifyNumericFormulationGuard own-row evidence', () => {
       adrRows: [{ term: '빈혈', timeNote: 'Hb 8.3' }],
     });
     expect(markerRes.ok).toBe(true);
-    expect(markerRes.needsTargetedRepair).toBe(false);
+    expect(markerRes.violations.some((v) => v.severity === 'error')).toBe(false);
     expect(markerRes.violations.map((v) => v.severity)).toEqual(['warning']);
     expect(markerRes.violations[0].message).toContain('평가자가 적은 Hb 수치(8.3)');
   });

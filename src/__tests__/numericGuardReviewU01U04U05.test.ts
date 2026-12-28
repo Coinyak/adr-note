@@ -114,7 +114,7 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
     }).some((item) => item.details?.field === 'timeNote')).toBe(true);
   });
 
-  test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', () => {
+  test('숫자만 일치하는 체중·신장은 지우지 않고 경고만 남기며 실제 체중·신장 근거가 있으면 경고하지 않는다', () => {
     const parsedFor = (raw: string, patient: Record<string, string>) => {
       const reply = '```adr-update\n' + JSON.stringify({ patient, adrRows: [], opinion: '합성 검토의견입니다.' }) + '\n```';
       const parsed = parseAdrUpdateResponse(reply);
@@ -130,8 +130,8 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
       });
     };
     const coincidental = parsedFor('합성약 A 70mg 투여 후 발진. ANC 165 확인.', { weight: '70', height: '165' });
-    expect(coincidental.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(false);
-    expect(coincidental.working.meta.some((field) => field.v.includes('165'))).toBe(false);
+    expect(coincidental.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(true);
+    expect(coincidental.working.meta.some((field) => field.v.includes('165'))).toBe(true);
     expect(coincidental.guardrailWarnings.length).toBeGreaterThanOrEqual(2);
 
     const grounded = parsedFor('합성약 A 70mg 투여 후 발진. 체중 70kg, 신장 165cm.', { weight: '70', height: '165' });
@@ -140,8 +140,8 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
     expect(grounded.guardrailWarnings).toEqual([]);
 
     const bounded = parsedFor('합성약 A 70mg 투여 후 발진. 체중 60kg 미만, 신장 165cm 이상.', { weight: '60', height: '165' });
-    expect(bounded.working.meta.some((field) => field.k === '체중' && field.v.trim() === '60')).toBe(false);
-    expect(bounded.working.meta.some((field) => field.v.trim() === '165')).toBe(false);
+    expect(bounded.working.meta.some((field) => field.k === '체중' && field.v.trim() === '60')).toBe(true);
+    expect(bounded.working.meta.some((field) => field.v.trim() === '165')).toBe(true);
     expect(bounded.guardrailWarnings.length).toBeGreaterThanOrEqual(2);
   });
 });
@@ -151,7 +151,7 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
   const normal = '합성약 A 10mg 투여 후 발진. ANC 420/µL 확인.';
   const bad = '합성약 A 10mg 투여 후 발진. ANC 240/µL 확인.';
 
-  test('정상 detail과 잘못된 revisedDetail, 반대 경우 모두 안전한 후보만 보존한다', () => {
+  test('정상 detail과 잘못된 revisedDetail, 반대 경우 모두 AI 결과를 보존하고 확인 대상만 표시한다', () => {
     const parsedA = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({ detail: normal, revisedDetail: bad }) + '\n```');
     expect(parsedA.ok).toBe(true);
     if (!parsedA.ok) return;
@@ -159,8 +159,8 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
     expect(vA.violations.some((item) => item.details?.kind === 'detail' && item.details?.field === 'revisedDetail')).toBe(true);
     const sA = sanitizeNumericParsedReview(parsedA, vA.violations);
     expect(sA.data.detail).toBe(normal);
-    expect(sA.data.revisedDetail).toBeUndefined();
-    expect(sA.numericHold?.detail).toContain('240');
+    expect(sA.data.revisedDetail).toBe(bad);
+    expect(vA.violations.some((item) => item.code === 'V3' && item.severity === 'error' && item.details?.field === 'revisedDetail')).toBe(true);
 
     const parsedB = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({ detail: bad, revisedDetail: normal }) + '\n```');
     expect(parsedB.ok).toBe(true);
@@ -168,8 +168,8 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
     const vB = verifyNumericFormulationGuard({ rawText: raw, detail: bad, revisedDetail: normal });
     const sB = sanitizeNumericParsedReview(parsedB, vB.violations);
     expect(sB.data.revisedDetail).toBe(normal);
-    expect(sB.data.detail).toBeUndefined();
-    expect(sB.numericHold?.detail).toContain('240');
+    expect(sB.data.detail).toBe(bad);
+    expect(vB.violations.some((item) => item.code === 'V3' && item.severity === 'error' && item.details?.field === 'detail')).toBe(true);
   });
 
   test('동등 단위·표기는 허용하고 실제 값·차원·비교기호·제형 변경은 구별한다', () => {
@@ -254,13 +254,24 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
       reportProgress: () => undefined,
     });
     const prepared = prepareReviewedCase(applied.working, applied.confirmProposals, '2026-12-21T00:00:00.000Z');
-    const holdProposal = prepared.pendingProposals?.find((item) => item.id.startsWith('sp_numeric_adr'));
-    expect(holdProposal).toBeTruthy();
-    if (!holdProposal) return;
-    expect(prepared.adrRows[0].timeNote).toBe('');
+    expect(prepared.pendingProposals?.some((item) => item.id.startsWith('sp_numeric_opinion'))).toBe(false);
+    expect(prepared.opinion).toContain('1,700');
+    expect(prepared.adrRows[0].timeNote).toBe('ANC 1,700/µL');
 
+    // 예전에 저장된 sp_numeric_opinion 카드는 계속 열리고 개별 적용·거절·모두 적용 시 사용자 편집을 유지한다.
+    const holdProposal = {
+      id: 'sp_numeric_opinion_legacy',
+      kind: 'opinion' as const,
+      label: '수치·날짜 보류 확인 (검토의견)',
+      summary: '과거 저장 보류 카드',
+      payload: { opinion: '발진은 ANC 1,700/µL로 확인되었다.' },
+      applied: false,
+      confirmOnly: true,
+      blocked: true,
+    };
     const userEdited: AdrCase = {
       ...prepared,
+      pendingProposals: [holdProposal],
       adrRows: [
         { ...prepared.adrRows[0], timeNote: 'ANC 1,200/µL 사용자 확정', outcome: '회복중' },
         { term: '두통', meddra: '', startDate: '2026-12-02', endDate: '', timeNote: '', outcome: '회복중', sae: '비중대', action: '' },
@@ -331,7 +342,6 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
     const rePrepared = prepareReviewedCase(reapplied.working, reapplied.confirmProposals, '2026-12-21T00:01:00.000Z');
     const keptRow = rePrepared.adrRows.find((row) => row.term === '발진');
     expect(keptRow?.timeNote).toBe('ANC 1,200/µL 사용자 확정');
-    expect(keptRow?.outcome).toBe('회복중');
-    expect(rePrepared.adrRows.map((row) => row.term)).toEqual(['두통', '발진']);
+    expect(rePrepared.adrRows.map((row) => row.term)).toEqual(['발진']);
   });
 });

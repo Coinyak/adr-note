@@ -121,9 +121,10 @@ describe.each([['짧은 원문', 5], ['긴 원문', 40]])('%s', (_label, visits)
       expect(refs).toEqual([cite(quote)]);
     });
 
-    test('원문에 있는 인용이 하나도 없는 약은 지금처럼 표에 넣지 않는다', async () => {
-      const { concoms } = await review({ concomRows: [drug('합성약 Z', { spanId: wrongSpan, quote: '합성약 Z 매일 복용함' })] });
-      expect(concoms).toEqual([]);
+    test('원문에 있는 인용이 하나도 없는 약도 표에 남기고 확인 표시를 남긴다', async () => {
+      const { concoms, v1 } = await review({ concomRows: [drug('합성약 Z', { spanId: wrongSpan, quote: '합성약 Z 매일 복용함' })] });
+      expect(concoms).toEqual(['합성약 Z']);
+      expect(v1.some((item) => item.severity === 'warning' && item.message.includes('인용 확인 필요'))).toBe(true);
     });
   });
 });

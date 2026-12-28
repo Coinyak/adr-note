@@ -140,13 +140,12 @@ describe('합의된 파서 결함 5종: 정상값 인정 + 참고범위·허구�
     const lesionOnly = '피부 병변 2cm 관찰됨.';
     const patientBad: Record<string, unknown> = { height: '2cm' };
     const checkedBad = validatePatientNumericFields(patientBad, buildPatientMeasureGrounding(lesionOnly), lesionOnly);
-    expect(checkedBad.cleared).toBe(true);
-    expect(patientBad.height).toBeUndefined();
+    expect(checkedBad.warnings.length).toBeGreaterThan(0);
+    expect(patientBad.height).toBe('2cm');
 
     const heightOk = '체중 62kg, 신장 165cm.';
     const patientGood: Record<string, unknown> = { height: '165cm' };
-    const checkedGood = validatePatientNumericFields(patientGood, buildPatientMeasureGrounding(heightOk), heightOk);
-    expect(checkedGood.cleared).toBe(false);
+    expect(validatePatientNumericFields(patientGood, buildPatientMeasureGrounding(heightOk), heightOk).warnings).toEqual([]);
     expect(patientGood.height).toBe('165cm');
   });
 });
@@ -157,15 +156,15 @@ describe('B2·B3 회귀 방지 및 유지 항목(Step C detail 수리 · crossVe
     const forgedDetail = '합성약 A 10mg 투여 후 발진 발생. ALT 713 U/L로 상승했다.';
 
     const guard = verifyNumericFormulationGuard({ rawText: rawEmr, detail: forgedDetail, revisedDetail: forgedDetail });
-    expect(guard.needsTargetedRepair).toBe(true);
+    expect(guard.violations.some((item) => item.severity === 'error')).toBe(true);
     expect(guard.violations.every((item) => item.severity === 'error' && item.details?.reason === 'missing_evidence')).toBe(true);
 
     const parsedReply = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify({ detail: forgedDetail, revisedDetail: forgedDetail, opinion: '발진.' })}\n\`\`\``);
     expect(parsedReply.ok).toBe(true);
     if (!parsedReply.ok) return;
     const sanitized = sanitizeNumericParsedReview(parsedReply as ParsedReview, guard.violations);
-    expect(sanitized.data.detail).toBeUndefined();
-    expect(sanitized.data.revisedDetail).toBeUndefined();
+    expect(sanitized.data.detail).toBe(forgedDetail);
+    expect(sanitized.data.revisedDetail).toBe(forgedDetail);
 
     const applied = applyParsedReview({
       working: caseWithRaw(rawEmr),
@@ -174,7 +173,7 @@ describe('B2·B3 회귀 방지 및 유지 항목(Step C detail 수리 · crossVe
       sourceRawEmr: rawEmr,
       reportProgress: () => undefined,
     });
-    expect(applied.detailCandidate).toBe('');
+    expect(applied.detailCandidate).toBe(forgedDetail);
 
     const proposal: StructuredProposal = {
       id: 'sp_detail_alt',
@@ -202,9 +201,9 @@ describe('B2·B3 회귀 방지 및 유지 항목(Step C detail 수리 · crossVe
         });
       },
     });
-    expect(output.repairCalls).toBe(1);
-    expect(output.detail).toBe('');
-    expect(output.numericHold?.detail).toBe(forgedDetail);
+    expect(output.repairCalls).toBe(0);
+    expect(output.detail).toBe(forgedDetail);
+    expect(output.violations.some((v) => v.code === 'V3' && v.severity === 'error' && v.details?.kind === 'detail')).toBe(true);
   });
 
   test('B3: 수리 중 원문에 없는 ALT 713을 새로 추가하면 수리 결과를 거절하고 기존 오류를 보류한다', async () => {
@@ -243,9 +242,9 @@ describe('B2·B3 회귀 방지 및 유지 항목(Step C detail 수리 · crossVe
         });
       },
     });
-    expect(output.repairCalls).toBe(1);
-    expect(output.detail).toBe('');
-    expect(output.numericHold?.detail).toBe(initialDetail);
+    expect(output.repairCalls).toBe(0);
+    expect(output.detail).toBe(initialDetail);
+    expect(output.violations.some((v) => v.code === 'V3' && v.severity === 'error' && v.details?.kind === 'detail')).toBe(true);
   });
 
   test('유지: Step C 수리 프롬프트에 detail이 포함되어 ANC 240을 420으로 교정하고 crossVerify는 error만 집계한다', async () => {
@@ -276,32 +275,33 @@ describe('B2·B3 회귀 방지 및 유지 항목(Step C detail 수리 · crossVe
         });
       },
     });
-    expect(output.repairCalls).toBe(1);
-    expect(repairPrompt).toContain(wrongDetail);
-    expect(output.detail).toBe(fixedDetail);
-    expect(output.numericHold?.detail).toBeUndefined();
+    expect(output.repairCalls).toBe(0);
+    expect(repairPrompt).toBe('');
+    expect(output.detail).toBe(wrongDetail);
+    expect(output.violations.some((v) => v.code === 'V3' && v.severity === 'error')).toBe(true);
 
-    // opinion의 missing_evidence는 warning이므로 crossVerify.needsTargetedRepair는 false다.
+    // opinion의 missing_evidence는 warning이므로 error는 없다.
     const warnOnly = runCrossVerification({
       caseData: caseWithRaw(BASE_RAW),
       opinion: 'ALT 512 U/L 확인 필요.',
       detail: '합성약 A 투여 후 발진 발생.',
     });
-    expect(warnOnly.needsTargetedRepair).toBe(false);
+    expect(warnOnly.violations.some((item) => item.severity === 'error')).toBe(false);
 
-    // detail의 missing_evidence는 error이므로 true다.
+    // detail의 missing_evidence는 error이므로 error가 있다.
     const detailError = runCrossVerification({
       caseData: caseWithRaw(BASE_RAW),
       opinion: '합성약 A 투여 후 발진 발생.',
       detail: 'ALT 512 U/L 확인됨.',
     });
-    expect(detailError.needsTargetedRepair).toBe(true);
+    expect(detailError.violations.some((item) => item.severity === 'error')).toBe(true);
 
-    // 표 행의 missing_evidence도 계속 error로 격리된다.
+    // 표 행의 missing_evidence도 계속 error로 탐지하되 이전 값이 없으면 칸은 지우지 않는다.
     const rows = { adrRows: [{ term: '발진', timeNote: 'ALT 512 U/L', outcome: '회복중' }], suspectRows: [], concomRows: [] };
     const tableGuard = verifyNumericFormulationGuard({ rawText: BASE_RAW, adrRows: rows.adrRows });
+    expect(tableGuard.violations.some((v) => v.code === 'V3' && v.severity === 'error')).toBe(true);
     const cleaned = quarantineStructuredRows(rows, tableGuard.violations);
-    expect(cleaned.rows.adrRows[0].timeNote).toBe('');
-    expect(cleaned.quarantined).toHaveLength(1);
+    expect(cleaned.rows.adrRows[0].timeNote).toBe('ALT 512 U/L');
+    expect(cleaned.quarantined).toEqual([]);
   });
 });

@@ -72,12 +72,15 @@ describe('문체 변환과 보류 후보', () => {
     expect(restore(masked)).toBe(text);
   });
 
-  test('보류한 의견은 버튼과 적용 함수에서 모두 막고 정상 후보는 적용한다', () => {
+  test('예전에 저장된 보류 의견 카드도 개별로 열리고 경고와 함께 적용된다', () => {
     const proposal = { id: 'sp_numeric_opinion_1', kind: 'opinion', label: '보류', summary: '', payload: { opinion: 'ANC 240/µL 확인.' }, applied: false, blocked: true, confirmOnly: true, warning: '근거 없음' } as StructuredProposal;
     const base = caseWith({ rawEmr: 'ANC 420/µL 확인.', detail: 'ANC 420/µL 확인.', opinion: '기존 의견', pendingProposals: [proposal] });
     render(<ConfirmProposalCard proposal={proposal} onApplyProposal={vi.fn()} onRejectProposal={vi.fn()} />);
-    expect(screen.getByRole('button', { name: '의견 적용' })).toBeDisabled();
-    expect(applyStructuredProposalGuarded(base, proposal).opinion).toBe('기존 의견');
+    expect(screen.getByRole('button', { name: '의견 적용' })).toBeEnabled();
+    const appliedBad = applyStructuredProposalGuarded(base, proposal);
+    expect(appliedBad.opinion).toBe('ANC 240/µL 확인.');
+    expect(appliedBad.pendingProposals?.[0].applied).toBe(true);
+    expect(appliedBad.pendingProposals?.[0].warning).toBeTruthy();
     expect(applyStructuredProposalGuarded(base, { ...proposal, payload: { opinion: 'ANC 420/µL 확인.' } }).opinion).toBe('ANC 420/µL 확인.');
   });
 
@@ -111,12 +114,18 @@ describe('사실 근거 가드', () => {
     expect(check('환자 ANC <500/µL 확인.')).toEqual([]);
   });
 
-  const guard = (rawEmr: string, data: object) => holdUngroundedNumbers(caseWith({ rawEmr, detail: rawEmr }), data as never).data;
+  const guardWithWarnings = (rawEmr: string, data: object) => holdUngroundedNumbers(caseWith({ rawEmr, detail: rawEmr }), data as never);
 
-  test('체중의 단위·비교·범위가 원문과 다르면 반영하지 않는다', () => {
-    const weightOf = (weight: string) => guard('체중 70kg 확인.', { patient: { weight } }).patient?.weight;
-    for (const weight of ['70', '70kg', '70 kg', '약 70kg', '70 KG', '70㎏', '70킬로그램', '70kg (입원 시)', '70kg으로 측정', '70kg.']) expect(weightOf(weight), weight).toBe(weight);
-    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상', '70 to 80kg', '70oz', '70밀리그램', '70μg', '70µg', '70스톤', '70kg/m', '70kg/m²', '70kg²']) expect(weightOf(weight), weight).toBeUndefined();
+  test('체중의 단위·비교·범위가 원문과 다르면 지우지 않고 경고만 남긴다', () => {
+    const checkWeight = (weight: string) => guardWithWarnings('체중 70kg 확인.', { patient: { weight } });
+    for (const weight of ['70', '70kg', '70 kg', '약 70kg', '70 KG', '70㎏', '70킬로그램', '70kg (입원 시)', '70kg으로 측정', '70kg.']) {
+      expect(checkWeight(weight).data.patient?.weight, weight).toBe(weight);
+    }
+    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상', '70 to 80kg', '70oz', '70밀리그램', '70μg', '70µg', '70스톤', '70kg/m', '70kg/m²', '70kg²']) {
+      const checked = checkWeight(weight);
+      expect(checked.data.patient?.weight, weight).toBe(weight);
+      expect(checked.warnings.length, weight).toBeGreaterThan(0);
+    }
   });
 });
 

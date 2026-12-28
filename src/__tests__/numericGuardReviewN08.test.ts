@@ -90,14 +90,13 @@ describe('N08 — 계산값 유지와 보류 후보 보존 (A 단독 결합 경�
     expect(violations.filter((item) => item.severity === 'warning').map((item) => item.message).join()).toContain('50mg × 2');
   });
 
-  test.each(TABLE_COMBOS)('원문에서 나올 수 없는 용량은 표 조합과 무관하게 보류하고 후보를 보존한다: %s', async (_label, combo) => {
+  test.each(TABLE_COMBOS)('원문에서 나올 수 없는 용량은 표 조합과 무관하게 의견에 보존하고 중복 카드 없이 V3 오류로 표시한다: %s', async (_label, combo) => {
     const opinion = '합성약 A 1일 총용량 170mg으로 요약한다.';
-    const { applied, prepared } = await runPath(caseWith('합성약 A 50mg 1일 2회 투여 후 발진.', combo), replyWith(opinion, combo));
-    expect(applied.working.opinion).not.toContain('170mg');
-    expect(applied.confirmProposals.length).toBe(1);
-    expect(applied.confirmProposals[0].payload.opinion).toBe(opinion);
-    expect(applied.confirmProposals[0].warning).toMatch(/원문과 다른 수치·날짜/);
-    expect(prepared.pendingProposals?.some((proposal) => proposal.payload.opinion === opinion)).toBe(true);
+    const { applied, prepared, violations } = await runPath(caseWith('합성약 A 50mg 1일 2회 투여 후 발진.', combo), replyWith(opinion, combo));
+    expect(applied.working.opinion).toContain('170mg');
+    expect(violations.some((item) => item.code === 'V3' && item.severity === 'error')).toBe(true);
+    expect(applied.confirmProposals).toEqual([]);
+    expect(prepared.pendingProposals?.some((proposal) => proposal.id.startsWith('sp_numeric_opinion'))).toBe(false);
   });
 
   test.each(TABLE_COMBOS)('조사 유무와 표 조합에 관계없이 근거 있는 정상 단일 총량을 유지한다: %s', async (_label, combo) => {

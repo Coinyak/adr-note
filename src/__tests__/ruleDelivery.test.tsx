@@ -124,10 +124,13 @@ describe('체중·신장 대조', () => {
     const source = '입원 1일째 체중 70kg 확인.';
     const kept = (weight: string) => {
       const patient: Record<string, unknown> = { weight };
-      validatePatientNumericFields(patient, buildPatientMeasureGrounding(source), source);
-      return patient.weight;
+      const checked = validatePatientNumericFields(patient, buildPatientMeasureGrounding(source), source);
+      return { value: patient.weight, warnings: checked.warnings.length };
     };
-    expect(kept('70kg (입원 1일째)')).toBe('70kg (입원 1일째)');
-    for (const weight of ['70~80kg', '70kg (이전 80kg)', '80kg (입원 1일째)']) expect(kept(weight), weight).toBeUndefined();
+    expect(kept('70kg (입원 1일째)')).toEqual({ value: '70kg (입원 1일째)', warnings: 0 });
+    for (const weight of ['70~80kg', '70kg (이전 80kg)', '80kg (입원 1일째)']) {
+      expect(kept(weight).value, weight).toBe(weight);
+      expect(kept(weight).warnings, weight).toBeGreaterThan(0);
+    }
   });
 });

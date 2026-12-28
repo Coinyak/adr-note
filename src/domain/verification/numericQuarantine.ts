@@ -36,11 +36,9 @@ export interface NumericHoldRow {
   message: string;
 }
 
-/** V3 보류로 필드·텍스트가 비워졌을 때 사용자가 개별 확인·거절할 수 있도록 남기는 구조화 정보. */
+/** 평가자가 적은 값을 남긴 칸에서 AI가 다르게 적은 값을 사용자가 확인할 수 있도록 남기는 정보. */
 export interface NumericHoldInfo {
   rows: NumericHoldRow[];
-  opinion?: string;
-  detail?: string;
   sanitized: {
     adrRows?: unknown[];
     suspectRows?: unknown[];
@@ -119,8 +117,8 @@ function rowKeyOf(row: RowRecord, kind: NumericRowKind): string {
 }
 
 /**
- * V3 위반이 있는 필드만 비우거나 기존 문서의 확정값으로 되돌린다.
- * 같은 행의 정상 필드와 다른 행은 그대로 보존한다.
+ * V3 위반이 있는 칸 중 평가자가 이미 값을 적어 둔 칸만 그 값으로 남기고, AI 값은 확인 카드용으로 기록한다.
+ * 평가자 값이 없던 칸은 AI 값을 지우지 않고 그대로 둔다.
  */
 export function quarantineStructuredRows<T extends RowBuckets>(
   rows: T,
@@ -192,11 +190,10 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const original = originals[index];
       const currentValue = original[field];
       if (typeof currentValue !== 'string') continue;
-      // 평가자가 적은 값은 원문에 없어도 지우지 않고 되돌린다. 어느 행의 값인지 갈리면 고르지 않는다.
+      // 평가자가 적은 값은 원문에 없어도 지우지 않고 남긴다. 평가자 값이 없던 칸은 AI 값을 그대로 둔다.
       const values = new Set(previousRowsFor(originals, index, field, previousTable(previous, kind, original)).map((item) => String(item[field] ?? '').trim()));
       const previousValue = values.size === 1 ? [...values][0] : '';
-      // 계산값은 빈칸이나 새 행에만 받는다.
-      if (!previousValue && values.size < 2 && fieldEntries.every((entry) => entry.calculated)) continue;
+      if (!previousValue) continue;
       const originalKey = rowKeyOf(original, kind);
       row[field] = previousValue;
       for (const entry of fieldEntries) {
@@ -206,7 +203,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
           rowKey: originalKey,
           field,
           removedValue: currentValue,
-          restoredFromPrevious: Boolean(previousValue),
+          restoredFromPrevious: true,
           reason: entry.reason,
           message: entry.message,
         });

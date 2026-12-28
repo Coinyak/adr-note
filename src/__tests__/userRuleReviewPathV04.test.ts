@@ -33,17 +33,18 @@ describe('U04 — B 단독 리뷰 전체 경로의 사실 가드·V3 판정 일�
     });
     expect((result.verification?.violations ?? [])
       .filter((item) => item.code === 'V3' && /검토의견|상세내용/.test(item.message))).toEqual([]);
+    expect((result.verification?.violations ?? [])
+      .some((item) => item.code === 'V3' && item.details?.field === 'timeNote')).toBe(true);
     expect(applied.working.opinion).toContain('ANC 420/µL 확인');
-    expect(applied.working.adrRows[0].timeNote).not.toContain('<500');
+    expect(applied.working.adrRows[0].timeNote).toContain('<500');
   });
 
-  test('근거 없는 체중 수치도 후보를 사유와 함께 보존한다', async () => {
+  test('근거 없는 체중 수치는 의견에 보존하고 중복 카드 없이 V3 오류로 표시한다', async () => {
     const opinion = '환자 체중 70kg 확인.';
-    const { applied } = await runReviewPath(caseWith('합성약 A 50mg 1일 2회 투여 후 발진.'), { opinion });
-    expect(applied.working.opinion).not.toContain('70kg');
-    expect(applied.confirmProposals).toHaveLength(1);
-    expect(applied.confirmProposals[0].payload.opinion).toBe(opinion);
-    expect(applied.confirmProposals[0].warning).toMatch(/보류/);
+    const { result, applied } = await runReviewPath(caseWith('합성약 A 50mg 1일 2회 투여 후 발진.'), { opinion });
+    expect(applied.working.opinion).toContain('70kg');
+    expect(applied.confirmProposals).toEqual([]);
+    expect((result.verification?.violations ?? []).some((item) => item.code === 'V3' && item.severity === 'error')).toBe(true);
   });
 
   test('평가자가 표에 적은 값은 원문에 없고 AI가 근거로 다른 문장을 인용해도 지우지 않는다', async () => {
@@ -63,12 +64,12 @@ describe('U04 — B 단독 리뷰 전체 경로의 사실 가드·V3 판정 일�
     expect(changed.applied.confirmProposals).toHaveLength(1);
   });
 
-  test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', async () => {
+  test('숫자만 일치하는 체중·신장은 지우지 않고 경고만 남기며 실제 체중·신장 근거가 있으면 경고하지 않는다', async () => {
     const coincidental = await runReviewPath(caseWith('합성약 A 70mg 투여 후 발진. ANC 165 확인.'), {
       patient: { weight: '70', height: '165' },
     });
-    expect(coincidental.applied.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(false);
-    expect(coincidental.applied.working.meta.some((field) => field.v.includes('165'))).toBe(false);
+    expect(coincidental.applied.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(true);
+    expect(coincidental.applied.working.meta.some((field) => field.v.includes('165'))).toBe(true);
     expect(coincidental.applied.guardrailWarnings.length).toBeGreaterThanOrEqual(2);
 
     const grounded = await runReviewPath(caseWith('합성약 A 70mg 투여 후 발진. 체중 70kg, 신장 165cm.'), {

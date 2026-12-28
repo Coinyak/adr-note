@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
-import { dropV1BlockedRows } from '../workspace/ai/longEmrPipelineSupport';
-import { mergeStepARepairPatch } from '../workspace/ai/stepARepairMerge';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import {
@@ -464,39 +462,11 @@ describe('5. V1 동명 복수행 식별·멱등 삭제·syncPairEvals 정합성'
       pairEvals: [{ term: '발진', drug: '합성약 A' }, { term: '발진', drug: '합성약 B' }],
     };
     const v1 = verifySpanConTextGuard({ ...rows, spans, citationsRequired: true });
-    const errors = v1.violations.filter((v) => v.severity === 'error');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].details).toMatchObject({ kind: 'suspect', rowIndex: 1, rowKey: '합성약 A', quote: '허구 300mg' });
+    const warnings = v1.violations.filter((v) => v.code === 'V1' && v.severity === 'warning' && v.message.includes('인용 확인 필요'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].details).toMatchObject({ kind: 'suspect', rowIndex: 1, rowKey: '합성약 A', quote: '허구 300mg' });
 
-    // 비표적 정상 행(sus_0) 삭제 요청은 거절되고 표적 오류 행(sus_1)만 삭제 허용된다.
-    expect(mergeStepARepairPatch({
-      initialRows: rows, rawParsed: { suspectRows: [{ _rowId: 'sus_0', delete: true }] }, violations: errors, spans,
-    })).toBeNull();
-    const deletedOne = mergeStepARepairPatch({
-      initialRows: rows, rawParsed: { suspectRows: [{ _rowId: 'sus_1', delete: true }] }, violations: errors, spans,
-    });
-    expect(deletedOne?.suspectRows.map((r) => r.doseNote)).toEqual(['50mg', '', '10mg']);
-    expect(deletedOne?.concomRows).toHaveLength(1);
-    expect(deletedOne?.pairEvals).toEqual([{ term: '발진', drug: '합성약 A' }, { term: '발진', drug: '합성약 B' }]);
-
-    // 1차 삭제 후 인덱스가 당겨진 배열에 재실행해도(멱등) 합성약 B 정상행이나 인용 누락 행을 삭제하지 않는다.
-    const once = dropV1BlockedRows(rows, errors);
-    const twice = dropV1BlockedRows(once, errors);
-    expect(once.suspectRows.map((r) => [r.drug, r.doseNote])).toEqual([['합성약 A', '50mg'], ['합성약 A', ''], ['합성약 B', '10mg']]);
-    expect(twice.suspectRows).toEqual(once.suspectRows);
-    expect(once.concomRows).toHaveLength(1);
-
-    // 모호한 레거시 V1(rowIndex·quote·rowSignature 없음)은 동명 복수 행 전체를 지우지 않는다.
-    const ambiguous = dropV1BlockedRows(rows, [{ code: 'V1', severity: 'error', message: '모호', rowKey: '합성약 A', spanId: 'S0001' }]);
-    expect(ambiguous.suspectRows).toHaveLength(4);
-    expect(mergeStepARepairPatch({
-      initialRows: rows,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', delete: true }] },
-      violations: [{ code: 'V1', severity: 'error', message: '모호', rowKey: '합성약 A', spanId: 'S0001' }],
-      spans,
-    })).toBeNull();
-
-    // 장문 파이프라인 + buildParsedReview 2차 실행에서도 정상 동명행과 뒤행(B)을 보존하고 오류행만 제거한다.
+    // 장문 파이프라인 + buildParsedReview에서는 V1 경고만으로 행을 삭제하거나 국소 수리하지 않고 모든 행을 보존한다.
     const out = await runLongEmrPipeline({
       rawEmr: rawText, caseId: 'c_v1_dup', reportConfig: DEFAULT_REPORT_CONFIG,
       spans, annotations: [], skipLiterature: true, enableChunkMap: false,
@@ -506,67 +476,9 @@ describe('5. V1 동명 복수행 식별·멱등 삭제·syncPairEvals 정합성'
         return JSON.stringify({ opinion: '합성약 A 50mg과 합성약 B 확인.' });
       },
     });
-    expect(out.rows.suspectRows.map((r) => [r.drug, r.doseNote])).toEqual([['합성약 A', '50mg'], ['합성약 A', ''], ['합성약 B', '10mg']]);
+    expect(out.repairCalls).toBe(0);
+    expect(out.rows.suspectRows.map((r) => [r.drug, r.doseNote])).toEqual([['합성약 A', '50mg'], ['합성약 A', '300mg'], ['합성약 A', ''], ['합성약 B', '10mg']]);
     const parsed = buildParsedReview(out);
-    expect(parsed?.data.suspectRows?.map((r) => [r.drug, r.doseNote])).toEqual([['합성약 A', '50mg'], ['합성약 A', ''], ['합성약 B', '10mg']]);
-  });
-
-  test('syncPairEvals는 동명 병용약·다회차 생존 쌍을 보존하고 마지막 행 삭제와 연쇄 치환을 정확히 처리한다', () => {
-    const rawText = '합성약 A 50mg. 합성약 B 10mg.';
-    const spans = [{ spanId: 'S0001', sourceId: 'src', caseId: 'c2', seq: 0, nodeLevel: 2, docType: 'note', sectionKind: 'note', charStart: 0, charEnd: rawText.length, lineStart: 1, lineEnd: 1, rawExcerpt: rawText }];
-    const initial = {
-      adrRows: [adr({ term: '발진', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A' }] })],
-      suspectRows: [
-        suspect({ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A' }] }),
-        suspect({ drug: '합성약 B', evidenceSpans: [{ spanId: 'S0001', quote: '합성약 B' }] }),
-      ],
-      concomRows: [{
-        drug: '합성약 A', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '',
-        startDate: '', endDate: '', indication: '', meddraCode: '', action: '', note: '',
-        evidenceSpans: [{ spanId: 'S0001', quote: '허구' }],
-      }],
-      pairEvals: [{ term: '발진', drug: '합성약 A' }, { term: '발진', drug: '합성약 B' }],
-    };
-    const concomDel = mergeStepARepairPatch({
-      initialRows: initial,
-      rawParsed: { concomRows: [{ _rowId: 'con_0', delete: true }] },
-      violations: [{ code: 'V1', severity: 'error', message: '병용 오류', rowKey: '합성약 A', spanId: 'S0001', details: { kind: 'concom', rowIndex: 0, rowKey: '합성약 A' } }],
-      spans,
-    });
-    expect(concomDel?.concomRows).toEqual([]);
-    expect(concomDel?.pairEvals).toEqual([{ term: '발진', drug: '합성약 A' }, { term: '발진', drug: '합성약 B' }]);
-
-    // 마지막 의심약 행 삭제 시에만 해당 쌍 정리.
-    const lastSusDel = mergeStepARepairPatch({
-      initialRows: initial,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', delete: true }] },
-      violations: [{ code: 'V1', severity: 'error', message: '의심 오류', rowKey: '합성약 A', spanId: 'S0001', details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A' } }],
-      spans,
-    });
-    expect(lastSusDel?.pairEvals).toEqual([{ term: '발진', drug: '합성약 B' }]);
-
-    // 단일 패스 개명: A→B, B→C에서 A가 C로 연쇄 치환되지 않는다.
-    const chained = mergeStepARepairPatch({
-      initialRows: initial,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', drug: '합성약 B' }, { _rowId: 'sus_1', drug: '합성약 C' }] },
-      violations: [
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 A', details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A' } },
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 B', details: { kind: 'suspect', rowIndex: 1, rowKey: '합성약 B' } },
-      ],
-      spans,
-    });
-    expect(chained?.pairEvals).toEqual([{ term: '발진', drug: '합성약 B' }, { term: '발진', drug: '합성약 C' }]);
-
-    // 같은 수리에서 A 삭제 + B→A 개명 시 새 A 쌍을 보존한다.
-    const delAndRename = mergeStepARepairPatch({
-      initialRows: initial,
-      rawParsed: { suspectRows: [{ _rowId: 'sus_0', delete: true }, { _rowId: 'sus_1', drug: '합성약 A' }] },
-      violations: [
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 A', details: { kind: 'suspect', rowIndex: 0, rowKey: '합성약 A' } },
-        { code: 'V1', severity: 'error', message: '오류', rowKey: '합성약 B', details: { kind: 'suspect', rowIndex: 1, rowKey: '합성약 B' } },
-      ],
-      spans,
-    });
-    expect(delAndRename?.pairEvals).toEqual([{ term: '발진', drug: '합성약 A' }]);
+    expect(parsed?.data.suspectRows?.map((r) => [r.drug, r.doseNote])).toEqual([['합성약 A', '50mg'], ['합성약 A', '300mg'], ['합성약 A', ''], ['합성약 B', '10mg']]);
   });
 });

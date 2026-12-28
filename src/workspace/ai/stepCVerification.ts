@@ -16,15 +16,18 @@ export function resolveSinglePairAiWho(
 
 /**
  * Stage C 자동 수리 대상 위반만 고른다.
- * V5 오류는 단일 쌍 AI 자기모순(`details.repairable === true`)만 수리하고,
- * 표 역전·평가자 답변 모순·근거 없는 Certain은 오류로만 남긴다.
+ * V1·V3는 수리 호출을 하지 않고 표시만 남기며,
+ * V5 오류는 단일 쌍 AI 자기모순(`details.repairable === true`)만 수리한다.
  */
 export function selectOpinionRepairInput(fatalViolations: readonly VerificationViolation[]): {
   repairable: VerificationViolation[];
   hasGradeRepair: boolean;
 } {
   const repairable = fatalViolations.filter(
-    (item) => item.severity === 'error' && (item.code !== 'V5' || item.details?.repairable === true),
+    (item) => item.severity === 'error'
+      && item.code !== 'V1'
+      && item.code !== 'V3'
+      && (item.code !== 'V5' || item.details?.repairable === true),
   );
   const hasGradeRepair = repairable.some((item) => item.code === 'V5');
   return { repairable, hasGradeRepair };

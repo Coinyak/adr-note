@@ -98,6 +98,5 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     isolatedRowKeys: v2.isolatedRowKeys,
     questions,
     badges: v6.badges,
-    needsTargetedRepair: violations.some((violation) => (violation.code === 'V3' || violation.code === 'V1') && violation.severity === 'error'),
   };
 }

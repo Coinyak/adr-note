@@ -504,21 +504,3 @@ export function isDirectlySupportedByRowQuote(
   }
   return quoteGrounding.facts.filter((item) => !item.derived).length === 1;
 }
-
-/** 실제 일치하는 인용문 안에서 명시된 owner가 동일 약·동일 용량을 직접 입증하는지 양성 확인한다. */
-export function hasDirectOwnedDoseFact(
-  quote: string,
-  targetValue: string,
-  rowDrug: string,
-  allDrugs: readonly string[],
-): boolean {
-  if (!quote.trim() || !targetValue.trim() || !rowDrug.trim()) return false;
-  const targets = doseFactsIn(targetValue, false);
-  if (targets.length === 0) return false;
-  const grounding = buildDoseGrounding(quote, Array.from(new Set([rowDrug, ...allDrugs])));
-  return targets.every((target) => grounding.facts.some((item) => (
-    Boolean(item.drug)
-    && grounding.identity?.sameDrug(item.drug, rowDrug) === true
-    && recordedIn([item], target)
-  )));
-}

@@ -12,8 +12,6 @@ import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scoped
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
-import { rowHasAnySpanRef, rowHasSpanQuote, rowSpanSignature } from '../../domain/verification/spanGuard';
-import type { RowWithSpans } from '../../domain/verification/types';
 import {
   verifyFullTemporalGuard,
   verifyNumericFormulationGuard,
@@ -131,65 +129,6 @@ function asRows<T>(value: unknown): T[] {
   return Array.isArray(value)
     ? value.filter((item): item is T => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
     : [];
-}
-
-/** V1 치명 오류가 확인된 표 행만 제거한다(동일 스냅샷·재실행 모두 멱등, 인용 누락 행·모호한 동명 정상행 보존). */
-export function dropV1BlockedRows(
-  rows: StepAExtraction,
-  violations: readonly VerificationViolation[],
-): StepAExtraction {
-  const errors = violations.filter((item) => item.code === 'V1' && item.severity === 'error');
-  if (errors.length === 0) return rows;
-  const filterTable = <T extends object>(
-    tableRows: T[],
-    kind: 'adr' | 'suspect' | 'concom',
-    keyField: 'term' | 'drug',
-  ): T[] => {
-    const keyCounts = new Map<string, number>();
-    for (const row of tableRows) {
-      const key = String((row as Record<string, unknown>)[keyField] ?? '').trim();
-      if (key) keyCounts.set(key, (keyCounts.get(key) ?? 0) + 1);
-    }
-    return tableRows.filter((row, idx) => {
-      const key = String((row as Record<string, unknown>)[keyField] ?? '').trim();
-      if (!key) return true;
-      const candidate = row as RowWithSpans;
-      const hasRefs = rowHasAnySpanRef(candidate);
-      const signature = rowSpanSignature(candidate);
-      const isAmbiguousKey = (keyCounts.get(key) ?? 0) > 1;
-      return !errors.some((item) => {
-        const details = item.details ?? {};
-        const errKind = typeof details.kind === 'string' ? details.kind : '';
-        if (errKind && errKind !== kind) return false;
-        const errKey = String(details.rowKey ?? item.rowKey ?? '').trim();
-        if (errKey !== key) return false;
-        const errSig = typeof details.rowSignature === 'string' ? details.rowSignature : '';
-        if (errSig) return hasRefs && signature === errSig;
-        const quote = typeof details.quote === 'string' ? details.quote.trim() : '';
-        if (!hasRefs) {
-          // 인용 누락만 있는 행은 경고 대상이지 삭제 대상이 아니다(완전히 무근거 구조화 지목일 때만 제거).
-          return !item.spanId && !quote && errKind === kind && details.rowIndex === idx;
-        }
-        if (quote) {
-          if (!rowHasSpanQuote(candidate, item.spanId ?? '', quote)) return false;
-          if (!isAmbiguousKey) return true;
-          return typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx;
-        }
-        if (!item.spanId) {
-          return !isAmbiguousKey || (typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx);
-        }
-        if (!rowHasSpanQuote(candidate, item.spanId, '')) return false;
-        if (!isAmbiguousKey) return true;
-        return typeof details.rowIndex === 'number' && errKind === kind && details.rowIndex === idx;
-      });
-    });
-  };
-  return {
-    ...rows,
-    adrRows: filterTable(rows.adrRows, 'adr', 'term'),
-    suspectRows: filterTable(rows.suspectRows, 'suspect', 'drug'),
-    concomRows: filterTable(rows.concomRows, 'concom', 'drug'),
-  };
 }
 
 const ADR_BLANK = { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' };
@@ -468,16 +407,16 @@ export function resolvePipelineAuthoritativeFacts(params: {
     ?? params.fallbackAuthoritativeFacts;
 }
 
-/** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 제거한다. */
+/** Step C에 넘길 환자 정보 사본을 만들고, 원문 근거가 없는 체중·신장은 유지하고 경고만 돌려준다. */
 export function sanitizePatientForStepC(
   patient: Record<string, string> | undefined,
   rawEmr: string,
   meta?: ReadonlyArray<{ k: string; v: string }>,
-): Record<string, string> | undefined {
-  if (!patient) return undefined;
+): { patient: Record<string, string> | undefined; warnings: string[] } {
+  if (!patient) return { patient: undefined, warnings: [] };
   const copy = Object.fromEntries(Object.entries(patient).filter(([, value]) => typeof value === 'string' && value.trim()));
-  validatePatientNumericFields(copy, buildPatientMeasureGrounding(rawEmr, meta), rawEmr);
-  return Object.keys(copy).length > 0 ? copy : undefined;
+  const checked = validatePatientNumericFields(copy, buildPatientMeasureGrounding(rawEmr, meta), rawEmr);
+  return { patient: Object.keys(copy).length > 0 ? copy : undefined, warnings: checked.warnings };
 }
 
 /** 재조회에 잡히지 않았지만 Step A가 직접 인용한 원문 스팬을 Step C에 보강한다. */
@@ -514,7 +453,7 @@ export function collectStepACitedContext(
 
 /**
  * 10× 초장문 EMR 분해 리뷰 파이프라인:
- * (Pass1 청크 Map) → Step A 추출·추론 → V1~V3 → Targeted Repair(최대 1회) →
+ * (Pass1 청크 Map) → Step A 추출·추론 → V1~V3(표시만) →
  * Step B 공식 문헌·규칙 → Step C RuleCompiler 의견 합성 → V4~V6.
  * 8K 이하 사례는 청크 Map 없이 패스트패스로 실행한다.
  */

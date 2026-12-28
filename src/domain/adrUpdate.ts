@@ -24,6 +24,7 @@ import {
 } from '../utils/dateValidation';
 import { buildTimelineFromCase } from './timeline';
 import { collectDateGapWarnings } from '../utils/dateGaps';
+import { keepMeasures } from './patientMeasures';
 export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate, isYearlessPartialDate } from '../utils/dateValidation';
 export { buildTimelineFromCase, groupTimelineEvents, parseTimelineTime, timelineForDisplay } from './timeline';
 
@@ -632,9 +633,6 @@ export function buildStructuredProposals(
   if (data.patient) {
     const p = data.patient;
     const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx, p.weight, p.height, p.ward, p.reportDate, p.reporter].filter(Boolean).join(' · ');
-    const existingWeight = curCase.meta.find((field) => field.k === '체중')?.v.match(/\d{1,3}(?:\.\d+)?/);
-    const proposedWeight = p.weight?.match(/\d{1,3}(?:\.\d+)?/);
-    const weightConflict = existingWeight && proposedWeight && Number(existingWeight[0]) !== Number(proposedWeight[0]);
     proposals.push({
       id: `sp_patient_${Date.now()}`,
       kind: 'patient',
@@ -642,7 +640,7 @@ export function buildStructuredProposals(
       summary: summary || '환자 정보 반영',
       payload: { patient: p },
       applied: false,
-      warning: weightConflict ? '체중 값이 기존 입력과 달라 확인이 필요합니다.' : undefined,
+      warning: keepMeasures(curCase.meta, p).warning,
     });
   }
   if (data.adrRows && data.adrRows.length > 0) {
@@ -721,9 +719,6 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
     const clean = (v || '').trim();
     if (!clean) return;
     const hit = next.find((m) => m.k === k);
-    const oldWeight = hit?.v.match(/\d+(?:\.\d+)?/)?.[0];
-    const newWeight = clean.match(/\d+(?:\.\d+)?/)?.[0];
-    if (hit && k === '체중' && oldWeight && newWeight && Number(oldWeight) !== Number(newWeight)) return;
     if (hit) hit.v = clean;
     else next.push({ k, v: clean });
   };
@@ -744,12 +739,14 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
   if (proposal.kind === 'split') return prev;
   if (proposal.kind === 'patient' && proposal.payload.patient) {
-    const incoming = String((proposal.payload.patient as ParsedPatientPatch).weight || '').match(/\d+(?:\.\d+)?/)?.[0];
-    const existing = prev.meta.find((field) => field.k === '체중')?.v.match(/\d+(?:\.\d+)?/)?.[0];
-    if (incoming && existing && Number(incoming) !== Number(existing)) {
-      const pending = prev.pendingProposals || [];
-      const held = { ...proposal, applied: false, warning: '기존 체중과 제안 체중이 다릅니다. 환자 정보를 확인한 뒤 다시 적용해 주세요.' };
-      return { ...prev, pendingProposals: pending.some((item) => item.id === proposal.id) ? pending.map((item) => item.id === proposal.id ? held : item) : [...pending, held] };
+    // 적어 둔 체중·키는 지키고 나머지 환자 정보는 반영한다. 반영할 것이 남지 않으면 보류로 둔다.
+    const { rest, warning } = keepMeasures(prev.meta, proposal.payload.patient as ParsedPatientPatch);
+    if (warning) {
+      const applied = Object.values(rest).some(Boolean);
+      const next = applied ? applyStructuredProposal(prev, { ...proposal, payload: { patient: rest } }) : prev;
+      const card = { ...proposal, applied, warning };
+      const pending = next.pendingProposals || [];
+      return { ...next, pendingProposals: pending.some((item) => item.id === card.id) ? pending.map((item) => (item.id === card.id ? card : item)) : [...pending, card] };
     }
   }
   let next: AdrCase = { ...prev };

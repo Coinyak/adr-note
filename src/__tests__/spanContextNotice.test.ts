@@ -65,13 +65,17 @@ describe('추측만으로는 막지 않고 확인할 이름을 알린다', () =>
   });
 });
 
-test('원문에 있는 인용이 하나도 없는 행만 오류로 막는다', () => {
-  expect(check('suspectRows', '합성약 Z', '합성약 A 투약함.', ['합성약 Z 매일 복용함']).ok).toBe(false);
+test('원문에 있는 인용이 하나도 없는 행은 경고로 알리고 막지 않는다', () => {
+  const missing = check('suspectRows', '합성약 Z', '합성약 A 투약함.', ['합성약 Z 매일 복용함']);
+  expect(missing.ok).toBe(true);
+  expect(missing.notice).toContain('인용 확인 필요');
   expect(check('suspectRows', '합성약 A', '합성약 A 투약함.', ['합성약 A 투약함', '합성약 A 매일 복용함'])).toEqual({ ok: true, notice: '' });
   // 구간 번호만 적은 인용은 원문에 없는 문구를 대신하지 못한다.
   const { spans, annotations } = indexEmrLocal(`${NOTE}합성약 A 투약함.`, 'blank_quote');
   const [row] = alignEvidenceRefs([{ drug: '합성약 Z', evidenceSpans: [{ spanId: spans[0].spanId, quote: '' }, { spanId: spans[0].spanId, quote: '합성약 Z 매일 복용함' }] }], spans);
-  expect(verifySpanConTextGuard({ suspectRows: [row], spans, annotations }).ok).toBe(false);
+  const blankRes = verifySpanConTextGuard({ suspectRows: [row], spans, annotations });
+  expect(blankRes.ok).toBe(true);
+  expect(blankRes.violations.some((item) => item.severity === 'warning' && item.message.includes('인용 확인 필요'))).toBe(true);
 });
 
 describe('인용 바로잡기', () => {
@@ -96,12 +100,19 @@ describe('인용 바로잡기', () => {
     expect(row.evidenceSpans).toEqual([{ spanId: 'S0002', quote: '합성약 A 투여함' }]);
   });
 
-  test('글자나 숫자가 다르거나 붙어 있던 글자를 나눈 인용은 되돌리지 않는다', () => {
+  test('공백·구두점 차이만 있는 인용은 원문 글자로 되돌리고 글자·숫자가 다른 인용은 경고로 남긴다', () => {
     const order = [{ spanId: 'S0001', rawExcerpt: '합성약 A 25mg\t투약함. 합성약 B 80mg' }];
-    for (const quote of ['합성약 A 2 5mg 투약함', '합성약 A 50mg 투약함', '합성약 A 80mg', '합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {
+    for (const quote of ['합성약A 25mg 투약함', '합성약 A (25mg) 투약함']) {
+      const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote }] }], order);
+      expect(row.evidenceSpans, quote).toEqual([{ spanId: 'S0001', quote: '합성약 A 25mg\t투약함' }]);
+      expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok, quote).toBe(true);
+    }
+    for (const quote of ['합성약 A 50mg 투약함', '합성약 A 80mg', '합성약 A 2 5mg 투약함']) {
       const [row] = alignEvidenceRefs([{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S0001', quote }] }], order);
       expect(row.evidenceSpans, quote).toEqual([{ spanId: 'S0001', quote }]);
-      expect(verifySpanConTextGuard({ suspectRows: [row], spans: order }).ok, quote).toBe(false);
+      const checked = verifySpanConTextGuard({ suspectRows: [row], spans: order });
+      expect(checked.ok, quote).toBe(true);
+      expect(checked.violations.some((item) => item.severity === 'warning' && item.message.includes('인용 확인 필요')), quote).toBe(true);
     }
   });
 
@@ -123,7 +134,7 @@ test('AI에게 보내는 원문에 앱의 추측을 붙이지 않는다', async 
   const { contextBlock, hits } = await repullEmrSpans({ caseId: 'prompt', query: '합성약 E', rawText: raw, doc, limit: 5 });
   expect(hits.length).toBeGreaterThan(0);
   expect(contextBlock).not.toMatch(/negated|historical|not_administered|ordered_only|\bheld\b/);
-  const repair = buildTargetedRepairPrompt({ stage: 'A', violations: [], rows: {}, spans });
+  const repair = buildTargetedRepairPrompt({ stage: 'C', violations: [], rows: {}, spans });
   for (const prompt of [buildStepAPrompt({ spans }), repair]) {
     for (const span of spans as EmrSpan[]) expect(prompt).toContain(`[${span.spanId}] ${span.rawExcerpt}`);
     expect(prompt).not.toMatch(/negated|historical|not_administered|ordered_only|\bheld\b|risk:/);

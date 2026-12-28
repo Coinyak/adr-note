@@ -57,6 +57,7 @@ export function runBulkApply(prev: AdrCase): { case: AdrCase; summary: BulkApply
   const afterProposals = next.pendingProposals || [];
   const appliedProposals = afterProposals.filter((proposal) =>
     bulkIds.has(proposal.id) && proposal.applied && !proposal.rejected).length;
+  const flagged = afterProposals.filter((proposal) => bulkIds.has(proposal.id) && proposal.applied && proposal.warning).length;
   const heldProposals = afterProposals.filter((proposal) =>
     bulkIds.has(proposal.id) && !proposal.applied && !proposal.rejected).length;
 
@@ -70,10 +71,11 @@ export function runBulkApply(prev: AdrCase): { case: AdrCase; summary: BulkApply
   } else if (applied === attempted) {
     message = `표·문장 교정 제안 ${applied}건을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.`;
   } else if (applied > 0) {
-    message = `표·문장 교정 제안 부분 반영: 반영 ${applied}건 · 보류 ${held}건 · 미반영 ${notApplied}건. 보류된 항목은 카드에서 수정하거나 거부해 주세요.`;
+    message = `표·문장 교정 제안 부분 반영: 반영 ${applied}건 · 보류 ${held}건 · 미반영 ${notApplied}건. 보류된 항목은 카드에서 확인하고 적용하거나 거부해 주세요.`;
   } else {
-    message = `표·문장 교정 제안을 반영하지 못했습니다: 보류 ${held}건 · 미반영 ${notApplied}건. 보류된 항목은 카드에서 수정하거나 거부해 주세요.`;
+    message = `표·문장 교정 제안을 반영하지 못했습니다: 보류 ${held}건 · 미반영 ${notApplied}건. 보류된 항목은 카드에서 확인하고 적용하거나 거부해 주세요.`;
   }
+  if (flagged > 0) message += ` 반영한 제안 중 ${flagged}건은 카드의 확인 안내를 봐 주세요.`;
   return {
     case: next,
     summary: { attempted, applied, held, notApplied, confirmOnlyExcluded, message },

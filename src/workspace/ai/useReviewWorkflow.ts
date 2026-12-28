@@ -344,6 +344,7 @@ export function useReviewWorkflow({
             verification?.violations.forEach((item) => {
               if (
                 (item.severity === 'warning' && item.code === 'V1')
+                || (item.severity === 'error' && item.code === 'V3')
                 || (aiOpinionError && (item.code === 'V4' || item.code === 'V5') && (item.severity === 'warning' || item.severity === 'error'))
               ) {
                 guardrailWarnings.add(item.message);

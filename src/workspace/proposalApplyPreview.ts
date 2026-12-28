@@ -38,8 +38,9 @@ export function proposalApplyToast(preview: StructuredProposalPreview): string |
   const target = preview.target;
   if (!target) return undefined;
   if (preview.applied) {
-    if (target.kind === 'detail') return '정리된 상세내용을 보고서에 반영했습니다. (원문은 보존됩니다)';
-    if (target.kind === 'opinion') return '검토의견 제안을 보고서에 반영했습니다.';
+    const check = preview.warning ? ` 확인 필요: ${preview.warning}` : '';
+    if (target.kind === 'detail') return `정리된 상세내용을 보고서에 반영했습니다. (원문은 보존됩니다)${check}`;
+    if (target.kind === 'opinion') return `검토의견 제안을 보고서에 반영했습니다.${check}`;
     if (isNumericTableHoldAck(target)) return '현재 표는 유지하고 확인 처리했습니다.';
     if (preview.warning) return `제안을 일부 반영했습니다. ${preview.warning}`;
     return undefined;

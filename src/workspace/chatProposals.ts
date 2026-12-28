@@ -167,7 +167,7 @@ export const applyProposalTarget = (
   targetCase: AdrCase,
   target: { kind: 'fix' | 'structured'; id: string; label?: string }
 ):
-  | { ok: true; next: AdrCase; label: string; undo: ChatProposalUndo }
+  | { ok: true; next: AdrCase; label: string; undo: ChatProposalUndo; warning?: string }
   | { ok: false; message: string; alreadyApplied?: boolean } => {
   if (target.kind === 'fix') {
     const fix = targetCase.fixes.find((item) => item.id === target.id);
@@ -248,6 +248,7 @@ export const applyProposalTarget = (
     ok: true,
     next,
     label: proposal.label,
+    warning: appliedProposal.warning,
     undo: {
       caseId: targetCase.id,
       label: proposal.label,
