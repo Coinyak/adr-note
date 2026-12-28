@@ -1,4 +1,5 @@
 import { drugNameMatches } from '../../utils/drugNameMatch';
+import { extractEnglishGenerics } from '../../utils/drugQuery';
 import { isOrderLine, judgeMention } from '../emrIndex/contextTagger';
 import { RE_TIME } from '../emrIndex/segmenter';
 import { buildDrugIdentityIndex } from './drugIdentity';
@@ -14,6 +15,8 @@ const MARK_ONLY_LINE_RE = /^\s*(?:D\d+\s*)?\d{1,2}:\d{2}\s*\/\s*[XY]\b/i;
 const GIVEN_RE = /(?<!미)(?:투여|투약|주입|주사|접종)\s*(?:함|했|하였|됨|되었|완료|시작|중(?![단지]))|(?<!미)복용\s*(?:함|했|하였|완료)|\b(?:administered|given)\b/gi;
 /** 처방이 아닌 줄에서 썼을 수 있다는 말. 확인 표시를 줄이는 쪽이므로 넓게 잡는다. */
 const USED_RE = /(?<!미)(?:투여|투약|주입|주사|접종|복용)|연결|맞[은고았으]|먹|\b(?:administered|given|taken|taking)\b/gi;
+/** 투약기록에 약 이름만 적힌 줄이 쓰지 않았다는 기록인지 가린다. */
+const NOT_USED_RE = /보류|거부|취소|누락|\b(?:hold|held|refused|omitted)\b/i;
 /** 끊었다는 말. 쓰던 약이라는 뜻이지만 미투여 표시보다 앞서지는 않는다. */
 const STOPPED_RE = /중단|종료|끊|\b(?:stop(?:ped)?|d\/c)\b/i;
 
@@ -34,14 +37,15 @@ export interface AdministrationRecords {
   orderedWithoutRecord(drug: string, refused: boolean): boolean;
 }
 
-const verdictsOf = (line: string, words: RegExp) => [...line.matchAll(words)].map((match) => judgeMention(line, match.index, match.index + match[0].length));
-const saysGiven = (line: string) => GIVEN_MARK_RE.test(line) || verdictsOf(line, GIVEN_RE).includes('confirmed');
+const isGivenAt = (line: string, match: RegExpExecArray) => judgeMention(line, match.index, match.index + match[0].length) === 'confirmed';
+const saysGiven = (line: string) => GIVEN_MARK_RE.test(line) || [...line.matchAll(GIVEN_RE)].some((match) => isGivenAt(line, match));
 
-/** 처방이 아닌 줄이 이 약을 썼다고 볼 여지를 남기는지 본다. 투약기록에 약 이름만 적혀 있어도 쓴 것으로 본다. */
+/** 처방이 아닌 줄이 이 약을 썼다고 볼 여지를 남기는지 본다. 보류·거부·예정은 쓴 것이 아니고, `투여 시 발진`은 쓴 것이다. */
 function mayBeUsed({ text, ordered, charted }: ChartLine): boolean {
   if (ordered) return false;
-  const verdicts = verdictsOf(text, USED_RE);
-  return verdicts.length > 0 ? verdicts.some((verdict) => verdict !== 'negated') : charted && RE_TIME.test(text) && !NOT_GIVEN_MARK_RE.test(text);
+  const words = [...text.matchAll(USED_RE)];
+  if (words.length > 0) return words.some((match) => isGivenAt(text, match) || /^\s*시\s/.test(text.slice(match.index + match[0].length)));
+  return charted && RE_TIME.test(text) && !NOT_GIVEN_MARK_RE.test(text) && !NOT_USED_RE.test(text);
 }
 
 /** 원문에 적힌 투여 기록을 모아 둔다. AI가 인용하지 않은 줄의 기록도 함께 본다. */
@@ -61,8 +65,9 @@ export function readAdministrationRecords(spans: readonly SpanLike[]): Administr
   return {
     orderedWithoutRecord(drug, refused) {
       const base = deriveKnownDrugs([{ drug }])[0] ?? drug;
-      // 간호기록에는 `Vancomycin HCl`을 `vancomycin`처럼 줄여 적는다.
-      const names = [base, ...(base.match(/^[a-z]{5,}(?=\s)/i) ?? []), ...buildDrugIdentityIndex({ sourceText, knownDrugs: [drug] }).knownMatchTerms];
+      // 간호기록에는 `Vancomycin HCl`을 `vancomycin`처럼 줄여 적는다. 복합제는 성분 하나만 쓴 기록과 섞이므로 줄이지 않는다.
+      const generics = extractEnglishGenerics(drug);
+      const names = [base, ...(generics.length === 1 ? generics : []), ...buildDrugIdentityIndex({ sourceText, knownDrugs: [drug] }).knownMatchTerms];
       const own = lines.filter(({ text }) => names.some((name) => drugNameMatches(text, name)));
       // AI가 원문과 다른 이름을 적어 처방 줄에서 찾지 못하면 투여 기록도 찾을 수 없으므로 묻지 않는다.
       const during = new Set(own.filter((line) => line.ordered).map((line) => line.period));

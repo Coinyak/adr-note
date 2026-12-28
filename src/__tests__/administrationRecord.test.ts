@@ -68,8 +68,26 @@ describe('줄 머리표가 처방인 기록', () => {
     ['다른 약의 투여 기록이 다른 날짜에만 있다', ['', '2026-01-02 외래 간호기록', '10:00 synthbeta 투여함.']],
   ])('%s: 묻지 않는다', (_label, lines) => expect(notice(chart(...lines), 'synthalpha', ORDER)).toBe(''));
 
-  test.each(['synthalpha 투여하지 않음.', 'synthalpha 미투여함.'])('투여하지 않았다는 말은 투여 기록으로 세지 않는다: %s', (line) => {
-    expect(notice(chart(GIVEN_OTHER, `[간호 11:20] ${line}`), 'synthalpha', ORDER)).toBe(ASK('synthalpha'));
+  test.each([
+    '투여하지 않음.', '미투여함.', '투여 못 함.', '투여 보류함.', '복용 거부함.', '투약 취소함.', '투여 예정.',
+  ])('쓰지 않았다는 말은 투여 기록으로 세지 않는다: synthalpha %s', (words) => {
+    expect(notice(chart(GIVEN_OTHER, `[간호 11:20] synthalpha ${words}`), 'synthalpha', ORDER)).toBe(ASK('synthalpha'));
+  });
+
+  test.each(['보류', 'hold', '거부', '누락', '취소'])('투약기록에 약 이름과 함께 %s라고만 적혀 있어도 묻는다', (word) => {
+    const source = `2026-05-14 입원경과\n\n정규 오더 >\n(1) Synthalpha 10mg tab 1일 1회\n(2) Synthbeta 10mg tab 1일 1회  08:00/Y(간호사)\n\n투약기록\n11:20 Synthalpha ${word}`;
+    expect(notice(source, 'Synthalpha', '(1) Synthalpha 10mg tab')).toBe(ASK('Synthalpha'));
+  });
+
+  test('투여 시 발진이 났다는 기록은 쓴 것으로 본다', () => {
+    expect(notice(chart(GIVEN_OTHER, '[간호 11:20] synthalpha 투여 시 발진 관찰.'), 'synthalpha', ORDER)).toBe('');
+  });
+
+  test.each([
+    ['Sodium bicarbonate', 'Sodium chloride 100mL', true], ['Insulin glargine', 'Insulin aspart 4U', true], ['Vancomycin HCl', 'vancomycin 1g', false],
+  ])('%s 처방 뒤 %s 투여: 줄여 적은 이름만 같은 약으로 본다', (drug, given, asked) => {
+    const source = `2026-05-14\n\n정규 오더 >\n(1) ${drug} 20mL\n\n간호일지\n11:10 ${given} 투여함.`;
+    expect(notice(source, drug, `(1) ${drug} 20mL`)).toBe(asked ? ASK(drug) : '');
   });
 
   test('AI가 처방 줄에 없는 이름을 적으면 찾을 수 없으므로 묻지 않는다', () => {
