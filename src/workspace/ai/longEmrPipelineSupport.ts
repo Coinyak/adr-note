@@ -75,6 +75,8 @@ export interface StepCAiPair {
   ctcae?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
+  /** 등급만 다시 물어 바뀐 쌍의 처음 답. */
+  aiFirstWho?: string;
 }
 
 export interface StepCReply {

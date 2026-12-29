@@ -30,6 +30,7 @@ interface ReviewPair {
   ctcae?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
+  aiFirstWho?: string;
 }
 
 function reviewPairKey(term: string, drug: string): string {
@@ -69,6 +70,7 @@ function mergeAiCausality(base: ReviewPair, ai: StepCAiPair | undefined): Review
     ...(ai.ctcae ? { ctcae: ai.ctcae } : {}),
     ...(ai.korItems?.length ? { korItems: ai.korItems } : {}),
     ...(ai.naranjoItems?.length ? { naranjoItems: ai.naranjoItems } : {}),
+    ...(ai.aiFirstWho ? { aiFirstWho: ai.aiFirstWho } : {}),
   };
 }
 
@@ -159,6 +161,11 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   };
   const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify(payload)}\n\`\`\``);
   if (!parsed.ok) return null;
+  // 파서는 AI 답에 적힌 처음 등급을 읽지 않으므로 앱이 남긴 값을 여기서 옮긴다.
+  for (const pair of parsed.data.causality?.pairs ?? []) {
+    const first = pairs.find((item) => reviewPairKey(item.term, item.drug) === reviewPairKey(pair.term, pair.drug))?.aiFirstWho;
+    if (first) pair.aiFirstWho = first;
+  }
   attachEvidenceSpans(parsed.data.adrRows, rows.adrRows);
   attachEvidenceSpans(parsed.data.suspectRows, rows.suspectRows);
   attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);

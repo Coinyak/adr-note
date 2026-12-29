@@ -13,6 +13,8 @@ import { isSinglePairCase } from '../../domain/causalityScoring';
 import type { ClinicalFactSources } from '../../domain/clinicalFactAuthority';
 import { deriveCaseFactsWithSources } from '../scopedFactAuthority';
 import { resolveSinglePairAiWho } from './stepCVerification';
+import { recheckSingleReview } from './gradeRecheckReview';
+import type { GradeAsk } from './gradeRecheck';
 import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
 import { runCrossVerification } from '../../domain/verification/crossVerify';
 import {
@@ -302,6 +304,7 @@ export async function legacyReviewCall(
   opts: ReviewAiCallOptions,
   sent: AdrCase,
   session?: PreparedChatSession | null,
+  gradeAsk?: (session: PreparedChatSession | null | undefined) => GradeAsk | undefined,
 ): Promise<ReviewAiCallResult> {
   const systemPrompt = buildSingleReviewPrompt(opts, sent);
   const result: AdrJsonRetryResult = session
@@ -320,12 +323,17 @@ export async function legacyReviewCall(
         effortHint: reasoningEffortNote(opts.llmConfig.reasoningEffort),
         onAttempt: opts.onAttempt,
       });
-  if (!result.live.ok || !result.parsed?.ok) return result;
-  attachReplyEvidenceSpans(result.parsed, result.live.data.reply);
-  const checked = await verifySingleReview(opts, { ...result.parsed, data: ignoreUnrequestedClears(result.parsed.data, opts.userPrompt) });
-  const rawMeddraTerms = parseReviewMeddraTermsFromReply(result.live.data.reply);
+  const { session: ownSession, ...reply } = result as AdrJsonRetryResult;
+  if (!reply.live.ok || !reply.parsed?.ok) return reply;
+  attachReplyEvidenceSpans(reply.parsed, reply.live.data.reply);
+  // 검증이 최종 등급을 보도록 검증 전에 다시 묻는다.
+  const rechecked = await recheckSingleReview(
+    opts, sent, { ...reply.parsed, data: ignoreUnrequestedClears(reply.parsed.data, opts.userPrompt) }, gradeAsk?.(session ?? ownSession),
+  );
+  const checked = await verifySingleReview(opts, rechecked);
+  const rawMeddraTerms = parseReviewMeddraTermsFromReply(reply.live.data.reply);
   return {
-    ...result,
+    ...reply,
     parsed: checked.parsed,
     verification: checked.verification,
     ...(rawMeddraTerms ? { meddraExtraction: { rawTerms: rawMeddraTerms, ...buildMeddraReviewSources(sent) } } : {}),
