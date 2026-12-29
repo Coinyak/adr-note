@@ -532,6 +532,8 @@ describe('Step B — review workflow and callReviewAi literature wiring', () => 
         const label = opts.actionLabel ?? '';
         if (label.includes('map')) return { ok: true as const, data: { reply: '{"events":[]}', providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
         if (label.includes('extract') || label.includes('repair')) return { ok: true as const, data: { reply: JSON.stringify(extractReply), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
+        // 리뷰가 끝난 뒤의 근거 문장 요청에는 채팅을 보내지 않는다. 보내면 그 채팅이 다시 이 함수를 부른다.
+        if (label.includes('문장 찾기')) return { ok: true as const, data: { reply: '{}', providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
         await workflowRef?.current.handleSendChat('잠깐, 문헌은 빼줘', []);
         return { ok: true as const, data: { reply: JSON.stringify({ opinion: 'A·B 근거 의견.', causality: { who: 'Possible (가능함)' } }), providerUsed: 'stub', modelUsed: 'm', phiMasked: false } };
       }),

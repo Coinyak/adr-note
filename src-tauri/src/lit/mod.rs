@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 pub mod audit;
 pub mod drug_dict;
 mod dur;
+mod dur_ingredient;
+mod pubmed;
 mod mfds_match;
 mod lookup; mod progress;
 pub use mfds_match::{
@@ -22,6 +24,9 @@ pub struct LiteratureItem {
     pub quote: String,
     pub source_label: String,
     pub url: String,
+    /// 논문 초록. 화면과 복사 글에는 보고한 이상반응이 적힌 문장만 쓴다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abstract_text: Option<String>,
 }
 
 const KPIC_MAP: &[(&[&str], &str)] = &[
@@ -75,6 +80,7 @@ pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> Lite
                 quote: snippet,
                 source_label: format!("{drug_name} 상세 ↗"),
                 url: url.to_string(),
+                abstract_text: None,
             };
         }
     }
@@ -85,6 +91,7 @@ pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> Lite
         quote: "공식 상세·검색 페이지가 연결되었습니다. 최신 허가사항 원문에서 이상반응 항목을 직접 확인하세요.".into(),
         source_label: format!("{drug_name} 상세 ↗"),
         url: url.to_string(),
+        abstract_text: None,
     }
 }
 
@@ -447,6 +454,7 @@ pub fn parse_dailymed_spl_summary(en: &str, json: &serde_json::Value) -> Option<
         quote: format!("공식 미국 라벨: {}", clean_title.chars().take(260).collect::<String>()),
         source_label: format!("DailyMed ({en}) ↗"),
         url: format!("https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={}", urlencoding::encode(setid)),
+        abstract_text: None,
     })
 }
 
@@ -509,48 +517,6 @@ pub fn build_pubmed_queries(
         ],
         (None, None) => vec![format!("({en}[Title/Abstract]) AND adverse reaction")],
     }
-}
-
-fn extract_year_from_pubdate(pubdate: &str) -> Option<&str> {
-    let bytes = pubdate.as_bytes();
-    for win in bytes.windows(4) {
-        if win.iter().all(|b| b.is_ascii_digit()) {
-            return std::str::from_utf8(win).ok();
-        }
-    }
-    None
-}
-
-/// PubMed esummary JSON에서 모든 문헌 항목을 추출한다.
-pub fn parse_pubmed_summaries(
-    en: &str,
-    pmids: &[String],
-    summary: &serde_json::Value,
-) -> Vec<LiteratureItem> {
-    let mut items = Vec::new();
-    for pmid in pmids {
-        let entry = &summary["result"][pmid];
-        let Some(title) = entry["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let source = entry["source"].as_str().map(str::trim).filter(|s| !s.is_empty());
-        let year = entry["pubdate"].as_str().and_then(extract_year_from_pubdate);
-        let quote = match (source, year) {
-            (Some(src), Some(yr)) => format!("{title} ({src}, {yr})"),
-            (Some(src), None) => format!("{title} ({src})"),
-            (None, Some(yr)) => format!("{title} ({yr})"),
-            (None, None) => title.to_string(),
-        };
-        items.push(LiteratureItem {
-            drug: format!("{en} (PubMed)"),
-            role: "3순위 · PubMed (NCBI)".into(),
-            status: "학술 문헌".into(),
-            quote,
-            source_label: format!("PubMed {pmid} ↗"),
-            url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
-        });
-    }
-    items
 }
 
 #[cfg(test)]
@@ -672,30 +638,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_multiple_pubmed_summaries_with_journal_and_year() {
-        let pmids = vec!["11111111".to_string(), "22222222".to_string()];
-        let summary = serde_json::json!({
-            "result": {
-                "11111111": {
-                    "title": "Daratumumab infusion reactions in practice.",
-                    "source": "Blood",
-                    "pubdate": "2024 Mar"
-                },
-                "22222222": {
-                    "title": "Management of anti-CD38 reactions.",
-                    "source": "J Clin Oncol",
-                    "pubdate": ""
-                }
-            }
-        });
-        let items = parse_pubmed_summaries("daratumumab", &pmids, &summary);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].quote, "Daratumumab infusion reactions in practice. (Blood, 2024)");
-        assert_eq!(items[0].source_label, "PubMed 11111111 ↗");
-        assert_eq!(items[1].quote, "Management of anti-CD38 reactions. (J Clin Oncol)");
-    }
-
-    #[test]
     fn mfds_candidate_selection_prefers_exact_product_strength_form_and_company() {
         let json = serde_json::json!({
             "body": {
@@ -775,6 +717,7 @@ mod tests {
             quote: "".into(),
             source_label: "".into(),
             url: "".into(),
+            abstract_text: None,
         };
         assert!(is_link_only_placeholder(&link_only));
     }

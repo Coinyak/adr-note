@@ -1,8 +1,9 @@
 import type { AdrCase, LabelQuotePick, LiteratureItem, LlmConfig } from '../../types/adr';
-import { carryReactionQuotes, findWord, isLabelItem, isSameWord, labelSentences, lineAboveTable } from '../../domain/labelQuote';
+import { carryReactionQuotes, findWord, isLabelItem, isLiverTox, isSameWord, labelSentences, lineAboveTable, quotableText } from '../../domain/labelQuote';
 import { collectPatientNames, collectStructuredPhiTerms, isCloudRecipientNeedingConfirmation } from '../../utils/phiMask';
 import { WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
 import type { LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
+import { liverToxItems } from './liverTox';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 
 const SYSTEM_PROMPT = '당신은 의약품 라벨에서 문장을 찾는 보조다. 제공된 지시와 JSON 형식만 따른다.';
@@ -15,22 +16,31 @@ const PICK_RULES = `보고된 이상반응이 의약품 라벨에 적혀 있는 
 - 이상반응마다 라벨별로 최대 2개 고른다. 이름이 그대로 적힌 문장을 먼저, 그다음에 같은 뜻의 다른 말이 적힌 문장을 고른다. 어느 라벨에도 없으면 빈 배열로 둔다.
 JSON 객체 하나만 답한다. 키는 보고된 이상반응 이름 그대로, 값은 "문장번호 단어" 배열이다. 단어는 그 문장에서 이상반응을 가리키는 말만 적힌 그대로 옮긴다. 예: {"두통":["1-12 두통","2-3 headache"],"폐렴":[]}`;
 
+/** 논문은 여러 약과 대조군을 함께 다루므로 이 약의 결과만 고르게 한다. */
+const PAPER_RULES = `보고된 이상반응이 논문 초록에 적혀 있는 문장을 찾는다. 문장마다 앞에 번호가 있고, 논문마다 살펴볼 약이 적혀 있다.
+- 그 약을 쓴 사람에게 그 이상반응이 나타났다고 적은 문장만 고른다. 연구 목적이나 방법만 적은 문장, 다른 약이나 대조군의 결과만 적은 문장, 나타나지 않았다는 문장은 고르지 않는다.
+- 말이 달라도 같은 이상반응이면 고른다. 번역어, 다른 표기, 같은 검사 이상이 여기에 해당한다.
+- 더 넓은 말만 있거나 더 좁은 다른 병만 있으면 고르지 않는다. 폐렴을 찾는데 감염만 있거나, 두통을 찾는데 편두통만 있는 경우다.
+- 이상반응마다 논문별로 최대 2개 고른다. 어느 논문에도 없으면 빈 배열로 둔다.
+JSON 객체 하나만 답한다. 키는 보고된 이상반응 이름 그대로, 값은 "문장번호 단어" 배열이다. 단어는 그 문장에서 이상반응을 가리키는 말만 적힌 그대로 옮긴다. 예: {"두통":["3-4 headache"],"폐렴":[]}`;
+
 const MAX_QUOTES_PER_LABEL = 2;
 
-interface NumberedLabel { drug: string; quote: string; sentences: string[] }
+interface NumberedLabel { drug: string; quote: string; sentences: string[]; paper?: boolean }
 
 const reactionTerms = (caseItem: Pick<AdrCase, 'adrRows'>) => (
   Array.from(new Set(caseItem.adrRows.map((row) => row.term.trim()).filter(Boolean)))
 );
 
-/** 아직 고르지 않은 이상반응이 있는 라벨만 원문별로 한 번씩 모은다. */
+/** 아직 고르지 않은 이상반응이 있는 라벨과 논문만 원문별로 한 번씩 모은다. 묻는 말이 다르므로 라벨을 먼저 둔다. */
 function labelsToAsk(evidence: readonly LiteratureItem[], terms: readonly string[]): NumberedLabel[] {
   const labels = new Map<string, NumberedLabel>();
   for (const item of evidence) {
-    if (!isLabelItem(item) || terms.every((term) => item.reactionQuotes?.[term])) continue;
-    labels.set(item.quote, { drug: item.drug, quote: item.quote, sentences: labelSentences(item.quote) });
+    const quote = quotableText(item);
+    if (!quote || terms.every((term) => item.reactionQuotes?.[term])) continue;
+    labels.set(quote, { drug: item.drug, quote, sentences: labelSentences(quote), paper: !isLabelItem(item) });
   }
-  return [...labels.values()];
+  return [...labels.values()].sort((left, right) => Number(left.paper) - Number(right.paper));
 }
 
 export interface LabelBatch {
@@ -39,24 +49,27 @@ export interface LabelBatch {
   sentences: Map<string, { label: number; sentence: string }>;
 }
 
-/** 상한까지 라벨을 묶는다. 한 라벨은 나누지 않는다. 나누면 뒤쪽 줄에서 `위약군에서만` 같은 표 제목이 보이지 않는다. */
+/** 상한까지 라벨을 묶는다. 라벨과 논문은 묻는 말이 달라 섞지 않는다. 한 라벨은 나누지 않는다. 나누면 뒤쪽 줄에서 `위약군에서만` 같은 표 제목이 보이지 않는다. */
 export function buildLabelBatches(labels: readonly NumberedLabel[], terms: readonly string[], maxChars = WHOLE_SOURCE_MAX_CHARS): LabelBatch[] {
-  const batches: { blocks: string[]; used: number; sentences: LabelBatch['sentences'] }[] = [];
+  const batches: { blocks: string[]; used: number; paper: boolean; sentences: LabelBatch['sentences'] }[] = [];
   labels.forEach((label, index) => {
     const lines = label.sentences.map((sentence, order) => ({ id: `${index + 1}-${order + 1}`, sentence }));
-    const block = [`[라벨 ${index + 1}: ${label.drug}]`, ...lines.flatMap(({ id, sentence }, order) => {
+    const paper = Boolean(label.paper);
+    const block = [`[${paper ? '논문' : '라벨'} ${index + 1}: ${label.drug}]`, ...lines.flatMap(({ id, sentence }, order) => {
       // 표만 떼어 읽으면 위약군의 표인지 알 수 없으므로 바로 위의 줄을 표에 붙여 보여 준다.
       const above = lineAboveTable(label.sentences, order);
       return above ? [`[표: ${above}]`, `${id} ${sentence}`] : [`${id} ${sentence}`];
     })].join('\n');
     let batch = batches[batches.length - 1];
-    if (!batch || batch.used + block.length > maxChars) batch = batches[batches.push({ blocks: [], used: 0, sentences: new Map() }) - 1];
+    if (!batch || batch.paper !== paper || batch.used + block.length > maxChars) {
+      batch = batches[batches.push({ blocks: [], used: 0, paper, sentences: new Map() }) - 1];
+    }
     batch.blocks.push(block);
     batch.used += block.length;
     lines.forEach(({ id, sentence }) => batch.sentences.set(id, { label: index, sentence }));
   });
-  return batches.map(({ blocks, sentences }) => ({
-    prompt: `${PICK_RULES}\n\n[보고된 이상반응]\n${terms.join('\n')}\n\n${blocks.join('\n')}`,
+  return batches.map(({ blocks, paper, sentences }) => ({
+    prompt: `${paper ? PAPER_RULES : PICK_RULES}\n\n[보고된 이상반응]\n${terms.join('\n')}\n\n${blocks.join('\n')}`,
     sentences,
   }));
 }
@@ -123,8 +136,11 @@ export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateC
   // 전송 전 확인을 켠 사용자에게 확인 창을 한 번 더 띄우지 않는다.
   if (isCloudRecipientNeedingConfirmation(llmConfig, llmConfig.provider, llmConfig.model ?? '')) return null;
   const terms = reactionTerms(caseItem);
-  const labels = terms.length > 0 ? labelsToAsk(caseItem.evidence, terms) : [];
-  if (labels.length === 0) return null;
+  if (terms.length === 0 || labelsToAsk(caseItem.evidence, terms).length === 0) return null;
+  // 간독성 자료는 다른 원문을 물을 때 함께 묻는다. 이것만으로 AI를 더 부르지 않는다.
+  const evidence = [...caseItem.evidence, ...await liverToxItems(caseItem)];
+  if (signal.aborted) return null;
+  const labels = labelsToAsk(evidence, terms);
   const answers = new Map<number, ReturnType<typeof readLabelPicks>>();
   for (const batch of buildLabelBatches(labels, terms)) {
     const live = await opts.send({
@@ -138,12 +154,15 @@ export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateC
       signal,
       injectStreamReviewBrief: false,
     }).catch(() => null);
-    if (signal.aborted || !live?.ok) return null;
+    if (signal.aborted) return null;
+    // 앞에서 받은 답은 쓴다. 답을 받지 못한 원문은 다음 리뷰에서 다시 묻는다.
+    if (!live?.ok) break;
     const answer = readLabelPicks(live.data.reply, batch, terms);
     for (const { label } of batch.sentences.values()) answers.set(label, answer);
   }
-  return caseItem.evidence.map((item) => {
-    const label = isLabelItem(item) ? labels.findIndex(({ quote }) => quote === item.quote) : -1;
+  if (answers.size === 0) return null;
+  const answered = evidence.map((item) => {
+    const label = labels.findIndex(({ quote }) => quote === quotableText(item));
     if (label < 0) return item;
     // 이미 찾아 둔 이상반응은 새 답으로 바꾸지 않는다.
     const found = terms.filter((term) => !item.reactionQuotes?.[term]).flatMap((term) => {
@@ -152,11 +171,15 @@ export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateC
     });
     return found.length > 0 ? { ...item, reactionQuotes: { ...item.reactionQuotes, ...Object.fromEntries(found) } } : item;
   });
+  return answered.filter((item, index) => index < caseItem.evidence.length || Object.values(item.reactionQuotes ?? {}).some((picks) => picks.length > 0));
 }
 
 /** 리뷰를 반영한 뒤 뒤에서 돈다. 실패하거나 새 리뷰가 시작되면 조용히 그만둔다. */
 export async function fillLabelQuotes(opts: LabelQuotePickOptions): Promise<void> {
   const evidence = await pickLabelQuotes(opts).catch(() => null);
   if (!evidence || opts.signal.aborted) return;
-  opts.updateCaseById(opts.caseItem.id, (current) => ({ ...current, evidence: carryReactionQuotes(current.evidence, evidence) }));
+  opts.updateCaseById(opts.caseItem.id, (current) => {
+    const added = evidence.filter((item) => isLiverTox(item) && !current.evidence.some(({ url }) => url === item.url));
+    return { ...current, evidence: [...carryReactionQuotes(current.evidence, evidence), ...added] };
+  });
 }

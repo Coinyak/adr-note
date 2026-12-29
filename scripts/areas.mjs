@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
+const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -63,6 +63,7 @@ export const areas = Object.fromEntries(Object.entries({
     '근거 보존과 역할 분담',
     '수치와 날짜의 근거 판정',
     '횟수·투여간격을 원문과 대조하지 않는 이유',
+    '용량·횟수·투여간격의 표기',
     '보류한 제안과 규칙 승인 뒤 처리',
     'AI 판단 보존과 근거 없는 서술 확인',
     'KAERS 8탭 진입',
@@ -70,7 +71,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'labelQuote', 'labelQuotePick', 'labelQuoteReviewFlow', 'labelQuoteView', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
+  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'labelQuote', 'labelQuotePick', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',
@@ -136,6 +137,7 @@ export const areas = Object.fromEntries(Object.entries({
     '근거 보존과 역할 분담',
     '수치와 날짜의 근거 판정',
     '횟수·투여간격을 원문과 대조하지 않는 이유',
+    '용량·횟수·투여간격의 표기',
     '외래 처방과 교체약 판정',
     '보고서 분리 · 증상 묶기 제안',
     'KAERS / ICH E2B(R3) 보고 완성도 감사',
@@ -147,6 +149,8 @@ export const areas = Object.fromEntries(Object.entries({
     '허가사항 문장 인용',
     '허가사항 본문 가져오기',
     'DUR 안내',
+    '논문 초록과 LiverTox',
+    '표의 이름 칸',
     '날짜와 약물 표',
     '날짜와 제안 표시의 세부 조건',
   ], ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],

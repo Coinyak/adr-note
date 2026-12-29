@@ -367,7 +367,7 @@ function extractNormalizedStrength(text: string): string | undefined {
 }
 
 function extractNormalizedForm(text: string): string | undefined {
-  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|KPIC|MFDS)\)/gi, ' ');
+  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|LiverTox|KPIC|MFDS)\)/gi, ' ');
   if (/(?:서방정|서방|이알|\b(?:sr|er|xr|cr)\b)/i.test(cleaned)) return 'er_tab';
   if (/(?:필름코팅정|제피정|정제|정(?![가-힣])|\btab(?:let)?s?\b)/i.test(cleaned)) return 'tab';
   if (/(?:캡슐|캅셀|\bcap(?:sule)?s?\b)/i.test(cleaned)) return 'cap';
@@ -379,7 +379,7 @@ function extractNormalizedForm(text: string): string | undefined {
 }
 
 function extractNormalizedVariant(text: string): string | undefined {
-  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|KPIC|MFDS)\)/gi, ' ');
+  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|LiverTox|KPIC|MFDS)\)/gi, ' ');
   if (/(?:세미|\bsemi\b)/i.test(cleaned)) return 'semi';
   if (/(?:주니어|\bjr\b)/i.test(cleaned)) return 'jr';
   if (/(?:포르테|\bforte\b)/i.test(cleaned)) return 'forte';
@@ -437,7 +437,7 @@ export function parseDrugIdentity(text: string, kpicQuery?: string): DrugIdentit
   const stemFromRaw = buildProductStem(raw, company);
   const stemFromKpic = kpicQuery ? buildProductStem(kpicQuery, company) : '';
   const productStem = stemFromRaw || stemFromKpic || genericEn || raw.toLowerCase();
-  const isGenericRef = /\((?:OpenFDA|PubMed|DailyMed)\)\s*$/i.test(raw);
+  const isGenericRef = /\((?:OpenFDA|PubMed|DailyMed|LiverTox)\)\s*$/i.test(raw);
   return { raw, productStem, genericEn, genericEns, strength, form, variant, company, isGenericRef };
 }
 

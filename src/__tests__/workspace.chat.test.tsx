@@ -927,7 +927,7 @@ test('removes duplicate AI 도우미 button, supports chat history, reasoning ef
     fireEvent.change(mfdsInput, { target: { value: 'test-data-go-kr-key' } });
     fireEvent.click(mfdsInput.parentElement!.querySelector('button')!);
     await waitFor(() => {
-      expect(screen.getByText('연결됨')).toBeInTheDocument();
+      expect(mfdsInput).toHaveAttribute('placeholder', expect.stringContaining('저장된 키를 쓰고 있습니다'));
     });
   });
 

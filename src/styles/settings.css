@@ -1,6 +1,16 @@
 /* Additional LLM / Ollama / Form polish */
 .key-row { display: flex; gap: 6px; align-items: center; }
 .key-row input { flex: 1; }
+.api-note { font-size: 11px; font-weight: 400; color: var(--ink-muted); }
+.api-list { display: grid; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; }
+.api-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; background: var(--surface-sub); font-size: 12px; }
+.api-what { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.api-steps { margin-top: 8px; font-size: 12px; line-height: 1.6; }
+.api-steps summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.api-steps ol { margin: 6px 0; padding-left: 20px; display: grid; gap: 6px; }
+.api-steps .key-row { margin-top: 6px; }
+.api-purpose { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+.api-purpose span { flex: 1; user-select: text; }
 .provider-badge { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
 .provider-badge.ok { background: var(--green-bg); color: var(--green); }
 .provider-badge.off { background: var(--surface-sub); color: var(--ink-muted); border: 1px solid var(--border); }

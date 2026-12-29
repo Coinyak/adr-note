@@ -27,7 +27,7 @@ import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { carryReactionQuotes } from '../../domain/labelQuote';
-import { fillLabelQuotes } from './labelQuotePick';
+import { useLabelQuoteWork } from './useLabelQuoteWork';
 import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
@@ -146,7 +146,7 @@ export function useReviewWorkflow({
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
   const activeReviewScopeControlRef = useRef<ReviewScopeControl | null>(null);
-  const labelQuoteWork = useRef<AbortController | null>(null);
+  const labelQuoteWork = useLabelQuoteWork();
   const { reviewVerification, setReviewVerification, applyReviewCausalityFix } = useReviewVerification({
     getCaseById, updateCaseById, showToast,
   });
@@ -171,7 +171,7 @@ export function useReviewWorkflow({
     if (!createReviewCheckpointGuard(createCheckpoint, snap.id, showToast)) {
       return { ok: false, summary: '복원 지점 생성 실패', meta: '리뷰 중단', error: '복원 지점 생성 실패' };
     }
-    labelQuoteWork.current?.abort();
+    labelQuoteWork.stop();
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
@@ -531,8 +531,7 @@ export function useReviewWorkflow({
       const finalVerification = withReviewCausalityConflicts(verificationSummary, snap.id, reviewCausalityConflicts);
       if (finalVerification) setReviewVerification(finalVerification);
       if (sendChatRequest && !opts?.skipAi && !aiConnError && !aiOfflinePreview) {
-        labelQuoteWork.current = new AbortController();
-        void fillLabelQuotes({ caseItem: finalCase, llmConfig, signal: labelQuoteWork.current.signal, updateCaseById, send: sendChatRequest });
+        labelQuoteWork.start({ caseItem: finalCase, llmConfig, updateCaseById, send: sendChatRequest });
       }
 
       const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());

@@ -342,6 +342,8 @@ export interface LiteratureItem {
   quote: string;
   sourceLabel: string;
   url: string;
+  /** 논문 초록. 화면과 복사 글에는 보고한 이상반응이 적힌 문장만 쓴다. */
+  abstractText?: string;
   /** 보고한 이상반응별로 AI가 이 라벨에서 고른 원문 문장. 빈 배열은 찾아봤지만 없었다는 뜻이다. */
   reactionQuotes?: Record<string, LabelQuotePick[]>;
 }
