@@ -1,5 +1,4 @@
 import type { VerificationViolation } from '../../domain/verification/types';
-import type { StepCAiPair } from './longEmrPipelineSupport';
 
 /**
  * 단문·장문 V5가 공유하는 AI WHO 등급 해석.
@@ -15,34 +14,9 @@ export function resolveSinglePairAiWho(
 }
 
 /**
- * Stage C 자동 수리 대상 위반만 고른다.
- * V1·V3는 수리 호출을 하지 않고 표시만 남기며,
- * V5 오류는 단일 쌍 AI 자기모순(`details.repairable === true`)만 수리한다.
+ * Stage C 자동 수리 대상 위반만 고른다. V4·V6 오류만 수리한다.
+ * V1·V3는 표시만 남기고, V5 자기모순은 수리하지 않고 등급만 다시 묻는다(`gradeRecheck.ts`).
  */
-export function selectOpinionRepairInput(fatalViolations: readonly VerificationViolation[]): {
-  repairable: VerificationViolation[];
-  hasGradeRepair: boolean;
-} {
-  const repairable = fatalViolations.filter(
-    (item) => item.severity === 'error'
-      && item.code !== 'V1'
-      && item.code !== 'V3'
-      && (item.code !== 'V5' || item.details?.repairable === true),
-  );
-  const hasGradeRepair = repairable.some((item) => item.code === 'V5');
-  return { repairable, hasGradeRepair };
-}
-
-/** 등급 수리 대상이 아니면 수리 응답이 바꾼 `aiWho`·`aiPairs`를 검증과 채택 모두에서 무시한다. */
-export function maskNonGradeRepairFields<T extends { aiWho: string; aiPairs: StepCAiPair[] }>(
-  candidate: T,
-  original: Pick<T, 'aiWho' | 'aiPairs'>,
-  hasGradeRepair: boolean,
-): T {
-  if (hasGradeRepair) return candidate;
-  return {
-    ...candidate,
-    aiWho: original.aiWho,
-    aiPairs: original.aiPairs,
-  };
+export function selectOpinionRepairInput(fatalViolations: readonly VerificationViolation[]): VerificationViolation[] {
+  return fatalViolations.filter((item) => item.severity === 'error' && (item.code === 'V4' || item.code === 'V6'));
 }

@@ -23,6 +23,7 @@ import { mergeLiteratureItems } from './reviewLiterature';
 import { buildSingleReviewPrompt, caseForReviewPrompt } from './singleReviewPrompt';
 import { decomposedReviewCall } from './decomposedReviewExecution';
 import { legacyReviewCall, reviewPatientNames } from './singleReviewExecution';
+import { createGradeAsk } from './gradeRecheck';
 import type { ReviewVerificationSummary } from './reviewVerification';
 import type {
   AdrJsonRetryOptions,
@@ -99,7 +100,8 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
   if (!prepared) return stopped('제외한 문단을 확인하지 못해 보내지 않음. 다시 시도해 주세요');
   if (opts.signal.aborted) return stopped('사용자가 작업을 중단했습니다.');
   const { sent, rewritten } = prepared;
-  const single = async (session?: PreparedChatSession) => ({ ...await legacyReviewCall(opts, sent, session), rewrittenExcluded: rewritten });
+  const gradeAsk = createGradeAsk(opts);
+  const single = async (session?: PreparedChatSession) => ({ ...await legacyReviewCall(opts, sent, session, gradeAsk), rewrittenExcluded: rewritten });
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
@@ -137,10 +139,10 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
       for (const key of fetched.queriedKeys) queriedKeys.add(key);
       opts.queriedLiteratureKeys = queriedKeys;
     };
-    let decomposed = await decomposedReviewCall(opts, session, limit, (err) => { lastDecomposedError = err; }, onLiteratureFetch);
+    let decomposed = await decomposedReviewCall(opts, session, limit, (err) => { lastDecomposedError = err; }, onLiteratureFetch, gradeAsk);
     const retrySmall = !decomposed && !opts.signal.aborted && limit.shouldRetrySmall(lastDecomposedError);
     limit.useSmall(); // 마지막 단일 요청은 나눌 수 없으므로 전환을 막지 않는다.
-    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit, undefined, onLiteratureFetch);
+    if (retrySmall) decomposed = await decomposedReviewCall(opts, session, limit, undefined, onLiteratureFetch, gradeAsk);
     if (decomposed) return decomposed.literatureFetch || !carriedFetch ? decomposed : { ...decomposed, literatureFetch: carriedFetch };
     if (opts.signal.aborted) {
       return { live: { ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' }, parsed: null };

@@ -254,6 +254,7 @@ export async function applyCaseCausalityFromFacts(
           ...pair,
           who: pair.whoLocked ? pair.who : '',
           aiWho: undefined,
+          aiFirstWho: undefined,
           aiKor: undefined,
           aiNaranjo: undefined,
           aiKorItems: undefined,

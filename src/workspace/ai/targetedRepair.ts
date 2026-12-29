@@ -17,8 +17,6 @@ export interface TargetedRepairInput {
   opinion?: string;
   detail?: string;
   reasoning?: unknown;
-  /** V5 자기모순 수리일 때만 전달하는 원래 등급·쌍별 평가. 의견 단계처럼 pairs·who를 최상위에 싣는다. */
-  causality?: { who?: string; pairs?: readonly unknown[] };
   /** 수리 중에도 유지해야 할 활성 사용자 작성 규칙. */
   ruleBlock?: string;
   /** 수리 중에도 유지해야 할 선조회 공식 문헌 근거. */
@@ -27,7 +25,7 @@ export interface TargetedRepairInput {
   userRefsBlock?: string;
 }
 
-/** 치명적 V4·V6 및 단일 쌍 AI 자기모순 V5 위반 항목을 지적해 1회 국소 수리 프롬프트를 만든다. */
+/** 치명적 V4·V6 위반 항목을 지적해 1회 국소 수리 프롬프트를 만든다. */
 export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
   const violations = input.violations
     .filter((item) => item.severity === 'error')
@@ -54,16 +52,12 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
       clinicalReasoning: input.reasoning,
       opinion: input.opinion,
       ...(input.detail ? { detail: input.detail } : {}),
-      ...input.causality,
     })}`,
     '[수리 원칙]',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약을 활성 사실로 올리지 않는다.',
     '- 원문 스팬에 존재하는 spanId와 quote만 사용하고, 수치·날짜·함량·제형을 원문과 일치시킨다.',
     KAERS_VALUE_RULE,
     '- 위반이 없는 행은 그대로 두고, 활성 사용자 규칙·유효한 문헌 근거·문체를 훼손하지 않는다.',
-    ...(violations.some((line) => line.includes('[V5]'))
-      ? ['- V5 자기모순 수리에서는 등급을 일방적으로 낮추지 말고, 원문 기록을 다시 확인해 문항 점수와 WHO 등급이 서로 일치하도록 바로잡는다.']
-      : []),
     '- 동일한 JSON 구조와 필드를 유지해 반환한다.',
   ].join('\n\n');
 }
@@ -80,9 +74,6 @@ export interface TargetedRepairResult<T> {
 /** 같은 위반인지 단계·대상·필드·값 기준으로 비교하기 위한 정규 키. */
 export function violationIdentity(violation: VerificationViolation): string {
   const details = violation.details ?? {};
-  if (violation.code === 'V5' && details.kind === 'ai_self_contradiction') {
-    return `V5|ai_self_contradiction|${String(details.subtype ?? '')}`;
-  }
   if (violation.code === 'V5' && details.kind === 'official_v5') {
     return `V5|official_v5|${String(details.source ?? '')}|${String(details.ruleKey ?? '')}`;
   }
