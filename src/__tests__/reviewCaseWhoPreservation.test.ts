@@ -38,6 +38,25 @@ function makeParsed(payload: Record<string, unknown>) {
 }
 
 describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존', () => {
+  test('재리뷰에서 이전 자동 쌍 등급이 이번 사례 판정을 가리지 않는다', async () => {
+    vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const base = makeSyntheticCase();
+    const old = applyReviewResponse(base, makeParsed({
+      causality: { pairs: [{ drug: '합성약 A', term: '피부 발진', who: 'Probable' }] },
+    }));
+    expect(old.working.evalSummary.pairEvals?.[0].aiWho).toBe('Probable');
+    const next = applyReviewResponse(old.working, makeParsed({
+      causality: { who: 'Conditional', pairs: [] },
+    }));
+    const result = await applyCaseCausalityFromFacts(next.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, {
+      recomputePairs: !next.hasNewAiPairs,
+      aiCaseWho: next.aiCaseWho,
+      newAiReview: true,
+    });
+    expect(result.evalSummary.who).toBe('Conditional');
+    expect(result.evalSummary.pairEvals?.some((pair) => pair.aiWho)).toBe(false);
+  });
+
   test('Conditional/Unassessable/조건부/평가불가 사례 등급을 규칙 등급으로 덮거나 쌍에 전사하지 않는다', async () => {
     vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
 
@@ -408,6 +427,18 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
     };
     const appliedPreserve = applyReviewResponse(withExisting, linkOnlyParsed);
     expect(appliedPreserve.working.evalSummary.pairEvals?.some((p) => p.id === 'pair_locked_existing' && p.whoLocked)).toBe(true);
+    expect(appliedPreserve.guardrailWarnings.join(' ')).toContain('합성약 B');
+
+    const previous = applyReviewResponse(twoDrugCase, makeParsed({
+      causality: { pairs: [{ term: '피부 발진', drug: '합성약 A', who: 'Probable' }] },
+    }));
+    const moved = applyReviewResponse(previous.working, makeParsed({
+      causality: { pairs: [{ term: '피부 발진', drug: '합성약 B' }] },
+    }));
+    const final = await applyCaseCausalityFromFacts(moved.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, {
+      newAiReview: true, recomputePairs: !moved.hasNewAiPairs,
+    });
+    expect(final.evalSummary.pairEvals?.filter((p) => p.term === '피부 발진').map((p) => p.drug)).toEqual(['합성약 B']);
   });
 
   test('사례 단위 AI WHO 안내 경고는 쌍별 실제 AI WHO나 수동 잠금이 우선할 때 남기지 않는다', async () => {

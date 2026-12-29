@@ -27,7 +27,7 @@ import { clearedCellLabels, keepTableValues } from '../domain/verification/previ
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
-import { replaceAiPairEvals } from './pairEvaluation';
+import { pairKey, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
@@ -92,8 +92,15 @@ export function applyReviewResponse(
   const incomingPairs = causality?.pairs ?? [];
   const hasNewAiPairs = incomingPairs.some(hasEvaluatedPairGrade);
   const hasNewAiPairWho = incomingPairs.some(hasPairWhoGrade);
-  const hasIncomingPairLinks = incomingPairs.some((pair) => Boolean(pair.term?.trim() && pair.drug?.trim()));
-  const shouldReplacePairs = hasNewAiPairs || (hasIncomingPairLinks && !source.evalSummary.pairEvals?.length);
+  const links = incomingPairs.filter((pair) => pair.term?.trim() && pair.drug?.trim());
+  const previous = source.evalSummary.pairEvals ?? [];
+  const protectedLinks = source.evalSummary.whoLockedFor || previous.some((pair) =>
+    pair.whoLocked || pair.korItems?.some((item) => item.locked) || pair.naranjoItems?.some((item) => item.locked),
+  );
+  const shouldReplacePairs = hasNewAiPairs || (links.length > 0 && !protectedLinks);
+  const linkNotices = shouldReplacePairs ? [] : links
+    .filter((link) => !previous.some((old) => pairKey(old.term, old.drug) === pairKey(link.term, link.drug)))
+    .map((link) => link.drug + ' — ' + link.term + ' 연결을 AI가 제안했습니다. 직접 선택한 평가를 유지했으니 연결을 확인하세요.');
   const aiCaseWho = !hasNewAiPairWho && !isCaseWhoFromRule(parsed)
     ? validAiWhoGrade(causality?.who)
     : undefined;
@@ -160,7 +167,7 @@ export function applyReviewResponse(
   })();
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
-  const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
+  const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice, ...linkNotices]));
   return {
     working,
     changedCount,
