@@ -3,13 +3,14 @@ import type { AdrCase, PairEval } from '../../types/adr';
 import { needsGradeCheck } from '../../domain/gradeStatus';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { blankAdrRow } from '../../workspace/caseBlank';
-import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { lltText } from '../../utils/lltNames';
+import { formatDateInputValue } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { PairChecklistLists, PairEvalGrid } from '../PairEvalDetail';
 import type { EvalToolSelection } from '../../utils/evalToolSelection';
 import { ALL_EVAL_TOOLS } from '../../utils/evalToolSelection';
-import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+import { LltCellInput, WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 /** 칩에는 등급 하나만 적는다. 나머지 척도는 펼친 표와 리뷰 패널에, 중대성은 옆 칸에 있다. */
 const shownGrade = (pair: PairEval, tools: EvalToolSelection) => {
@@ -81,11 +82,12 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                     <React.Fragment key={i}>
                     <tr>
                       <td data-label="이상반응명">
-                        <WrappedCellInput
+                        <LltCellInput
                           aria-label={`이상반응명 ${i + 1}`}
                           className="cell-inp cell-inp-bold"
                           placeholder="이상반응명 입력"
                           value={isPlaceholderText(r.term) ? '' : r.term}
+                          llt={lltText(curCase, r.term, r.meddra)}
                           onChange={(e) => {
                             const v = e.target.value;
                             onUpdateCase((p) => ({
@@ -102,9 +104,6 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                             }));
                           }}
                         />
-                        {r.meddra && (
-                          <div className="meddra-sub-code">{formatMeddraKoCode(r.term, r.meddra)}</div>
-                        )}
                         {r.timeNote && (
                           <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
                         )}

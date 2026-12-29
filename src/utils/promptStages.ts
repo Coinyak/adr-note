@@ -8,6 +8,7 @@ import {
 import { isLinkOnlyLiteratureItem } from './drugQuery';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
+import { LLT_NAME_RULE } from '../constants/meddraTermRules';
 import { KAERS_VALUE_RULE } from '../constants/kaers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { DETAIL_H1_RULES } from './detailDistill';
@@ -129,9 +130,10 @@ export function buildStepAPrompt(params: {
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 이상반응·실제 투약으로 올리지 않는다. 같은 문단에 여러 약과 증상이 섞여 있으므로 각각의 문맥으로 판단한다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
-    '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
+    '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"llt":["영문 LLT명"],"targetDrug":"","note":""}]에 담아라.',
     '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
     '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라. 단순 정상 소견·중복 문맥은 생략하고 실제 조회(lookup)·보류(defer) 후보 위주로 간결하게 담는다.',
+    LLT_NAME_RULE,
     REVIEW_DRUG_TABLE_RULES,
     SERIOUSNESS_CRITERIA_RULE,
     KAERS_VALUE_RULE,

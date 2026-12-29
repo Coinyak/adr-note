@@ -6,6 +6,7 @@ import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../doma
 import { buildUserRefsPromptBlock } from './userRefsPrompt';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { DRUG_TABLE_RULES, REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
+import { LLT_NAME_RULE } from '../constants/meddraTermRules';
 import { KAERS_CHOICES, SUSPECT_ACTION_MEANING } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
@@ -375,10 +376,11 @@ export function buildReportSystemPrompt(params: {
       : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
   const meddraReviewRules = scope === 'review' && !readOnly
     ? [
-        '- adr-update JSON에 "meddraTerms" 배열을 추가해 MedDRA 표준 용어 후보를 담아라. 각 항목은 {"spanId":"S0001","quote":"근거 구절","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""} 형식이다.',
+        '- adr-update JSON에 "meddraTerms" 배열을 추가해 MedDRA 표준 용어 후보를 담아라. 각 항목은 {"spanId":"S0001","quote":"근거 구절","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"llt":["영문 LLT명"],"targetDrug":"","note":""} 형식이다.',
         '- 현재 진단 필드·각 약물의 indication·이상반응 행뿐 아니라 사용자가 작성한 본문·원시 EMR·원본 본문에서 구조화되지 않은 확정 진단·과거력·투여목적·이상반응을 찾아라. 같은 코드가 다른 역할이나 약물에 쓰이면 각각 남겨라.',
         '- 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 decision을 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 role=indication과 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
         '- quote는 [S0001]처럼 표시된 원문 구간 중 해당 spanId 구간 안에 실제로 있는 문자열을 그대로 복사해야 한다. 8자리 숫자 코드는 쓰지 말고 queries에는 공식 MedDRA LLT 검색어만 넣어라.',
+        LLT_NAME_RULE,
       ].join('\n')
     : '';
   const scopeRule = readOnly

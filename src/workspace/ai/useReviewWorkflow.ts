@@ -35,6 +35,7 @@ import { collectCaseLiteratureTargets } from '../../utils/drugQuery';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
+import { nameTableTerms } from '../meddraTableNames';
 import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, formatReviewOutcomeSummary, prepareReviewedCase } from '../reviewResult';
 import {
   appliedClarificationAnswerIds,
@@ -384,6 +385,7 @@ export function useReviewWorkflow({
       // 리뷰가 확정한 이상반응 용어를 로컬 MedDRA 인덱스와 자동 대조한다(인덱스 미로드 시 no-op).
       if (working.adrRows.length > 0) {
         reportProgress('MedDRA 표준 용어 대조 중');
+        working = await nameTableTerms(working, reviewMeddraExtraction?.rawTerms ?? [], signal);
         const meddraMap = await lookupMeddraForTerms(
           working.adrRows.map((row) => row.term),
           signal,

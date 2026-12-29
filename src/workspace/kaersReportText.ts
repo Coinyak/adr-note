@@ -13,7 +13,7 @@ import { keptWho } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
 import { isKeptValue, KAERS_TABLE_FIELDS, type KaersField } from '../utils/kaersValues';
-import { formatMeddraKoCode } from '../utils/ruleEngine';
+import { lltLabel } from '../utils/lltNames';
 
 export interface KaersReportSection {
   /** KAERS 보고 화면의 탭 번호와 이름. */
@@ -49,12 +49,12 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   const patientTxt = metaTxt || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
   const drugTxt =
     [
-      ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${doseText(s)} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 조치:${s.action} | 재투여:${s.rechallenge}`),
-      ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 조치:${c.action}`),
+      ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${doseText(s)} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 투여목적:${lltLabel(curCase, s.indication, s.meddraCode)} | 조치:${s.action} | 재투여:${s.rechallenge}`),
+      ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 투여목적:${lltLabel(curCase, c.indication, c.meddraCode)} | 조치:${c.action}`),
     ].join('\n') || '입력된 의약품 없음';
   const adrTxt =
     curCase.adrRows
-      .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
+      .map((a) => `${lltLabel(curCase, a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
       .join('\n') || '입력된 이상반응 없음';
   const validPairEvals = listedPairEvals(curCase);
   const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';

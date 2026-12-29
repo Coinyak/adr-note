@@ -265,6 +265,12 @@ export interface PatientInfoSet {
   fields: string[];
 }
 
+/** 로컬 MedDRA 사전에서 확인한 공식 이름. */
+export interface LltName {
+  code: string;
+  ko: string;
+}
+
 export interface AdrRow {
   term: string;
   meddra: string;
@@ -494,6 +500,8 @@ export interface AdrCase {
   citationAudits?: CitationAuditItem[];
   meddra: MeddraTag[];
   meddraReviewTerms?: import('./meddra').MeddraReviewExtractionTerm[];
+  /** 이상반응과 투여 목적에 쓴 말의 공식 한글 LLT명과 코드. 칸의 말이 바뀌면 찾지 못하므로 예전 코드가 남지 않는다. */
+  lltNames?: Record<string, LltName>;
   originalDetail?: string;
   writingNotes?: WritingNote[];
   lastStep?: WorkflowStep;
