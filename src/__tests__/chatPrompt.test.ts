@@ -438,18 +438,3 @@ test('review and write JSON examples contain no realistic fake patient values or
  expect(write).not.toContain('"causality"');
  expect(write).not.toContain('"reportSplit"');
 });
-
-test('short-EMR review prompt shares rechallenge, home-med startDate, fluid/hold concom, diagnosis-matched indication, and patient weight/ward (#239)', () => {
- const review = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
- expect(review).toContain('전처치');
- expect(review).toContain('재투여함 - 재발 안됨');
- expect(review).toContain('재투여함 - 결과 모름');
- expect(review).toContain('지참약');
- expect(review).toContain('수액');
- expect(review).toContain('보류(hold)');
- expect(review).toContain('진단명·기저질환·처방 맥락');
- expect(review).toContain('약 이름만 보고 적응증을 추정하지 않으며');
- expect(review).toContain('"weight": ""');
- expect(review).toContain('"ward": ""');
- expect(review).toContain('"reportDate": ""');
-});

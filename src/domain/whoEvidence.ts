@@ -1,7 +1,8 @@
 import { WHO_OFFICIAL_CATS } from '../constants/kaers';
-import type { AdrCase, CausalityChecklistItem, EvalCheckState, WhoCheckItem } from '../types/adr';
+import type { AdrCase, CausalityChecklistItem, EvalCheckState, PairEval, WhoCheckItem } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
-import { uniqueRepresentativePair } from './gradeStatus';
+import { normalizeModelText } from '../utils/modelText';
+import { isOffTablePair, uniqueRepresentativePair } from './gradeStatus';
 
 const emptyWhoChecks = (): Record<string, WhoCheckItem[]> =>
   Object.fromEntries(
@@ -13,35 +14,96 @@ const emptyWhoChecks = (): Record<string, WhoCheckItem[]> =>
 
 const UNMARKED: WhoCheckItem = { state: 'na', note: '' };
 
-function sourceKorItems(curCase: AdrCase): CausalityChecklistItem[] | null {
-  const pairs = curCase.evalSummary.pairEvals ?? [];
-  if (pairs.length > 0) {
-    const rep = uniqueRepresentativePair(pairs);
-    if (!rep) return null;
-    if (rep.aiKorItems && rep.aiKorItems.length > 0) return rep.aiKorItems;
-    if (rep.source === 'ai' && rep.korItems && rep.korItems.length > 0) return rep.korItems;
-    if (pairs.length === 1 && rep.source !== 'rule' && curCase.evalSummary.korItems?.length) {
-      return curCase.evalSummary.korItems;
-    }
-    return null;
-  }
-  const adrs = curCase.adrRows.filter((row) => !isPlaceholderText(row.term));
-  const suspects = curCase.suspectRows.filter((row) => !isPlaceholderText(row.drug));
-  if (adrs.length > 1 || suspects.length > 1) return null;
-  return curCase.evalSummary.korItems?.length ? curCase.evalSummary.korItems : null;
+function normalizeName(value: string): string {
+  return normalizeModelText(value || '')
+    .normalize('NFKC')
+    .replaceAll('\t', ' ')
+    .replaceAll('\n', ' ')
+    .replaceAll('\r', ' ')
+    .split(' ')
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
 }
 
-function answeredBySlot(items: readonly CausalityChecklistItem[]): Map<number, CausalityChecklistItem> {
-  const map = new Map<number, CausalityChecklistItem>();
+function pairMatchesCurrentTable(curCase: AdrCase, pair: PairEval): boolean {
+  if (isOffTablePair(pair)) return false;
+  const termKey = normalizeName(pair.term);
+  if (!termKey) return false;
+  const realAdrs = curCase.adrRows.filter((row) => !isPlaceholderText(row.term));
+  if (realAdrs.filter((row) => normalizeName(row.term) === termKey).length !== 1) return false;
+  const realSuspects = curCase.suspectRows.filter((row) => !isPlaceholderText(row.drug));
+  const drugKey = normalizeName(pair.drug);
+  if (!drugKey) return realSuspects.length === 0;
+  const realConcoms = curCase.concomRows.filter((row) => !isPlaceholderText(row.drug));
+  return [...realSuspects, ...realConcoms].some((row) => normalizeName(row.drug) === drugKey);
+}
+
+function parseKorSlot(label: string): number | null {
+  const text = (label ?? '').trim();
+  if (!text) return null;
+  const direct = Number.parseInt(text, 10);
+  if (Number.isInteger(direct) && direct >= 1 && direct <= 8) return direct;
+  if ((text[0] === 'Q' || text[0] === 'q') && text.length > 1) {
+    const qSlot = Number.parseInt(text.slice(1).trimStart(), 10);
+    if (Number.isInteger(qSlot) && qSlot >= 1 && qSlot <= 8) return qSlot;
+  }
+  return null;
+}
+
+function applyAiItems(
+  map: Map<number, CausalityChecklistItem>,
+  items: readonly CausalityChecklistItem[] | undefined,
+): void {
+  if (!items?.length) return;
   for (const item of items) {
-    const slot = Number.parseInt(item.label, 10);
-    if (!Number.isInteger(slot) || slot < 1) continue;
+    if (item.locked || item.unanswered) continue;
+    const slot = parseKorSlot(item.label);
+    if (slot === null) continue;
     const note = (item.note ?? '').trim();
     if (item.state === 'ok' || item.state === 'no' || note.length > 0) {
       map.set(slot, { ...item, note });
     }
   }
-  return map;
+}
+
+function applyLockedItems(
+  map: Map<number, CausalityChecklistItem>,
+  items: readonly CausalityChecklistItem[] | undefined,
+): void {
+  if (!items?.length) return;
+  for (const item of items) {
+    if (!item.locked) continue;
+    const slot = parseKorSlot(item.label);
+    if (slot === null) continue;
+    const note = (item.note ?? '').trim();
+    const state: EvalCheckState = item.state === 'ok' || item.state === 'no' ? item.state : 'na';
+    map.set(slot, { ...item, state, note });
+  }
+}
+
+function sourceKorItemsBySlot(curCase: AdrCase): Map<number, CausalityChecklistItem> {
+  const bySlot = new Map<number, CausalityChecklistItem>();
+  const pairs = curCase.evalSummary.pairEvals ?? [];
+  const realAdrs = curCase.adrRows.filter((row) => !isPlaceholderText(row.term));
+  const realSuspects = curCase.suspectRows.filter((row) => !isPlaceholderText(row.drug));
+  if (pairs.length > 0) {
+    const rep = uniqueRepresentativePair(pairs);
+    if (!rep || !pairMatchesCurrentTable(curCase, rep)) return bySlot;
+    if (rep.aiKorItems?.length) {
+      applyAiItems(bySlot, rep.aiKorItems);
+    } else if (rep.source === 'ai' && rep.korItems?.length) {
+      applyAiItems(bySlot, rep.korItems);
+    }
+    applyLockedItems(bySlot, rep.korItems);
+    if (pairs.length === 1 && realAdrs.length === 1 && realSuspects.length <= 1) {
+      applyLockedItems(bySlot, curCase.evalSummary.korItems);
+    }
+    return bySlot;
+  }
+  if (realAdrs.length !== 1 || realSuspects.length > 1) return bySlot;
+  applyLockedItems(bySlot, curCase.evalSummary.korItems);
+  return bySlot;
 }
 
 const directItem = (item?: CausalityChecklistItem): WhoCheckItem =>
@@ -78,13 +140,11 @@ function combineAltCause(
 }
 
 /**
- * AI가 이미 작성한 한국형 v2.0 문항 근거(korItems)를 WHO-UMC 기준표에 투영한다.
- * 등급에서 근거를 거꾸로 만들지 않으며, 대표 쌍이 모호하거나 답하지 않은 문항은 미확인으로 둔다.
+ * AI가 이미 작성한 한국형 v2.0 문항 근거(korItems) 또는 평가자 잠금 문항을 WHO-UMC 기준표에 투영한다.
+ * 등급에서 근거를 거꾸로 만들지 않으며, 대표 쌍이 모호하거나 표와 맞지 않거나 답하지 않은 문항은 미확인으로 둔다.
  */
 export function buildWhoChecksFromKorItems(curCase: AdrCase): Record<string, WhoCheckItem[]> {
-  const items = sourceKorItems(curCase);
-  if (!items || items.length === 0) return emptyWhoChecks();
-  const bySlot = answeredBySlot(items);
+  const bySlot = sourceKorItemsBySlot(curCase);
   if (bySlot.size === 0) return emptyWhoChecks();
 
   const q1 = bySlot.get(1);
@@ -96,7 +156,7 @@ export function buildWhoChecksFromKorItems(curCase: AdrCase): Record<string, Who
 
   const probableRechallenge: WhoCheckItem = q7
     ? {
-        state: q7.state === 'ok' || q7.state === 'no' ? 'no' : 'na',
+        state: q7.state === 'ok' ? 'no' : 'na',
         note: (q7.note ?? '').trim(),
       }
     : { ...UNMARKED };

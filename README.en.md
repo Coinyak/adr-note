@@ -34,6 +34,10 @@ You can skip the literature search during review. The app compares lab values, d
 
 When a line has several timestamps, the timeline checks which one belongs to each event in its sentence or clause. The source view recognizes dates at the start of a new block and times at the start of nursing notes.
 
+If the AI omits its opinion, the app keeps any existing text, leaves an empty field blank, and alerts you. If the AI gives a case-level WHO-UMC grade without grades for individual drug–reaction pairs, the summary retains that grade. Individual evaluations may differ. Automatically generated conditions reflect the displayed grade. For a Probable grade, a single row explains both outcomes of a rechallenge.
+
+When no manual marks are saved, the WHO-UMC checklist shows AI Korean item evidence only for the unique drug–reaction pair matching the current table, while manual marks and locked items take precedence. In the KAERS completeness audit, a suspected drug counts as complete only when both its dose and indication are filled in.
+
 ## Useful links
 
 - [AI connections and updates](docs/guides/adr-note.en.md#setup) · [Korean drug API setup (Korean)](docs/guides/data-go-kr-api-guide.md)

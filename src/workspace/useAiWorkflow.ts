@@ -25,6 +25,7 @@ import type {
   PreparedChatSession,
   SendChatRequestOptions,
 } from './usePhiGate';
+import type { ApplyCaseCausalityOptions } from './caseCausality';
 import { useChatProposalActions } from './ai/useChatProposalActions';
 import { useChatSendWorkflow } from './ai/useChatSendWorkflow';
 import { useMascotWorkState } from './ai/useMascotWorkState';
@@ -81,7 +82,7 @@ export interface UseAiWorkflowOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
+    opts?: ApplyCaseCausalityOptions,
   ) => Promise<AdrCase>;
   chatScope: ChatScope;
   changeStep: (nextStep: WorkflowStep) => void;

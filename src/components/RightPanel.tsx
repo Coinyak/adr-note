@@ -19,6 +19,7 @@ import {
 } from '../utils/reportConfig';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { PairEvalGroups } from './rightpanel/PairEvalGroups';
+import { ConditionShiftBox } from './rightpanel/ConditionShiftBox';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
@@ -392,23 +393,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               )}
 
-              {curCase.evalSummary.conditions.length > 0 && (
-                <div className="cond-box">
-                  <div className="cond-title">판단 기준별 변동 조건 ({curCase.evalSummary.conditions.length}건)</div>
-                  <div className="cond-list">
-                    {curCase.evalSummary.conditions.map((cd) => (
-                      <div key={cd.term} className="cond-item">
-                        <div className="cond-trigger">
-                          <span className="term-tip" title={cd.tip}>{cd.term}</span>
-                          <span className="cond-trigger-suffix"> 적용 시</span>
-                        </div>
-                        <div className="cond-result">→ <b>{cd.result}</b></div>
-                        {cd.tip && <div className="cond-tip-text">{cd.tip}</div>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <ConditionShiftBox curCase={curCase} />
             </div>
 
             {reviewError && (

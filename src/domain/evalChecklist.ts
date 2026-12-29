@@ -2,20 +2,17 @@ import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type {
   AdrCase,
   CausalityChecklistItem,
-  ConditionShift,
   EvalCheckState,
   ExistingLockedItems,
   PolicyMode,
   WhoCheckItem,
 } from '../types/adr';
 import { getSeedWhoChecks } from '../data/seedWhoChecks';
-import { extractCaseContext } from './evalContext';
 import { ruleItemContext } from './ruleItemEvidence';
 import { extractWhoKey } from './evalChecklistOpinion';
 import { buildWhoChecksFromKorItems } from './whoEvidence';
 import { deriveClinicalFacts } from './temporalFacts';
 import {
-  buildTemporalWhatIfMatrix,
   computeCtcaeSummary,
   computeDataSufficiency,
   computeEmrLabelAdvice,
@@ -25,6 +22,7 @@ import {
   formatNaranjoSummary,
   resolveTemporalState,
 } from './causalityRules';
+export { buildDynamicConditions } from './conditionDisplay';
 export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
 export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
@@ -337,43 +335,6 @@ export function getCaseNaranjoItems(curCase: AdrCase): CausalityChecklistItem[] 
  */
 export function buildDefaultWhoChecks(curCase: AdrCase): Record<string, WhoCheckItem[]> {
   return getSeedWhoChecks(curCase.id) ?? buildWhoChecksFromKorItems(curCase);
-}
-
-export function buildDynamicConditions(
-  curCase: AdrCase,
-  facts: ClinicalFactsPayload | null,
-  displayedWho?: string,
-): ConditionShift[] {
-  if (!facts) return [];
-  const ctx = extractCaseContext(curCase);
-  const out: ConditionShift[] = [];
-  if (ctx.concomNames) {
-    out.push({
-      term: `병용약(${ctx.concomNames.split(',')[0].trim()}) 상호작용·감별`,
-      tip: `병용 투여된 ${ctx.concomNames} 역시 이상반응 기여 가능성이 있으면 주 의심약 단일 설명력이 낮아집니다.`,
-      result: facts.rechallengeRecurred ? 'Probable (상당히 확실함) 검토' : 'Possible (가능함) 유지·하향',
-    });
-  }
-  const effectiveWho = (displayedWho && extractWhoKey(displayedWho) ? displayedWho : '')
-    || (extractWhoKey(curCase.evalSummary.who) ? curCase.evalSummary.who : '')
-    || computeWhoGrade(facts);
-  const whatIfRows = buildTemporalWhatIfMatrix(facts, effectiveWho);
-  const hasRechallengeWhatIf = whatIfRows.some((row) => row.condition.includes('재투여'));
-  if (!facts.rechallengeRecurred && !hasRechallengeWhatIf) {
-    out.push({
-      term: '재투여 정보 확보 시',
-      tip: '동일 의심약 재투여 시 이상사례 재발 여부가 확인되면 WHO-UMC Certain 상향 또는 Naranjo +2/-1 변동됩니다.',
-      result: 'Certain 상향 또는 Unlikely 검토',
-    });
-  }
-  for (const whatIf of whatIfRows) {
-    out.push({
-      term: whatIf.condition,
-      tip: `현재 ${whatIf.current} · 미충족: ${whatIf.missingCriteria.join(', ') || '없음'}`,
-      result: whatIf.ifSatisfied,
-    });
-  }
-  return out;
 }
 
 /**

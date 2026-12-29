@@ -55,7 +55,6 @@ export const KAERS_VALUE_RULE = [
   `  · suspectRows.rechallenge: ${KAERS_CHOICES.rechallenge}`,
   '- adrRows.action은 이상반응에 한 처치(투여한 치료약 등)를 원문대로 적는 서술 칸이므로 위 선택지를 쓰지 않는다. 의심약 중단은 suspectRows.action에 적는다.',
   '- 원문에서 확인되지 않으면 outcome과 action은 "알 수 없음", rechallenge는 "모름", sae는 빈 문자열로 둔다. 재투여했지만 재발 여부가 기록되지 않았으면 "재투여함 - 결과 모름"으로 쓴다.',
-  '- 전처치(항히스타민제·스테로이드 등 선투여) 후 같은 의심약을 다시 투여한 기록도 재투여로 본다. 재투여 후 재발이 없으면 "재투여함 - 재발 안됨", 재발하면 "재투여함 - 이상사례 재발", 결과 기록이 없으면 "재투여함 - 결과 모름"을 선택하고, 전처치 여부와 경과는 상세내용과 검토의견에 적는다. suspectRows.rechallenge, 한국형 7번, Naranjo 4번, 검토의견이 같은 사실을 가리키게 맞춘다.',
 ].join('\n');
 
 export const QUICK_RULE_CHIPS = [

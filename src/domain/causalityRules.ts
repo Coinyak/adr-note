@@ -1,4 +1,4 @@
-import { extractWhoKey } from './evalChecklistOpinion';
+import { extractWhoKey, WHO_GRADE_ORDER } from './evalChecklistOpinion';
 import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from './scaleTotal';
 import type {
   ClinicalFactsPayload,
@@ -126,6 +126,10 @@ export function computeEmrLabelAdvice(facts: ClinicalFactsPayload, policy: 'clin
   return '';
 }
 
+export const WHAT_IF_TERM_TEMPORAL = '추가 차트·질의로 발현일이 투약 시작 이후로 확인됨';
+export const WHAT_IF_TERM_DECHALLENGE_EXCL = '중단 후 호전과 대체원인 배제가 모두 명시됨';
+export const WHAT_IF_TERM_RECHALLENGE = '동일 약물 재투여 후 재발 확인';
+
 export interface WhatIfCondition {
   condition: string;
   current: string;
@@ -133,39 +137,69 @@ export interface WhatIfCondition {
   missingCriteria: string[];
 }
 
-/** 경계 사례에서 등급이 바뀌는 조건(민감도 What-If)을 결정론적으로 계산한다. */
-export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWho: string): WhatIfCondition[] {
-  const state = resolveTemporalState(facts);
-  const temporalOk = effectiveTemporalOk(facts);
+function whoRank(key: string | null): number {
+  return key ? WHO_GRADE_ORDER.indexOf(key as (typeof WHO_GRADE_ORDER)[number]) : -1;
+}
+
+/** 구조화 사실 기준으로 WHO-UMC 상위 등급에 미충족된 핵심 기준 목록을 반환한다. */
+export function listMissingCausalityCriteria(facts: ClinicalFactsPayload): string[] {
   const missing: string[] = [];
-  if (temporalOk !== true) missing.push('발현일과 투약 시작일의 명시적 선후관계');
+  if (effectiveTemporalOk(facts) !== true) missing.push('발현일과 투약 시작일의 명시적 선후관계');
   if (facts.dechallengeImproved !== true) missing.push('중단·감량 후 호전 확인');
   if (facts.concomCanExplain !== false) missing.push('병용약 단독 설명 배제');
   if (facts.nonDrugExplain !== false) missing.push('비약물 대체원인 배제');
   if (facts.rechallengeRecurred !== true) missing.push('재투여 시 재발 확인');
+  return missing;
+}
+
+/** 경계 사례에서 등급이 바뀌는 조건(민감도 What-If)을 결정론적으로 계산한다. */
+export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWho: string): WhatIfCondition[] {
+  const currentKey = extractWhoKey(currentWho);
+  if (!currentKey) return [];
+  const currentText = currentWho.trim();
+  const currentRank = whoRank(currentKey);
+  const possibleRank = whoRank('Possible');
+  const probableRank = whoRank('Probable');
+  const certainRank = whoRank('Certain');
+  const state = resolveTemporalState(facts);
+  const temporalOk = effectiveTemporalOk(facts);
+  const missing = listMissingCausalityCriteria(facts);
   const rows: WhatIfCondition[] = [];
-  const whoKey = extractWhoKey(currentWho);
-  const alreadyAtLeastPossible = whoKey === 'Possible' || whoKey === 'Probable' || whoKey === 'Certain';
-  if ((state === 'missing_supplementable' || state === 'plausible_window_only') && !alreadyAtLeastPossible) {
-    rows.push({
-      condition: '추가 차트·질의로 발현일이 투약 시작 이후로 확인됨',
-      current: currentWho,
-      ifSatisfied: 'Possible (가능함) — 중단 후 호전·대체원인 배제 시 Probable 검토',
-      missingCriteria: missing,
-    });
+  if (state === 'missing_supplementable' || state === 'plausible_window_only') {
+    if (currentRank < possibleRank) {
+      rows.push({
+        condition: WHAT_IF_TERM_TEMPORAL,
+        current: currentText,
+        ifSatisfied: 'Possible (가능함) — 중단 후 호전·대체원인 배제 시 Probable 검토',
+        missingCriteria: missing,
+      });
+    } else if (currentRank === possibleRank) {
+      const needsProbableCriteria =
+        facts.dechallengeImproved !== true ||
+        facts.concomCanExplain !== false ||
+        facts.nonDrugExplain !== false;
+      rows.push({
+        condition: WHAT_IF_TERM_TEMPORAL,
+        current: currentText,
+        ifSatisfied: needsProbableCriteria
+          ? '중단 후 호전·대체원인 배제 시 Probable (상당히 확실함) 검토'
+          : 'Probable (상당히 확실함)',
+        missingCriteria: missing,
+      });
+    }
   }
-  if (temporalOk === true && whoKey === 'Possible') {
+  if (temporalOk === true && currentRank === possibleRank) {
     rows.push({
-      condition: '중단 후 호전과 대체원인 배제가 모두 명시됨',
-      current: currentWho,
+      condition: WHAT_IF_TERM_DECHALLENGE_EXCL,
+      current: currentText,
       ifSatisfied: 'Probable (상당히 확실함)',
       missingCriteria: missing,
     });
   }
-  if (whoKey === 'Probable') {
+  if (currentRank === probableRank && currentRank < certainRank && facts.rechallengeRecurred !== true) {
     rows.push({
-      condition: '동일 약물 재투여 후 재발 확인',
-      current: currentWho,
+      condition: WHAT_IF_TERM_RECHALLENGE,
+      current: currentText,
       ifSatisfied: 'Certain (확실함)',
       missingCriteria: missing,
     });

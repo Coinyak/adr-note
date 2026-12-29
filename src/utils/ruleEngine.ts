@@ -2,7 +2,7 @@ import { isKeptValue } from './kaersValues';
 import type { AdrCase, KopsWarning, MetaField, PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
-import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { extractWhoKey, shortWhoLabel } from '../domain/evalChecklist';
 import { isCompoundLabUnitAt } from '../domain/verification/numericUnits';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
 import { resolveToolMentionPolicy } from '../domain/governance/toolMentionPolicy';
@@ -181,7 +181,7 @@ function buildCausalitySentence(
   }
   const parts: string[] = [];
   if (reportConfig.evalTools.who && evalSummary.who && evalSummary.who !== '미평가') {
-    parts.push(hideWhoWord ? `인과관계 기준상 '${evalSummary.who}'` : `WHO-UMC '${evalSummary.who.split(' ')[0]}'`);
+    parts.push(hideWhoWord ? `인과관계 기준상 '${evalSummary.who}'` : `WHO-UMC '${shortWhoLabel(evalSummary.who)}'`);
   }
   if (reportConfig.evalTools.kor && evalSummary.kor && evalSummary.kor !== '미평가') {
     parts.push(`한국형 v2.0 ${evalSummary.kor}`);
@@ -209,30 +209,28 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
   const segs: string[] = [];
 
   if (reportConfig.opinionParts.clinical && (suspectNames.length > 0 || reactionNames.length > 0)) {
-    const suspectText = suspectNames.length > 0 ? suspectNames.join(', ') : '의심의약품';
-    const reactionText = reactionNames.length > 0 ? reactionNames.join('·') : '이상반응';
-    const outcomes = c.adrRows.map((r) => r.outcome.trim()).filter((o) => o && !isKeptValue('outcome', o));
+    const suspectText = suspectNames.join(', ');
+    const reactionText = reactionNames.join('·');
+    const outcomes = Array.from(
+      new Set(c.adrRows.map((r) => r.outcome.trim()).filter((o) => o && !isKeptValue('outcome', o))),
+    );
     const hasStopped = c.suspectRows.some((r) => !isKeptValue('action', r.action) && r.action.includes('투여중지'));
-    // 표의 결과 칸이 비어 있어도 본문에 해소·회복 경과가 있으면 "정보 부족"으로 서술하지 않는다.
-    const detailShowsRecovery = hasExplicitRecoveryEvidence(c.detail);
-    const allRecovered = outcomes.length > 0 && outcomes.every((o) => o === '회복됨');
-    const anyImproving =
-      outcomes.some((o) => o === '회복됨' || o === '회복중') || (outcomes.length === 0 && detailShowsRecovery);
-    if (allRecovered) {
+    if (reactionNames.length === 0) {
       segs.push(
-        `${suspectText} 투여 후 ${reactionText} 증상이 발현한 사례로, ${hasStopped ? '투여 중지 및 처치 후 ' : ''}회복된 경과를 보여 시간적 선후관계가 타당함`
+        `표에 ${suspectText} 관련 정보만 있어 이상반응 발생 여부와 시점을 확인하기 어려움`
       );
-    } else if (anyImproving) {
+    } else if (suspectNames.length === 0) {
       segs.push(
-        `${suspectText} 투여 후 ${reactionText} 증상이 발현하였고 이후 호전 경과가 확인되어 시간적 선후관계가 타당함`
-      );
-    } else if (extractWhoKey(ev.who) === 'Unassessable') {
-      segs.push(
-        `${suspectText} 투여 후 ${reactionText}이 보고되었으나 투약 시점·중단 후 경과 등 핵심 정보가 부족하여 시간적 선후관계를 확인하기 어려움`
+        `${reactionText} 기록이 있으나 확인된 의심의약품 정보가 없어 약물 투여와의 시간적 선후관계를 단정하기 어려움`
       );
     } else {
+      const factParts: string[] = [];
+      if (hasStopped) factParts.push('투여중지 기록');
+      if (outcomes.length > 0) factParts.push(`결과 ${outcomes.join('·')}`);
       segs.push(
-        `${suspectText} 투여 후 ${reactionText} 증상이 발현한 사례로 투약 경과상 시간적 선후관계가 확인됨`
+        factParts.length > 0
+          ? `표에 ${suspectText} 및 ${reactionText} 관련 기록이 있음(${factParts.join(', ')})`
+          : `표에 ${suspectText} 및 ${reactionText} 항목이 있어 투약·발현 시점과 경과 확인이 필요함`
       );
     }
   }

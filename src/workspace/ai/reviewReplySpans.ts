@@ -16,10 +16,18 @@ import {
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
 export type { NumericHoldInfo } from '../../domain/verification/numericQuarantine';
 
-export type ParsedReviewWithNumericHold = ParsedReview & { numericHold?: NumericHoldInfo };
+export type ParsedReviewWithNumericHold = ParsedReview & {
+  numericHold?: NumericHoldInfo;
+  /** 분해 파이프라인에서 AI가 who를 생략해 규칙 등급을 대신 넣은 경우. */
+  caseWhoFromRule?: boolean;
+};
 
 export function numericHoldOf(parsed: ParsedReview): NumericHoldInfo | undefined {
   return (parsed as ParsedReviewWithNumericHold).numericHold;
+}
+
+export function isCaseWhoFromRule(parsed: ParsedReview): boolean {
+  return Boolean((parsed as ParsedReviewWithNumericHold).caseWhoFromRule);
 }
 
 interface ReviewPair {
@@ -134,20 +142,23 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   const opinionMissing = Boolean(output.opinionMissing);
   const pairs = opinionMissing ? [] : buildReviewPairs(output, rows);
   const aiWho = output.aiWho?.trim() || '';
+  const aiCtcae = typeof output.aiCtcae === 'string' && output.aiCtcae.trim() && output.aiCtcae.trim() !== '미평가'
+    ? output.aiCtcae.trim()
+    : '';
   const ruleEval = output.ruleEval;
   const who = opinionMissing ? '' : (aiWho || ruleEval?.who);
   const causality = opinionMissing
     ? {}
     : {
-        ...(ruleEval || who || output.aiCtcae ? {
+        ...(ruleEval || who || aiCtcae ? {
           ...(who ? { who } : {}),
           ...(ruleEval ? {
             kor: ruleEval.kor,
             naranjo: ruleEval.naranjo,
             emrBox: ruleEval.emrBox,
           } : {}),
-          ...(output.aiCtcae || ruleEval?.ctcae ? { ctcae: output.aiCtcae || ruleEval?.ctcae } : {}),
-          ...(output.aiCtcaeReason ? { ctcaeReason: output.aiCtcaeReason } : {}),
+          ...(aiCtcae || ruleEval?.ctcae ? { ctcae: aiCtcae || ruleEval?.ctcae } : {}),
+          ...(aiCtcae && output.aiCtcaeReason?.trim() ? { ctcaeReason: output.aiCtcaeReason.trim() } : {}),
         } : {}),
         ...(pairs.length > 0 ? { pairs } : {}),
       };
@@ -175,6 +186,9 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);
   if (output.numericHold) {
     (parsed as ParsedReviewWithNumericHold).numericHold = output.numericHold;
+  }
+  if (!opinionMissing && !aiWho && ruleEval?.who) {
+    (parsed as ParsedReviewWithNumericHold).caseWhoFromRule = true;
   }
   return parsed;
 }

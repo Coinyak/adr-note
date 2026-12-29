@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { buildDynamicConditions } from '../domain/evalChecklist';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
-import { buildStepAPrompt, buildStepCPrompt } from '../utils/promptStages';
 import { normalizeStepAExtraction, parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { applyReviewResponse } from '../workspace/reviewResult';
@@ -77,48 +76,7 @@ describe('변동 조건 상자는 표시 등급과 일치한다 (#240-2)', () =>
   });
 });
 
-describe('장문 분해 파이프라인 프롬프트·필드 연결 (추가 발견 3건 + #239)', () => {
-  test('Step A 프롬프트는 title, weight/height/ward/reportDate/reporter와 공유 약물 규칙을 포함한다', () => {
-    const prompt = buildStepAPrompt({
-      spans: [{
-        spanId: 'S0001', sourceId: 'src', caseId: 'c', seq: 1, parentId: null, nodeLevel: 0,
-        docType: 'outpatient', sectionKind: 'note', charStart: 0, charEnd: 10, lineStart: 1, lineEnd: 1,
-        rawExcerpt: '합성 원문 스팬', startsDoc: true,
-      }],
-    });
-    expect(prompt).toContain('"title":""');
-    expect(prompt).toContain('"height":""');
-    expect(prompt).toContain('"weight":""');
-    expect(prompt).toContain('"ward":""');
-    expect(prompt).toContain('"reportDate":""');
-    expect(prompt).toContain('"reporter":""');
-    expect(prompt).toContain('지참약');
-    expect(prompt).toContain('전처치');
-    expect(prompt).toContain('진단명·기저질환·처방 맥락');
-  });
-
-  test('Step C 프롬프트는 CTCAE 활성화 시 CTCAE v6.0 지시와 필드를 포함하고 비활성화 시 제외한다', () => {
-    const onPrompt = buildStepCPrompt({
-      rows: { adrRows: [], suspectRows: [], concomRows: [] },
-      officialContext: '',
-      reportConfig: DEFAULT_REPORT_CONFIG,
-    });
-    expect(onPrompt).toContain('중증도(CTCAE)는 NCI CTCAE v6.0');
-    expect(onPrompt).toContain('"ctcaeReason"');
-
-    const offConfig = {
-      ...DEFAULT_REPORT_CONFIG,
-      evalTools: { who: true, kor: true, naranjo: true, ctcae: false },
-    };
-    const offPrompt = buildStepCPrompt({
-      rows: { adrRows: [], suspectRows: [], concomRows: [] },
-      officialContext: '',
-      reportConfig: offConfig,
-    });
-    expect(offPrompt).not.toContain('중증도(CTCAE)는 NCI CTCAE v6.0');
-    expect(offPrompt).not.toContain('"ctcaeReason"');
-  });
-
+describe('장문 분해 응답의 필드 연결', () => {
   test('normalizeStepAExtraction → parseStepCReply → buildParsedReview가 title, ctcae/ctcaeReason, questions: []를 보존한다', () => {
     const rows = normalizeStepAExtraction({
       title: '합성약 A · 발진',

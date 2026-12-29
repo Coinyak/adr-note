@@ -5,10 +5,10 @@ import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE, EXPOSURE_FIELD } from '../domain/causalityScoring';
 import { REPORTED_DRUG_LIST_RULE, REPORTED_ROLE_FIELDS } from './drugRoleRows';
 import { buildUserRefsPromptBlock } from './userRefsPrompt';
-import { buildCtcaeEvaluationRule, SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
+import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { DRUG_TABLE_RULES, REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { LLT_NAME_RULE } from '../constants/meddraTermRules';
-import { KAERS_CHOICES, KAERS_VALUE_RULE } from '../constants/kaers';
+import { KAERS_CHOICES, SUSPECT_ACTION_MEANING } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
@@ -344,12 +344,12 @@ export function buildReportSystemPrompt(params: {
       '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 상단 표기와 본문 처방이 어긋나거나 제형·의심약/병용약 구분·발현 시각·회복 여부가 불명확해 선택이 필요하면 임의로 확정하지 말고 questions에 선택지(options)를 포함한 객체로 묻는다. 사용자가 클릭해 바로 반영할 수 있도록 가능한 선택지를 2~4개 구체적으로 적고, 본문/표 치환이 가능하면 replaceOrig와 target(suspect|concom|adr|patient|detail)을 함께 적는다.',
       '- 상세내용과 EMR 원문에서 확인되는 사실로 이상반응·의심약·병용약 표를 구조화한다. 기존 표가 있으면 기존 값을 유지한 전체 표를 반환하고, 새로 확인되는 행만 더한다. 날짜·용량·횟수·투여간격·중재·재투여·회복 결과는 명시된 범위에서만 쓴다. 확인되지 않은 값은 빈 문자열로 둔다.',
       '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영하되, 처방 기록에 더 정확한 제형·함량이 있으면 일치시킨다. 그 외 함께 투여·복용된 약물과 이상반응 처치약은 concomRows에 기록하고 역할이 불명확하면 questions에 선택지로 묻는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않으며 같은 약물을 양쪽 표에 중복하지 않는다.',
-      '- 투여 목적은 원문에 명시됐거나 원문의 진단명·기저질환·처방 맥락과 분명히 맞을 때만 indication에 쓴다. 약 이름만 보고 적응증을 추정하지 않으며, 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
+      '- 투여 목적은 원문에 명시된 경우에만 indication에 쓴다. 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
       '- 제목과 환자 정보도 상세내용·EMR에서 확인되는 값만 title/patient로 구조화한다. patient.dx는 기저질환이나 주진단만 넣고, 확인되지 않은 값은 빈 문자열로 둔다.',
       '- 이미 기재된 값을 없다고 말하지 않는다. 환자명·등록번호·가명 토큰은 그대로 둔다.',
       '- 수정할 것이 없으면 edits를 빈 배열로 둔다. 답변은 짧은 설명 뒤에 JSON 블록 하나만 붙인다.',
       '```adr-update',
-      '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","ward":"","dx":"","height":"","weight":"","reportDate":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"revisedDetail":"(EMR 원문을 ADR 보고서용 상세내용으로 다듬을 필요가 있을 때만 작성, 불필요 시 생략)","questions":[{"question":"확인 질문","reason":"확인이 필요한 근거","options":[{"label":"선택지 1","value":"반영할 값 1","replaceOrig":"치환할 원문(선택)","target":"suspect|concom|adr|patient|detail"}]}],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"' + KAERS_CHOICES.outcome + '","sae":"' + KAERS_CHOICES.sae + '","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"' + KAERS_CHOICES.action + '","rechallenge":"' + KAERS_CHOICES.rechallenge + '"}],"concomRows":[{"drug":"병용약명","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
+      '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"revisedDetail":"(EMR 원문을 ADR 보고서용 상세내용으로 다듬을 필요가 있을 때만 작성, 불필요 시 생략)","questions":[{"question":"확인 질문","reason":"확인이 필요한 근거","options":[{"label":"선택지 1","value":"반영할 값 1","replaceOrig":"치환할 원문(선택)","target":"suspect|concom|adr|patient|detail"}]}],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"' + KAERS_CHOICES.outcome + '","sae":"' + KAERS_CHOICES.sae + '","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"' + KAERS_CHOICES.action + '","rechallenge":"' + KAERS_CHOICES.rechallenge + '"}],"concomRows":[{"drug":"병용약명","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
       '```',
       sharedDateFactRules,
       ruleApplicationBlock,
@@ -379,7 +379,7 @@ export function buildReportSystemPrompt(params: {
     ? [
         '- adr-update JSON에 "meddraTerms" 배열을 추가해 MedDRA 표준 용어 후보를 담아라. 각 항목은 {"spanId":"S0001","quote":"근거 구절","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"llt":["영문 LLT명"],"targetDrug":"","note":""} 형식이다.',
         '- 현재 진단 필드·각 약물의 indication·이상반응 행뿐 아니라 사용자가 작성한 본문·원시 EMR·원본 본문에서 구조화되지 않은 확정 진단·과거력·투여목적·이상반응을 찾아라. 같은 코드가 다른 역할이나 약물에 쓰이면 각각 남겨라.',
-        '- 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 decision을 defer/context/exclude로 표시하라. 투여목적은 원문에 명시됐거나 원문의 진단명·처방 맥락과 분명히 맞을 때만 role=indication과 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
+        '- 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 decision을 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 role=indication과 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
         '- quote는 [S0001]처럼 표시된 원문 구간 중 해당 spanId 구간 안에 실제로 있는 문자열을 그대로 복사해야 한다. 8자리 숫자 코드는 쓰지 말고 queries에는 공식 MedDRA LLT 검색어만 넣어라.',
         LLT_NAME_RULE,
       ].join('\n')
@@ -393,10 +393,12 @@ export function buildReportSystemPrompt(params: {
       ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다. 쓰기 단계에서는 제목과 상세내용만 작성하고 환자 정보·표·검토의견을 만들거나 변경하지 않는다.']
       : [
           '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
-          ...(evalSettings.evalTools.ctcae ? [buildCtcaeEvaluationRule('causality.')] : []),
+          ...(evalSettings.evalTools.ctcae
+            ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다.']
+            : []),
           REVIEW_DRUG_TABLE_RULES,
           REPORTED_DRUG_LIST_RULE,
-          KAERS_VALUE_RULE,
+          `- ${SUSPECT_ACTION_MEANING}`,
           CLEARED_CELLS_RULE,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
@@ -429,7 +431,7 @@ export function buildReportSystemPrompt(params: {
       ? '- 응답은 사용자가 바로 읽을 수 있는 요약 또는 초안만 쓴다. 수정용 JSON 코드 블록이나 적용 안내를 붙이지 않는다.'
       : scope === 'write'
         ? '- 답변 맨 끝에 아래 JSON 형식으로 작성한 제목과 상세내용만 붙인다.\n```adr-update\n{\n  "title": "",\n  "detail": ""\n}\n```'
-        : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "",\n' + buildDetailDistillFieldExample(Boolean(detailDistillBlock)) + '  "revisedDetail": "",\n  "edits": [{ "orig": "", "sugg": "", "type": "spell|clinical", "desc": "" }],\n  "opinion": "",\n  "patient": { "name": "", "regNo": "", "sexAge": "", "dept": "", "ward": "", "dx": "", "height": "", "weight": "", "reportDate": "", "reporter": "" },\n  "adrRows": [{ "term": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "' + KAERS_CHOICES.outcome + '", "sae": "' + KAERS_CHOICES.sae + '", "action": "" }],\n  "drugRows": [{ "drug": "", ' + REPORTED_ROLE_FIELDS + ', "dose": "", "doseNote": "", "freq": "", "interval": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "", "action": "' + KAERS_CHOICES.action + '", "rechallenge": "' + KAERS_CHOICES.rechallenge + '", "note": "" }],\n  "reportSplit": { "reason": "", "events": [{ "term": "", "drug": "" }] },\n  "symptomGroups": [{ "symptoms": [""], "diagnosis": "", "reason": "" }],\n  "causality": { "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "ctcaeReason": "항목명과 객관적 판정 근거", "emrBox": "", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", ' + EXPOSURE_FIELD + ', "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 0, "note": "" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 0, "note": "" }] }] }\n}\n```',
+        : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "",\n' + buildDetailDistillFieldExample(Boolean(detailDistillBlock)) + '  "revisedDetail": "",\n  "edits": [{ "orig": "", "sugg": "", "type": "spell|clinical", "desc": "" }],\n  "opinion": "",\n  "patient": { "name": "", "regNo": "", "sexAge": "", "dept": "", "dx": "", "height": "", "reporter": "" },\n  "adrRows": [{ "term": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "' + KAERS_CHOICES.outcome + '", "sae": "' + KAERS_CHOICES.sae + '", "action": "" }],\n  "drugRows": [{ "drug": "", ' + REPORTED_ROLE_FIELDS + ', "dose": "", "doseNote": "", "freq": "", "interval": "", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "", "action": "' + KAERS_CHOICES.action + '", "rechallenge": "' + KAERS_CHOICES.rechallenge + '", "note": "" }],\n  "reportSplit": { "reason": "", "events": [{ "term": "", "drug": "" }] },\n  "symptomGroups": [{ "symptoms": [""], "diagnosis": "", "reason": "" }],\n  "causality": { "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "ctcaeReason": "항목명과 객관적 판정 근거", "emrBox": "", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", ' + EXPOSURE_FIELD + ', "who": "등급", "kor": "점수 (등급)", "naranjo": "점수 (등급)", "ctcae": "", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 0, "note": "" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 0, "note": "" }] }] }\n}\n```',
     refsBlock,
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
