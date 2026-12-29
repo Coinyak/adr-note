@@ -324,6 +324,7 @@ test('첨삭, 짧은 리뷰, 긴 원문 추출이 용량·횟수·투여간격�
   for (const prompt of [promptOf('edit'), promptOf('review'), buildStepAPrompt({ spans: [] })]) {
     expect(prompt).toContain('하루 2회(12시간마다) → 2와 0.5');
     expect(prompt).toContain('하루 1회로 짐작하지 말고 둘 다 비운다');
+    expect(prompt).toContain('한 번에 쓴 양을 doseNote에 적었어도 drug에서 함량을 빼지 않는다');
     expect(prompt).toMatch(/"dose":\s*"",\s*"doseNote":\s*""/);
   }
 });
