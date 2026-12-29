@@ -85,7 +85,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     const { violations } = verifySpanConTextGuard({
       concomRows: ['합성약 B', '합성약 K'].map((drug) => ({ drug, evidenceSpans: [{ spanId: drug }] })),
       spans: ['합성약 B', '합성약 K'].map((drug) => ({ spanId: drug, rawExcerpt: drug })),
-      annotations: [{ spanId: '합성약 B', adminStatus: 'ordered_only' }, { spanId: '합성약 K', adminStatus: 'held' }],
+      annotations: [{ spanId: '합성약 B', adminStatus: 'not_administered' }, { spanId: '합성약 K', adminStatus: 'held' }],
     });
     // 오류가 아닌 실제 확인 요청이므로 amber로 표시하되, 실제 오류로 승격하지 않는다.
     expect(violations.every((v) => v.severity === 'warning')).toBe(true);

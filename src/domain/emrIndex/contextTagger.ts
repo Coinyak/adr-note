@@ -69,7 +69,8 @@ function classifyAdminStatus(text: string, span: EmrSpan): EmrAdminStatus {
   if (span.sectionKind === 'order' || span.docType === 'order'
     || trimmed.startsWith('정규 오더') || trimmed.startsWith('추가 오더')) return 'ordered_only';
   const hasClock = RE_TIME.test(trimmed);
-  if (hasClock && (hasAny(text, ['투여', '복용', 'admin', 'given', 'po', 'iv', 'sc'])
+  // 투여 경로(PO·IV·SC)는 처방에도 똑같이 적히므로 투여했다는 근거로 쓰지 않는다.
+  if (hasClock && (hasAny(text, ['투여', '복용', 'admin', 'given'])
     || span.docType === 'nursing_mar' || span.sectionKind === 'mar')) return 'administered';
   if (text.toLowerCase().includes('mar') && hasAny(text, ['투여', '복용', 'admin'])) return 'administered';
   return 'unknown';

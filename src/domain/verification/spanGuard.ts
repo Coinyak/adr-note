@@ -1,6 +1,7 @@
 import type { EmrSpan } from '../../types/emrIndex';
 import { drugNameMatches } from '../../utils/drugNameMatch';
 import { judgeMention, tagEmrSpan } from '../emrIndex/contextTagger';
+import { administrationMarks, isOnlyMarkedNotGiven } from './administrationMarks';
 import { deriveKnownDrugs } from './numericEvidence';
 import type {
   AnnotationLike,
@@ -144,12 +145,15 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (id) spans.set(id, span);
   }
   const annotations = annotationMap(input.annotations);
+  const sourceText = (input.spans ?? []).map(spanText).join('\n');
   const unsure = { administration: new Set<string>(), occurrence: new Set<string>(), grade: new Set<string>(), uncited: new Set<string>() };
 
   const checkRefs = (kind: 'adr' | 'suspect' | 'concom', row: RowWithSpans, refs: SpanRefLike[], rowIndex: number) => {
     const rowKey = kind === 'adr' ? String(row.term ?? '') : String(row.drug ?? '');
     if (!rowKey.trim()) return;
     if (refs.length === 0) {
+      // 짧은 원문의 리뷰는 인용을 요구하지 않는다. 미투여 표시만 있는 약은 인용이 없어도 알린다.
+      if (kind !== 'adr' && isOnlyMarkedNotGiven(administrationMarks(sourceText, rowKey))) unsure.administration.add(rowKey);
       if (input.citationsRequired) unsure.uncited.add(rowKey);
       warnings.push(`${rowKey}: 원문 스팬 근거가 연결되지 않았습니다.`);
       return;
@@ -189,10 +193,12 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     const own = cited.filter(({ lines }) => (kind === 'adr' ? lines.toLowerCase().includes(name) : drugNameMatches(lines, name)));
     const basis = own.length > 0 ? own : cited;
     if (kind !== 'adr') {
-      const unconfirmed = ['held', 'ordered_only', 'not_administered', 'scheduled_future'];
-      if (basis.every(({ tag }) => tag?.temporality === 'scheduled_future' || unconfirmed.includes(tag?.adminStatus ?? tag?.admin_status ?? ''))) {
-        unsure.administration.add(rowKey);
-      }
+      const statuses = basis.map(({ tag }) => (tag?.temporality === 'scheduled_future' ? 'scheduled_future' : tag?.adminStatus ?? tag?.admin_status ?? ''));
+      const marks = administrationMarks(sourceText, rowKey, basis.map(({ lines }) => lines));
+      // 처방 줄만 인용한 것은 쓰지 않았다는 근거가 아니다. 미투여 표시가 있거나 보류·거부·예정 기록만 인용했을 때 묻는다.
+      const refused = statuses.every((status) => ['held', 'ordered_only', 'not_administered', 'scheduled_future'].includes(status))
+        && statuses.some((status) => status !== 'ordered_only');
+      if (isOnlyMarkedNotGiven(marks) || (refused && !marks.has('Y'))) unsure.administration.add(rowKey);
       return;
     }
     if (basis.every(({ lines, tag }) => tag?.temporality === 'historical' || isDenied(rowKey, lines))) unsure.occurrence.add(rowKey);

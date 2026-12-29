@@ -173,8 +173,9 @@ fn classify_admin_status(text: &str, span: &EmrSpan) -> &'static str {
         return "ordered_only";
     }
     let has_clock = RE_TIME_LINE.is_match(trimmed);
+    // 투여 경로(PO·IV·SC)는 처방에도 똑같이 적히므로 투여했다는 근거로 쓰지 않는다.
     if has_clock
-        && (has_any(&lower, &["투여", "복용", "admin", "given", "po", "iv", "sc"])
+        && (has_any(&lower, &["투여", "복용", "admin", "given"])
             || span.doc_type == "nursing_mar"
             || span.section_kind == "mar")
     {
@@ -487,6 +488,17 @@ mod tests {
         assert_eq!(doc.annotations[order].admin_status, "ordered_only");
         assert!(!doc.annotations[mar].risk_signals.iter().any(|s| s == "mar_conflict"));
         assert!(!doc.annotations[order].risk_signals.iter().any(|s| s == "mar_conflict"));
+    }
+
+    #[test]
+    fn a_clock_and_route_alone_are_not_an_administration_record() {
+        for (raw, status) in [
+            ("[처방 11:00] synthalpha 10mg IV once", "unknown"),
+            ("14:00 active bleeding 없음. report 작성함.", "unknown"),
+            ("[간호 10:30] Synthalpha 1g IV 투여함.", "administered"),
+        ] {
+            assert_eq!(tag_span(&span_of(raw, 0), None, None).admin_status, status, "{raw}");
+        }
     }
 
     #[test]
