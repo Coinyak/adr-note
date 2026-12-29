@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="ADR Note가 약물이상반응 보고서를 쓰고 검증하는 순서를 설명합니다. AI가 원문을 읽고 판단하면 앱이 근거를 대조하고, 의료진이 확인해 결정합니다." />
-  <title>ADR Note 알고리즘 구조 · v0.1.44 및 다음 릴리스 변경</title>
+  <title>ADR Note 알고리즘 구조 · v0.1.45</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
     :root {
@@ -979,11 +979,10 @@
         앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.44">v0.1.44</a> (태그 <a class="source-link" href="https://github.com/Coinyak/adr-note/commit/3a2ff28f371d8db7fb57bea04a47014781f4181c"><code>3a2ff28f</code></a>) · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
+        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.45">v0.1.45</a> (태그 <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/personal-v0.1.45"><code>personal-v0.1.45</code></a>) · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
         <span><strong>예시</strong> 합성·비식별 데이터 전용</span>
-        <span><strong style="color:var(--claude)">● 다음 릴리스</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/pull/241">main 반영 · 01 날짜와 시각, 05–07 평가와 보고</a></span>
       </div>
       <div class="legend" aria-label="모식도 색상 범례">
         <span class="legend-item"><span class="swatch swatch-teal"></span>로컬 결정론 (0-LLM)</span>
@@ -1042,9 +1041,8 @@
           <text x="24" y="30" fill="var(--muted)" font-size="12" font-weight="600">로컬 실행 경계 (On-Device Rust + TS · 외부 전송은 승인 통과 가명 데이터만 허용)</text>
 
           <!-- Top Row: 01 -> 02 -> ◇ 승인? -> 03 -> ◇ 길이? -->
-          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱 · 다음 릴리스 변경 포함">
+          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱">
             <rect class="node-shape" x="24" y="64" width="194" height="84" rx="9" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
-            <circle cx="205" cy="77" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="38" y="87" fill="var(--teal)" font-size="12" font-weight="700">01 · 0-LLM · emr_index</text>
             <text x="38" y="110" fill="var(--ink)" font-size="13.5" font-weight="700">무손실 인덱싱 · ConText</text>
             <text x="38" y="131" fill="var(--ink-2)" font-size="12">14종 검사·MAR → 3-Pool</text>
@@ -1109,9 +1107,8 @@
 
           <line x1="218" y1="284" x2="244" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
 
-          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론과 약물·이상반응 쌍별 인과성 평가 · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론과 약물·이상반응 쌍별 인과성 평가">
             <rect class="node-shape" x="248" y="240" width="210" height="88" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
-            <circle cx="445" cy="253" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="262" y="263" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="262" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
             <text x="262" y="307" fill="var(--ink-2)" font-size="12">답이 어긋나면 등급 재확인</text>
@@ -1119,9 +1116,8 @@
 
           <line x1="458" y1="284" x2="482" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
 
-          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 결정론 교차검증기 (V3 검사 지표 21종 · 인용과 수치 확인) · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 결정론 교차검증기 (V3 검사 지표 21종 · 인용과 수치 확인)">
             <rect class="node-shape" x="486" y="240" width="166" height="88" rx="9" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
-            <circle cx="639" cy="253" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="500" y="261" fill="var(--crimson)" font-size="12" font-weight="700">06 · 0-LLM 검증</text>
             <text x="500" y="281" fill="var(--ink)" font-size="13.5" font-weight="700">V1–V6 · 인용 감사</text>
             <text x="500" y="300" fill="var(--ink-2)" font-size="11.5">V3 검사 지표 21종</text>
@@ -1138,9 +1134,8 @@
 
           <line x1="784" y1="284" x2="812" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
 
-          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭 · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭">
             <rect class="node-shape" x="816" y="240" width="200" height="88" rx="9" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.6" />
-            <circle cx="1003" cy="253" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="830" y="263" fill="var(--muted)" font-size="12" font-weight="700">07 · HITL 최종 결정</text>
             <text x="830" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">H.1 · 질문 · KAERS 8탭</text>
             <text x="830" y="307" fill="var(--ink-2)" font-size="12">확인 안내와 복사</text>
@@ -1207,9 +1202,8 @@
           <text x="454" y="729" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600" transform="rotate(90 454 729)">선별 Repair</text>
 
           <!-- Nodes -->
-          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱 · 다음 릴리스 변경 포함">
+          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱">
             <rect class="node-shape" x="88" y="42" width="304" height="68" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
-            <circle cx="378" cy="55" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="102" y="64" fill="var(--teal)" font-size="12" font-weight="700">01 · 0-LLM · emr_index</text>
             <text x="102" y="84" fill="var(--ink)" font-size="14" font-weight="700">무손실 인덱싱 · ConText 3-Pool</text>
             <text x="102" y="101" fill="var(--ink-2)" font-size="12">14종 검사·MAR 충돌 · FTS5</text>
@@ -1259,18 +1253,16 @@
           </g>
           <line x1="240" y1="580" x2="240" y2="596" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
-          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론 및 쌍별 인과성 · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론 및 쌍별 인과성">
             <rect class="node-shape" x="88" y="600" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
-            <circle cx="378" cy="613" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="102" y="622" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="102" y="642" fill="var(--ink)" font-size="14" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
             <text x="102" y="659" fill="var(--ink-2)" font-size="12">답이 어긋나면 등급 재확인</text>
           </g>
           <line x1="240" y1="668" x2="240" y2="690" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
-          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 교차검증기 (V3 검사 지표 21종 · 인용과 수치 확인) · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 교차검증기 (V3 검사 지표 21종 · 인용과 수치 확인)">
             <rect class="node-shape" x="88" y="694" width="304" height="68" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
-            <circle cx="378" cy="707" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="102" y="716" fill="var(--crimson)" font-size="12" font-weight="700">06 · 0-LLM 검증 · lit/audit</text>
             <text x="102" y="736" fill="var(--ink)" font-size="14" font-weight="700">V1–V6 교차검증기 · 인용 감사</text>
             <text x="102" y="753" fill="var(--ink-2)" font-size="11.5">V3 검사 지표 21종 · 인용·수치 확인</text>
@@ -1284,9 +1276,8 @@
           </g>
           <line x1="240" y1="870" x2="240" y2="896" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
-          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭 · 다음 릴리스 변경 포함">
+          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭">
             <rect class="node-shape" x="88" y="900" width="304" height="72" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.6" />
-            <circle cx="378" cy="913" r="4.5" fill="var(--claude)" aria-hidden="true" />
             <text x="102" y="922" fill="var(--muted)" font-size="12" font-weight="700">07 · HITL · 의료진 최종 결정</text>
             <text x="102" y="942" fill="var(--ink)" font-size="14" font-weight="700">H.1 · 확인 질문 · KAERS 8탭</text>
             <text x="102" y="960" fill="var(--ink-2)" font-size="12">확인 안내와 KAERS 복사</text>
@@ -1976,7 +1967,7 @@
     </section>
 
     <footer class="footer">
-      <div>ADR Note <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.44">v0.1.44</a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
+      <div>ADR Note <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.45">v0.1.45</a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
       <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
     </footer>
   </main>
@@ -2024,10 +2015,10 @@
           role: '로컬 결정론 · 0-LLM',
           title: '원문 무손실 인덱싱 · ConText 3-Pool 분류',
           module: 'src-tauri/src/clinical/emr_index/ · storage/emr_store.rs',
-          summary: '입력된 EMR 원문을 1자도 손실 없이 추적 가능한 스팬(S0001…)으로 분할하고 SQLite + FTS5 trigram에 저장합니다. 다음 릴리스 · 날짜가 없는 간호기록은 줄머리 시각을 읽습니다. 과거력 안의 날짜로 문서 날짜를 바꾸지 않으며, 투약 시각을 뒤 문장의 증상 발현 시각으로 옮기지 않습니다.',
+          summary: '입력된 EMR 원문을 1자도 손실 없이 추적 가능한 스팬(S0001…)으로 분할하고 SQLite + FTS5 trigram에 저장합니다. 날짜가 없는 간호기록은 줄머리 시각을 읽습니다. 과거력 안의 날짜로 문서 날짜를 바꾸지 않으며, 투약 시각을 뒤 문장의 증상 발현 시각으로 옮기지 않습니다.',
           how: 'concat(spans) === raw_text 불변식과 UTF-16 오프셋(MAX_SPAN_CHARS=2,000), 문서→섹션→스팬 3단계 PageIndex, ConText 4속성(극성·시점·투여상태·주체)을 태깅합니다.',
           guard: '6대 위험신호(타과처방·알레르기력·14종 이상검사치·이상활력징후·sae_cue·MAR 충돌)는 flagged로 표시합니다. 단어로 추측해 접는 문단은 없습니다. 평가자가 직접 제외한 문단만 folded가 되어 원문 길이와 관계없이 리뷰 요청에서 빠집니다.',
-          example: '합성 예: "BP 120/80. 전신 발진 발생함." → 정상 활력징후가 있어도 모두 AI에게 전달 다음 릴리스 예시 · 간호기록에 11시 처치와 그 뒤의 증상이 따로 적혀 있고 발현 시각이 없으면, 발현 시각은 미기록으로 둡니다.'
+          example: '합성 예: "BP 120/80. 전신 발진 발생함." → 정상 활력징후가 있어도 모두 AI에게 전달. 간호기록에 11시 처치와 그 뒤의 증상이 따로 적혀 있고 발현 시각이 없으면, 발현 시각은 미기록으로 둡니다.'
         },
         n2: {
           step: '02',
@@ -2084,20 +2075,20 @@
           role: 'AI 추론 + 결정론 배점',
           title: '쌍별 인과성 평가와 중증도 검토',
           module: 'pairEvaluation.ts · gradeRecheckSignals.ts · gradeRecheck.ts · gradeRecheckOpinion.ts',
-          summary: '약과 이상반응의 쌍마다 AI가 제안한 Probable·Certain이 문항 점수나 표의 조치와 어긋나면, 검증 전에 해당 WHO-UMC 등급만 AI에게 한 번 더 묻습니다. 다음 릴리스 · 새 응답에 검토의견이 없으면 기존 의견이나 빈칸을 유지하고 알립니다. 쌍별 WHO 등급이 없으면 AI가 명시한 사례 등급은 요약에만 반영하고 수동 선택을 우선합니다. 자동 변동 조건도 현재 대표 등급으로 표시합니다. WHO 기준표는 현재 표와 일치하는 고유한 대표 약물·이상반응 쌍의 한국형 AI 문항 근거를 연결하되 수동 표시와 고정 문항을 우선하며, Probable의 자동 재투여 안내도 함께 표시합니다.',
+          summary: '약과 이상반응의 쌍마다 AI가 제안한 Probable·Certain이 문항 점수나 표의 조치와 어긋나면, 검증 전에 해당 WHO-UMC 등급만 AI에게 한 번 더 묻습니다. 새 응답에 검토의견이 없으면 기존 의견이나 빈칸을 유지하고 알립니다. 쌍별 WHO 등급이 없으면 AI가 명시한 사례 등급은 요약에만 반영하고 수동 선택을 우선합니다. 자동 변동 조건도 현재 대표 등급으로 표시합니다. WHO 기준표는 현재 표와 일치하는 고유한 대표 약물·이상반응 쌍의 한국형 AI 문항 근거를 연결하되 수동 표시와 고정 문항을 우선하며, Probable의 자동 재투여 안내도 함께 표시합니다.',
           how: 'AI가 WHO-UMC 등급과 한국형·Naranjo 문항을 제안합니다. 긴 기록에서는 투여 근거, 문항, 등급, 검토의견 순으로 작성합니다. 등급을 다시 물을 때는 사건표가 인용한 원문 단락을 우선 씁니다. 처음과 같거나 낮은 등급만 반영하며, 등급이 바뀌면 처음 등급이 적힌 의견 문장만 AI에게 한 번 더 고치도록 요청할 수 있습니다. 앱의 규칙은 확인된 근거를 대조하고, AI 값이 없을 때 산출한 값은 규칙 계산으로 표시합니다. CTCAE 등급은 표의 결과와 해당 이상반응의 측정값으로 검토합니다.',
           guard: '평가자가 정한 등급과 잠근 문항, 확인 질문에 답한 항목은 다시 묻지 않습니다. 답을 받을 수 없으면 처음 값을 유지합니다. 첫 등급은 쌍별 평가를 펼쳐 볼 수 있습니다. 공식 배점에 없는 점수는 그대로 두고 해당 척도의 합계를 미산정으로 표시합니다. 규칙과 등급이 다르거나 문항이 비었다는 이유만으로는 알리지 않습니다.',
-          example: '합성 예. AI가 Probable을 제안했는데 중단 후 호전 문항을 한국형과 Naranjo에서 모두 0점으로 답했다면 등급을 다시 묻습니다. 두 문항이 비어 있으면 0점으로 세지 않습니다. 다음 릴리스 예시 · 평가자가 대표 등급을 변경하면 자동 조건의 현재 등급도 함께 바뀝니다. 직접 작성한 조건은 보존합니다.'
+          example: '합성 예. AI가 Probable을 제안했는데 중단 후 호전 문항을 한국형과 Naranjo에서 모두 0점으로 답했다면 등급을 다시 묻습니다. 두 문항이 비어 있으면 0점으로 세지 않습니다. 평가자가 대표 등급을 변경하면 자동 조건의 현재 등급도 함께 바뀝니다. 직접 작성한 조건은 보존합니다.'
         },
         n6: {
           step: '06',
           role: '하드 가드레일 · 0-LLM',
           title: 'V1–V6 결정론 교차검증기 · 인용 대조',
           module: 'crossVerify.ts · numericGuard.ts · citationAudit.ts · opinionGradeContext.ts',
-          summary: 'AI 결과를 환자 원문·시간·수치·표 정합성·공식 기준·문헌 인용과 AI 호출 없이 독립 대조합니다. 다음 릴리스 · V3는 환산값이 같은 반복 용량과 서로 다른 용량을 구분합니다. V6는 조회한 자료가 있을 때 허가사항을 조회할 수 없다는 안내와 허가 내용에 관한 주장을 구분합니다.',
+          summary: 'AI 결과를 환자 원문·시간·수치·표 정합성·공식 기준·문헌 인용과 AI 호출 없이 독립 대조합니다. V3는 환산값이 같은 반복 용량과 서로 다른 용량을 구분합니다. V6는 조회한 자료가 있을 때 허가사항을 조회할 수 없다는 안내와 허가 내용에 관한 주장을 구분합니다.',
           how: 'V1 스팬·문맥 → V2 시간 → V3 검사표·용량·외부 자료 수치 분리 대조 → V4 표·의견 일치 → V5 인과성 기준·자기모순 → V6 식별자·약명·증상 대조 순으로 점검합니다. 검증과 교정이 끝난 최종 검토의견에만 평가 도구 명칭 생략을 적용합니다. V3는 BUN·eGFR을 포함한 검사 지표 21종을 다룹니다. 앱은 검사 묶음·단위 없는 표를 원문과 비교하고 검사결과 바로 옆 칸 전체가 단위면 함께 읽으며, 범위는 양 끝의 측정값과 단위를 확인합니다(횟수·시각·표의 명시적 참고치 칸 제외). 문장에서 참고범위처럼 보인 같은 쌍은 그대로 옮기면 통과, 관측값으로 쓰면 확인 안내로 두며, 주입속도는 시간 단위를 살려 환산값이 같으면 인정합니다. 미판독 숫자 중 해당 항목 근거일 수 있는 숫자가 일치하면 모순으로 보지 않습니다.',
           guard: '문헌·사용자 자료의 수치는 환자 원문에 섞지 않으며, 원문과 다른 수치는 유지하고 확인을 표시합니다. 앱은 원문 미발견 수치나 외부 미검증 인용을 확인 안내·구분 배지로 남깁니다. 본문 추정만으로 점수·등급을 강제 변경·교정하지 않으며, V5 오류 표시와 AI 재호출을 구분합니다. V3는 미판독 숫자 중 해당 항목 근거일 수 있는 숫자가 일치하면 확인 안내로 남기고, 한쪽에 단위가 없을 때는 그 사실만으로 모순으로 보지 않으며, 미등록 단위를 숫자에 붙여 써도 띄어 쓴 것과 같이 불확실한 근거는 확인 안내로 둡니다. 측정값과 참고범위 한쪽을 섞은 새 범위나 명시적인 단위 모순은 원문과 다른 값으로 표시하고, 표의 명시적 참고치 칸과 다른 검사·약·날짜로 이미 읽힌 숫자·명확히 다른 단위·속도는 근거로 쓰지 않습니다. 표의 같은 행에 평가자가 확인한 값은 원문과 달라도 확인 안내로 남기며, 다른 행은 근거로 쓰지 않습니다.',
-          example: '합성 예: 용량 오류 시 약명 유지 · 확인된 사실과 충돌하는 V5 오류는 확인 안내로 표시 · 주입속도 60 mL/h = 1 mL/min 인정, 120 mL/h는 다른 속도 · "Hb 8~10 g / dL"→"Hb 8~10 mg/dL" 단위 불일치 표시, 한쪽 단위 없음은 모순 아님 · 참고범위("참고 12~16 g/dL", 측정 "9.5 g/dL") 그대로 통과·관측값 확인 안내·섞은 "9.5~16 g/dL" 표시 (세부 예시는 03절 V1–V6) 다음 릴리스 예시 · 여러 용량의 귀속이 불분명하면 어떤 용량인지 확인하도록 알립니다. 다른 약물이 확인된 경우에만 약물 간 혼동 가능성을 별도로 안내합니다.'
+          example: '합성 예: 용량 오류 시 약명 유지 · 확인된 사실과 충돌하는 V5 오류는 확인 안내로 표시 · 주입속도 60 mL/h = 1 mL/min 인정, 120 mL/h는 다른 속도 · "Hb 8~10 g / dL"→"Hb 8~10 mg/dL" 단위 불일치 표시, 한쪽 단위 없음은 모순 아님 · 참고범위("참고 12~16 g/dL", 측정 "9.5 g/dL") 그대로 통과·관측값 확인 안내·섞은 "9.5~16 g/dL" 표시 (세부 예시는 03절 V1–V6). 여러 용량의 귀속이 불분명하면 어떤 용량인지 확인하도록 알립니다. 다른 약물이 확인된 경우에만 약물 간 혼동 가능성을 별도로 안내합니다.'
         },
         d3: {
           step: '◇',
@@ -2114,10 +2105,10 @@
           role: 'HITL · 의료진 최종 결정',
           title: '확인 질문 · H.1 6요소 · KAERS 8탭 재검증',
           module: 'clarification.ts · detailDistill.ts · KaersTabPanel.tsx · kaersReportText.ts',
-          summary: '불명확한 임상 사실을 의료진과 확정하고, 저장 후 다시 연 문서에서도 KAERS 복사 전에 경고를 다시 확인합니다. 다음 릴리스 · KAERS 완성도에서 의심약 용량과 투여 목적이 모두 있어야 충족으로 보고, 하나만 있으면 부분으로 표시합니다.',
+          summary: '불명확한 임상 사실을 의료진과 확정하고, 저장 후 다시 연 문서에서도 KAERS 복사 전에 경고를 다시 확인합니다. KAERS 완성도에서 의심약 용량과 투여 목적이 모두 있어야 충족으로 보고, 하나만 있으면 부분으로 표시합니다.',
           how: '첫 리뷰에서 한 번만 상세내용을 H.1 형식으로 정리합니다. 복사 전에는 현재 문서·공식 문헌·사용자 참고자료로 V3·V5를 다시 대조합니다. 표에 선택지 밖 문구가 있어도 추가 확인 창 없이 KAERS 글을 한 번에 복사할 수 있습니다. 확인 사유는 리뷰 화면과 KAERS의 복사 전 확인에 표시하고, 복사 글에서는 AI 추정과 등급 확인 사유를 뺍니다. 규칙 계산으로 나온 등급은 복사 글에 들어가며 화면에 붙는 규칙 계산 출처 표시는 생략합니다.',
           guard: '사용자 참고자료는 화면의 복사 전 대조에만 일시 쓰이고 공식 문헌·저장 파일·KAERS 참고문헌 출력에는 섞이지 않으므로, 자료를 삭제하면 다음 복사 시 경고가 다시 표시됩니다.',
-          example: '합성 예. AI가 결과를 회복하지 않음이라고 쓰면 표에 그대로 표시하고 회복으로 세지 않습니다. 복사 전 확인에서 해당 표 칸을 한 줄로 알리며, 복사 버튼을 누르면 바로 복사됩니다. 다음 릴리스 예시 · 의심약 용량은 있으나 투여 목적이 비어 있으면 완성도를 부분으로 표시합니다.'
+          example: '합성 예. AI가 결과를 회복하지 않음이라고 쓰면 표에 그대로 표시하고 회복으로 세지 않습니다. 복사 전 확인에서 해당 표 칸을 한 줄로 알리며, 복사 버튼을 누르면 바로 복사됩니다. 의심약 용량은 있으나 투여 목적이 비어 있으면 완성도를 부분으로 표시합니다.'
         },
         n8: {
           step: '08',
