@@ -7,12 +7,32 @@ const MAX_SPAN_CHARS: usize = 2000;
 
 static RE_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}").unwrap());
+static RE_HEADER_DATE_LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:작성일시?|기록일시?|진료일시?|보고일시?|검사일시?|Date)\s*[:：]").unwrap());
+static RE_STANDALONE_HEADER_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:#\s*|\[)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\]|\s+(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*\([^)]*\))?\s*$").unwrap());
+static RE_HASH_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b").unwrap());
+static RE_TIMESTAMPED_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap());
 static RE_TIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap());
 static RE_DEPT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"작성과\s*[:：]\s*([^\n(]+)").unwrap());
 static RE_TITLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:#+\s*)?([^\n]{1,120})").unwrap());
+
+fn extract_header_date(trimmed: &str, starts_doc: bool, has_dept: bool) -> Option<String> {
+    if starts_doc || has_dept || RE_HEADER_DATE_LABEL.is_match(trimmed) {
+        return RE_DATE.find(trimmed).map(|m| normalize_date(m.as_str()));
+    }
+    RE_STANDALONE_HEADER_DATE
+        .captures(trimmed)
+        .or_else(|| RE_HASH_DATE.captures(trimmed))
+        .or_else(|| RE_TIMESTAMPED_DATE.captures(trimmed))
+        .and_then(|caps| caps.get(1))
+        .map(|m| normalize_date(m.as_str()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -192,17 +212,22 @@ pub fn segment_emr(
         } else if let Some(section) = section_header {
             current_section = section.to_string();
         }
+        let mut has_dept = false;
         if let Some(caps) = RE_DEPT.captures(trimmed) {
             let dept = caps[1].trim().to_string();
             if !dept.is_empty() {
                 current_dept = Some(dept);
+                has_dept = true;
             }
         }
-        if let Some(m) = RE_DATE.find(trimmed) {
-            current_date = Some(normalize_date(m.as_str()));
-        }
-        if let Some(m) = RE_TIME.find(trimmed) {
-            current_time = Some(m.as_str().to_string());
+        if let Some(header_date) = extract_header_date(trimmed, starts_doc, has_dept) {
+            current_date = Some(header_date);
+            current_time = RE_TIME
+                .find(trimmed)
+                .map(|m| m.as_str().to_string())
+                .or_else(|| if starts_doc { None } else { current_time.clone() });
+        } else if starts_doc {
+            current_time = RE_TIME.find(trimmed).map(|m| m.as_str().to_string());
         }
         lines.push(LineInfo {
             line_no,
@@ -475,5 +500,38 @@ mod tests {
         assert!(index.is_empty());
         assert_eq!(docs, 0);
         assert_eq!(concat_spans(&spans), "");
+    }
+
+    #[test]
+    fn inline_past_date_does_not_override_document_header_date() {
+        let raw = "입원초진 작성과: 합성내과 (2026-09-08)\n\nPast History\n합성질환, s/p 합성시술(2026.03.17)\n\nFamily History\n없음\n\nAssessment\n#합성질환\n";
+        let (spans, _, _) = segment_emr(raw, "src_synth", "case_synth");
+        let family = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("Family History"))
+            .unwrap();
+        let assessment = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("Assessment"))
+            .unwrap();
+        assert_eq!(family.event_date.as_deref(), Some("2026-09-08"));
+        assert_eq!(assessment.event_date.as_deref(), Some("2026-09-08"));
+    }
+
+    #[test]
+    fn multiple_document_headers_update_event_date_only_at_headers() {
+        let raw = "외래경과 작성과: 합성내과 (2026-12-01)\n소견\n2024-05-10 과거 시술 이력 확인.\n\n외래경과 작성과: 합성내과 (2026-12-08)\n소견\n발진 호전.\n";
+        let (spans, _, docs) = segment_emr(raw, "src_multi", "case_multi");
+        assert_eq!(docs, 2);
+        let first = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("과거 시술"))
+            .unwrap();
+        let second = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("발진 호전"))
+            .unwrap();
+        assert_eq!(first.event_date.as_deref(), Some("2026-12-01"));
+        assert_eq!(second.event_date.as_deref(), Some("2026-12-08"));
     }
 }

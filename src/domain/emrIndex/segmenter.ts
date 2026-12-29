@@ -3,9 +3,24 @@ import type { EmrPageIndexNode, EmrSpan } from '../../types/emrIndex';
 export const EMR_PARSER_VERSION = 'emr-index-v1';
 
 const RE_DATE = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
+const RE_HEADER_DATE_LABEL = /^(?:작성일시?|기록일시?|진료일시?|보고일시?|검사일시?|Date)\s*[:：]/i;
+const RE_STANDALONE_HEADER_DATE = /^(?:#\s*|\[)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\]|\s+(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*\([^)]*\))?\s*$/;
+const RE_HASH_DATE = /^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/;
+const RE_TIMESTAMPED_DATE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/;
 export const RE_DATE_ALL = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
 export const RE_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/;
 const RE_DEPT = /작성과\s*[:：]\s*([^\n(]+)/;
+
+function extractHeaderDate(trimmed: string, startsDoc: boolean, hasDept: boolean): string | null {
+  if (startsDoc || hasDept || RE_HEADER_DATE_LABEL.test(trimmed)) {
+    const match = trimmed.match(RE_DATE);
+    return match ? normalizeDate(match[0]) : null;
+  }
+  const matched = trimmed.match(RE_STANDALONE_HEADER_DATE)
+    ?? trimmed.match(RE_HASH_DATE)
+    ?? trimmed.match(RE_TIMESTAMPED_DATE);
+  return matched ? normalizeDate(matched[1]) : null;
+}
 
 export function normalizeDate(raw: string): string {
   const parts = raw.trim().split(/[-/.]/);
@@ -100,11 +115,17 @@ export function segmentEmr(
       sectionKind = sectionHeader;
     }
     const deptMatch = trimmed.match(RE_DEPT);
-    if (deptMatch && deptMatch[1].trim()) dept = deptMatch[1].trim();
-    const dateMatch = trimmed.match(RE_DATE);
-    if (dateMatch) eventDate = normalizeDate(dateMatch[0]);
-    const timeMatch = trimmed.match(RE_TIME);
-    if (timeMatch) eventTime = timeMatch[0];
+    const hasDept = Boolean(deptMatch && deptMatch[1].trim());
+    if (hasDept && deptMatch) dept = deptMatch[1].trim();
+    const headerDate = extractHeaderDate(trimmed, startsDoc, hasDept);
+    if (headerDate) {
+      eventDate = headerDate;
+      const timeMatch = trimmed.match(RE_TIME);
+      eventTime = timeMatch ? timeMatch[0] : (startsDoc ? null : eventTime);
+    } else if (startsDoc) {
+      const timeMatch = trimmed.match(RE_TIME);
+      eventTime = timeMatch ? timeMatch[0] : null;
+    }
     return {
       lineNo: idx + 1,
       startChar: line.start,

@@ -139,22 +139,25 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   const causality = opinionMissing
     ? {}
     : {
-        ...(ruleEval || who ? {
+        ...(ruleEval || who || output.aiCtcae ? {
           ...(who ? { who } : {}),
           ...(ruleEval ? {
             kor: ruleEval.kor,
             naranjo: ruleEval.naranjo,
-            ctcae: ruleEval.ctcae,
             emrBox: ruleEval.emrBox,
           } : {}),
+          ...(output.aiCtcae || ruleEval?.ctcae ? { ctcae: output.aiCtcae || ruleEval?.ctcae } : {}),
+          ...(output.aiCtcaeReason ? { ctcaeReason: output.aiCtcaeReason } : {}),
         } : {}),
         ...(pairs.length > 0 ? { pairs } : {}),
       };
   const payload = {
+    ...(output.rows.title ? { title: output.rows.title } : {}),
     ...(output.rows.patient ? { patient: output.rows.patient } : {}),
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
+    ...(Array.isArray(output.rows.questions) ? { questions: output.rows.questions } : {}),
     ...(output.rows.clearedCells ? { clearedCells: output.rows.clearedCells } : {}),
     ...(output.opinion ? { opinion: output.opinion } : {}),
     ...(output.detail ? { detail: output.detail } : {}),

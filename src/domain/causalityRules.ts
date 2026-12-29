@@ -1,3 +1,4 @@
+import { extractWhoKey } from './evalChecklistOpinion';
 import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from './scaleTotal';
 import type {
   ClinicalFactsPayload,
@@ -143,7 +144,9 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
   if (facts.nonDrugExplain !== false) missing.push('비약물 대체원인 배제');
   if (facts.rechallengeRecurred !== true) missing.push('재투여 시 재발 확인');
   const rows: WhatIfCondition[] = [];
-  if (state === 'missing_supplementable' || state === 'plausible_window_only') {
+  const whoKey = extractWhoKey(currentWho);
+  const alreadyAtLeastPossible = whoKey === 'Possible' || whoKey === 'Probable' || whoKey === 'Certain';
+  if ((state === 'missing_supplementable' || state === 'plausible_window_only') && !alreadyAtLeastPossible) {
     rows.push({
       condition: '추가 차트·질의로 발현일이 투약 시작 이후로 확인됨',
       current: currentWho,
@@ -151,7 +154,7 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
       missingCriteria: missing,
     });
   }
-  if (temporalOk === true && currentWho.startsWith('Possible')) {
+  if (temporalOk === true && whoKey === 'Possible') {
     rows.push({
       condition: '중단 후 호전과 대체원인 배제가 모두 명시됨',
       current: currentWho,
@@ -159,7 +162,7 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
       missingCriteria: missing,
     });
   }
-  if (currentWho.startsWith('Probable')) {
+  if (whoKey === 'Probable') {
     rows.push({
       condition: '동일 약물 재투여 후 재발 확인',
       current: currentWho,

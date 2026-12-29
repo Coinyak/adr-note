@@ -109,6 +109,38 @@ function hasPerformedAdministration(text: string): boolean {
   return /(?:투여|투약|복용|주입)(?:\s*(?:함|했|하였|완료|됨|개시|시작)|\s*\(\d{1,2}:\d{2}\)|\s*:\s*\d{1,2}:\d{2}|(?=\s*[.!]?\s*$))/.test(text);
 }
 
+const UNIT_CLOCK_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/g;
+const NON_EVENT_CLOCK_CTX_RE = /(?:NRS|SBP|DBP|비율|체중)/i;
+
+function extractUniqueUnitClock(text: string): string | undefined {
+  if (NON_EVENT_CLOCK_CTX_RE.test(text)) return undefined;
+  const clocks = new Set<string>();
+  for (const m of text.matchAll(UNIT_CLOCK_RE)) {
+    const padded = padClockTime(`${m[1]}:${m[2]}`);
+    if (padded) clocks.add(padded);
+  }
+  return clocks.size === 1 ? [...clocks][0] : undefined;
+}
+
+function splitTimelineUnits(line: string): string[] {
+  const sentences = line
+    .split(/(?<=[.!?。])\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (sentences.length <= 1) {
+    const single = sentences[0] ?? line;
+    const clocks = [...single.matchAll(UNIT_CLOCK_RE)];
+    if (clocks.length < 2) return [line];
+  }
+  return sentences.flatMap((sentence) => {
+    const clauses = sentence
+      .split(/,\s+|(?<=으며|하고|하여|되었으며|하였으며)\s+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    return clauses.length > 1 ? clauses : [sentence];
+  });
+}
+
 function extractClockTimeFromCase(
   c: AdrCase,
   rawDate: string,
@@ -182,6 +214,51 @@ function extractClockTimeFromCase(
         const datedClock = line.slice(standaloneDate[0].length).match(/^\s+(\d{1,2}:\d{2})\b/);
         currentTime = datedClock ? padClockTime(datedClock[1]) : undefined;
       }
+      const matchUnit = (unit: string, unitTime: string | undefined) => {
+        const dateMatches = !hasAnyDateHeader || !currentDate || currentDate === date;
+        if (!dateMatches || !unitTime) return;
+
+        const lowLine = unit.toLowerCase();
+        if (!keywords.some((kw) => lowLine.includes(kw))) return;
+        const cessation = /중단|중지|종료|보류/.test(unit);
+        if (mode === 'drugStart') {
+          const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+          const bareItem = unit.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
+          const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
+          const name = normalize((fullDrugName?.split('(')[0] || '').replace(/\s+(?:po|iv|im|sc)$/i, ''));
+          const normalizedLine = normalize(unit);
+          const nameIndex = name ? normalizedLine.indexOf(name) : -1;
+          const nameBoundary = nameIndex >= 0 && (nameIndex === 0 || /[\s*·-]/.test(normalizedLine[nameIndex - 1])) && /[\s을를이가은는,.:]/.test(normalizedLine[nameIndex + name.length] || '');
+          const fullIdentityMatches = !/[()]/.test(fullDrugName || '') || normalizedLine.includes(normalize(fullDrugName || ''));
+          const chartDose = fullIdentityMatches && nameBoundary && /\b\d+(?:\.\d+)?\s*(?:정|tab(?:let)?s?|t|mg|mcg|g|ml|병|vial|via|amp(?:oule)?)(?=\s|\[|$)/i.test(unit) && /\[(?:p\.?o\.?|miv|iv(?:\s+(?:bolus|over\s+\d+\s*min(?:utes?)?))?|im|sc)\]/i.test(unit) && !/예정|처방|지시|계획|병력|알레르기|과거력/.test(unit) && !isNonAdministeredOrUncertain(unit);
+          const positive = fullIdentityMatches && nameBoundary && hasPerformedAdministration(unit) && !/병력|알레르기|과거력/.test(unit) && !isNonAdministeredOrUncertain(unit);
+          if (cessation || (!exactItem && !positive && !chartDose)) return;
+        }
+        if (mode === 'drugEnd' && !cessation) return;
+
+        if (mode === 'adrEnd') {
+          if (recoveryRe.test(unit) || resolvedRe.test(unit)) hits.add(unitTime);
+          if (resolvedRe.test(unit)) resolvedHits.add(unitTime);
+          return;
+        }
+        if (mode === 'adrOnset' && (recoveryRe.test(unit) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(unit))) return;
+        hits.add(unitTime);
+      };
+
+      const units = splitTimelineUnits(line);
+      if (units.length > 1) {
+        for (const unit of units) {
+          const unitDateMatch = unit.match(/^\s*#?\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+          if (unitDateMatch) {
+            const y = unitDateMatch[1] || `${reportYear.slice(0, 2)}${unitDateMatch[2]}`;
+            currentDate = `${y}-${unitDateMatch[3].padStart(2, '0')}-${unitDateMatch[4].padStart(2, '0')}`;
+          }
+          matchUnit(unit, extractUniqueUnitClock(unit));
+        }
+        currentTime = undefined;
+        continue;
+      }
+
       const lineTimeMatch = line.match(/^\s*(?:[-*·]\s*)?(\d{1,2}:\d{2})(?:경)?\b/);
       if (lineTimeMatch) {
         currentTime = padClockTime(lineTimeMatch[1]);
@@ -190,40 +267,13 @@ function extractClockTimeFromCase(
           const inline = line.match(/\b(\d{1,2}:\d{2})(?:에|경)?\b/);
           const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
           const matchesSubject = keywords.some((kw) => line.toLowerCase().includes(kw));
-          currentTime = inline && matchesSubject && phase.test(line) && !/(?:NRS|SBP|DBP|비율|체중)/i.test(line)
+          currentTime = inline && matchesSubject && phase.test(line) && !NON_EVENT_CLOCK_CTX_RE.test(line)
             ? padClockTime(inline[1])
             : undefined;
         }
       }
 
-      const dateMatches = !hasAnyDateHeader || !currentDate || currentDate === date;
-      if (!dateMatches || !currentTime) continue;
-
-      const lowLine = line.toLowerCase();
-      if (!keywords.some((kw) => lowLine.includes(kw))) continue;
-      const cessation = /중단|중지|종료|보류/.test(line);
-      if (mode === 'drugStart') {
-        const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
-        const bareItem = line.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
-        const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
-        const name = normalize((fullDrugName?.split('(')[0] || '').replace(/\s+(?:po|iv|im|sc)$/i, ''));
-        const normalizedLine = normalize(line);
-        const nameIndex = name ? normalizedLine.indexOf(name) : -1;
-        const nameBoundary = nameIndex >= 0 && (nameIndex === 0 || /[\s*·-]/.test(normalizedLine[nameIndex - 1])) && /[\s을를이가은는,.:]/.test(normalizedLine[nameIndex + name.length] || '');
-        const fullIdentityMatches = !/[()]/.test(fullDrugName || '') || normalizedLine.includes(normalize(fullDrugName || ''));
-        const chartDose = fullIdentityMatches && nameBoundary && /\b\d+(?:\.\d+)?\s*(?:정|tab(?:let)?s?|t|mg|mcg|g|ml|병|vial|via|amp(?:oule)?)(?=\s|\[|$)/i.test(line) && /\[(?:p\.?o\.?|miv|iv(?:\s+(?:bolus|over\s+\d+\s*min(?:utes?)?))?|im|sc)\]/i.test(line) && !/예정|처방|지시|계획|병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
-        const positive = fullIdentityMatches && nameBoundary && hasPerformedAdministration(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
-        if (cessation || (!exactItem && !positive && !chartDose)) continue;
-      }
-      if (mode === 'drugEnd' && !cessation) continue;
-
-      if (mode === 'adrEnd') {
-        if (recoveryRe.test(line) || resolvedRe.test(line)) hits.add(currentTime);
-        if (resolvedRe.test(line)) resolvedHits.add(currentTime);
-        continue;
-      }
-      if (mode === 'adrOnset' && (recoveryRe.test(line) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(line))) continue;
-      hits.add(currentTime);
+      matchUnit(line, currentTime);
     }
     if (mode === 'adrEnd' && resolvedHits.size === 1) {
       const resolved = [...resolvedHits][0];

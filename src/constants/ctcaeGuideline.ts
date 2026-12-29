@@ -148,6 +148,11 @@ export const SAE_STATUTORY_CRITERIA: ReadonlyArray<{ label: string; detail: stri
 export const SERIOUSNESS_CRITERIA_RULE =
   '- 중대성(sae)은 CTCAE 등급과 따로, 입원 여부만이 아니라 ICH E2A 기준으로 판단한다: 사망 또는 발생 당시 생명 위협, 입원·입원기간 연장, 지속적이거나 중대한 장애·기능저하, 선천적 기형, 또는 의학적으로 중요한 사건(당장 생명을 위협하거나 입원에 이르지 않더라도, 의학적 판단으로 환자를 위태롭게 할 수 있거나 위 결과를 막기 위해 처치가 필요할 수 있는 경우). 하나라도 원문 사실로 확인되면 입원 기록이 없어도 그 기준의 중대로 적는다.';
 
+/** AI에게 알려 주는 중증도 기준(NCI CTCAE v6.0). 짧은 리뷰와 긴 원문 Step C가 같은 문구를 쓴다. */
+export function buildCtcaeEvaluationRule(prefix = 'causality.'): string {
+  return `- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 ${prefix}ctcae(예: "CTCAE G2")와 ${prefix}ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다.`;
+}
+
 /** Extracts numeric CTCAE grade (1-5) from strings like "CTCAE G3 · 중대성(SAE) 검토" or "Grade 2". */
 export function extractCtcaeGradeNumber(text?: string): number {
   const clean = (text || '').trim();

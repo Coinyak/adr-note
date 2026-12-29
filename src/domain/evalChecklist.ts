@@ -1,5 +1,4 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
-import { WHO_OFFICIAL_CATS } from '../constants/kaers';
 import type {
   AdrCase,
   CausalityChecklistItem,
@@ -13,6 +12,7 @@ import { getSeedWhoChecks } from '../data/seedWhoChecks';
 import { extractCaseContext } from './evalContext';
 import { ruleItemContext } from './ruleItemEvidence';
 import { extractWhoKey } from './evalChecklistOpinion';
+import { buildWhoChecksFromKorItems } from './whoEvidence';
 import { deriveClinicalFacts } from './temporalFacts';
 import {
   buildTemporalWhatIfMatrix,
@@ -331,18 +331,18 @@ export function getCaseNaranjoItems(curCase: AdrCase): CausalityChecklistItem[] 
 }
 
 /**
- * 저장된 표시가 없을 때 보여 주는 기준표. 등급에서 근거를 거꾸로 만들지 않고 모든 기준을 미확인으로 둔다.
- * 표시와 사유는 평가자가 채운다. 시드 예시 문서만 사람이 적어 둔 메모를 보여 준다.
+ * 저장된 표시가 없을 때 보여 주는 기준표. 등급에서 근거를 거꾸로 만들지 않고,
+ * AI가 이미 작성한 한국형 v2.0 문항 근거(korItems)가 있을 때만 해당 기준에 투영한다.
+ * 표시와 사유는 평가자가 직접 수정할 수 있으며, 시드 예시 문서는 사람이 적어 둔 메모를 보여 준다.
  */
 export function buildDefaultWhoChecks(curCase: AdrCase): Record<string, WhoCheckItem[]> {
-  return getSeedWhoChecks(curCase.id) ?? Object.fromEntries(
-    WHO_OFFICIAL_CATS.map((cat) => [cat.key, cat.items.map((): WhoCheckItem => ({ state: 'na', note: '' }))]),
-  );
+  return getSeedWhoChecks(curCase.id) ?? buildWhoChecksFromKorItems(curCase);
 }
 
 export function buildDynamicConditions(
   curCase: AdrCase,
   facts: ClinicalFactsPayload | null,
+  displayedWho?: string,
 ): ConditionShift[] {
   if (!facts) return [];
   const ctx = extractCaseContext(curCase);
@@ -354,14 +354,19 @@ export function buildDynamicConditions(
       result: facts.rechallengeRecurred ? 'Probable (상당히 확실함) 검토' : 'Possible (가능함) 유지·하향',
     });
   }
-  if (!facts.rechallengeRecurred) {
+  const effectiveWho = (displayedWho && extractWhoKey(displayedWho) ? displayedWho : '')
+    || (extractWhoKey(curCase.evalSummary.who) ? curCase.evalSummary.who : '')
+    || computeWhoGrade(facts);
+  const whatIfRows = buildTemporalWhatIfMatrix(facts, effectiveWho);
+  const hasRechallengeWhatIf = whatIfRows.some((row) => row.condition.includes('재투여'));
+  if (!facts.rechallengeRecurred && !hasRechallengeWhatIf) {
     out.push({
       term: '재투여 정보 확보 시',
       tip: '동일 의심약 재투여 시 이상사례 재발 여부가 확인되면 WHO-UMC Certain 상향 또는 Naranjo +2/-1 변동됩니다.',
       result: 'Certain 상향 또는 Unlikely 검토',
     });
   }
-  for (const whatIf of buildTemporalWhatIfMatrix(facts, computeWhoGrade(facts))) {
+  for (const whatIf of whatIfRows) {
     out.push({
       term: whatIf.condition,
       tip: `현재 ${whatIf.current} · 미충족: ${whatIf.missingCriteria.join(', ') || '없음'}`,

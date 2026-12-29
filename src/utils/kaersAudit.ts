@@ -189,16 +189,23 @@ export function auditKaersCompleteness(curCase: AdrCase, _todayIso?: string): Ka
       evidenceLocation = `5. 의심의약품 표 (${validSuspects.length}건)`;
       evidenceExcerpt = excerpt(validSuspects.map(({ row }) => row.drug.trim()).join(', '));
       const incomplete = validSuspects.find(
-        ({ row }) => !hasValue(row.dose) && !hasValue(row.indication)
+        ({ row }) => !hasValue(row.dose) || !hasValue(row.indication)
       );
       if (!incomplete) {
         status = 'present';
-        summary = `의심약 ${validSuspects.length}건의 약물명과 용량/투여목적이 기재되었습니다.`;
+        summary = `의심약 ${validSuspects.length}건의 약물명, 용량, 투여 목적이 기재되었습니다.`;
       } else {
         status = 'partial';
         const rowNum = incomplete.index + 1;
-        summary = `의심약 ${rowNum}행(${incomplete.row.drug.trim()})의 용량 또는 투여 목적이 비어 있습니다.`;
-        jumpTarget = !hasValue(incomplete.row.dose)
+        const missingDose = !hasValue(incomplete.row.dose);
+        const missingIndication = !hasValue(incomplete.row.indication);
+        const missingLabel = missingDose && missingIndication
+          ? '용량과 투여 목적이'
+          : missingDose
+            ? '용량이'
+            : '투여 목적이';
+        summary = `의심약 ${rowNum}행(${incomplete.row.drug.trim()})의 ${missingLabel} 비어 있습니다.`;
+        jumpTarget = missingDose
           ? { label: `의심약 용량 ${rowNum} 이동`, targetAriaLabel: `의심약 용량 ${rowNum}` }
           : { label: `의심약 투여 목적 ${rowNum} 이동`, targetAriaLabel: `의심약 투여 목적 ${rowNum}` };
       }

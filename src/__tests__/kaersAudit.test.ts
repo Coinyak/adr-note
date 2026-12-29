@@ -142,4 +142,42 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
     expect(resolvedMetaItem.status).toBe('present');
     expect(resolvedMetaItem.evidenceExcerpt).toContain('2026-05-22');
   });
+
+  test('marks suspect_drug as partial when only dose or only indication is filled (#240-3)', () => {
+    const baseRow = {
+      drug: '합성약 A',
+      kpicQuery: '',
+      dose: '10mg',
+      doseNote: '',
+      freq: '',
+      interval: '',
+      startDate: '2026-05-01',
+      endDate: '',
+      indication: '',
+      meddraCode: '',
+      action: '',
+      rechallenge: '',
+      lot: '',
+    };
+    const onlyDose = createBlankCase();
+    onlyDose.suspectRows = [baseRow];
+    const doseOnlyItem = auditKaersCompleteness(onlyDose).items.find((i) => i.id === 'suspect_drug')!;
+    expect(doseOnlyItem.status).toBe('partial');
+    expect(doseOnlyItem.summary).toContain('투여 목적');
+    expect(doseOnlyItem.jumpTarget?.targetAriaLabel).toBe('의심약 투여 목적 1');
+
+    const onlyIndication = createBlankCase();
+    onlyIndication.suspectRows = [{ ...baseRow, dose: '', indication: '고혈압' }];
+    const indOnlyItem = auditKaersCompleteness(onlyIndication).items.find((i) => i.id === 'suspect_drug')!;
+    expect(indOnlyItem.status).toBe('partial');
+    expect(indOnlyItem.summary).toContain('용량');
+    expect(indOnlyItem.jumpTarget?.targetAriaLabel).toBe('의심약 용량 1');
+
+    const both = createBlankCase();
+    both.suspectRows = [{ ...baseRow, indication: '고혈압' }];
+    const bothItem = auditKaersCompleteness(both).items.find((i) => i.id === 'suspect_drug')!;
+    expect(bothItem.status).toBe('present');
+    expect(bothItem.summary).toContain('용량');
+    expect(bothItem.summary).toContain('투여 목적');
+  });
 });

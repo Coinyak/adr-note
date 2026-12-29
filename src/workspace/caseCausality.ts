@@ -242,10 +242,6 @@ export async function applyCaseCausalityFromFacts(
           : mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, merged), merged.evalSummary.naranjoItems),
       }
     : evaluateFactsLocalFallback(facts, targetPolicy, merged);
-  const nextConditions =
-    merged.evalSummary.conditions.length > 0
-      ? merged.evalSummary.conditions
-      : buildDynamicConditions(merged, facts);
   const nextPairEvals = await buildPairEvalsForCase(
     merged,
     targetPolicy,
@@ -281,13 +277,26 @@ export async function applyCaseCausalityFromFacts(
     nextPairEvals,
     ctcaeSummary,
   });
+  const kept = keptWho(merged.evalSummary, nextPairEvals);
+  const resolvedWho = kept.who ?? panelSummary.who;
+  const resolvedWhoKey = extractWhoKey(resolvedWho);
+  const hasStaleConditionGrade = merged.evalSummary.conditions.some((cond) => {
+    const match = cond.tip.match(/^현재\s+([^·]+)/);
+    if (!match) return false;
+    const condKey = extractWhoKey(match[1].trim());
+    return Boolean(resolvedWhoKey && condKey && condKey !== resolvedWhoKey);
+  });
+  const nextConditions =
+    !opts?.newAiReview && merged.evalSummary.conditions.length > 0 && !hasStaleConditionGrade
+      ? merged.evalSummary.conditions
+      : buildDynamicConditions(merged, facts, resolvedWho);
   return rebuildCaseTexts(
     {
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
         ...panelSummary,
-        ...keptWho(merged.evalSummary, nextPairEvals),
+        ...kept,
         conditions: nextConditions,
         pairEvals: nextPairEvals,
         ...(opts?.newAiReview ? { whoChecks: undefined } : {}),

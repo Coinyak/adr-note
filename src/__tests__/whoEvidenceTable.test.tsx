@@ -198,3 +198,71 @@ describe('다시 계산할 때의 WHO 표시', { timeout: 20_000 }, () => {
     expect(note('Certain', 1).value).not.toBe('합성 평가자 메모');
   });
 });
+
+describe('AI가 답한 한국형 문항 근거를 WHO-UMC 기준표에 연결한다 (#238)', () => {
+  const aiKor = () => [
+    { label: '1. 시간적 선후관계', state: 'ok' as const, score: 3, note: '투여 직후 발진 발생' },
+    { label: '2. 감량 또는 중단', state: 'ok' as const, score: 3, note: '중단 후 호전됨' },
+    { label: '3. 이상사례 과거력', state: 'na' as const, score: 0, note: '' },
+    { label: '4. 병용약물', state: 'ok' as const, score: 2, note: '병용약 단독 설명 어려움' },
+    { label: '5. 비약물요인', state: 'ok' as const, score: 1, note: '비약물 요인 없음' },
+    { label: '6. 약물에 대해 알려진 정보', state: 'ok' as const, score: 3, note: '라벨에 기재됨' },
+    { label: '7. 재투약', state: 'na' as const, score: 0, note: '' },
+    { label: '8. 특이적인 검사', state: 'na' as const, score: 0, note: '' },
+  ];
+
+  test('저장된 수동 표시가 없으면 AI korItems의 1·2·4·5·7번 근거를 WHO 기준표에 보여 주고 미답변 문항은 —로 둔다', () => {
+    render(<Harness initial={doc(PROBABLE, {
+      evalSummary: withPairs([{ ...pair('합성약 A', PROBABLE), source: 'ai', aiKorItems: aiKor(), korItems: aiKor() }], { korItems: aiKor() }),
+    })} />);
+    expect(badge('Probable', 1)).toHaveTextContent('✓');
+    expect(note('Probable', 1).value).toBe('투여 직후 발진 발생');
+    expect(badge('Probable', 2)).toHaveTextContent('✓');
+    expect(note('Probable', 2).value).toContain('병용약물: 병용약 단독 설명 어려움');
+    expect(note('Probable', 2).value).toContain('비약물요인: 비약물 요인 없음');
+    expect(badge('Probable', 3)).toHaveTextContent('✓');
+    expect(note('Probable', 3).value).toBe('중단 후 호전됨');
+    expect(badge('Probable', 4)).toHaveTextContent('—');
+    expect(note('Probable', 4).value).toBe('');
+    expect(badge('Unlikely', 1)).toHaveTextContent('✕');
+    expect(badge('Unlikely', 2)).toHaveTextContent('✕');
+    expect(badge('Possible', 2)).toHaveTextContent('✕');
+    expect(badge('Possible', 3)).toHaveTextContent('✕');
+    expect(badge('Certain', 4)).toHaveTextContent('—');
+    expect(badge('Conditional', 1)).toHaveTextContent('—');
+    expect(badge('Unassessable', 1)).toHaveTextContent('—');
+  });
+
+  test('병용약·비약물 중 하나라도 대체원인으로 답하면(no) 대체원인 배제 기준은 ✕, 가능 기준은 ✓로 보여 준다', () => {
+    const korWithAlt = aiKor().map((item) => (
+      item.label.startsWith('4.') ? { ...item, state: 'no' as const, score: -3, note: '병용약 단독 설명 가능' } : item
+    ));
+    render(<Harness initial={doc(POSSIBLE, {
+      evalSummary: withPairs([{ ...pair('합성약 A', POSSIBLE), source: 'ai', aiKorItems: korWithAlt }]),
+    })} />);
+    expect(badge('Certain', 2)).toHaveTextContent('✕');
+    expect(badge('Probable', 2)).toHaveTextContent('✕');
+    expect(badge('Possible', 2)).toHaveTextContent('✓');
+    expect(badge('Unlikely', 2)).toHaveTextContent('✓');
+  });
+
+  test('평가자가 누른 표시와 적은 사유는 AI 근거보다 우선한다', () => {
+    const whoChecks = { Probable: [{ state: 'no' as const, note: '평가자 직접 메모' }] };
+    render(<Harness initial={doc(PROBABLE, {
+      evalSummary: withPairs([{ ...pair('합성약 A', PROBABLE), source: 'ai', aiKorItems: aiKor() }], { whoChecks }),
+    })} />);
+    expect(badge('Probable', 1)).toHaveTextContent('✕');
+    expect(note('Probable', 1).value).toBe('평가자 직접 메모');
+  });
+
+  test('대표 쌍이 동점으로 모호하면 다른 약의 근거를 섞지 않고 모두 —로 둔다', () => {
+    render(<Harness initial={doc(PROBABLE, {
+      suspectRows: [drug(), drug({ drug: '합성약 B', action: '투여중지' })],
+      evalSummary: withPairs([
+        { ...pair('합성약 A', PROBABLE), source: 'ai', aiKorItems: aiKor() },
+        { ...pair('합성약 B', PROBABLE), source: 'ai', aiKorItems: aiKor() },
+      ]),
+    })} />);
+    expectAllUnmarked();
+  });
+});
