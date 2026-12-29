@@ -12,6 +12,7 @@ import type { StepAExtraction } from './longEmrPipelineSupport';
 import { buildParsedReview } from './reviewReplySpans';
 import { buildReviewVerificationSummary } from './reviewVerification';
 import { createWholeSourceLimit, linkAbortSignal } from './wholeSourceLimit';
+import type { GradeAsk } from './gradeRecheck';
 import { evaluateRowsForReview, reviewPatientNames } from './singleReviewExecution';
 import type { LiveChatResult, PreparedChatSession } from '../usePhiGate';
 import type { ReviewAiCallOptions, ReviewAiCallResult } from './reviewAiCall';
@@ -23,6 +24,7 @@ export async function decomposedReviewCall(
   limit: ReturnType<typeof createWholeSourceLimit>,
   onError?: (error: string) => void,
   onLiteratureFetch?: (result: EvidenceFetchResult) => void,
+  gradeAsk?: (session: PreparedChatSession | null | undefined) => GradeAsk | undefined,
 ): Promise<ReviewAiCallResult | null> {
   const send = opts.sendChatRequest;
   if (!session && !send) return null;
@@ -35,9 +37,13 @@ export async function decomposedReviewCall(
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
     prompt: string,
-    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
+    meta: { stage: 'map' | 'extract' | 'repair' | 'opinion' | 'recheck' | 'opinionFix'; systemPrompt?: string; wholeSourceChars?: number; signal?: AbortSignal },
   ): Promise<string> => {
     limit.sending(meta.wholeSourceChars ?? 0);
+    // 다시 묻기의 실패는 리뷰의 취소·오프라인·오류 상태로 남기지 않는다.
+    if (meta.stage === 'recheck' || meta.stage === 'opinionFix') {
+      return (await gradeAsk?.(session)?.(prompt, meta.stage === 'recheck' ? 'grade' : 'opinion')) ?? '';
+    }
     const leaveMap = limit.trackMap(meta.stage === 'map');
     const linked = linkAbortSignal(opts.signal, meta.signal);
     const systemPrompt = meta.systemPrompt ?? '당신은 ADR Note의 임상약물감시 분해 리뷰 보조다. 제공된 지시와 JSON 형식만 따른다.';
@@ -135,6 +141,7 @@ export async function decomposedReviewCall(
       queriedLiteratureKeys: opts.queriedLiteratureKeys,
       userRefs: opts.userRefs,
       existingOpinion: opts.working.opinion,
+      evaluator: opts.working,
       isNonRecoverableError: (error) => opts.signal.aborted || cancelled || offline
         || limit.shouldRetrySmall(error instanceof Error ? error.message : String(error)),
       previousRows: {

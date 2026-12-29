@@ -199,13 +199,14 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     expect(partial.gradeConflict).toBeUndefined();
   });
 
-  test('#13~#15 B2 단일쌍 V5 자기모순 수리·누락 비수리·비등급 수리 aiWho/aiPairs 무시', async () => {
-    // #13~#15: V5 자기모순 수리 프롬프트는 원래 causality를 포함하고, 비등급 수리는 제외한다.
+  test('#13~#15 B2 단일쌍 V5 자기모순은 다시 묻기·누락은 묻지 않음·V3는 수리하지 않음', async () => {
+    // #13~#15: V5 자기모순은 국소 수리 대신 등급만 다시 묻는다.
     const seenPrompts: string[] = [];
-    const runCase = async (opts: { raw: string; pairs: unknown[]; opinion: string; repairReply?: string }) => {
+    const runCase = async (opts: { raw: string; pairs: unknown[]; opinion: string; recheckReply?: string }) => {
       const doc = indexEmrLocal(opts.raw, 'b2_case');
       const spanId = doc.spans[0].spanId;
       let repairCalls = 0;
+      let recheckCalls = 0;
       const out = await runLongEmrPipeline({
         rawEmr: opts.raw, caseId: 'b2_case', reportConfig: DEFAULT_REPORT_CONFIG,
         doc, spans: doc.spans, annotations: doc.annotations, skipLiterature: true, enableChunkMap: false,
@@ -217,26 +218,28 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
               concomRows: [], pairEvals: [{ term: '설사', drug: '합성약 A' }],
             });
           }
-          if (stage === 'repair') {
-            repairCalls += 1;
+          if (stage === 'repair') repairCalls += 1;
+          if (stage === 'recheck') {
+            recheckCalls += 1;
             seenPrompts.push(prompt);
-            return opts.repairReply ?? JSON.stringify({ opinion: opts.opinion });
+            return opts.recheckReply ?? '';
           }
           return JSON.stringify({ opinion: opts.opinion, causality: { pairs: opts.pairs } });
         },
       });
-      return { out, repairCalls };
+      return { out, repairCalls, recheckCalls };
     };
     const rawOk = '2026-01-05 합성약 A 10mg 투여 후 2026-01-07 설사 발생.';
     // #13 pairs에만 Certain + K7,K8 모두 0 -> 수리 1; K8 누락 -> 수리 0.
     const bothZero = await runCase({
       raw: rawOk, opinion: 'WHO-UMC Certain으로 판단함.',
       pairs: [{ term: '설사', drug: '합성약 A', who: 'Certain (확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, 1, 0, 0, 0]) }],
-      repairReply: JSON.stringify({ opinion: 'WHO-UMC Probable로 판단함.', causality: { who: 'Probable (상당히 확실함)', pairs: [{ term: '설사', drug: '합성약 A', who: 'Probable (상당히 확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, 1, 0, 0, 0]) }] } }),
+      recheckReply: '{"who":"Probable"}',
     });
-    expect(bothZero.repairCalls).toBe(1);
-    expect(seenPrompts[seenPrompts.length - 1]).toContain('"pairs":[{"term":"설사"');
-    expect(seenPrompts[seenPrompts.length - 1]).not.toContain('"causality"');
+    expect(bothZero.repairCalls).toBe(0);
+    expect(bothZero.recheckCalls).toBe(1);
+    expect(seenPrompts[seenPrompts.length - 1]).toContain('WHO-UMC: Certain');
+    expect(bothZero.out.aiPairs?.[0]).toMatchObject({ who: 'Probable', aiFirstWho: 'Certain' });
     const missingK8 = await runCase({
       raw: rawOk, opinion: 'WHO-UMC Certain으로 판단함.',
       pairs: [{ term: '설사', drug: '합성약 A', who: 'Certain (확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, 1, 0, 0, 0]).slice(0, 7) }],
@@ -248,9 +251,10 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     const k5Self = await runCase({
       raw: rawOk, opinion: 'WHO-UMC Probable로 판단함.',
       pairs: [{ term: '설사', drug: '합성약 A', who: 'Probable (상당히 확실함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, -1, 0, 0, 0]) }],
-      repairReply: JSON.stringify({ opinion: 'WHO-UMC Possible로 판단함.', causality: { who: 'Possible (가능함)', pairs: [{ term: '설사', drug: '합성약 A', who: 'Possible (가능함)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, [3, 3, 0, 2, -1, 0, 0, 0]) }] } }),
+      recheckReply: '{"who":"Possible"}',
     });
-    expect(k5Self.repairCalls).toBe(1);
+    expect(k5Self.repairCalls).toBe(0);
+    expect(k5Self.out.aiPairs?.[0]).toMatchObject({ who: 'Possible', aiFirstWho: 'Probable' });
 
     // #15 V3 수치 위반은 AI에게 재시도(국소 수리)하지 않고 원문 의견을 보존하며 위반으로 보고한다.
     const rawRev = '2026-01-10 합성약 A 10mg 투여 후 2026-01-07 설사 발생. CK 100 U/L.';
@@ -258,7 +262,6 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     const numericRepair = await runCase({
       raw: rawRev, opinion: 'CK 999 U/L이며 WHO-UMC Probable로 판단함.',
       pairs: origPairs,
-      repairReply: JSON.stringify({ opinion: 'CK 100 U/L이며 WHO-UMC Probable로 판단함.', causality: { who: 'Unlikely (가능성 적음)', pairs: [{ term: '설사', drug: '합성약 A', who: 'Unlikely (가능성 적음)' }] } }),
     });
     expect(numericRepair.repairCalls).toBe(0);
     expect(numericRepair.out.opinion).toContain('CK 999 U/L');

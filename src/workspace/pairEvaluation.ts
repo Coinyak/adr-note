@@ -381,6 +381,7 @@ export async function buildPairEvalsForCase(
         drug: suspect?.drug.trim() || '',
         who: suspect ? (lockedWho || rawAiWho || computed.who) : '미평가',
         ...(rawAiWho ? { aiWho: rawAiWho } : {}),
+        ...(rawAiWho && aiPair?.aiFirstWho ? { aiFirstWho: aiPair.aiFirstWho } : {}),
         ...(savedAiKor ? { aiKor: savedAiKor } : {}),
         ...(savedAiNaranjo ? { aiNaranjo: savedAiNaranjo } : {}),
         ...(savedAiKorItems ? { aiKorItems: savedAiKorItems } : {}),

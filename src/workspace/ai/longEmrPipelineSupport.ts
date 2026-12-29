@@ -9,6 +9,7 @@ import {
 import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
 import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
+import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { repairJsonBrackets } from '../../utils/jsonStringRepair';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
@@ -75,6 +76,8 @@ export interface StepCAiPair {
   ctcae?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
+  /** 등급만 다시 물어 바뀐 쌍의 처음 답. */
+  aiFirstWho?: string;
 }
 
 export interface StepCReply {
@@ -155,7 +158,7 @@ const fillRow = <T extends object>(row: T, blank: Omit<T, 'evidenceSpans'>): T =
 };
 
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null, spans: readonly EmrSpan[] = []): StepAExtraction {
-  const source = parsed ?? {};
+  const source = splitDrugRoles(parsed ?? {});
   const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
     adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => splitClock(fillRow(row, ADR_BLANK), 'timeNote')), spans),

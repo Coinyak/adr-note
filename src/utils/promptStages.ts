@@ -4,6 +4,7 @@ import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/r
 import {
   CAUSALITY_CHECKLIST_RULE,
   CAUSALITY_SCALE_GUIDANCE_RULE,
+  EXPOSURE_FIELD,
 } from '../domain/causalityScoring';
 import { isLinkOnlyLiteratureItem } from './drugQuery';
 import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
@@ -11,6 +12,7 @@ import { REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { KAERS_VALUE_RULE } from '../constants/kaers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { DETAIL_H1_RULES } from './detailDistill';
+import { DRUG_LIST_FIELD, DRUG_LIST_RULE } from './drugRoleRows';
 import { buildUserRefsPromptBlock } from './userRefsPrompt';
 import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
@@ -128,11 +130,12 @@ export function buildStepAPrompt(params: {
     '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 이상반응·실제 투약으로 올리지 않는다. 같은 문단에 여러 약과 증상이 섞여 있으므로 각각의 문맥으로 판단한다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
-    '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
+    '- 약과 이상반응 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
     '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
     '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
     '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라. 단순 정상 소견·중복 문맥은 생략하고 실제 조회(lookup)·보류(defer) 후보 위주로 간결하게 담는다.',
     REVIEW_DRUG_TABLE_RULES,
+    DRUG_LIST_RULE,
     SERIOUSNESS_CRITERIA_RULE,
     KAERS_VALUE_RULE,
     CLEARED_CELLS_RULE,
@@ -140,7 +143,7 @@ export function buildStepAPrompt(params: {
       ? '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.'
       : '- 불확실한 내용은 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
-    `{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"clearedCells":[],"pairEvals":[{"term":"","drug":""}],"meddraTerms":[],${includeReasoning ? '"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},' : ''}"questions":[]}`,
+    `{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],${DRUG_LIST_FIELD},"clearedCells":[],"pairEvals":[{"term":"","drug":""}],"meddraTerms":[],${includeReasoning ? '"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},' : ''}"questions":[]}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -236,6 +239,6 @@ export function buildStepCPrompt(params: {
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
     '- 점검 문항(korItems, naranjoItems)을 먼저 채우고, 그 답에 맞는 등급을 고른 뒤, 마지막에 같은 판단으로 검토의견을 쓴다.',
-    `반환 형식(이 순서대로): {"pairs":[{"term":"이상반응","drug":"의심약","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
+    `반환 형식(이 순서대로): {"pairs":[{"term":"이상반응","drug":"의심약",${EXPOSURE_FIELD},"korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}],"who":"아래 who와 같은 형식의 등급"}],"who":"Certain (확실함)|Probable (상당히 확실함)|Possible (가능함)|Unlikely (가능성 적음)|Conditional (평가곤란)|Unassessable (평가불가) 중 하나를 그대로"${params.detailDistill ? ',"detail":"H.1 6요소로 정리한 상세내용"' : ''},"opinion":"검토의견"}`,
   ].filter(Boolean).join('\n\n');
 }
