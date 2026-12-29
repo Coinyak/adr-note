@@ -25,7 +25,7 @@ export function isOllamaCloudTag(model: string): boolean {
 }
 
 /** Ollama 모델명에서 임베딩 전용 모델을 판별한다. */
-export function isOllamaEmbeddingModel(model: string): boolean {
+function isOllamaEmbeddingModel(model: string): boolean {
   const lower = model.trim().toLowerCase();
   const name = lower.split('/').pop() ?? lower;
   return (

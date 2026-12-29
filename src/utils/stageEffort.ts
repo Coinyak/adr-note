@@ -2,12 +2,11 @@ import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '.
 import {
   isOllamaChatModel,
   isOllamaCloudTag,
-  isOllamaEmbeddingModel,
   isOllamaProviderId,
   isOllamaVisionModel,
 } from './ollamaModels';
 
-export { isOllamaCloudTag, isOllamaEmbeddingModel, isOllamaVisionModel };
+export { isOllamaCloudTag, isOllamaVisionModel };
 
 export type AiStage = 'write' | 'edit' | 'review';
 
