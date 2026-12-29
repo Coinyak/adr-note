@@ -113,7 +113,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
         code: 'V5',
         severity: 'error',
         message: selfContradiction.message,
-        details: { kind: 'ai_self_contradiction', subtype: selfContradiction.subtype, repairable: true },
+        details: { kind: 'ai_self_contradiction', subtype: selfContradiction.subtype },
       });
     }
   }
