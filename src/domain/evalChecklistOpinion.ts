@@ -1,4 +1,4 @@
-import type { AdrCase, PairEval } from '../types/adr';
+import type { AdrCase } from '../types/adr';
 import { comparedMention, extractWhoMentions, koreanWhoKey, otherValuesNotice, sentenceAround } from './opinionGradeContext';
 
 /** 앱의 대표 쌍 선택용 등급 순서. */
@@ -32,7 +32,7 @@ export function formatCausalityScaleSummary(score: number, grade: string): strin
   return `${score}점 (${clean})`;
 }
 
-const WHO_KO_LABEL: Record<string, string> = {
+export const WHO_KO_LABEL: Record<string, string> = {
   Certain: '확실함',
   Probable: '상당히 확실함',
   Possible: '가능함',
@@ -100,7 +100,8 @@ function nameTokens(name: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
-function matchPairForSentence(sentence: string, pairs: readonly PairEval[]): PairEval | null {
+/** 문장이 가리키는 쌍. 약과 이상반응 이름으로 하나를 고를 수 없으면 null이다. */
+export function matchPairForSentence<T extends { drug: string; term: string }>(sentence: string, pairs: readonly T[]): T | null {
   const sentenceNorm = normalizeName(sentence);
   const matches = pairs.map((pair) => {
     const termMatch = nameTokens(pair.term).some((token) => sentenceNorm.includes(token));
@@ -114,7 +115,7 @@ function matchPairForSentence(sentence: string, pairs: readonly PairEval[]): Pai
   return partial.length === 1 ? partial[0].pair : null;
 }
 
-function splitSentencesKeepingSeparators(text: string): Array<{ sentence: string; separator: string }> {
+export function splitSentencesKeepingSeparators(text: string): Array<{ sentence: string; separator: string }> {
   const parts: Array<{ sentence: string; separator: string }> = [];
   let last = 0;
   for (const match of text.matchAll(/(?<=[.!?。])\s+|(?<=[^\n])\n+/g)) {

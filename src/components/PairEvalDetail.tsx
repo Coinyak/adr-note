@@ -1,4 +1,5 @@
 import { ruleOrigin } from '../domain/gradeStatus';
+import { shortWhoLabel } from '../domain/evalChecklist';
 import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from '../domain/scaleTotal';
 import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
@@ -20,6 +21,7 @@ export const PairEvalGrid: React.FC<{
     {tools.ctcae && <div className="pair-eval-cell"><span className="pair-eval-lbl">CTCAE</span><b>{pe.ctcae}</b></div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">중대성</span><b>{pe.sae || '미입력'}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">결과</span><b>{pe.outcome || '미입력'}</b></div>
+    {tools.who && pe.aiFirstWho && <div className="pair-eval-cell"><span className="pair-eval-lbl">AI의 처음 답</span><span>{shortWhoLabel(pe.aiFirstWho)}</span></div>}
   </div>
 );
 

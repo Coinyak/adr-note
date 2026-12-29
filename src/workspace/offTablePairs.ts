@@ -97,6 +97,7 @@ export function offTablePairEval(pair: PairEval, index: number, tableNames: stri
     drug: pair.drug,
     who: (pair.whoLocked ? pair.who : aiWho) || '미평가',
     ...(aiWho && aiWho !== '미평가' ? { aiWho } : {}),
+    ...(pair.aiFirstWho ? { aiFirstWho: pair.aiFirstWho } : {}),
     ...(pair.whoLocked ? { whoLocked: true } : {}),
     aiKor: kor.summary,
     aiNaranjo: naranjo.summary,
