@@ -1,34 +1,28 @@
-import React from 'react';
-import type { EmrSpanPool } from '../../types/emrIndex';
+import React, { useState } from 'react';
 
 export interface SpanEvidenceChipProps {
-  spanId: string;
-  quote?: string;
-  pool?: EmrSpanPool;
-  title?: string;
+  spans?: readonly { spanId: string; quote?: string }[];
   onClick?: (spanId: string) => void;
 }
 
-/** 표 행 옆에 두는 절제된 '원문' 링크. 클릭하면 A4 뒷면의 해당 원문 위치로 이동한다. */
-export const SpanEvidenceChip: React.FC<SpanEvidenceChipProps> = ({
-  spanId,
-  quote,
-  pool,
-  title,
-  onClick,
-}) => {
-  const poolLabel = pool === 'flagged' ? '확인 필요' : pool === 'folded' ? '제외됨' : pool === 'active' ? '반영됨' : '';
-  const accessibleName = quote
-    ? `원문 보기: ${quote.slice(0, 40)}`
-    : poolLabel ? `원문 보기 (${poolLabel})` : '원문 보기';
+/** 표 행의 '원문' 링크. 행마다 하나만 두고, 근거가 여러 곳이면 누를 때마다 A4 뒷면의 다음 위치로 간다. */
+export const SpanEvidenceChip: React.FC<SpanEvidenceChipProps> = ({ spans = [], onClick }) => {
+  const [visits, setVisits] = useState(0);
+  if (spans.length === 0) return null;
+  const position = visits % spans.length;
+  const { spanId, quote } = spans[position];
+  const place = spans.length > 1 ? ` (${spans.length}곳 중 ${position + 1}번째)` : '';
   return (
     <button
       type="button"
-      className={`span-evidence-chip no-print${pool ? ` is-${pool}` : ''}`}
+      className="span-evidence-chip no-print"
       data-span-id={spanId}
-      title={title || quote || '원문에서 확인'}
-      aria-label={accessibleName}
-      onClick={() => onClick?.(spanId)}
+      title={`원문에서 확인${place}${quote ? `: ${quote}` : ''}`}
+      aria-label={`원문 보기${place}${quote ? `: ${quote.slice(0, 40)}` : ''}`}
+      onClick={() => {
+        onClick?.(spanId);
+        setVisits(visits + 1);
+      }}
     >
       원문
     </button>

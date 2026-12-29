@@ -39,7 +39,7 @@ describe('workflow boundaries', () => {
     expect(changed({ ...source, editQuestionItems: [{ id: 'q', question: '확인?', options: [], status: 'answered', selectedOption: '예' }] })).toBe(true);
     expect(changed({ ...source, title: '사용자가 변경' })).toBe(true);
     expect(changed({ ...source, rawEmr: '새 원문' })).toBe(true);
-    expect(changed({ ...source, evidence: [{ id: 'new' }] as unknown as typeof source.evidence })).toBe(true);
+    expect(changed({ ...source, evidence: [{ drug: '합성약', role: '1순위', status: '', quote: '', sourceLabel: '', url: '' }] })).toBe(true);
   });
 
   test('review prepares the updated opinion and leaves structural proposals awaiting confirmation', () => {

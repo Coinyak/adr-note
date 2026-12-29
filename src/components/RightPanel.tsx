@@ -17,14 +17,11 @@ import {
   POLICY_MODE_LABELS,
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
-import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { PairEvalGroups } from './rightpanel/PairEvalGroups';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
-import { tokenizeKaersSummary } from '../utils/kaersHighlight';
-import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
 import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
 import { ConfirmProposalCard } from './rightpanel/ConfirmProposalCard';
 import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
@@ -175,8 +172,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const clarificationNotices = reviewClarificationNotices(curCase);
-  const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
-  const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
   const resolvedProfiles = evaluationProfiles ?? reportConfig?.evaluationProfiles ?? [];
   const resolvedProfileId = activeEvaluationProfileId !== undefined
@@ -378,25 +373,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </button>
               </div>
 
-              <div className="split-2box" style={{ marginTop: 8 }}>
-                <div className="mini-box" data-testid="kaers-summary-box">
-                  <div className="mini-box-lbl">① KAERS 보고</div>
-                  <div className="kaers-summary-body">
-                      {curCase.evalSummary.kaersBox
-                      ? tokenizeKaersSummary(curCase.evalSummary.kaersBox, curCase).map((tok, ti) =>
-                          tok.kind === 'plain' ? (
-                            <React.Fragment key={ti}>{tok.text}</React.Fragment>
-                          ) : (
-                            <span key={ti} className={`kaers-hl kaers-hl-${tok.kind}`}>
-                              {tok.text}
-                            </span>
-                          )
-                        )
-                      : '-'}
-                  </div>
-                </div>
-                <div className="mini-box"><div className="mini-box-lbl">② EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
-              </div>
+              {curCase.evalSummary.emrBox.replace(/^-$/, '').trim() && (
+                <div className="mini-box" style={{ marginTop: 8 }}><div className="mini-box-lbl">EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
+              )}
 
               <PairEvalGroups curCase={curCase} tools={evalToolSelection} onSelectWho={onSelectPairWho} />
 
@@ -461,8 +440,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               </section>
             )}
-
-            <ForbiddenAbbrWarnings warnings={reviewKopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
 
             <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard

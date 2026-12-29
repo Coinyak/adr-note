@@ -5,7 +5,7 @@ use super::markup::{mark_line_ends, mark_table_cells, strip_markup};
 use super::{collapse_whitespace, decode_html_entities};
 
 /// 태그를 지우되 문단·표 행의 줄바꿈은 남긴 원문.
-pub(super) fn plain_lines(markup: &str) -> Option<String> {
+pub(in crate::lit) fn plain_lines(markup: &str) -> Option<String> {
     let text = decode_html_entities(&strip_markup(&mark_line_ends(markup)));
     let lines: Vec<String> = text.lines().map(collapse_whitespace).filter(|line| !line.is_empty()).collect();
     (!lines.is_empty()).then(|| lines.join("\n"))

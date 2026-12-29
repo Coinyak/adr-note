@@ -1,7 +1,7 @@
 import type { LabelQuotePick, LiteratureItem } from '../types/adr';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 
-type LabelItem = Pick<LiteratureItem, 'role' | 'status' | 'quote' | 'reactionQuotes'>;
+type LabelItem = Pick<LiteratureItem, 'role' | 'status' | 'quote' | 'abstractText' | 'reactionQuotes'>;
 
 /** 표가 한 줄로 이어진 영문 라벨은 문장이 1,500자를 넘기도 한다. 이보다 길면 공백에서 나눈다. */
 const LONG_SENTENCE_CHARS = 400;
@@ -10,7 +10,15 @@ const LONG_SENTENCE_CHARS = 400;
 export function isLabelItem(item: LabelItem): boolean {
   return !isLinkOnlyLiteratureItem(item)
     && Boolean(item.quote.trim())
-    && (item.role.includes('FDA 라벨') || (item.role.includes('1순위') && !item.role.includes('DUR')));
+    && (item.role.includes('FDA 라벨') || isLiverTox(item) || (item.role.includes('1순위') && !item.role.includes('DUR')));
+}
+
+/** 앱에 들어 있는 간독성 자료. 보고한 이상반응이 적힌 문장을 찾았을 때만 근거에 더한다. */
+export const isLiverTox = (item: Pick<LiteratureItem, 'role'>) => item.role.includes('LiverTox');
+
+/** AI가 문장을 고를 원문. 라벨은 본문, 논문은 초록이고, 둘 다 없으면 빈 글이다. */
+export function quotableText(item: LabelItem): string {
+  return isLabelItem(item) ? item.quote : item.abstractText?.trim() ?? '';
 }
 
 function splitLong(sentence: string): string[] {
@@ -94,7 +102,8 @@ export const isSameWord = (left: string, right: string) => left.replace(/\s+/g, 
 export function matchLabelReactions(item: LabelItem, terms: readonly string[]): LabelReactionMatch {
   const ranked: { pick: LabelQuotePick; exact: boolean }[] = [];
   const missing: string[] = [];
-  for (const term of isLabelItem(item) ? new Set(terms.map((value) => value.trim())) : []) {
+  const text = quotableText(item);
+  for (const term of text ? new Set(terms.map((value) => value.trim())) : []) {
     const picks = item.reactionQuotes?.[term];
     if (picks?.length === 0) missing.push(term);
     ranked.push(...(picks ?? []).map((pick) => ({ pick, exact: isSameWord(pick.word, term) })));
@@ -105,7 +114,7 @@ export function matchLabelReactions(item: LabelItem, terms: readonly string[]): 
     if (!quote.words.includes(pick.word)) quote.words.push(pick.word);
     quotes.set(pick.sentence, quote);
   }
-  const lines = labelLines(item.quote);
+  const lines = labelLines(text);
   let shown = '';
   for (const quote of quotes.values()) {
     const heading = tableHeading(lines, quote.sentence);
@@ -117,25 +126,118 @@ export function matchLabelReactions(item: LabelItem, terms: readonly string[]): 
 
 /** 밖으로 내보내는 글에 쓸 문장. 긴 문장을 나눈 조각은 `위약군에서만` 같은 조건이 떨어져 나갔을 수 있어 뺀다. */
 export function exportableLabelSentences(item: LabelItem, terms: readonly string[]): string[] {
-  const whole = new Set(wholeSentences(item.quote));
+  const whole = new Set(wholeSentences(quotableText(item)));
   return matchLabelReactions(item, terms).quotes
     .filter(({ sentence }) => whole.has(sentence))
     .map(({ heading, sentence }) => [...heading, sentence].join('\n'));
 }
 
-/** 다시 조회한 라벨의 원문이 같으면 앞서 고른 문장을 이어 쓴다. */
-export function carryReactionQuotes(next: readonly LiteratureItem[], previous: readonly LiteratureItem[]): LiteratureItem[] {
-  const known = new Map<string, LiteratureItem['reactionQuotes']>();
-  for (const { quote, reactionQuotes } of previous) {
-    if (reactionQuotes) known.set(quote, { ...known.get(quote), ...reactionQuotes });
-  }
-  return next.map((item) => {
-    const carried = known.get(item.quote);
-    return carried ? { ...item, reactionQuotes: { ...carried, ...item.reactionQuotes } } : item;
-  });
+/** 보고 글에 실을 인용. 라벨은 고른 문장만, 논문은 제목과 고른 초록 문장을 준다. 고른 문장이 없는 라벨은 빈 글이다. */
+export function citationText(item: LabelItem, terms: readonly string[]): string {
+  const sentences = exportableLabelSentences(item, terms);
+  return (isLabelItem(item) ? sentences : [item.quote, ...sentences]).join('\n');
 }
 
-/** 근거가 바뀌었는지 비교할 값. 나중에 채워지는 문장 표시는 근거 변경이 아니다. */
+export interface CarryReactionQuotesOptions {
+  /** 지정하면 현재 이상반응 이름에 해당하는 인용만 유지한다. */
+  terms?: readonly string[];
+  /** 지정하면 LiverTox 항목은 이 URL→원문 맵과 일치하고 유효 인용이 남은 것만 유지·복원한다. */
+  validLiverTox?: ReadonlyMap<string, string>;
+}
+
+function validPicks(picks: unknown): LabelQuotePick[] {
+  if (!Array.isArray(picks)) return [];
+  return picks.filter((pick): pick is LabelQuotePick => (
+    Boolean(pick)
+    && typeof pick === 'object'
+    && typeof (pick as LabelQuotePick).sentence === 'string'
+    && Boolean((pick as LabelQuotePick).sentence.trim())
+    && typeof (pick as LabelQuotePick).word === 'string'
+  ));
+}
+
+function filterReactionQuotes(
+  reactionQuotes: LiteratureItem['reactionQuotes'],
+  allowedTerms: ReadonlySet<string> | null,
+  dropEmpty = false,
+): LiteratureItem['reactionQuotes'] {
+  if (!reactionQuotes) return undefined;
+  const entries = Object.entries(reactionQuotes).flatMap(([term, picks]) => {
+    if (allowedTerms && !allowedTerms.has(term.trim())) return [];
+    const cleaned = validPicks(picks);
+    if (dropEmpty && cleaned.length === 0) return [];
+    return [[term, cleaned] as const];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+const hasPositiveQuote = (reactionQuotes: LiteratureItem['reactionQuotes']) => (
+  Object.values(reactionQuotes ?? {}).some((picks) => picks.length > 0)
+);
+
+function withoutReactionQuotes(item: LiteratureItem): LiteratureItem {
+  const copy = { ...item };
+  delete copy.reactionQuotes;
+  return copy;
+}
+
+/** 다시 조회한 라벨의 원문이 같으면 앞서 고른 문장을 이어 쓰고, 조건이 주어지면 유효한 LiverTox 인용도 유지한다. */
+export function carryReactionQuotes(
+  next: readonly LiteratureItem[],
+  previous: readonly LiteratureItem[],
+  options?: CarryReactionQuotesOptions,
+): LiteratureItem[] {
+  const allowedTerms = options?.terms
+    ? new Set(options.terms.map((term) => term.trim()).filter(Boolean))
+    : null;
+  const validLiverTox = options?.validLiverTox;
+  const known = new Map<string, LiteratureItem['reactionQuotes']>();
+  const knownLiverTox = new Map<string, { item: LiteratureItem; reactionQuotes: LiteratureItem['reactionQuotes'] }>();
+  for (const prev of previous) {
+    if (isLiverTox(prev)) {
+      if (validLiverTox && validLiverTox.get(prev.url) !== prev.quote) continue;
+      const existing = knownLiverTox.get(prev.url);
+      if (existing && existing.item.quote !== prev.quote) continue;
+      knownLiverTox.set(prev.url, {
+        item: prev,
+        reactionQuotes: prev.reactionQuotes
+          ? { ...existing?.reactionQuotes, ...prev.reactionQuotes }
+          : existing?.reactionQuotes,
+      });
+      continue;
+    }
+    if (prev.reactionQuotes) known.set(prev.quote, { ...known.get(prev.quote), ...prev.reactionQuotes });
+  }
+  const seenLiverToxUrls = new Set<string>();
+  const carried = next.flatMap((item) => {
+    if (isLiverTox(item)) {
+      if (validLiverTox && validLiverTox.get(item.url) !== item.quote) return [];
+      seenLiverToxUrls.add(item.url);
+      const prevEntry = knownLiverTox.get(item.url);
+      const merged = prevEntry && prevEntry.item.quote === item.quote && prevEntry.reactionQuotes
+        ? { ...prevEntry.reactionQuotes, ...item.reactionQuotes }
+        : item.reactionQuotes;
+      const filtered = filterReactionQuotes(merged, allowedTerms);
+      if (validLiverTox && !hasPositiveQuote(filtered)) return [];
+      return [filtered ? { ...item, reactionQuotes: filtered } : withoutReactionQuotes(item)];
+    }
+    const prevQuotes = known.get(item.quote);
+    const merged = prevQuotes ? { ...prevQuotes, ...item.reactionQuotes } : item.reactionQuotes;
+    const filtered = filterReactionQuotes(merged, allowedTerms);
+    if (!filtered) return [item.reactionQuotes ? withoutReactionQuotes(item) : item];
+    return [{ ...item, reactionQuotes: filtered }];
+  });
+  if (!validLiverTox) return carried;
+  for (const [url, { item, reactionQuotes }] of knownLiverTox) {
+    if (seenLiverToxUrls.has(url) || validLiverTox.get(url) !== item.quote) continue;
+    const filtered = filterReactionQuotes(reactionQuotes, allowedTerms, true);
+    if (!hasPositiveQuote(filtered)) continue;
+    carried.push({ ...item, reactionQuotes: filtered });
+  }
+  return carried;
+}
+
+/** 근거가 바뀌었는지 비교할 값. 리뷰 뒤에 채워지는 문장 표시와 간독성 자료는 근거 변경이 아니다. */
 export function evidenceFingerprint(evidence: readonly LiteratureItem[]): string {
-  return JSON.stringify(evidence, (key, value: unknown) => (key === 'reactionQuotes' ? undefined : value));
+  return JSON.stringify(evidence.filter((item) => !isLiverTox(item)), (key, value: unknown) => (key === 'reactionQuotes' ? undefined : value));
 }

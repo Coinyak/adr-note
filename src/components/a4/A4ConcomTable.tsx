@@ -1,9 +1,10 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_DRUG_ACTIONS, kpicUrl } from '../../constants/kaers';
-import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { lltText } from '../../utils/lltNames';
+import { formatDateInputValue } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
-import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+import { LltCellInput, WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4ConcomTableProps {
   curCase: AdrCase;
@@ -37,13 +38,13 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
               <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 900 }}>
                 <thead>
                   <tr>
-                    <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
+                    <th style={{ width: '14%' }}>병용의약품 (함량·경로)</th>
                     <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
                     <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
                     <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
                     <th style={{ width: 86 }}>시작일</th>
                     <th style={{ width: 86 }}>종료일</th>
-                    <th style={{ width: '13%' }}>투여 목적</th>
+                    <th style={{ width: 112 }}>투여 목적</th>
                     <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
                     <th style={{ minWidth: 160 }}>비고 (감별 사유)</th>
                     <th style={{ width: 20 }} />
@@ -79,18 +80,14 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                               }));
                             }}
                           />
-                          {kpicTarget && (
-                            <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
-                              약학정보원 ↗
-                            </a>
-                          )}
-                          {r.evidenceSpans && r.evidenceSpans.length > 0 && (
-                            <div className="span-evidence-list">
-                              {r.evidenceSpans.map((ref, refIdx) => (
-                                <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
-                              ))}
-                            </div>
-                          )}
+                          <div className="cell-links no-print">
+                            {kpicTarget && (
+                              <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                                약학정보원
+                              </a>
+                            )}
+                            <SpanEvidenceChip spans={r.evidenceSpans} onClick={onOpenSpan} />
+                          </div>
                         </td>
                         <td data-label="용량">
                           <WrappedCellInput
@@ -171,20 +168,18 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                           ) : null}
                         </td>
                         <td data-label="투여 목적">
-                          <WrappedCellInput
+                          <LltCellInput
 
                             aria-label={`병용약 투여 목적 ${i + 1}`}
                             className="cell-inp cell-inp-bold"
                             placeholder="투여 목적 입력"
                             value={isPlaceholderText(r.indication) ? '' : r.indication}
+                            llt={lltText(curCase, r.indication, r.meddraCode)}
                             onChange={(e) => {
                               const v = e.target.value;
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, indication: v, ...(v.trim() !== x.indication.trim() ? { meddraCode: '' } : {}) } : x)) }));
                             }}
                           />
-                          {r.meddraCode && (
-                            <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
-                          )}
                         </td>
                         <td data-label="투여 조치">
                           <WrappedCellSelect

@@ -62,7 +62,7 @@ import { resolveChatEmrSource, withPreservedChatEmr } from './chatEmrPreserve';
 import { stampForRawEmr } from '../emrIndexSync';
 import { withRepullHits } from './chatRepullUi';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
-import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
+import { formatLlmSelectionHint } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
 import { runA4WritingDraft } from './a4WritingDraftRunner';
 interface UseChatSendWorkflowOptions {
@@ -936,11 +936,11 @@ export function useChatSendWorkflow({
           showToast('외부 AI 전송을 취소했습니다.');
           return;
         }
-        const notFoundHint = isModelNotFoundError(live.error) ? `\n${formatModelNotFoundHint().trim()}` : '';
+        const notFoundHint = formatLlmSelectionHint(live.error).trim();
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: `AI 호출에 실패했습니다: ${live.error}${notFoundHint}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
+          text: `AI 호출에 실패했습니다: ${live.error}${notFoundHint ? `\n${notFoundHint}` : ''}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
           meta: 'AI 연결 오류',
         });
         showToast(`AI 호출 실패: ${live.error}`);

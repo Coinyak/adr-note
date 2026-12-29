@@ -128,17 +128,6 @@
 /* 채팅 메시지 영역이 입력창 뒤에 묻히지 않게 */
 .chat-messages { overscroll-behavior: contain; }
 
-/* ① KAERS 보고 박스 핵심어(이상반응·의심약제·판정) 강조 */
-.kaers-summary-body { line-height: 1.55; }
-.kaers-hl { font-weight: 800; border-radius: 3px; padding: 0 2px; }
-.kaers-hl-adr { color: var(--red); background: color-mix(in srgb, var(--red-bg) 75%, transparent); }
-.kaers-hl-drug { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 80%, transparent); }
-.kaers-hl-grade {
-  color: var(--amber, #9a3412);
-  background: color-mix(in srgb, var(--amber-bg, #fef3c7) 85%, transparent);
-  padding: 0 4px;
-}
-
 /* 타임라인: 동시각 그룹화 + 의심약 명확 강조 + 병용약 접기 */
 .tl-day + .tl-day { margin-top: 8px; }
 .tl-day-date {

@@ -3,11 +3,13 @@ mod openfda;
 mod spl;
 use openfda::FdaLookup;
 use super::dur::fetch_mfds_dur_items;
+use super::dur_ingredient::{ingredient_dur_url, IngredientDur};
+use super::pubmed::{abstracts_from_xml, parse_pubmed_summaries};
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_brand_matches,
     openfda_generic_matches_ingredient, parse_dailymed_spl_summary, parse_data_go_kr_adverse_for,
-    parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
+    parse_rxnorm_ingredients, parse_rxnorm_rxcui,
     resolve_english_generic, resolve_english_ingredients, select_reaction_paragraph,
     strip_korean_salts, LiteratureItem, DRUG_NOISE_TOKENS,
 };
@@ -89,35 +91,19 @@ async fn probe_mfds_url(client: &reqwest::Client, url: &str) -> (bool, String, S
     }
 }
 
-/// 저장된 data.go.kr 인증키로 식약처 3종 API(허가정보 v08 · e약은요 · DUR)의 실제 응답 상태를 점검한다.
+/// 앱이 쓰는 식약처 서비스. 포털에서 서비스마다 따로 활용신청해야 하고 인증키는 함께 쓴다.
+const MFDS_SERVICES: [(&str, &str, &str); 4] = [
+    ("perm_v08", "의약품 제품 허가정보", "DrugPrdtPrmsnInfoService08"),
+    ("easy_drug", "의약품개요정보 (e약은요)", "DrbEasyDrugInfoService"),
+    ("dur", "DUR 품목정보", "DURPrdlstInfoService03"),
+    ("dur_ingredient", "DUR 성분정보", "DURIrdntInfoService03"),
+];
+
+/// 저장된 data.go.kr 인증키로 식약처 서비스 4종의 실제 응답 상태를 점검한다.
 pub async fn check_mfds_apis() -> Vec<MfdsApiCheckItem> {
     let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") else {
-        return vec![
-            MfdsApiCheckItem {
-                id: "perm_v08".into(),
-                label: "의약품 제품 허가정보 (v08)".into(),
-                service: "DrugPrdtPrmsnInfoService08".into(),
-                ok: false,
-                status: "키 미입력".into(),
-                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
-            },
-            MfdsApiCheckItem {
-                id: "easy_drug".into(),
-                label: "의약품개요정보 (e약은요)".into(),
-                service: "DrbEasyDrugInfoService".into(),
-                ok: false,
-                status: "키 미입력".into(),
-                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
-            },
-            MfdsApiCheckItem {
-                id: "dur".into(),
-                label: "DUR 품목정보 (병용·노인·용량주의)".into(),
-                service: "DURPrdlstInfoService03".into(),
-                ok: false,
-                status: "키 미입력".into(),
-                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
-            },
-        ];
+        let missing = || (false, "키 미입력".to_string(), "공공데이터포털 인증키를 먼저 저장하세요.".to_string());
+        return mfds_check_items([missing(), missing(), missing(), missing()]);
     };
 
     let client = reqwest::Client::builder()
@@ -126,19 +112,13 @@ pub async fn check_mfds_apis() -> Vec<MfdsApiCheckItem> {
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
     let svc_key = encode_data_go_kr_service_key(&data_key);
-
-    let perm_v08_url = format!(
-        "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08?serviceKey={svc_key}&item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0&type=json&numOfRows=1"
-    );
-    let perm_v06_url = format!(
-        "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?serviceKey={svc_key}&item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0&type=json&numOfRows=1"
-    );
+    let [perm_v08_url, perm_v06_url] = mfds_permission_detail_urls(&svc_key, &urlencoding::encode("크레스토"));
     let easy_url = format!(
-        "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName=%ED%83%80%EC%9D%B4%EB%A0%88%EB%86%80&type=json&numOfRows=1"
+        "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName={}&type=json&numOfRows=1",
+        urlencoding::encode("타이레놀")
     );
-    let dur_url = format!(
-        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/getOdsnAtentInfoList03?serviceKey={svc_key}&itemName=%EC%A1%B8%ED%94%BC%EB%8E%80&type=json&numOfRows=1"
-    );
+    let dur_url = mfds_dur_url("getOdsnAtentInfoList03", &svc_key, &urlencoding::encode("졸피뎀"), 1, 1);
+    let ingredient_url = ingredient_dur_url("getCpctyAtentInfoList02", &svc_key, "ingrName", "졸피뎀", 1);
 
     let perm_fut = async {
         let res = probe_mfds_url(&client, &perm_v08_url).await;
@@ -155,40 +135,32 @@ pub async fn check_mfds_apis() -> Vec<MfdsApiCheckItem> {
         }
         res
     };
-
-    let (perm_res, easy_res, dur_res) = tokio::join!(
+    let (perm, easy, dur, ingredient) = tokio::join!(
         perm_fut,
         probe_mfds_url(&client, &easy_url),
-        probe_mfds_url(&client, &dur_url)
+        probe_mfds_url(&client, &dur_url),
+        probe_mfds_url(&client, &ingredient_url)
     );
-
-    vec![
-        MfdsApiCheckItem {
-            id: "perm_v08".into(),
-            label: "의약품 제품 허가정보 (v08)".into(),
-            service: "DrugPrdtPrmsnInfoService08".into(),
-            ok: perm_res.0,
-            status: perm_res.1,
-            detail: perm_res.2,
-        },
-        MfdsApiCheckItem {
-            id: "easy_drug".into(),
-            label: "의약품개요정보 (e약은요)".into(),
-            service: "DrbEasyDrugInfoService".into(),
-            ok: easy_res.0,
-            status: easy_res.1,
-            detail: easy_res.2,
-        },
-        MfdsApiCheckItem {
-            id: "dur".into(),
-            label: "DUR 품목정보 (병용·노인·용량주의)".into(),
-            service: "DURPrdlstInfoService03".into(),
-            ok: dur_res.0,
-            status: dur_res.1,
-            detail: dur_res.2,
-        },
-    ]
+    mfds_check_items([perm, easy, dur, ingredient])
 }
+
+fn mfds_check_items(results: [(bool, String, String); 4]) -> Vec<MfdsApiCheckItem> {
+    MFDS_SERVICES
+        .iter()
+        .zip(results)
+        .map(|((id, label, service), (ok, status, detail))| MfdsApiCheckItem {
+            id: (*id).into(),
+            label: (*label).into(),
+            service: (*service).into(),
+            ok,
+            status,
+            detail,
+        })
+        .collect()
+}
+
+/// 허가정보는 응답이 1초에서 8초 넘게까지 들쭉날쭉하다. 가장 중요한 국내 근거가 말없이 빠지지 않도록 다른 조회보다 오래 기다린다.
+const MFDS_LABEL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// 식약처 제품 허가 상세 API URL을 최신 버전(`08`) 우선, 구버전(`06`) 폴백 순으로 생성한다.
 pub fn mfds_permission_detail_urls(svc_key: &str, encoded_query: &str) -> [String; 2] {
@@ -321,7 +293,7 @@ pub async fn fetch_live_literature(
         let mut found_mfds: Option<(String, Option<String>)> = None;
         report(format!("식약처 허가정보 조회 · {q}"));
         for perm_url in mfds_permission_detail_urls(&svc_key, &encoded_q) {
-            if let Ok(resp) = client.get(&perm_url).send().await {
+            if let Ok(resp) = client.get(&perm_url).timeout(MFDS_LABEL_TIMEOUT).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         found_mfds = parse_data_go_kr_adverse_for(&json, &mfds_match_target);
@@ -357,6 +329,7 @@ pub async fn fetch_live_literature(
                 quote: snippet,
                 source_label,
                 url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+                abstract_text: None,
             }
         })
     };
@@ -368,13 +341,15 @@ pub async fn fetch_live_literature(
         let svc_key = encode_data_go_kr_service_key(data_key);
         let encoded_q = urlencoding::encode(mfds_q.as_str());
         let (svc_key, encoded_q) = (svc_key.as_str(), encoded_q.as_ref());
+        let ingredient = IngredientDur { client: &client, svc_key };
         let fetch_dur = |op: &'static str, kind_label: &'static str| {
             let page_url = move |rows, page| mfds_dur_url(op, svc_key, encoded_q, rows, page);
-            fetch_mfds_dur_items(&client, page_url, &mfds_match_target, partner, kind_label)
+            fetch_mfds_dur_items(&ingredient, page_url, &mfds_match_target, partner, kind_label)
         };
-        let (odsn, cpcty, taboo) = tokio::join!(
+        let (odsn, cpcty, period, taboo) = tokio::join!(
             fetch_dur("getOdsnAtentInfoList03", "노인주의"),
             fetch_dur("getCpctyAtentInfoList03", "용량주의"),
+            fetch_dur("getMdctnPdAtentInfoList03", "투여기간주의"),
             async {
                 if partner.is_some() {
                     fetch_dur("getUsjntTabooInfoList03", "병용금기").await
@@ -383,7 +358,7 @@ pub async fn fetch_live_literature(
                 }
             }
         );
-        [taboo, odsn, cpcty].into_iter().flatten().collect::<Vec<_>>()
+        [taboo, odsn, cpcty, period].into_iter().flatten().collect::<Vec<_>>()
     };
 
     let domestic_label = async {
@@ -474,7 +449,7 @@ pub async fn fetch_live_literature(
         let mut pmids: Vec<String> = Vec::new();
         for term in queries {
             let esearch_url = format!(
-                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmode=json{}",
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmode=json&sort=relevance&retmax=10{}",
                 urlencoding::encode(&term),
                 ncbi_key_param
             );
@@ -504,15 +479,14 @@ pub async fn fetch_live_literature(
         let esum_url = format!(
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={ids_joined}&retmode=json{ncbi_key_param}"
         );
-        report(format!("PubMed 문헌 정보 조회 · PMID {ids_joined}"));
-        if let Ok(response) = client.get(&esum_url).send().await {
-            if response.status().is_success() {
-                if let Ok(summary) = response.json::<serde_json::Value>().await {
-                    return parse_pubmed_summaries(en, &pmids, &summary);
-                }
-            }
-        }
-        Vec::new()
+        let abstract_url = format!(
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id={ids_joined}&retmode=xml{ncbi_key_param}"
+        );
+        report(format!("PubMed 문헌 정보·초록 조회 · PMID {ids_joined}"));
+        let get_text = |url: String| async { client.get(url).send().await.ok()?.error_for_status().ok()?.text().await.ok() };
+        let (summary, abstracts) = tokio::join!(get_text(esum_url), get_text(abstract_url));
+        let Some(summary) = summary.and_then(|text| serde_json::from_str(&text).ok()) else { return Vec::new() };
+        parse_pubmed_summaries(en, &pmids, &summary, &abstracts.map(|xml| abstracts_from_xml(&xml)).unwrap_or_default())
     };
         tokio::join!(fda, pubmed)
     };
@@ -536,6 +510,7 @@ pub async fn fetch_live_literature(
             quote: "자동 본문 추출을 지원하지 않는 품목입니다. 아래 공식 링크에서 허가사항 이상반응 원문을 확인하세요.".into(),
             source_label: format!("{drug_name} ↗"),
             url: kpic,
+            abstract_text: None,
         });
     }
     out

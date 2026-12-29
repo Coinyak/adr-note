@@ -1,3 +1,4 @@
+import { MFDS_SERVICES } from '../../domain/mfdsServices';
 import type { ChatThread, DeskTheme, DocStyle, LlmConfig, PatientInfoSet, PathBCase, StoredPolicyMode, ReportConfig, UiSettings, UserRefItem, WritingSettings } from '../../types/adr';
 import { isTauriEnv, tauriInvoke } from './core';
 
@@ -68,17 +69,13 @@ export async function hasSecretSafe(secretName: string): Promise<boolean> {
   return tauriInvoke<boolean>('has_secret_cmd', { secretName });
 }
 
-/** 저장된 식약처 data.go.kr 키로 3종 API(허가정보 v08 · e약은요 · DUR)의 실제 응답 상태를 점검한다. */
+/** 저장된 식약처 data.go.kr 키로 앱이 쓰는 서비스 4종의 실제 응답 상태를 점검한다. */
 export async function checkMfdsApisSafe(): Promise<MfdsApiCheckItem[]> {
   if (!isTauriEnv()) {
     const hasKey = Boolean(readWebSecretsFlags()['data_go_kr_api_key']);
     const status = hasKey ? '웹 미리보기' : '키 미입력';
     const detail = hasKey ? '데스크톱 앱에서 실제 연결 확인을 실행할 수 있습니다.' : '공공데이터포털 인증키를 먼저 저장하세요.';
-    return [
-      { id: 'perm_v08', label: '의약품 제품 허가정보 (v08)', service: 'DrugPrdtPrmsnInfoService08', ok: hasKey, status, detail },
-      { id: 'easy_drug', label: '의약품개요정보 (e약은요)', service: 'DrbEasyDrugInfoService', ok: hasKey, status, detail },
-      { id: 'dur', label: 'DUR 품목정보 (병용·노인·용량주의)', service: 'DURPrdlstInfoService03', ok: hasKey, status, detail },
-    ];
+    return MFDS_SERVICES.map(({ id, label }) => ({ id, label, service: '', ok: false, status, detail }));
   }
   return tauriInvoke<MfdsApiCheckItem[]>('check_mfds_apis_cmd');
 }
@@ -175,7 +172,7 @@ export async function registerMcpClientSafe(client: string): Promise<{ verified:
   return tauriInvoke('register_mcp_client_cmd', { client });
 }
 
-export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.43';
+export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.44';
 
 export interface AppUpdateInfo { version: string; notes: string }
 

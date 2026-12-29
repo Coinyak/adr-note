@@ -1,7 +1,7 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
 import { isOffTablePair, needsGradeCheck, representativeNote, representativePair } from '../domain/gradeStatus';
-import { exportableLabelSentences, isLabelItem } from '../domain/labelQuote';
+import { citationText } from '../domain/labelQuote';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
@@ -13,7 +13,7 @@ import { keptWho } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
 import { isKeptValue, KAERS_TABLE_FIELDS, type KaersField } from '../utils/kaersValues';
-import { formatMeddraKoCode } from '../utils/ruleEngine';
+import { lltLabel } from '../utils/lltNames';
 
 export interface KaersReportSection {
   /** KAERS 보고 화면의 탭 번호와 이름. */
@@ -39,6 +39,9 @@ function unlistedCells(curCase: AdrCase): string {
   return [...new Set(labels)].join(', ');
 }
 
+/** 개수 옆에 한 번에 쓴 양을 함께 적는다. 예: `1 (10mg)`. */
+const doseText = ({ dose, doseNote }: { dose: string; doseNote: string }) => [dose, doseNote && `(${doseNote})`].filter(Boolean).join(' ');
+
 /** 현재 보고서를 KAERS 입력 화면의 8개 탭 순서로 옮긴 글. 표와 본문은 바꾸지 않는다. */
 export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<ReportConfig, 'evalTools'>): KaersReportText {
   const evalTools = resolveEvalToolSelection(reportConfig);
@@ -46,12 +49,12 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   const patientTxt = metaTxt || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
   const drugTxt =
     [
-      ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${s.dose} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 조치:${s.action} | 재투여:${s.rechallenge}`),
-      ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 조치:${c.action}`),
+      ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${doseText(s)} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 투여목적:${lltLabel(curCase, s.indication, s.meddraCode)} | 조치:${s.action} | 재투여:${s.rechallenge}`),
+      ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 투여목적:${lltLabel(curCase, c.indication, c.meddraCode)} | 조치:${c.action}`),
     ].join('\n') || '입력된 의약품 없음';
   const adrTxt =
     curCase.adrRows
-      .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
+      .map((a) => `${lltLabel(curCase, a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
       .join('\n') || '입력된 이상반응 없음';
   const validPairEvals = listedPairEvals(curCase);
   const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
@@ -75,9 +78,9 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
   const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(validPairEvals);
   const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
   const reactionTerms = curCase.adrRows.map((row) => row.term);
-  // 허가사항과 해외 라벨은 AI가 고른 문장만 원문 그대로 싣고, 없으면 출처 링크만 남긴다.
+  // 허가사항과 해외 라벨은 AI가 고른 문장만 원문 그대로 싣고, 없으면 출처 링크만 남긴다. 논문은 제목에 고른 초록 문장을 붙인다.
   const refsTxt = curCase.evidence.map((e) => (
-    `[${e.drug}] ${e.sourceLabel}: ${isLabelItem(e) ? exportableLabelSentences(e, reactionTerms).join('\n') || e.url : e.quote}`
+    `[${e.drug}] ${e.sourceLabel}: ${citationText(e, reactionTerms) || e.url}`
   )).join('\n') || '없음';
   return {
     sections: [

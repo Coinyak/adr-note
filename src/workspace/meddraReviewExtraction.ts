@@ -9,6 +9,7 @@ import type { MeddraStatus } from '../services/tauri/meddra';
 import { dedupeMeddraRows } from '../domain/meddraTable';
 import { meddraConfirmationBlockReason, meddraEvidenceContext, meddraTextMentionsDrug } from '../domain/meddraEvidence';
 import { buildMeddraSourceSegments, buildMeddraReviewSourceInputs } from '../domain/meddraSources';
+import { repairJsonStrings } from '../utils/jsonStringRepair';
 import { extractBalancedJsonObjects } from './meddraAiExpansion';
 import {
   validateMeddraInterpretation,
@@ -38,7 +39,8 @@ export function parseReviewMeddraTermsFromReply(rawReply: string): unknown[] | n
     if (match[1]?.trim()) candidates.push(match[1].trim());
   }
   candidates.push(...extractBalancedJsonObjects(trimmed));
-  for (const candidate of candidates) {
+  // 표를 읽을 때와 같은 복구를 쓴다. 의견 글에 줄바꿈이 섞이면 표는 읽히는데 용어만 말없이 빠졌다.
+  for (const candidate of candidates.flatMap((text) => [text, repairJsonStrings(text)])) {
     try {
       const parsed = JSON.parse(candidate) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;

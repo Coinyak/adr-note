@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauri/settings';
 import { CommonRuleInput } from './rules/CommonRuleInput';
 import { useCommonRuleEditor } from './rules/useCommonRuleEditor';
-
+import { filterSelectableProviderModels } from '../utils/stageEffort';
 import type {
   LlmConfig,
   PathBCase,
@@ -167,7 +167,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const activeGuide = API_GUIDES.find((g) => g.id === guideTab) || API_GUIDES[0];
-  const guideModels = providerStatuses.find((p) => p.id === activeGuide.id)?.models || [];
+  const guideModels = filterSelectableProviderModels(activeGuide.id, providerStatuses.find((p) => p.id === activeGuide.id)?.models || []);
 
   const selectAiMode = (provider: ProviderKind, nextGuide?: (typeof API_GUIDES)[number]['id']) => {
     const enabled = llmConfig.enabledProviders || [];

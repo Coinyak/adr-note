@@ -38,3 +38,10 @@ export function buildLabUnitSource(extraUnits: readonly string[] = []): string {
 }
 
 export const BASE_LAB_UNIT_SRC = buildLabUnitSource();
+
+const COMPOUND_LAB_UNIT_AT_RE = new RegExp(`^(?:${COMPOUND_LAB_UNIT_SRC})`, 'i');
+
+/** 지정 위치부터 질량·몰·역가/부피 형태의 공용 검사·농도 단위(예: mg/dL, mg / dL, mcg/mL)가 시작되는지 판별한다. */
+export function isCompoundLabUnitAt(text: string, index: number): boolean {
+  return index >= 0 && index < text.length && COMPOUND_LAB_UNIT_AT_RE.test(text.slice(index, index + 48));
+}

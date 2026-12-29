@@ -2,9 +2,10 @@ use super::{
     anthropic_effort_beta_header, build_anthropic_request_body,
     build_gemini_request_body, build_ollama_request_body, build_openai_request_body,
     choose_auto_provider, gemini_thinking_config, ollama_local_options,
-    openai_reasoning_effort, select_ollama_local_model, should_inject_stream_review_brief,
+    openai_reasoning_effort, preferred_visible_model, select_ollama_local_model,
+    should_inject_stream_review_brief,
 };
-use crate::llm::{ProviderKind, ProviderStatus};
+use crate::llm::{LlmConfig, ProviderKind, ProviderStatus};
 
 #[test]
 fn raises_anthropic_max_tokens_and_maps_effort_only_for_supported_models() {
@@ -309,4 +310,58 @@ fn skips_ollama_embedding_and_text_only_models_appropriately() {
         ),
         Some(ProviderKind::GeminiApi)
     );
+}
+
+#[test]
+fn skips_ollama_decision_models_in_auto_selection_and_visible_defaults() {
+    let decision_tags = vec![
+        "clef:27b".to_string(),
+        "clef-2:35b-a3b-cloud".to_string(),
+        "nomic-embed-text:latest".to_string(),
+    ];
+    assert_eq!(select_ollama_local_model(&decision_tags, false), None);
+    assert_eq!(select_ollama_local_model(&decision_tags, true), None);
+
+    let decision_cloud = ProviderStatus {
+        id: "ollamaCloud".into(),
+        label: "Ollama Cloud".into(),
+        category: "ollama".into(),
+        installed: true,
+        authenticated: None,
+        available: true,
+        detail: "ok".into(),
+        models: vec!["clef:27b".into(), "clef-2:35b-a3b".into()],
+    };
+    let openai = ProviderStatus {
+        id: "openAiApi".into(),
+        label: "OpenAI".into(),
+        category: "api_key".into(),
+        installed: true,
+        authenticated: None,
+        available: true,
+        detail: "ok".into(),
+        models: vec!["gpt-6.2-sol".into()],
+    };
+    assert_eq!(choose_auto_provider(std::slice::from_ref(&decision_cloud), false), None);
+    assert_eq!(choose_auto_provider(std::slice::from_ref(&decision_cloud), true), None);
+    assert_eq!(choose_auto_provider(&[decision_cloud, openai], false), Some(ProviderKind::OpenAiApi));
+
+    let mixed_cloud = ProviderStatus {
+        id: "ollamaCloud".into(),
+        label: "Ollama Cloud".into(),
+        category: "ollama".into(),
+        installed: true,
+        authenticated: None,
+        available: true,
+        detail: "ok".into(),
+        models: vec!["clef:27b".into(), "gemma4:31b".into()],
+    };
+    assert_eq!(choose_auto_provider(&[mixed_cloud], false), Some(ProviderKind::OllamaCloud));
+
+    let mut cfg = LlmConfig::default();
+    cfg.visible_models.insert(
+        "ollamaCloud".into(),
+        vec!["clef:27b".into(), "nomic-embed-text:latest".into(), "gemma4:31b".into()],
+    );
+    assert_eq!(preferred_visible_model(&cfg, &ProviderKind::OllamaCloud).as_deref(), Some("gemma4:31b"));
 }

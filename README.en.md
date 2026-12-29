@@ -18,7 +18,9 @@ Before updating, back up your entire `.adr-note/` folder. The default location i
 
 1. Enter a title and clinical history in **Write**. You can open and edit documents before connecting an AI provider.
 2. Select **리뷰 →** (Review). Check suspected drugs, reactions, causality assessments and references against the original record.
-3. To revise the wording, select **교정 → 교정 실행** (Run proofreading) in the right panel. Apply individual suggestions or use a restore point to undo changes.
+3. To revise the wording, select **교정 → 교정 실행** (Run proofreading) in the right panel. KOPS·ISMP forbidden abbreviation warnings and replacements appear only in the **교정** (Proofread) tab. Apply individual suggestions or use a restore point to undo changes.
+
+If a saved Ollama model only supports decision requests, select a chat model in **모델 관리** (Manage models) before retrying the review.
 
 > **Patient privacy** · Reports are stored locally. When you use external AI, the selected provider receives masked content. Check the destination and look for remaining identifiers before sending.
 >

@@ -281,6 +281,7 @@ pub async fn fetch_literature_cmd(
                             quote: cached_quote,
                             source_label: format!("{drug_name} 상세 ↗"),
                             url: cached_url,
+                            abstract_text: None,
                         };
                         items = merge_cached_label_with_live(items, cached_item);
                         break;
@@ -508,6 +509,7 @@ mod tests {
             quote: "Synthetic paper (Blood, 2024)".into(),
             source_label: "PubMed 12345678 ↗".into(),
             url: "https://pubmed.ncbi.nlm.nih.gov/12345678/".into(),
+            abstract_text: None,
         };
         assert!(!is_verified_label_item(&pubmed_item));
 
@@ -518,6 +520,7 @@ mod tests {
             quote: "링크 안내".into(),
             source_label: "다잘렉스주 ↗".into(),
             url: "https://www.health.kr/drug/2017110300001".into(),
+            abstract_text: None,
         };
         let cached_label = LiteratureItem {
             drug: "다잘렉스주".into(),
@@ -526,6 +529,7 @@ mod tests {
             quote: "캐시된 허가사항".into(),
             source_label: "다잘렉스주 상세 ↗".into(),
             url: "https://www.health.kr/drug/2017110300001".into(),
+            abstract_text: None,
         };
         let merged = merge_cached_label_with_live(vec![nav_fallback, pubmed_item], cached_label);
         assert_eq!(merged.len(), 2);
@@ -542,6 +546,7 @@ mod tests {
             quote: "[병용금기] 심바로드정20밀리그램 + 이트라코나졸: 병용금기".into(),
             source_label: "식약처 DUR · 병용금기 ↗".into(),
             url: "https://nedrug.mfds.go.kr/searchDrug?itemName=심바로드정".into(),
+            abstract_text: None,
         };
         assert!(!is_verified_label_item(&dur_item));
 
@@ -552,6 +557,7 @@ mod tests {
             quote: "근육병증 주의".into(),
             source_label: "의약품안전나라 · 심바로드정20밀리그램 ↗".into(),
             url: "https://nedrug.mfds.go.kr/searchDrug?itemName=심바로드정".into(),
+            abstract_text: None,
         };
         assert!(is_verified_label_item(&mfds_label));
     }

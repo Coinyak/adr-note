@@ -1,4 +1,12 @@
 import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../types/adr';
+import {
+  isOllamaChatModel,
+  isOllamaCloudTag,
+  isOllamaProviderId,
+  isOllamaVisionModel,
+} from './ollamaModels';
+
+export { isOllamaCloudTag, isOllamaVisionModel };
 
 export type AiStage = 'write' | 'edit' | 'review';
 
@@ -61,71 +69,15 @@ const AUTO_PROVIDER_DEFAULTS: readonly ProviderKind[] = [
   'customOpenAi',
 ];
 
-/** Ollama 로컬 목록에 섞인 `:cloud`/`-cloud` 원격 태그를 판별한다. */
-export function isOllamaCloudTag(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  return lower.endsWith(':cloud') || lower.endsWith('-cloud');
-}
-
-/** Ollama 로컬 태그에서 임베딩 전용 모델을 걸러낸다. */
-export function isOllamaEmbeddingModel(model: string): boolean {
-  const lower = model.trim().toLowerCase();
-  const name = lower.split('/').pop() ?? lower;
-  return (
-    name.includes('embed') ||
-    name.startsWith('bge-') ||
-    name.startsWith('bge:') ||
-    name.startsWith('all-minilm') ||
-    name.startsWith('paraphrase-multilingual')
-  );
-}
-
-/** Ollama 로컬 모델명이 이미지 입력을 처리할 수 있는 멀티모달 모델인지 판별한다. */
-export function isOllamaVisionModel(model: string): boolean {
-  if (!model.trim() || isOllamaEmbeddingModel(model)) return false;
-  const lower = model.trim().toLowerCase();
-  const name = lower.split('/').pop() ?? lower;
-  if (
-    name === 'qwen2.5vl' ||
-    [
-      'vision',
-      '-vl',
-      '_vl',
-      ':vl',
-      'vl-',
-      'vl:',
-      'llava',
-      'bakllava',
-      'moondream',
-      'minicpm-v',
-      'pixtral',
-      'internvl',
-      'multimodal',
-      'omni',
-    ].some((token) => name.includes(token))
-  ) {
-    return true;
-  }
-  if (
-    name.startsWith('llama4') ||
-    name.startsWith('gemma4') ||
-    name.startsWith('mistral-small3.1') ||
-    name.startsWith('mistral-small3.2') ||
-    name.startsWith('qwen3.5')
-  ) {
-    return true;
-  }
-  return name.startsWith('gemma3') && !name.startsWith('gemma3:1b') && !name.startsWith('gemma3:270m');
-}
-
-/** 프로바이더 목록에서 `:cloud` 태그·임베딩 전용 모델·(이미지 첨부 시) 텍스트 전용 Ollama 모델을 제외한다. */
+/** 프로바이더 목록에서 비채팅(임베딩·의사결정 전용) Ollama 모델, 로컬의 `:cloud` 태그, 이미지 첨부 시 텍스트 전용 모델을 제외한다. */
 export function filterSelectableProviderModels(
   providerId: string,
   models: readonly string[],
   hasImages = false,
 ): string[] {
+  if (providerId === 'ollamaCloud') return models.filter((model) => isOllamaChatModel(model));
   if (providerId !== 'ollamaLocal') return [...models];
-  const localOnly = models.filter((model) => !isOllamaCloudTag(model) && !isOllamaEmbeddingModel(model));
+  const localOnly = models.filter((model) => !isOllamaCloudTag(model) && isOllamaChatModel(model));
   return hasImages ? localOnly.filter((model) => isOllamaVisionModel(model)) : localOnly;
 }
 
@@ -140,22 +92,25 @@ export function resolveEffectiveProviderConfig(
 ): LlmConfig {
   if (llmConfig.provider !== 'auto' || providerStatuses.length === 0) return llmConfig;
   const order = Array.from(new Set([...(llmConfig.fallbackOrder || []), ...AUTO_PROVIDER_DEFAULTS]));
+  const configuredModel = llmConfig.model?.trim() ?? '';
   const supportsImages = (status: ProviderStatus) => {
     if (status.id !== 'ollamaLocal') return status.id === 'antigravityCli' || !status.id.endsWith('Cli');
     const explicitVision =
-      Boolean(llmConfig.model?.trim()) &&
-      !isOllamaCloudTag(llmConfig.model) &&
-      isOllamaVisionModel(llmConfig.model);
+      Boolean(configuredModel) &&
+      status.models.includes(configuredModel) &&
+      !isOllamaCloudTag(configuredModel) &&
+      isOllamaVisionModel(configuredModel);
     return explicitVision || filterSelectableProviderModels(status.id, status.models, true).length > 0;
   };
   const isSelectableProvider = (status: ProviderStatus) => {
     if (!status.available) return false;
-    if (status.id === 'ollamaLocal' && status.models.length > 0 && !hasImages) {
-      const explicitLocal =
-        Boolean(llmConfig.model?.trim()) &&
-        !isOllamaCloudTag(llmConfig.model) &&
-        !isOllamaEmbeddingModel(llmConfig.model);
-      if (!explicitLocal && filterSelectableProviderModels(status.id, status.models, false).length === 0) {
+    if (isOllamaProviderId(status.id) && status.models.length > 0 && (!hasImages || status.id === 'ollamaCloud')) {
+      const explicitChat =
+        Boolean(configuredModel) &&
+        status.models.includes(configuredModel) &&
+        (status.id !== 'ollamaLocal' || !isOllamaCloudTag(configuredModel)) &&
+        isOllamaChatModel(configuredModel);
+      if (!explicitChat && filterSelectableProviderModels(status.id, status.models, hasImages).length === 0) {
         return false;
       }
     }
@@ -167,7 +122,7 @@ export function resolveEffectiveProviderConfig(
   if (!selected) return llmConfig;
   const provider = selected.id as ProviderKind;
   const candidateModels = filterSelectableProviderModels(provider, selected.models, hasImages);
-  const preferredVisible = (llmConfig.visibleModels?.[provider] ?? [])
+  const preferredVisible = filterSelectableProviderModels(provider, llmConfig.visibleModels?.[provider] ?? [], hasImages)
     .map((model) => model.trim())
     .find(Boolean);
   const defaultModel =
@@ -193,11 +148,10 @@ function configuredModelFor(llmConfig: LlmConfig): string {
   if (direct) return direct;
   const provider = llmConfig.provider;
   if (provider === 'auto') return '';
-  // Rust `preferred_visible_model`은 visible_models만 보고, 비어 있으면 기본 모델을 쓴다.
-  // 탐지된 provider statuses는 실제 요청 모델이 아니므로 판별에 쓰지 않는다.
-  return (llmConfig.visibleModels?.[provider] ?? [])
-    .map((model) => model.trim())
-    .find(Boolean) ?? API_DEFAULT_MODELS[provider] ?? '';
+  const visible = isOllamaProviderId(provider)
+    ? (llmConfig.visibleModels?.[provider] ?? []).filter((model) => isOllamaChatModel(model))
+    : (llmConfig.visibleModels?.[provider] ?? []);
+  return visible.map((model) => model.trim()).find(Boolean) ?? API_DEFAULT_MODELS[provider] ?? '';
 }
 
 /**
@@ -331,10 +285,16 @@ export function resolveWorkBannerConfig(params: {
     effectiveProvider !== 'auto'
       ? providerStatuses.find((status) => status.id === effectiveProvider)?.models ?? []
       : [];
+  const fallbackCandidates =
+    effectiveProvider !== 'auto'
+      ? [...(llmConfig.visibleModels?.[effectiveProvider] ?? []), ...detectedForProvider]
+      : [];
   const configuredModel =
     directModel ||
     (effectiveProvider !== 'auto'
-      ? [...(llmConfig.visibleModels?.[effectiveProvider] ?? []), ...detectedForProvider]
+      ? (isOllamaProviderId(effectiveProvider)
+          ? fallbackCandidates.filter((model) => isOllamaChatModel(model))
+          : fallbackCandidates)
           .map((model) => model.trim())
           .find(Boolean) ??
         API_DEFAULT_MODELS[effectiveProvider] ??

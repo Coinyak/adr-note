@@ -31,6 +31,7 @@ impl<R: Fn(String)> FdaLookup<'_, R> {
             quote: format!("“{quote}”"),
             source_label: format!("{source} ({name}) ↗"),
             url,
+            abstract_text: None,
         };
         // openFDA 본문은 표와 문장이 한 줄로 이어져 문장 앞부분을 알 수 없다. 같은 라벨의 원본에서 읽고, 받지 못할 때만 쓴다.
         if let Some(set_id) = label["set_id"].as_str().map(urlencoding::encode) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { loginCodexSafe } from '../../../services/tauri/ai';
 import type { LlmConfig, ProviderStatus } from '../../../types/adr';
 import { getVisibleModelsForProvider } from '../../../utils/llmModels';
+import { formatDecisionOnlyModelError, isOllamaDecisionModel, isOllamaProviderId } from '../../../utils/ollamaModels';
 import { createSecretKeyHandlers } from './settingsUtils';
 
 interface UseAiConnectionStateOptions {
@@ -168,6 +169,10 @@ export function useAiConnectionState({
   const addProviderCustomModel = useCallback((providerId: string, model: string) => {
     const trimmed = model.trim();
     if (!trimmed) return;
+    if (isOllamaProviderId(providerId) && isOllamaDecisionModel(trimmed)) {
+      onToast(formatDecisionOnlyModelError(trimmed));
+      return;
+    }
     const current = llmConfigRef.current;
     const hasExplicitVisible = Boolean(
       current.visibleModels && Object.prototype.hasOwnProperty.call(current.visibleModels, providerId),
@@ -186,7 +191,7 @@ export function useAiConnectionState({
       customModels: { ...(current.customModels || {}), [providerId]: nextCustom },
       visibleModelModes: { ...(current.visibleModelModes || {}), [providerId]: 'manual' },
     });
-  }, []);
+  }, [onToast]);
 
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const selectableProviders = providerStatuses.filter(

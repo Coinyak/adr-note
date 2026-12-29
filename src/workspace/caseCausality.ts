@@ -3,7 +3,7 @@ import {
   extractCtcaeGradeNumber,
   formatCtcaeSummary,
 } from '../constants/ctcaeGuideline';
-import { formatKorSummary, formatNaranjoSummary } from '../domain/causalityRules';
+import { formatKorSummary, formatNaranjoSummary, isAutoEmrLabelAdvice } from '../domain/causalityRules';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -233,7 +233,7 @@ export async function applyCaseCausalityFromFacts(
         kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
         naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
         ctcae: remoteEval.ctcaeSummary || merged.evalSummary.ctcae,
-        emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
+        emrBox: remoteEval.emrLabelAdvice.trim() || (isAutoEmrLabelAdvice(merged.evalSummary.emrBox) ? '' : merged.evalSummary.emrBox),
         korItems: remoteEval.korItems?.length
           ? enrichChecklistItems(remoteEval.korItems, 'kor')
           : mergeLockedChecklistItems(buildDefaultKorItems(facts, merged), merged.evalSummary.korItems),

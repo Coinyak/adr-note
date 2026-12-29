@@ -73,7 +73,6 @@ export function applyReviewResponse(
       evalSummary: {
         ...working.evalSummary,
         ...ctcaePatch,
-        kaersBox: causality.kaersBox || working.evalSummary.kaersBox,
         emrBox: causality.emrBox || working.evalSummary.emrBox,
       },
     };

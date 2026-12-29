@@ -3,8 +3,10 @@ import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '.
 import {
   getAllCandidateModelsForProvider,
   getVisibleModelsForProvider,
+  isSelectedModelDecisionOnly,
   PROVIDER_GROUP_META,
 } from '../../../utils/llmModels';
+import { formatDecisionOnlyModelError } from '../../../utils/ollamaModels';
 import { createModelVisibilityLookup, resolveModelVisibilityItem, selectAllVisibleModels, toggleVisibleModel } from '../../../utils/modelVisibilityUi';
 import { isImeComposing } from './settingsUtils';
 import { CustomApiSection } from './CustomApiSection';
@@ -403,6 +405,11 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
             />
           </div>
         </div>
+        {isSelectedModelDecisionOnly(llmConfig.provider, llmConfig.model) && (
+          <div role="alert" style={{ fontSize: 11.5, color: 'var(--red)', background: 'var(--red-bg)', padding: '6px 8px', borderRadius: 6, marginBottom: 8 }}>
+            {formatDecisionOnlyModelError(llmConfig.model)}
+          </div>
+        )}
         <div className="two-col">
           {apiKeyFields.map((field) => (
             <div key={field.providerId} className="key-row">

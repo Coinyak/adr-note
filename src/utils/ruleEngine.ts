@@ -3,6 +3,7 @@ import type { AdrCase, KopsWarning, MetaField, PolicyMode, ReportConfig, Writing
 import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { isCompoundLabUnitAt } from '../domain/verification/numericUnits';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
 import { resolveToolMentionPolicy } from '../domain/governance/toolMentionPolicy';
 import { maskProtectedText } from './protectedText';
@@ -306,13 +307,26 @@ export function applySafeAbbrText(text: string, orig: string, safe: string): str
       const re = new RegExp(`(?<![A-Za-z0-9.])${escaped}(?![/A-Za-z0-9])`, 'g');
       return text.replace(re, safe);
     }
+    const leadingUnitMatch = orig.match(/^\.\d+\s*(mg|g|mL|mcg|µg)$/i);
     const re = new RegExp(`(^|[^\\d.])${escaped}(?![/A-Za-z0-9])`, 'g');
-    return text.replace(re, `$1${safe}`);
+    if (!leadingUnitMatch) return text.replace(re, `$1${safe}`);
+    const unitLen = leadingUnitMatch[1].length;
+    return text.replace(re, (match, prefix: string, offset: number) =>
+      isCompoundLabUnitAt(text, offset + match.length - unitLen) ? match : `${prefix}${safe}`,
+    );
   }
   if (/^q\.?(?:o\.?)?d\.?$/i.test(orig)) {
     const suffix = orig.endsWith('.') ? '(?![A-Za-z0-9])' : '(?![A-Za-z0-9.])';
     const re = new RegExp(`(?<![A-Za-z0-9.])${escaped}${suffix}`, 'g');
     return text.replace(re, safe);
+  }
+  const trailingZeroMatch = orig.match(/^\d+\.0\s*(mg|g|mL|mcg|µg)$/i);
+  if (trailingZeroMatch) {
+    const unitLen = trailingZeroMatch[1].length;
+    const re = new RegExp(`(?<![A-Za-z0-9.])${escaped}(?![/A-Za-z0-9])`, 'g');
+    return text.replace(re, (match, offset: number) =>
+      isCompoundLabUnitAt(text, offset + match.length - unitLen) ? match : safe,
+    );
   }
   const startsWord = /^[A-Za-z0-9]/.test(orig);
   const endsWord = /[A-Za-z0-9]$/.test(orig);
@@ -350,11 +364,19 @@ export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {
     { re: /\bMgSO4\b/g, fn: () => addWarn('MgSO4', 'Magnesium sulfate', 'KOPS·ISMP 혼동약어 "MgSO4" → MSO4와 오인 위험') },
     {
       re: /\b(\d+)\.0\s*(mg|g|mL|mcg|µg)\b/gi,
-      fn: (m) => addWarn(m[0], `${m[1]}${m[2]}`, '소수점 뒤 불필요한 영(.0) → 소수점 미인지 시 10배 과량 오인'),
+      fn: (m) => {
+        const unitStart = m.index + m[0].length - m[2].length;
+        if (isCompoundLabUnitAt(text, unitStart)) return;
+        addWarn(m[0], `${m[1]}${m[2]}`, '소수점 뒤 불필요한 영(.0) → 소수점 미인지 시 10배 과량 오인');
+      },
     },
     {
-      re: /(^|[^\d.])\.(\d+\s*(?:mg|g|mL|mcg|µg))\b/gi,
-      fn: (m) => addWarn(`.${m[2]}`, `0.${m[2]}`, '선행 영 누락(.5 등) → 소수점 미인지 시 10배 과량 오인'),
+      re: /(^|[^\d.])\.(\d+\s*(mg|g|mL|mcg|µg))\b/gi,
+      fn: (m) => {
+        const unitStart = m.index + m[0].length - m[3].length;
+        if (isCompoundLabUnitAt(text, unitStart)) return;
+        addWarn(`.${m[2]}`, `0.${m[2]}`, '선행 영 누락(.5 등) → 소수점 미인지 시 10배 과량 오인');
+      },
     },
   ];
   rules.forEach((r) => {

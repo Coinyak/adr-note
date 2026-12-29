@@ -382,4 +382,103 @@ describe('AI 자동 전환', () => {
     expect(geminiAttempt?.systemPrompt).toContain(appHint);
     expect(geminiAttempt?.inject).toBe(true);
   });
+
+  test('저장된 의사결정 전용 모델(clef:27b)은 다른 공급자로 몰래 전환하지 않고 안내와 함께 즉시 중단한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const gate = vi.fn(async () => ({ proceed: true }));
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'detect_providers_cmd') return [openai];
+      throw new Error(`unexpected invoke: ${cmd}`);
+    });
+
+    for (const provider of ['ollamaCloud', 'ollamaLocal'] as const) {
+      const result = await sendLlmChatSafe({
+        ...request,
+        config: { ...config, provider, model: 'clef:27b' },
+        authorizeAttempt: gate,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok && !result.offlinePreview) {
+        expect(result.error).toContain('의사결정 전용');
+        expect(result.error).toContain('clef:27b');
+        expect(result.error).toContain('400');
+      }
+    }
+    expect(gate).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  test('이름으로 못 거른 의사결정 전용 모델의 HTTP 400은 재시도·전환하지 않고, auto는 이를 건너뛴다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') return [
+        { id: 'ollamaCloud', available: true, models: ['clef:27b'] },
+        openai,
+      ];
+      if (args.request.config.provider === 'ollamaCloud') {
+        throw 'Ollama 오류 (400): router-x:latest is a decision model and only supports /v1/systemone';
+      }
+      return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
+    });
+
+    const explicit = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'ollamaCloud', model: 'router-x:latest' },
+    });
+    expect(explicit.ok).toBe(false);
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(1);
+
+    mockInvoke.mockClear();
+    const auto = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'auto', model: 'old-api-model' },
+    });
+    expect(auto.ok).toBe(true);
+    expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'send_llm_chat_cmd')?.[1].request.config).toMatchObject({
+      provider: 'openAiApi',
+      model: 'gpt-6.2-sol',
+    });
+  });
+
+  test('DeepSeek가 두 번 일시 실패하면 후보의 clef:27b와 clef-2를 건너뛰고 지원되는 채팅 모델로 재시도한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const attemptedModels: string[] = [];
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [{
+          id: 'ollamaCloud',
+          available: true,
+          models: ['deepseek-v3.2', 'clef:27b', 'clef-2:35b-a3b', 'gemma4:31b'],
+        }];
+      }
+      const model = args.request.config.model as string;
+      attemptedModels.push(model);
+      if (model === 'deepseek-v3.2') {
+        throw 'Ollama 오류 (503): service unavailable';
+      }
+      return { reply: '폴백 채팅 응답', providerUsed: 'OllamaCloud', modelUsed: model, phiMasked: true };
+    });
+
+    const res = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'ollamaCloud', model: 'deepseek-v3.2' },
+    });
+    expect(res.ok).toBe(true);
+    expect(attemptedModels).toEqual(['deepseek-v3.2', 'deepseek-v3.2', 'gemma4:31b']);
+    if (res.ok) expect(res.data.modelUsed).toBe('gemma4:31b');
+  });
+
+  test('명시적 로컬 :cloud 태그 선택과 클라우드 외부 판정을 유지한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const attempts: Array<{ provider: string; model: string; external: boolean }> = [];
+    mockInvoke.mockResolvedValue({ reply: '클라우드 응답', providerUsed: 'OllamaLocal', phiMasked: true });
+
+    const res = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'ollamaLocal', model: 'gemma4:31b:cloud' },
+      onAttempt: (attempt) => attempts.push({ provider: attempt.provider, model: attempt.model, external: attempt.external }),
+    });
+    expect(res.ok).toBe(true);
+    expect(attempts).toEqual([{ provider: 'ollamaLocal', model: 'gemma4:31b:cloud', external: true }]);
+  });
 });

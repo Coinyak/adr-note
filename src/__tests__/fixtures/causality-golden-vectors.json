@@ -3,7 +3,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "insufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Unlikely",
       "korItem1Score": 0,
       "korItem1State": "na",
@@ -41,7 +41,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "partial_temporal_gap",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 0,
       "korItem1State": "na",
@@ -79,7 +79,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "partial_temporal_gap",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 0,
       "korItem1State": "na",
@@ -117,7 +117,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Unlikely",
       "korItem1Score": -3,
       "korItem1State": "no",
@@ -155,7 +155,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Unlikely",
       "korItem1Score": -3,
       "korItem1State": "no",
@@ -193,7 +193,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Certain",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -231,7 +231,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Possible",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -269,7 +269,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Certain",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -307,7 +307,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Possible",
       "korItem1Score": -3,
       "korItem1State": "no",
@@ -345,7 +345,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -383,7 +383,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Certain",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -459,7 +459,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE G3 · 중대성(SAE) 검토",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Certain",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -497,7 +497,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Possible",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -535,7 +535,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -573,7 +573,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -611,7 +611,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Unlikely",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -649,7 +649,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -725,7 +725,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "insufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Possible",
       "korItem1Score": 0,
       "korItem1State": "na",
@@ -763,7 +763,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "insufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Unlikely",
       "korItem1Score": 0,
       "korItem1State": "na",
@@ -801,7 +801,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 중대성(SAE) 검토",
       "dataSufficiency": "sufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Possible",
       "korItem1Score": 3,
       "korItem1State": "ok",
@@ -877,7 +877,7 @@
     "expected": {
       "ctcaeSummary": "CTCAE 미평가 · 비중대",
       "dataSufficiency": "insufficient",
-      "emrLabelAdvice": "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단",
+      "emrLabelAdvice": "",
       "korGrade": "Probable",
       "korItem1Score": 0,
       "korItem1State": "na",

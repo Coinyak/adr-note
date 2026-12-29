@@ -5,8 +5,7 @@ mod markup;
 mod section;
 
 use super::strip_korean_salts;
-use section::plain_lines;
-pub(super) use section::plain_lines_with_cells;
+pub(super) use section::{plain_lines, plain_lines_with_cells};
 pub use section::slice_adverse_reactions_from_doc;
 
 /// 식약처 API·허가사항 HTML에서 자주 나오는 엔티티를 일반 텍스트로 되돌린다.

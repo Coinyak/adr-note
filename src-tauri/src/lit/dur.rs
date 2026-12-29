@@ -1,3 +1,4 @@
+use super::dur_ingredient::IngredientDur;
 use super::mfds_match::extract_strength_token;
 use super::{
     decode_html_entities, drug_dict, resolve_english_ingredients, strip_korean_salts, LiteratureItem,
@@ -59,30 +60,82 @@ fn is_asked_product(item: &serde_json::Value, item_name: &str, asked_name: &str)
         .any(|name| !name.is_empty() && (asked_name.contains(&name) || name.starts_with(asked_name)))
 }
 
-/// 병용금기는 한 품목에 수백 건이 등록되어 첫 100건만 읽으면 상대 약을 놓친다(조코정 550건에서 클래리트로마이신은 100건 뒤).
-/// 느린 회선에서도 첫 응답은 받도록 100건을 먼저 읽고, 거기 없을 때만 500건씩 이어 읽는다.
-/// 성분명으로 물어 수만 건이 나오면 앞의 2,000건까지만 읽는다.
+/// 품목정보에서 이 약의 주의 항목을 찾고, 비어 있는 한도와 병용금기는 성분정보에서 채운다.
+/// 성분정보를 신청하지 않은 사용자는 품목정보만으로 찾는다. 병용금기는 한 품목에 수백 건이 등록되어 첫 100건에 상대 약이
+/// 없으면 500건씩 2,000건까지 이어 읽는다(조코정 550건에서 클래리트로마이신은 100건 뒤).
 pub(super) async fn fetch_mfds_dur_items(
-    client: &reqwest::Client,
+    ingredient: &IngredientDur<'_>,
     page_url: impl Fn(u64, u64) -> String,
     drug_name: &str,
     partner: Option<&str>,
     kind_label: &str,
 ) -> Vec<LiteratureItem> {
+    fetch_mfds_dur_items_with(
+        ingredient,
+        page_url,
+        drug_name,
+        partner,
+        kind_label,
+        |product, partner_names| async move {
+            ingredient.contraindicated(&product, &partner_names).await
+        },
+    )
+    .await
+}
+
+async fn fetch_mfds_dur_items_with<F, Fut>(
+    ingredient: &IngredientDur<'_>,
+    page_url: impl Fn(u64, u64) -> String,
+    drug_name: &str,
+    partner: Option<&str>,
+    kind_label: &str,
+    mut lookup_contraindicated: F,
+) -> Vec<LiteratureItem>
+where
+    F: FnMut(serde_json::Value, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<serde_json::Value>>>,
+{
+    let mut tried_ingr_codes: Vec<String> = Vec::new();
     for (rows, page) in [(100, 1), (500, 1), (500, 2), (500, 3), (500, 4)] {
-        let request = client.get(page_url(rows, page)).timeout(std::time::Duration::from_secs(15)).send();
+        let request = ingredient.client.get(page_url(rows, page)).timeout(std::time::Duration::from_secs(15)).send();
         let Ok(response) = request.await.and_then(reqwest::Response::error_for_status) else { break };
-        let Ok(json) = response.json::<serde_json::Value>().await else { break };
+        let Ok(mut json) = response.json::<serde_json::Value>().await else { break };
+        let total = json["body"]["totalCount"].as_u64().unwrap_or(0);
+        let asked = asked_name(drug_name);
+        if let Some(products) = json["body"]["items"].as_array_mut() {
+            products.retain(|item| is_asked_product(item, item["ITEM_NAME"].as_str().unwrap_or(""), &asked));
+            ingredient.fill_limits(products, kind_label).await;
+        }
         let found = parse_mfds_dur_items(&json, drug_name, partner, kind_label);
         if !found.is_empty() {
             return found;
         }
         // 노인주의·용량주의는 같은 품목의 함량 차이뿐이라 첫 쪽이면 충분하다.
-        if kind_label != "병용금기" || rows * page >= json["body"]["totalCount"].as_u64().unwrap_or(0) {
+        if kind_label != "병용금기" || rows * page >= total {
             break;
+        }
+        if let Some(product) = json["body"]["items"].get(0).filter(|_| page == 1) {
+            let ingr_code = product["INGR_CODE"].as_str().unwrap_or("").trim().to_string();
+            if !tried_ingr_codes.contains(&ingr_code) {
+                tried_ingr_codes.push(ingr_code);
+                let partner_names = partner.map(partner_match_tokens).unwrap_or_default();
+                if let Some(matched_rows) = lookup_contraindicated(product.clone(), partner_names).await {
+                    let json = serde_json::json!({ "body": { "items": matched_rows } });
+                    let found = parse_mfds_dur_items(&json, drug_name, partner, kind_label);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+            }
         }
     }
     Vec::new()
+}
+
+/// 함량·성분명을 뺀 제품 이름.
+fn asked_name(drug_name: &str) -> String {
+    let clean = strip_korean_salts(drug_name);
+    clean.split(|c: char| c.is_whitespace() || c == '(').next().unwrap_or("").to_lowercase()
 }
 
 /// 식약처 DUR API 응답 JSON에서 병용금기·노인주의·용량주의 근거 항목을 모두 추출한다(중복 제거, 항목당 최대 5건).
@@ -98,7 +151,7 @@ fn parse_mfds_dur_items(
     let partner_tokens = partner.map(partner_match_tokens).unwrap_or_default();
     let clean_q = strip_korean_salts(drug_name);
     let q = clean_q.split_whitespace().next().unwrap_or(drug_name).trim();
-    let asked_name = q.split('(').next().unwrap_or(q).to_lowercase();
+    let asked_name = asked_name(drug_name);
     // 같은 문구가 함량마다 반복되므로 요청한 함량의 품목을 앞에 두고 한 번만 싣는다.
     let asked_strength = extract_strength_token(drug_name);
     let mut items: Vec<&serde_json::Value> = items.iter().collect();
@@ -166,6 +219,7 @@ fn parse_mfds_dur_items(
             quote: quote.chars().take(420).collect(),
             source_label: format!("식약처 DUR · {kind_label} ↗"),
             url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+            abstract_text: None,
         });
         if results.len() >= 5 {
             break;
@@ -174,6 +228,9 @@ fn parse_mfds_dur_items(
 
     results
 }
+
+#[cfg(test)]
+mod pagination_tests;
 
 #[cfg(test)]
 mod tests {

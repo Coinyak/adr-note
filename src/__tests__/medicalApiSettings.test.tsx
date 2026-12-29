@@ -1,220 +1,94 @@
-import { StrictMode } from 'react';
-import { type MfdsApiCheckItem } from '../services/tauri/settings';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, type ComponentProps } from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MedicalApiSettings } from '../components/MedicalApiSettings';
+import { MFDS_APPLY_PURPOSE, MFDS_SERVICES } from '../domain/mfdsServices';
+import type { MfdsApiCheckItem } from '../services/tauri/settings';
 
+const field = (connected: boolean) => ({ value: '', setValue: vi.fn(), connected });
+const results = (failed: Record<string, string> = {}): MfdsApiCheckItem[] => MFDS_SERVICES.map(({ id, label }) => ({
+  id, label, service: 'SyntheticService', ok: !failed[id], status: failed[id] ?? '정상 확인됨 ✓', detail: '',
+}));
+const settings = (over: Partial<ComponentProps<typeof MedicalApiSettings>> = {}) => (
+  <MedicalApiSettings
+    dataGoKr={field(true)} openFda={field(false)} ncbi={field(false)}
+    saveKey={vi.fn(async () => {})}
+    removeKey={vi.fn(async (_name: string, _message: string, afterRemove: () => Promise<void>) => { await afterRemove(); })}
+    refreshStatus={vi.fn(async () => {})}
+    {...over}
+  />
+);
+const card = () => screen.getByTestId('mfds-api-card');
+const applyLinks = () => within(card()).queryAllByRole('link', { name: /활용신청/ });
+const steps = () => within(card()).getByText(/신청 방법/).closest('details');
 
-describe('MedicalApiSettings', () => {
-  it('shows saved/active API summary and MFDS 3-service status list', () => {
-    render(
-      <MedicalApiSettings
-        dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-        openFda={{ value: '', setValue: vi.fn(), connected: false }}
-        ncbi={{ value: '', setValue: vi.fn(), connected: true }}
-        saveKey={vi.fn(async () => {})}
-        removeKey={vi.fn(async () => {})}
-        refreshStatus={vi.fn(async () => {})}
-      />,
-    );
+describe('의학 API 설정', () => {
+  it('키가 없으면 서비스마다 얻는 것과 신청 페이지, 신청 방법을 보여 준다', async () => {
+    const check = vi.fn(async () => results());
+    render(settings({ dataGoKr: field(false), onCheckMfdsApis: check }));
+    expect(card()).toHaveTextContent('키 미입력');
+    expect(card()).toHaveTextContent('1일 최대용량 · 최대 투여기간 · 성분별 병용금기');
+    expect(applyLinks().map((link) => link.getAttribute('href'))).toEqual(MFDS_SERVICES.map(({ applyUrl }) => applyUrl));
+    expect(steps()).toHaveAttribute('open');
+    expect(check).not.toHaveBeenCalled();
 
-    const summary = screen.getByTestId('saved-medical-apis-summary');
-    expect(summary).toHaveTextContent('식약처 data.go.kr · 키 저장됨');
-    expect(summary).toHaveTextContent('FDA openFDA · 기본 연결');
-    expect(summary).toHaveTextContent('NCBI PubMed · 키 저장됨');
-    expect(summary).toHaveTextContent('NLM RxNorm · 기본 활성');
-    expect(summary).toHaveTextContent('NLM DailyMed · 기본 활성');
-
-    const list = screen.getByTestId('mfds-service-status-list');
-    expect(list).toHaveTextContent('의약품 제품 허가정보 (v08)');
-    expect(list).toHaveTextContent('의약품개요정보 (e약은요)');
-    expect(list).toHaveTextContent('DUR 품목정보 (병용·노인·용량주의)');
-    expect(list).toHaveTextContent('키 저장됨 · 미점검');
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    fireEvent.click(within(card()).getByRole('button', { name: '복사' }));
+    expect(await within(card()).findByRole('button', { name: '복사됨' })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(MFDS_APPLY_PURPOSE);
+    vi.unstubAllGlobals();
   });
 
-  it('runs MFDS 3-service connection check and displays per-API results without exposing keys', async () => {
-    const onCheckMfdsApis = vi.fn(async () => [
-      {
-        id: 'perm_v08',
-        label: '의약품 제품 허가정보 (v08)',
-        service: 'DrugPrdtPrmsnInfoService08',
-        ok: true,
-        status: '정상 확인됨 ✓',
-        detail: '정상 응답 확인',
-      },
-      {
-        id: 'easy_drug',
-        label: '의약품개요정보 (e약은요)',
-        service: 'DrbEasyDrugInfoService',
-        ok: true,
-        status: '정상 확인됨 ✓',
-        detail: '정상 응답 확인',
-      },
-      {
-        id: 'dur',
-        label: 'DUR 품목정보 (병용·노인·용량주의)',
-        service: 'DURPrdlstInfoService03',
-        ok: false,
-        status: '미신청 · 권한 없음',
-        detail: '포털에서 해당 API 활용신청 상태를 확인하세요.',
-      },
-    ]);
+  it('키가 있으면 화면을 열 때 확인하고, 모두 되면 신청 안내를 접는다', async () => {
+    render(<StrictMode>{settings({ onCheckMfdsApis: vi.fn(async () => results()) })}</StrictMode>);
+    expect(await screen.findByText('4개 중 4개 사용 중')).toBeInTheDocument();
+    expect(applyLinks()).toEqual([]);
+    expect(steps()).not.toHaveAttribute('open');
+    expect(card()).not.toHaveTextContent('SyntheticService');
+  });
 
-    render(
-      <MedicalApiSettings
-        dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-        openFda={{ value: '', setValue: vi.fn(), connected: false }}
-        ncbi={{ value: '', setValue: vi.fn(), connected: false }}
-        saveKey={vi.fn(async () => {})}
-        removeKey={vi.fn(async () => {})}
-        refreshStatus={vi.fn(async () => {})}
-        onCheckMfdsApis={onCheckMfdsApis}
-      />,
-    );
-
+  it('신청하지 않은 서비스에만 신청 단추를 보이고, 신청한 뒤 다시 확인할 수 있다', async () => {
+    const check = vi.fn(async () => results()).mockResolvedValueOnce(results({ dur_ingredient: '미신청 · 권한 없음', dur: '일일 호출 한도 초과' }));
+    render(settings({ onCheckMfdsApis: check }));
+    expect(await screen.findByText('4개 중 2개 사용 중')).toBeInTheDocument();
+    expect(applyLinks().map((link) => link.getAttribute('aria-label'))).toEqual(['DUR 성분정보 활용신청']);
+    expect(card()).toHaveTextContent('일일 호출 한도 초과');
+    expect(steps()).toHaveAttribute('open');
+    expect(steps()).toHaveTextContent('키를 다시 넣지 않아도 됩니다');
     fireEvent.click(screen.getByRole('button', { name: '연결 확인' }));
-    await waitFor(() => expect(onCheckMfdsApis).toHaveBeenCalledTimes(1));
-
-    const list = screen.getByTestId('mfds-service-status-list');
-    expect(list).toHaveTextContent('정상 확인됨 ✓');
-    expect(list).toHaveTextContent('미신청 · 권한 없음');
+    expect(await screen.findByText('4개 중 4개 사용 중')).toBeInTheDocument();
   });
 
-  it('keeps MFDS check results working after a StrictMode effect replay', async () => {
-    const onCheckMfdsApis = vi.fn(async () => [
-      {
-        id: 'perm_v08',
-        label: '의약품 제품 허가정보 (v08)',
-        service: 'DrugPrdtPrmsnInfoService08',
-        ok: true,
-        status: '정상 확인됨 ✓',
-        detail: '정상 응답 확인',
-      },
-    ]);
-
-    render(
-      <StrictMode>
-        <MedicalApiSettings
-          dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-          openFda={{ value: '', setValue: vi.fn(), connected: false }}
-          ncbi={{ value: '', setValue: vi.fn(), connected: false }}
-          saveKey={vi.fn(async () => {})}
-          removeKey={vi.fn(async () => {})}
-          refreshStatus={vi.fn(async () => {})}
-          onCheckMfdsApis={onCheckMfdsApis}
-        />
-      </StrictMode>,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '연결 확인' }));
-    await waitFor(() => expect(onCheckMfdsApis).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(screen.getByTestId('mfds-service-status-list')).toHaveTextContent('정상 확인됨 ✓'),
-    );
+  it('확인에 실패하면 점검 실패로 알린다', async () => {
+    render(settings({ onCheckMfdsApis: vi.fn(async () => { throw new Error('offline'); }) }));
+    expect(await screen.findByText('4개 중 0개 사용 중')).toBeInTheDocument();
+    expect(screen.getAllByText('점검 실패')).toHaveLength(4);
+    expect(applyLinks()).toEqual([]);
   });
 
-  it('hides internal service identifiers from visible text and keeps them in tooltips', () => {
-    render(
-      <MedicalApiSettings
-        dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-        openFda={{ value: '', setValue: vi.fn(), connected: false }}
-        ncbi={{ value: '', setValue: vi.fn(), connected: false }}
-        saveKey={vi.fn(async () => {})}
-        removeKey={vi.fn(async () => {})}
-        refreshStatus={vi.fn(async () => {})}
-      />,
-    );
-
-    const list = screen.getByTestId('mfds-service-status-list');
-    for (const service of [
-      'DrugPrdtPrmsnInfoService08',
-      'DrbEasyDrugInfoService',
-      'DURPrdlstInfoService03',
-    ]) {
-      expect(list).not.toHaveTextContent(service);
-      expect(list.querySelector(`[title*="${service}"]`)).not.toBeNull();
-    }
-    expect(screen.getByText('의약품 제품 허가정보 (v08)').closest('[title]')).toHaveAttribute(
-      'title',
-      expect.stringContaining('DrugPrdtPrmsnInfoService08'),
-    );
-  });
-
-  it('ignores a late MFDS check response after the key is removed', async () => {
-    let resolveCheck: (items: MfdsApiCheckItem[]) => void = () => {};
-    const onCheckMfdsApis = vi.fn(
-      () =>
-        new Promise<MfdsApiCheckItem[]>((resolve) => {
-          resolveCheck = resolve;
-        }),
-    );
-    const removeKey = vi.fn(
-      async (_name: string, _message: string, afterRemove: () => Promise<void>) => {
-        await afterRemove();
-      },
-    );
-
-    render(
-      <MedicalApiSettings
-        dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-        openFda={{ value: '', setValue: vi.fn(), connected: false }}
-        ncbi={{ value: '', setValue: vi.fn(), connected: false }}
-        saveKey={vi.fn(async () => {})}
-        removeKey={removeKey}
-        refreshStatus={vi.fn(async () => {})}
-        onCheckMfdsApis={onCheckMfdsApis}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '연결 확인' }));
-    await waitFor(() => expect(onCheckMfdsApis).toHaveBeenCalledTimes(1));
-
+  it('키를 해제하거나 화면을 떠난 뒤에 온 결과는 버린다', async () => {
+    let resolve: (items: MfdsApiCheckItem[]) => void = () => {};
+    const check = vi.fn(() => new Promise<MfdsApiCheckItem[]>((done) => { resolve = done; }));
+    const view = render(settings({ onCheckMfdsApis: check }));
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: '해제' }));
-    await waitFor(() => expect(removeKey).toHaveBeenCalledTimes(1));
-
-    resolveCheck([
-      {
-        id: 'perm_v08',
-        label: '의약품 제품 허가정보 (v08)',
-        service: 'DrugPrdtPrmsnInfoService08',
-        ok: true,
-        status: '정상 확인됨 ✓',
-        detail: '정상 응답 확인',
-      },
-    ]);
-
-    await waitFor(() =>
-      expect(screen.getByTestId('mfds-service-status-list')).not.toHaveTextContent(
-        '정상 확인됨',
-      ),
-    );
+    await waitFor(() => expect(card()).toHaveTextContent('키 저장됨'));
+    resolve(results());
+    await Promise.resolve();
+    expect(card()).not.toHaveTextContent('사용 중');
+    view.unmount();
+    resolve(results());
   });
 
-  it('does not update state when a check resolves after unmount', async () => {
-    let resolveCheck: (items: MfdsApiCheckItem[]) => void = () => {};
-    const onCheckMfdsApis = vi.fn(
-      () =>
-        new Promise<MfdsApiCheckItem[]>((resolve) => {
-          resolveCheck = resolve;
-        }),
-    );
-    const view = render(
-      <MedicalApiSettings
-        dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
-        openFda={{ value: '', setValue: vi.fn(), connected: false }}
-        ncbi={{ value: '', setValue: vi.fn(), connected: false }}
-        saveKey={vi.fn(async () => {})}
-        removeKey={vi.fn(async () => {})}
-        refreshStatus={vi.fn(async () => {})}
-        onCheckMfdsApis={onCheckMfdsApis}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '연결 확인' }));
-    await waitFor(() => expect(onCheckMfdsApis).toHaveBeenCalledTimes(1));
-    view.unmount();
-    resolveCheck([]);
-    await Promise.resolve();
-    expect(onCheckMfdsApis).toHaveBeenCalledTimes(1);
+  it('신청 없이 쓰는 자료를 알리고, 선택 키는 접어 둔다', () => {
+    const saveKey = vi.fn(async () => {});
+    render(settings({ ncbi: { ...field(true), value: 'synthetic' }, saveKey }));
+    const open = screen.getByTestId('open-medical-sources');
+    for (const text of ['PubMed', '초록', 'LiverTox', 'DailyMed', '신청 없이 쓰는 자료']) expect(open).toHaveTextContent(text);
+    expect(within(open).getByText(/조회 한도를 늘리는 키/).closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(within(open).getByRole('button', { name: 'NCBI PubMed 키 저장', hidden: true }));
+    expect(saveKey).toHaveBeenCalledWith('ncbi_pubmed_api_key', 'synthetic', expect.any(Function), 'NCBI PubMed API 키를 저장했습니다.', expect.any(Function));
+    expect(within(open).getAllByRole('button', { name: /키 해제/, hidden: true })).toHaveLength(1);
   });
 });

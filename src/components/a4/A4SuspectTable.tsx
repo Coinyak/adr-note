@@ -1,9 +1,10 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_DRUG_ACTIONS, KAERS_RECHALLENGE_OPTS, kpicUrl } from '../../constants/kaers';
-import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { lltText } from '../../utils/lltNames';
+import { formatDateInputValue } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
-import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+import { LltCellInput, WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4SuspectTableProps {
   curCase: AdrCase;
@@ -34,7 +35,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table" style={{ minWidth: 640 }}>
+              <table className="a4-tight-tbl drug-table" style={{ minWidth: 760 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
@@ -43,7 +44,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                     <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
                     <th style={{ width: 86 }}>시작일</th>
                     <th style={{ width: 86 }}>종료일</th>
-                    <th style={{ width: '13%' }}>투여 목적</th>
+                    <th style={{ width: 112 }}>투여 목적</th>
                     <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
                     <th style={{ width: '15%' }}>재투여 여부</th>
                     <th style={{ width: 20 }} />
@@ -79,18 +80,14 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                             }));
                           }}
                         />
-                        {kpicTarget && (
-                          <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
-                            약학정보원 ↗
-                          </a>
-                        )}
-                        {r.evidenceSpans && r.evidenceSpans.length > 0 && (
-                          <div className="span-evidence-list">
-                            {r.evidenceSpans.map((ref, refIdx) => (
-                              <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
-                            ))}
-                          </div>
-                        )}
+                        <div className="cell-links no-print">
+                          {kpicTarget && (
+                            <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                              약학정보원
+                            </a>
+                          )}
+                          <SpanEvidenceChip spans={r.evidenceSpans} onClick={onOpenSpan} />
+                        </div>
                       </td>
                       <td data-label="용량">
                         <WrappedCellInput
@@ -171,20 +168,18 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                         ) : null}
                       </td>
                       <td data-label="투여 목적">
-                        <WrappedCellInput
+                        <LltCellInput
 
                           aria-label={`의심약 투여 목적 ${i + 1}`}
                           className="cell-inp cell-inp-bold"
                           placeholder="투여 목적 입력"
                           value={isPlaceholderText(r.indication) ? '' : r.indication}
+                          llt={lltText(curCase, r.indication, r.meddraCode)}
                           onChange={(e) => {
                             const v = e.target.value;
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v, ...(v.trim() !== x.indication.trim() ? { meddraCode: '' } : {}) } : x)) }));
                           }}
                         />
-                        {r.meddraCode && (
-                          <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
-                        )}
                       </td>
                       <td data-label="투여 조치">
                         <WrappedCellSelect

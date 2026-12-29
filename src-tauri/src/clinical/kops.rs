@@ -12,8 +12,28 @@ static RE_MSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMSO4\b").unwra
 static RE_MGSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMgSO4\b").unwrap());
 static RE_TRAILING_ZERO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b([0-9]+)\.0\s*(mg|g|ml|mcg|µg)\b").unwrap());
+static RE_COMPOUND_LAB_UNIT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:(?:mc|[fpnumµμ])?(?:g|mol)|[mnpuµμ]?Eq|m?Osm|(?:mc|[kmuµμ])?(?:IU|U)|[numµμ]?kat)[^\S\r\n\t]*/[^\S\r\n\t]*(?:[dmuµμ]?L|mm[3³])",
+    )
+    .unwrap()
+});
 static RE_LEADING_DOT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.([0-9]+\s*(?:mg|g|ml|mcg|µg))\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.([0-9]+\s*(mg|g|ml|mcg|µg))\b").unwrap());
+
+/// `numericUnits.ts`의 공용 분수형 검사·농도 단위 경계와 같은 규칙으로 `1.0 mg/dL`, `.5 mg/dL` 등을 용량에서 제외한다.
+fn is_compound_lab_unit_at(text: &str, unit_start: usize) -> bool {
+    let Some(slice) = text.get(unit_start..) else {
+        return false;
+    };
+    let Some(m) = RE_COMPOUND_LAB_UNIT.find(slice) else {
+        return false;
+    };
+    slice[m.end()..]
+        .chars()
+        .next()
+        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +131,11 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
     }
 
     for caps in RE_TRAILING_ZERO.captures_iter(text) {
+        if let Some(unit) = caps.get(2) {
+            if is_compound_lab_unit_at(text, unit.start()) {
+                continue;
+            }
+        }
         let full = caps[0].to_string();
         let safe = format!("{}{}", &caps[1], &caps[2]);
         push_unique(
@@ -122,24 +147,33 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
         );
     }
 
-    for m in RE_LEADING_DOT.find_iter(text) {
-        let before_ok = m.start() == 0
-            || !text[..m.start()]
+    for caps in RE_LEADING_DOT.captures_iter(text) {
+        let Some(whole) = caps.get(0) else {
+            continue;
+        };
+        let before_ok = whole.start() == 0
+            || !text[..whole.start()]
                 .chars()
                 .next_back()
                 .map(|c| c.is_ascii_digit() || c == '.')
                 .unwrap_or(false);
-        if before_ok {
-            let full = m.as_str().to_string();
-            let safe = format!("0{full}");
-            push_unique(
-                &mut warns,
-                &mut seen,
-                full,
-                safe,
-                "선행 영 누락(.5 등) → 소수점 미인지 시 10배 과량 오인",
-            );
+        if !before_ok {
+            continue;
         }
+        if let Some(unit) = caps.get(2) {
+            if is_compound_lab_unit_at(text, unit.start()) {
+                continue;
+            }
+        }
+        let full = whole.as_str().to_string();
+        let safe = format!("0{full}");
+        push_unique(
+            &mut warns,
+            &mut seen,
+            full,
+            safe,
+            "선행 영 누락(.5 등) → 소수점 미인지 시 10배 과량 오인",
+        );
     }
 
     warns
@@ -187,5 +221,21 @@ mod tests {
         let double_dot = detect_forbidden_abbrs("q.d..SC q.o.d..SC q.d/PRN");
         let dd_origs: Vec<&str> = double_dot.iter().map(|w| w.orig.as_str()).collect();
         assert_eq!(dd_origs, vec!["q.d.", "q.d", "q.o.d."]);
+    }
+
+    #[test]
+    fn ignores_lab_concentration_units_while_keeping_real_doses_and_qd() {
+        let labs = "Cr 1.0 mg/dL, Cr 1.0 mg / dL, Cr 1.0mg/dL, Cr .5 mg/dL, Cr .5 mg / dL, Cr .5mg/dL, Hb 12.0 g/dL, Level 5.0 mcg/mL, Level .25 mcg/mL, Conc 2.0 mg/L, 1.0 µg/mL";
+        assert!(detect_forbidden_abbrs(labs).is_empty(), "unexpected lab warnings: {:?}", detect_forbidden_abbrs(labs));
+
+        let mixed = "Cr 1.0 mg/dL, Cr .5 mg/dL 및 Morphine 1.0 mg QD, 1.0 mg/kg, 1.0 mg/day, 1.0 mg\n/ dL, Digoxin .5 mg";
+        let warns = detect_forbidden_abbrs(mixed);
+        let origs: Vec<&str> = warns.iter().map(|w| w.orig.as_str()).collect();
+        assert_eq!(origs, vec!["QD", "1.0 mg", ".5 mg"]);
+        assert_eq!(warns.iter().find(|w| w.orig == "1.0 mg").unwrap().safe, "1mg");
+        assert_eq!(warns.iter().find(|w| w.orig == ".5 mg").unwrap().safe, "0.5 mg");
+
+        let only_weight_dose = detect_forbidden_abbrs("약 1.0 mg/kg");
+        assert_eq!(only_weight_dose.iter().map(|w| w.orig.as_str()).collect::<Vec<_>>(), vec!["1.0 mg"]);
     }
 }

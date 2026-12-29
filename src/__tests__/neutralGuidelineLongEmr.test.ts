@@ -238,7 +238,7 @@ describe('Phase 0C — Tier 1 guideline fidelity, Exoskeleton verification, V2~V
     const strict = evaluateFactsLocalFallback(facts, 'strict');
     expect(strict.who).toBe('Probable (상당히 확실함)');
     const clinical = evaluateFactsLocalFallback(facts, 'clinical');
-    expect(clinical.emrBox).toBe('임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단');
+    expect(clinical.emrBox).toBe('');
     expect(clinical.emrBox).not.toContain('1차 주입 특이 IRR');
     expect(clinical.emrBox).not.toContain('영구 금기');
   });

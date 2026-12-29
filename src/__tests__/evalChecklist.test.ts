@@ -740,12 +740,12 @@ test('Rust causality.rs와 같은 CTCAE·SAE·EMR 라벨 문구와 분기를 쓴
     { ...facts, firstDoseIrr: true, rechallengeRecurred: null },
     'clinical',
   );
-  expect(irr.emrBox).toBe('임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단');
+  expect(irr.emrBox).toBe('');
   expect(irr.emrBox).not.toContain('1차 주입 특이 IRR');
 
   const plain = evaluateFactsLocalFallback(
     { ...facts, firstDoseIrr: false, rechallengeRecurred: null },
     'clinical',
   );
-  expect(plain.emrBox).toBe('임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단');
+  expect(plain.emrBox).toBe('');
 });

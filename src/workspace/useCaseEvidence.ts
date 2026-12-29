@@ -5,6 +5,7 @@ import type { AdrCase, FailedLiteratureTarget, LiteratureItem } from '../types/a
 import { getDerivedDrug } from '../domain/adrUpdate';
 import { carryReactionQuotes } from '../domain/labelQuote';
 import { buildLiteratureTargetKey, collectCaseLiteratureTargets, collectCitationExpectedTerms, extractEnglishGeneric, hasCitationIdentifier } from '../utils/drugQuery';
+import { sameLiverToxScope, validLiverToxMap } from './ai/liverTox';
 
 export type EvidenceFetchResult = {
   items: LiteratureItem[];
@@ -187,7 +188,18 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
       const result = await trackBackgroundWork(() => fetchEvidenceForCase(targetCase));
       if (!isLatestEvidenceRequest(result)) return;
       if (result.items.length > 0) {
-        updateCaseById(targetId, (p) => ({ ...p, evidence: carryReactionQuotes(result.items, p.evidence) }));
+        const nextScope = { suspectRows: targetCase.suspectRows, evidence: result.items };
+        const validLiverTox = await validLiverToxMap(nextScope);
+        if (!isLatestEvidenceRequest(result)) return;
+        updateCaseById(targetId, (p) => ({
+          ...p,
+          evidence: carryReactionQuotes(result.items, p.evidence, {
+            terms: p.adrRows.map((row) => row.term.trim()).filter(Boolean),
+            validLiverTox: sameLiverToxScope({ suspectRows: p.suspectRows, evidence: result.items }, nextScope)
+              ? validLiverTox
+              : new Map<string, string>(),
+          }),
+        }));
         const failedNote =
           result.failedTargets.length > 0
             ? ` (${result.failedTargets.map((t) => t.displayDrug).join(', ')} 일부 조회 실패)`

@@ -265,6 +265,12 @@ export interface PatientInfoSet {
   fields: string[];
 }
 
+/** 로컬 MedDRA 사전에서 확인한 공식 이름. */
+export interface LltName {
+  code: string;
+  ko: string;
+}
+
 export interface AdrRow {
   term: string;
   meddra: string;
@@ -342,6 +348,8 @@ export interface LiteratureItem {
   quote: string;
   sourceLabel: string;
   url: string;
+  /** 논문 초록. 화면과 복사 글에는 보고한 이상반응이 적힌 문장만 쓴다. */
+  abstractText?: string;
   /** 보고한 이상반응별로 AI가 이 라벨에서 고른 원문 문장. 빈 배열은 찾아봤지만 없었다는 뜻이다. */
   reactionQuotes?: Record<string, LabelQuotePick[]>;
 }
@@ -492,6 +500,8 @@ export interface AdrCase {
   citationAudits?: CitationAuditItem[];
   meddra: MeddraTag[];
   meddraReviewTerms?: import('./meddra').MeddraReviewExtractionTerm[];
+  /** 이상반응과 투여 목적에 쓴 말의 공식 한글 LLT명과 코드. 칸의 말이 바뀌면 찾지 못하므로 예전 코드가 남지 않는다. */
+  lltNames?: Record<string, LltName>;
   originalDetail?: string;
   writingNotes?: WritingNote[];
   lastStep?: WorkflowStep;

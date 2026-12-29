@@ -20,14 +20,14 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
-import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
+import { formatLlmSelectionHint } from '../../utils/llmModels';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
 import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
-import { carryReactionQuotes } from '../../domain/labelQuote';
-import { fillLabelQuotes } from './labelQuotePick';
+import { carryCaseReactionQuotes } from './labelQuotePick';
+import { useLabelQuoteWork } from './useLabelQuoteWork';
 import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
@@ -35,6 +35,7 @@ import { collectCaseLiteratureTargets } from '../../utils/drugQuery';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
+import { nameTableTerms } from '../meddraTableNames';
 import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, formatReviewOutcomeSummary, prepareReviewedCase } from '../reviewResult';
 import {
   appliedClarificationAnswerIds,
@@ -146,7 +147,7 @@ export function useReviewWorkflow({
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
   const activeReviewScopeControlRef = useRef<ReviewScopeControl | null>(null);
-  const labelQuoteWork = useRef<AbortController | null>(null);
+  const labelQuoteWork = useLabelQuoteWork();
   const { reviewVerification, setReviewVerification, applyReviewCausalityFix } = useReviewVerification({
     getCaseById, updateCaseById, showToast,
   });
@@ -171,7 +172,7 @@ export function useReviewWorkflow({
     if (!createReviewCheckpointGuard(createCheckpoint, snap.id, showToast)) {
       return { ok: false, summary: '복원 지점 생성 실패', meta: '리뷰 중단', error: '복원 지점 생성 실패' };
     }
-    labelQuoteWork.current?.abort();
+    labelQuoteWork.stop();
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
@@ -372,9 +373,7 @@ export function useReviewWorkflow({
           reportProgress(`AI 리뷰 실패 · ${live.error}`);
           const limitHint = /\b429\b/.test(live.error)
             ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
-            : isModelNotFoundError(live.error)
-              ? formatModelNotFoundHint()
-              : '';
+            : formatLlmSelectionHint(live.error);
           setReviewError(
             `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`,
           );
@@ -384,6 +383,7 @@ export function useReviewWorkflow({
       // 리뷰가 확정한 이상반응 용어를 로컬 MedDRA 인덱스와 자동 대조한다(인덱스 미로드 시 no-op).
       if (working.adrRows.length > 0) {
         reportProgress('MedDRA 표준 용어 대조 중');
+        working = await nameTableTerms(working, reviewMeddraExtraction?.rawTerms ?? [], signal);
         const meddraMap = await lookupMeddraForTerms(
           working.adrRows.map((row) => row.term),
           signal,
@@ -424,8 +424,8 @@ export function useReviewWorkflow({
           }
         }
       }
-      working = { ...working, evidence: carryReactionQuotes(working.evidence, snap.evidence) };
-
+      working = { ...working, evidence: await carryCaseReactionQuotes(working, snap.evidence) };
+      if (signal.aborted || !isLatestReviewRequest()) return signal.aborted ? abortedResult() : supersededResult();
       reportProgress('규칙으로 인과성 평가 중');
       if (!aiOpinionError) {
         const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
@@ -531,8 +531,7 @@ export function useReviewWorkflow({
       const finalVerification = withReviewCausalityConflicts(verificationSummary, snap.id, reviewCausalityConflicts);
       if (finalVerification) setReviewVerification(finalVerification);
       if (sendChatRequest && !opts?.skipAi && !aiConnError && !aiOfflinePreview) {
-        labelQuoteWork.current = new AbortController();
-        void fillLabelQuotes({ caseItem: finalCase, llmConfig, signal: labelQuoteWork.current.signal, updateCaseById, send: sendChatRequest });
+        labelQuoteWork.start({ caseItem: finalCase, llmConfig, updateCaseById, send: sendChatRequest });
       }
 
       const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());
