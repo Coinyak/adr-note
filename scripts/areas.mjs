@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['aiTableValuesKept', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
+const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -70,7 +70,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes', 'gradeRecheck', 'gradeRecheckSignals', 'gradeRecheckPaths']],
+  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'labelQuote', 'labelQuotePick', 'labelQuoteReviewFlow', 'labelQuoteView', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes', 'gradeRecheck', 'gradeRecheckSignals', 'gradeRecheckPaths']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',
@@ -144,6 +144,9 @@ export const areas = Object.fromEntries(Object.entries({
   timeline: [[
     '타임라인과 문헌',
     '동시 투여 묶음과 문헌 매칭',
+    '허가사항 문장 인용',
+    '허가사항 본문 가져오기',
+    'DUR 안내',
     '날짜와 약물 표',
     '날짜와 제안 표시의 세부 조건',
   ], ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],

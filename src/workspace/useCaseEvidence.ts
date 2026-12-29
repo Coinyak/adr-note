@@ -3,6 +3,7 @@ import { useRef, useState, type RefObject } from 'react';
 import { auditCitationsSafe, fetchLiteratureSafe } from '../services/tauri/literature';
 import type { AdrCase, FailedLiteratureTarget, LiteratureItem } from '../types/adr';
 import { getDerivedDrug } from '../domain/adrUpdate';
+import { carryReactionQuotes } from '../domain/labelQuote';
 import { buildLiteratureTargetKey, collectCaseLiteratureTargets, collectCitationExpectedTerms, extractEnglishGeneric, hasCitationIdentifier } from '../utils/drugQuery';
 
 export type EvidenceFetchResult = {
@@ -186,7 +187,7 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
       const result = await trackBackgroundWork(() => fetchEvidenceForCase(targetCase));
       if (!isLatestEvidenceRequest(result)) return;
       if (result.items.length > 0) {
-        updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
+        updateCaseById(targetId, (p) => ({ ...p, evidence: carryReactionQuotes(result.items, p.evidence) }));
         const failedNote =
           result.failedTargets.length > 0
             ? ` (${result.failedTargets.map((t) => t.displayDrug).join(', ')} 일부 조회 실패)`

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { isLinkOnlyLiteratureItem } from '../../utils/drugQuery';
+import { LabelQuote } from '../LabelQuote';
 
 interface EvidenceModalProps {
   curCase: AdrCase;
@@ -25,7 +26,7 @@ const hasRealExcerpts = curCase.evidence.some((e) => !isLinkOnlyLiteratureItem(e
                     <tr key={i}>
                       <td><b>{e.drug}</b><br /><span style={{ fontSize: 11 }}>{e.role}</span></td>
                       <td style={{ color: linkOnly ? 'var(--ink-muted)' : 'var(--green)', fontWeight: 700 }}>{e.status}</td>
-                      <td>{e.quote}</td>
+                      <td><LabelQuote item={e} terms={curCase.adrRows.map((row) => row.term)} /></td>
                       <td><a href={e.url} target="_blank" rel="noopener noreferrer">{e.sourceLabel}</a></td>
                     </tr>
                   );

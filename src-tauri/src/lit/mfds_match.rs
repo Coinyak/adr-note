@@ -2,9 +2,12 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 mod markup;
+mod section;
 
 use super::strip_korean_salts;
-use markup::strip_markup;
+use section::plain_lines;
+pub(super) use section::plain_lines_with_cells;
+pub use section::slice_adverse_reactions_from_doc;
 
 /// 식약처 API·허가사항 HTML에서 자주 나오는 엔티티를 일반 텍스트로 되돌린다.
 /// `&nbsp;`가 그대로 남아 약물명 매칭과 화면 인용을 깨뜨리지 않게 한다.
@@ -59,27 +62,6 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> Option<String> {
-    let re_article = Regex::new(r"(?is)<ARTICLE[^>]*title=['\x22][^'\x22]*이상반응[^'\x22]*['\x22][^>]*>(.*?)</ARTICLE>").unwrap();
-    let raw_section = if let Some(caps) = re_article.captures(xml_or_html) {
-        caps[1].to_string()
-    } else {
-        let pos = xml_or_html.find("이상반응")?;
-        let mut end = (pos + 4000).min(xml_or_html.len());
-        while !xml_or_html.is_char_boundary(end) && end < xml_or_html.len() {
-            end += 1;
-        }
-        xml_or_html[pos..end].to_string()
-    };
-
-    let decoded = decode_html_entities(&strip_markup(&raw_section));
-    let normalized = collapse_whitespace(&decoded);
-    if normalized.is_empty() {
-        return None;
-    }
-    Some(normalized.chars().take(max_chars).collect())
-}
-
 fn normalize_ko_units_and_space(raw: &str) -> String {
     let replaced = raw
         .replace("밀리그램", "mg")
@@ -93,7 +75,7 @@ fn normalize_ko_units_and_space(raw: &str) -> String {
     replaced.to_lowercase()
 }
 
-fn extract_strength_token(text: &str) -> Option<String> {
+pub(super) fn extract_strength_token(text: &str) -> Option<String> {
     let norm = normalize_ko_units_and_space(text);
     let re = Regex::new(r"(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|iu)(?:\s*/\s*(\d+(?:\.\d+)?)\s*(ml|l))?").ok()?;
     let caps = re.captures(&norm)?;
@@ -275,18 +257,9 @@ fn query_is_combination(query: &str) -> bool {
 }
 
 fn extract_mfds_item_snippet(item: &serde_json::Value) -> Option<String> {
-    if let Some(nb) = item["NB_DOC_DATA"].as_str().or_else(|| item["nbDocData"].as_str()) {
-        if let Some(snippet) = slice_adverse_reactions_from_doc(nb, 500) {
-            return Some(snippet);
-        }
-    }
-    if let Some(se) = item["seQesitm"].as_str().or_else(|| item["SE_QESITM"].as_str()) {
-        let normalized = collapse_whitespace(&decode_html_entities(&strip_markup(se)));
-        if !normalized.is_empty() {
-            return Some(normalized.chars().take(500).collect());
-        }
-    }
-    None
+    item_field(item, &["NB_DOC_DATA", "nbDocData"])
+        .and_then(slice_adverse_reactions_from_doc)
+        .or_else(|| item_field(item, &["seQesitm", "SE_QESITM"]).and_then(plain_lines))
 }
 
 /// 식약처 API 후보(최대 10건) 중 요청 제품명·함량·제형·제조사와 가장 일치하는 항목을 선택한다.
@@ -429,7 +402,7 @@ mod tests {
             parse_data_go_kr_adverse_for(&json, "합성약정").map(|(snippet, _)| snippet)
         };
         let doc = "<DOC><ARTICLE title=\"4. 이상반응\"><PARAGRAPH tagName=\"p\"><![CDATA[드물게(<0.1%) 과민반응, ANC < 500 보고]]></PARAGRAPH><PARAGRAPH><![CDATA[<b>두통</b>&nbsp;발생]]></PARAGRAPH></ARTICLE></DOC>";
-        assert_eq!(snippet_of("NB_DOC_DATA", doc).as_deref(), Some("드물게(<0.1%) 과민반응, ANC < 500 보고 두통 발생"));
+        assert_eq!(snippet_of("NB_DOC_DATA", doc).as_deref(), Some("드물게(<0.1%) 과민반응, ANC < 500 보고\n두통 발생"));
         assert_eq!(snippet_of("seQesitm", "<p><![CDATA[발진(<1%)]]></p>").as_deref(), Some("발진(<1%)"));
     }
 

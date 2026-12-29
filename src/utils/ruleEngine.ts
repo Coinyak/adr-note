@@ -244,13 +244,6 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
     }
   }
 
-  const hasVerifiedEvidence = c.evidence.some(
-    (e) => e.quote.trim() && !e.status.includes('본문 미추출')
-  );
-  if (reportConfig.opinionParts.literature && hasVerifiedEvidence) {
-    segs.push('조회된 공식 허가사항·문헌 근거에서도 관련 이상반응 기재가 확인됨');
-  }
-
   if (reportConfig.opinionParts.causality) {
     const causalitySentence = buildCausalitySentence(ev, reportConfig, flags.hideWhoWord, segs.length > 0);
     if (causalitySentence) segs.push(causalitySentence);

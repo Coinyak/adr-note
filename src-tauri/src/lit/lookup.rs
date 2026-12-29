@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 mod openfda;
-use openfda::{openfda_label_search_url, select_openfda_label};
+mod spl;
+use openfda::FdaLookup;
+use super::dur::fetch_mfds_dur_items;
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_brand_matches,
     openfda_generic_matches_ingredient, parse_dailymed_spl_summary, parse_data_go_kr_adverse_for,
-    parse_mfds_dur_items, parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
+    parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
     resolve_english_generic, resolve_english_ingredients, select_reaction_paragraph,
     strip_korean_salts, LiteratureItem, DRUG_NOISE_TOKENS,
 };
@@ -200,10 +202,10 @@ pub fn mfds_permission_detail_urls(svc_key: &str, encoded_query: &str) -> [Strin
     ]
 }
 
-/// 식약처 DUR 품목정보 조회 URL을 생성한다. 병용금기는 성분당 여러 조합이 반환되므로 넉넉히 받는다.
-pub fn mfds_dur_url(operation: &str, svc_key: &str, encoded_query: &str) -> String {
+/// 식약처 DUR 품목정보 조회 URL을 생성한다.
+pub fn mfds_dur_url(operation: &str, svc_key: &str, encoded_query: &str, rows: u64, page: u64) -> String {
     format!(
-        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/{operation}?serviceKey={svc_key}&itemName={encoded_query}&type=json&numOfRows=100"
+        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/{operation}?serviceKey={svc_key}&itemName={encoded_query}&type=json&numOfRows={rows}&pageNo={page}"
     )
 }
 
@@ -365,22 +367,10 @@ pub async fn fetch_live_literature(
         };
         let svc_key = encode_data_go_kr_service_key(data_key);
         let encoded_q = urlencoding::encode(mfds_q.as_str());
+        let (svc_key, encoded_q) = (svc_key.as_str(), encoded_q.as_ref());
         let fetch_dur = |op: &'static str, kind_label: &'static str| {
-            let url = mfds_dur_url(op, &svc_key, &encoded_q);
-            let match_target = mfds_match_target.clone();
-            let client = client.clone();
-            async move {
-                let Ok(resp) = client.get(&url).send().await else {
-                    return Vec::new();
-                };
-                if !resp.status().is_success() {
-                    return Vec::new();
-                }
-                let Ok(json) = resp.json::<serde_json::Value>().await else {
-                    return Vec::new();
-                };
-                parse_mfds_dur_items(&json, &match_target, partner, kind_label)
-            }
+            let page_url = move |rows, page| mfds_dur_url(op, svc_key, encoded_q, rows, page);
+            fetch_mfds_dur_items(&client, page_url, &mfds_match_target, partner, kind_label)
         };
         let (odsn, cpcty, taboo) = tokio::join!(
             fetch_dur("getOdsnAtentInfoList03", "노인주의"),
@@ -438,62 +428,17 @@ pub async fn fetch_live_literature(
             .flatten()
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
+        let fda = FdaLookup { client: &client, key_param: &fda_key_param, reaction_hint, report: &report };
         for en in &english_ingredients {
-            let query_url = openfda_label_search_url("generic_name", en, &fda_key_param);
             report(format!("OpenFDA 성분 라벨 조회 · {en}"));
-            if let Ok(resp) = client.get(&query_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        if let Some(results) = json["results"].as_array() {
-                            if let Some((label, clean)) = select_openfda_label(
-                                results,
-                                |label| openfda_generic_matches_ingredient(label, en) && label["id"].is_string(),
-                                reaction_hint,
-                            ) {
-                                return Some(LiteratureItem {
-                                    drug: format!("{en} (OpenFDA)"),
-                                    role: "2순위 · FDA 라벨".into(),
-                                    status: "외부 공신력 문헌 ✓".into(),
-                                    quote: format!("“{clean}”"),
-                                    source_label: format!("OpenFDA ({en}) ↗"),
-                                    url: format!(
-                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                }
+            if let Some(item) = fda.label_item("generic_name", en, |label| openfda_generic_matches_ingredient(label, en)).await {
+                return Some(item);
             }
         }
         if let Some(brand) = brand_candidate.as_deref() {
-            let brand_url = openfda_label_search_url("brand_name", brand, &fda_key_param);
             report(format!("OpenFDA 상품명 폴백 조회 · {brand}"));
-            if let Ok(resp) = client.get(&brand_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        if let Some(results) = json["results"].as_array() {
-                            if let Some((label, clean)) = select_openfda_label(
-                                results,
-                                |label| openfda_brand_matches(label, brand) && label["id"].is_string(),
-                                reaction_hint,
-                            ) {
-                                return Some(LiteratureItem {
-                                    drug: format!("{brand} (OpenFDA)"),
-                                    role: "2순위 · FDA 라벨".into(),
-                                    status: "외부 공신력 문헌 ✓".into(),
-                                    quote: format!("“{clean}”"),
-                                    source_label: format!("OpenFDA ({brand}) ↗"),
-                                    url: format!(
-                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                }
+            if let Some(item) = fda.label_item("brand_name", brand, |label| openfda_brand_matches(label, brand)).await {
+                return Some(item);
             }
         }
         if let Some(en) = english_name.as_deref() {
@@ -636,9 +581,9 @@ mod tests {
         assert!(urls[1].contains("/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?"));
         assert!(urls[0].contains("serviceKey=test-key"));
         assert!(urls[0].contains("item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0"));
-        let dur_url = mfds_dur_url("getOdsnAtentInfoList03", "test-key", "q");
+        let dur_url = mfds_dur_url("getOdsnAtentInfoList03", "test-key", "q", 100, 2);
         assert!(dur_url.contains("/DURPrdlstInfoService03/getOdsnAtentInfoList03?"));
-        assert!(dur_url.contains("numOfRows=100"));
+        assert!(dur_url.contains("numOfRows=100&pageNo=2"));
     }
 
     #[test]
