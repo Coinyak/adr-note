@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="ADR Note가 약물이상반응 보고서를 쓰고 검증하는 순서를 설명합니다. AI가 원문을 읽고 판단하면 앱이 근거를 대조하고, 의료진이 확인해 결정합니다." />
-  <title>ADR Note 알고리즘 구조 · v0.1.43</title>
+  <title>ADR Note 알고리즘 구조 · v0.1.44</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
     :root {
@@ -979,7 +979,7 @@
         앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.43">v0.1.43</a> (태그 <code>1a3f12dd</code>) · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
+        <span><strong>기준 버전</strong> <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.44">v0.1.44</a> (태그 <a class="source-link" href="https://github.com/Coinyak/adr-note/commit/3a2ff28f371d8db7fb57bea04a47014781f4181c"><code>3a2ff28f</code></a>) · <a class="source-link" href="https://github.com/Coinyak/adr-note/blob/main/CHANGELOG.md">변경이력</a></span>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
         <span><strong>예시</strong> 합성·비식별 데이터 전용</span>
@@ -1098,11 +1098,11 @@
           <text x="551" y="215" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">선별 Repair (최대 1회)</text>
 
           <!-- Row 2: 04 -> 05 -> 06 -> ◇ 오류? -> 07 -->
-          <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA KOPS">
+          <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 문헌 선조회와 MedDRA 대조">
             <rect class="node-shape" x="24" y="240" width="194" height="88" rx="9" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
             <text x="38" y="263" fill="var(--muted)" font-size="12" font-weight="700">04 · 공식 DB · 사전</text>
             <text x="38" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">문헌 선조회 · MedDRA</text>
-            <text x="38" y="307" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed</text>
+            <text x="38" y="307" fill="var(--ink-2)" font-size="12">식약처 4종·FDA·PubMed</text>
           </g>
 
           <line x1="218" y1="284" x2="244" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
@@ -1111,7 +1111,7 @@
             <rect class="node-shape" x="248" y="240" width="210" height="88" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
             <text x="262" y="263" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="262" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
-            <text x="262" y="307" fill="var(--ink-2)" font-size="12">AI 등급·점수 유지</text>
+            <text x="262" y="307" fill="var(--ink-2)" font-size="12">답이 어긋나면 등급 재확인</text>
           </g>
 
           <line x1="458" y1="284" x2="482" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
@@ -1144,10 +1144,10 @@
           <!-- 근거 문장 찾기: 리뷰를 보여 준 뒤 따로 도는 AI 호출 -->
           <path d="M 170 328 L 170 380 L 508 380" fill="none" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
           <rect x="222" y="368" width="216" height="24" rx="12" fill="var(--surface)" stroke="var(--border)" />
-          <text x="330" y="384" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">라벨 원문 · 이상반응 이름만</text>
-          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 이상반응이 적힌 라벨 문장을 AI가 찾기 (개발 중)">
+          <text x="330" y="384" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">근거 원문 · 약명 · 이상반응명</text>
+          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 AI가 이상반응의 근거 문장 찾기">
             <rect class="node-shape" x="512" y="346" width="262" height="66" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
-            <text x="526" y="366" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행 · 개발 중</text>
+            <text x="526" y="366" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행</text>
             <text x="526" y="386" fill="var(--ink)" font-size="13.5" font-weight="700">근거 문장 찾기</text>
             <text x="526" y="403" fill="var(--ink-2)" font-size="12">AI는 번호와 단어 · 앱은 원문 확인</text>
           </g>
@@ -1248,8 +1248,8 @@
 
           <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA">
             <rect class="node-shape" x="88" y="522" width="304" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
-            <text x="102" y="546" fill="var(--ink)" font-size="13.5" font-weight="700">04 · 문헌 선조회 · MedDRA · KOPS</text>
-            <text x="102" y="566" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed · 코드 PK→LIKE</text>
+            <text x="102" y="546" fill="var(--ink)" font-size="13.5" font-weight="700">04 · 문헌 선조회 · MedDRA</text>
+            <text x="102" y="566" fill="var(--ink-2)" font-size="12">식약처 4종·FDA·PubMed · 코드 PK→LIKE</text>
           </g>
           <line x1="240" y1="580" x2="240" y2="596" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
@@ -1257,7 +1257,7 @@
             <rect class="node-shape" x="88" y="600" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
             <text x="102" y="622" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="102" y="642" fill="var(--ink)" font-size="14" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
-            <text x="102" y="659" fill="var(--ink-2)" font-size="12">AI 등급·점수 유지</text>
+            <text x="102" y="659" fill="var(--ink-2)" font-size="12">답이 어긋나면 등급 재확인</text>
           </g>
           <line x1="240" y1="668" x2="240" y2="690" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
@@ -1284,9 +1284,9 @@
           </g>
           <line x1="200" y1="972" x2="200" y2="996" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
-          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 이상반응이 적힌 라벨 문장을 AI가 찾기 (개발 중)">
+          <g class="svg-node" data-node="n8" tabindex="0" role="button" aria-label="08 AI가 이상반응의 근거 문장 찾기">
             <rect class="node-shape" x="88" y="1000" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
-            <text x="102" y="1022" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행 · 개발 중</text>
+            <text x="102" y="1022" fill="var(--claude)" font-size="12" font-weight="700">08 · AI · 리뷰 뒤 따로 실행</text>
             <text x="102" y="1042" fill="var(--ink)" font-size="14" font-weight="700">근거 문장 찾기</text>
             <text x="102" y="1059" fill="var(--ink-2)" font-size="12">AI는 번호와 단어 · 앱은 원문 확인</text>
           </g>
@@ -1367,7 +1367,7 @@
           <!-- Top Fast Path Bypass Lane -->
           <rect x="164" y="16" width="712" height="58" rx="9" fill="var(--teal-soft)" stroke="var(--teal-border)" stroke-dasharray="5 3" />
           <text x="180" y="38" fill="var(--teal)" font-size="12" font-weight="700">≤ 8,000자 · Fast Path (단문 외래·경과기록)</text>
-          <text x="180" y="58" fill="var(--ink-2)" font-size="12">선조회 근거 + 원문 단일 주입 → 단일 LLM 추론 (+ 최초 H.1 정리)</text>
+          <text x="180" y="58" fill="var(--ink-2)" font-size="12">선조회 근거와 원문을 함께 검토 → 필요 시 등급 재확인 · 최초 H.1 정리</text>
 
           <!-- Length Router Diamond -->
           <polygon points="84,126 150,168 84,210 18,168" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
@@ -1435,7 +1435,7 @@
           <rect x="740" y="126" width="110" height="86" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
           <text x="795" y="150" text-anchor="middle" fill="var(--claude)" font-size="12" font-weight="700">Step C</text>
           <text x="795" y="171" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">추론·의견·H.1</text>
-          <text x="795" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">괄호 보정</text>
+          <text x="795" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">등급 재확인</text>
 
           <line x1="850" y1="168" x2="862" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
 
@@ -1449,7 +1449,7 @@
           <path d="M 920 212 L 920 238" fill="none" stroke="var(--crimson)" stroke-width="1.3" marker-end="url(#d2-crimson)" />
           <rect x="838" y="242" width="164" height="62" rx="7" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
           <text x="920" y="264" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair C (최대 1회)</text>
-          <text x="920" y="281" text-anchor="middle" fill="var(--ink-2)" font-size="12">V4·6 + 일부 V5</text>
+          <text x="920" y="281" text-anchor="middle" fill="var(--ink-2)" font-size="12">V4·V6 의견 교정</text>
           <text x="920" y="296" text-anchor="middle" fill="var(--muted)" font-size="12">실패·악화 시 보존</text>
 
           <!-- Output -->
@@ -1479,7 +1479,7 @@
           <path d="M 164 46 L 62 46 L 62 206" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#m2-teal)" />
           <rect x="14" y="210" width="96" height="68" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" />
           <text x="62" y="232" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">≤8K Fast</text>
-          <text x="62" y="250" text-anchor="middle" fill="var(--ink-2)" font-size="12">단일 추론</text>
+          <text x="62" y="250" text-anchor="middle" fill="var(--ink-2)" font-size="11.5">등급 재확인 가능</text>
           <text x="62" y="266" text-anchor="middle" fill="var(--muted)" font-size="12">+ 최초 H.1</text>
           <path d="M 62 278 L 62 590 L 146 590" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#m2-teal)" />
 
@@ -1517,7 +1517,7 @@
 
           <rect x="150" y="484" width="214" height="58" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
           <text x="257" y="508" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">Step C · 추론 · 의견 · H.1</text>
-          <text x="257" y="528" text-anchor="middle" fill="var(--ink-2)" font-size="12">JSON 괄호 보정</text>
+          <text x="257" y="528" text-anchor="middle" fill="var(--ink-2)" font-size="12">괄호 보정 · 필요 시 등급 재확인</text>
           <line x1="257" y1="542" x2="257" y2="562" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
 
           <rect x="150" y="566" width="214" height="50" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
@@ -1526,7 +1526,7 @@
           <path d="M 364 591 L 382 591" fill="none" stroke="var(--crimson)" stroke-width="1.2" marker-end="url(#m2-crimson)" />
           <rect x="386" y="558" width="84" height="66" rx="6" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
           <text x="428" y="577" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair C</text>
-          <text x="428" y="595" text-anchor="middle" fill="var(--ink-2)" font-size="11.5">선별 교정</text>
+          <text x="428" y="595" text-anchor="middle" fill="var(--ink-2)" font-size="11.5">V4·V6 교정</text>
           <text x="428" y="612" text-anchor="middle" fill="var(--muted)" font-size="11.5">실패 시 보존</text>
 
           <line x1="257" y1="616" x2="257" y2="652" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
@@ -1535,7 +1535,7 @@
         </svg>
 
         <div class="figure-caption">
-          그림 2. 인용이나 수치가 원문과 다르면 AI가 쓴 표와 의견을 유지하고 확인을 표시합니다. Step C는 답의 JSON 괄호를 복구해 평가와 의견을 읽으며, 응답이 끊겼거나 값이 충돌하면 다시 묻습니다. 의견의 지정 교정은 V4·V6 오류와 단일 쌍의 AI 문항·등급 자기모순(V5)에 한해 최대 한 번 요청합니다. 교정에 실패하거나 오류가 늘면 기존 결과를 보존합니다. Step B의 규칙 등급은 Step C 응답을 받은 뒤 대조합니다.
+          그림 2. 인용이나 수치가 원문과 다르면 AI가 쓴 표와 의견을 유지하고 확인을 표시합니다. Step C는 답의 JSON 괄호를 복구해 평가와 의견을 읽으며, 응답이 끊겼거나 값이 충돌하면 다시 묻습니다. 검증 전에 AI의 등급이 문항 점수나 투여 조치와 어긋나면 해당 WHO-UMC 등급을 한 번 더 묻습니다. 검증 뒤에는 V4·V6 오류가 있는 의견에 한해 한 번만 교정을 요청합니다. 교정에 실패하거나 오류가 늘면 기존 결과를 보존합니다. Step B의 규칙 등급은 Step C 응답을 받은 뒤 대조합니다.
         </div>
       </div>
 
@@ -1574,7 +1574,7 @@
             <span class="v-tag">확인 안내</span>
           </div>
           <div class="module-ref">src/domain/verification/spanGuard.ts</div>
-          <p>각 행의 <code>spanId</code>와 <code>quote</code>가 원문에 있는지 봅니다. 공백이나 따옴표·쉼표·줄표 모양이 달라도 같은 문구를 찾고, 숫자와 부호는 그대로 대조합니다. 구간 번호만 틀리면 같은 문구가 있는 구간으로 바로잡습니다. 인용을 못 찾은 행은 유지하고 인용 확인 필요를 표시합니다. 투약 여부·발생 여부·등급 근거가 불확실한 행은 남기고, <code>원문을 확인해 주세요</code> 안내 한 건으로 모읍니다. <strong>개발 중:</strong> 투약 여부는 처방 목록에 정해진 형식으로 적힌 투여 표시(<code>21:00/Y</code>는 투여, <code>21:00/X</code>는 미투여)만 읽어 미투여 표시만 있는 약을 알리고, 표시가 없으면 묻지 않습니다.</p>
+          <p>각 행의 <code>spanId</code>와 <code>quote</code>가 원문에 있는지 봅니다. 공백이나 따옴표·쉼표·줄표 모양이 달라도 같은 문구를 찾고, 숫자와 부호는 그대로 대조합니다. 구간 번호만 틀리면 같은 문구가 있는 구간으로 바로잡습니다. 인용을 못 찾은 행은 유지하고 인용 확인 필요를 표시합니다. 투약 여부·발생 여부·등급 근거가 불확실한 행은 남기고, <code>원문을 확인해 주세요</code> 안내 한 건으로 모읍니다. 처방 목록의 <code>21:00/Y</code>는 투여, <code>21:00/X</code>는 미투여로 읽습니다. 미투여 표시만 있거나 보류·거부·예정 기록만 인용된 약은 투약 여부를 알립니다. 표시 없는 처방만으로는 묻지 않습니다.</p>
           <div class="example-line">합성 예: "전신 발진 발생함. 호흡곤란 없음." → 발진 행 유지 / "발진 없음"만 인용 → 유지하고 발생 여부 확인 안내</div>
         </article>
 
@@ -1618,8 +1618,8 @@
             <span class="v-tag crimson">앱의 인과성 규칙 검사</span>
           </div>
           <div class="module-ref">guidelineAudit.ts · opinionGradeContext.ts · clinicalInvariants.ts · whoChoice.ts</div>
-          <p>등급·점수를 표와 평가자가 확인한 사실에 대조합니다. AI 등급과 문항 점수를 보존하고 평가자가 고른 등급·잠근 점수·확인 질문의 답을 우선합니다. 공식 배점에 없는 점수는 표시하고 해당 척도의 총점만 <code>미산정</code>으로 둡니다. AI가 비워 둔 문항은 0점과 구분합니다. 문항 없이 적은 총점이 척도 범위나 등급과 어긋나면 글을 유지하고 확인을 표시합니다. 규칙 등급 차이와 문항 미응답만으로는 알리지 않으며, 등급 확인은 해당 쌍에 한 줄로 표시합니다. V5 중 AI의 단일 쌍 문항·등급 자기모순만 의견 교정을 요청합니다.</p>
-          <div class="example-line">합성 예. Naranjo 문항에 공식 배점에 없는 3점이 오면 3점을 표시하고 Naranjo 총점은 미산정으로 둡니다. WHO-UMC 등급이 표의 투약·발현 순서와 충돌하면 해당 쌍의 등급은 유지하고 확인 사유를 표시합니다.</div>
+          <p>등급·점수를 표와 평가자가 확인한 사실에 대조합니다. AI 등급과 문항 점수를 보존하고 평가자가 고른 등급·잠근 점수·확인 질문의 답을 우선합니다. 공식 배점에 없는 점수는 표시하고 해당 척도의 총점만 <code>미산정</code>으로 둡니다. AI가 비워 둔 문항은 0점과 구분합니다. 문항 없이 적은 총점이 척도 범위나 등급과 어긋나면 글을 유지하고 확인을 표시합니다. 규칙 등급 차이와 문항 미응답만으로는 알리지 않으며, 등급 확인은 해당 쌍에 한 줄로 표시합니다. 검토의견에서 한국형·Naranjo 등급과 WHO-UMC 등급을 구분합니다. V5 결과는 확인 안내로 남깁니다.</p>
+          <div class="example-line">합성 예. Naranjo 문항에 공식 배점에 없는 3점이 오면 3점을 표시하고 Naranjo 총점은 미산정으로 둡니다. 의견에 “WHO-UMC Possible, Naranjo Probable”이라고 적혀 있으면 WHO-UMC 표와 비교할 값은 Possible입니다.</div>
         </article>
 
         <article class="v-card" data-vc="audit">
@@ -1660,7 +1660,7 @@
       <div class="sub-card">
         <h3>앱이 막는 것과 알리기만 하는 것</h3>
         <div class="kv-list">
-          <div class="kv-row"><span class="kv-key">미리 알려 줌</span><span class="kv-val">표의 선택지, ICH E2A 중대성 기준(의학적으로 중요한 사건 포함), WHO-UMC 여섯 등급 공식 정의(끊거나 줄인 기록 또는 그 뒤의 경과가 없으면 Probable의 중단 반응 조건을 채우지 못함), 제형·교체약·과거력·종료일 구분(계속 쓰거나 용량만 바꾼 약은 종료일을 비우고, 같은 용량으로 계속 쓴 약의 조치는 용량변경없음), 리뷰 시 보고된 의심약 유지+원인 가능성이 큰 약 의심약 추가(교정 제외), 의료진 실명·내부 검수 말투 제외. <strong>개발 중:</strong> 처방과 실제 투여의 구분(처방 시각을 투여 시각으로 보지 않음), 원인으로 판단한 약은 보고되지 않았어도 의심약에 적기</span></div>
+          <div class="kv-row"><span class="kv-key">미리 알려 줌</span><span class="kv-val">표의 선택지, ICH E2A 중대성 기준(의학적으로 중요한 사건 포함), WHO-UMC 여섯 등급 공식 정의(끊거나 줄인 기록 또는 그 뒤의 경과가 없으면 Probable의 중단 반응 조건을 채우지 못함), 제형·교체약·과거력·종료일 구분(계속 쓰거나 용량만 바꾼 약은 종료일을 비우고, 같은 용량으로 계속 쓴 약의 조치는 용량변경없음), 의료진 실명·내부 검수 말투 제외. 처방 시각과 실제 투여 시각을 구분합니다. 보고된 의심약은 유지하고 AI가 원인으로 판단한 약도 의심약에 넣습니다. 약 이름에는 함량을 함께 적고 용량·횟수·간격은 보고 서식에 맞춰 숫자로 씁니다. 용법 기록이 없으면 해당 칸을 비웁니다.</span></div>
           <div class="kv-row"><span class="kv-key">인용·수치 보존</span><span class="kv-val">인용을 찾지 못하거나 검사값·용량이 원문과 달라도 AI가 쓴 행과 의견을 보존하고 확인을 표시합니다. 평가자가 직접 입력한 값을 우선합니다.</span></div>
           <div class="kv-row"><span class="kv-key">남기고 알림</span><span class="kv-val">검토의견에서 원문에서 찾지 못한 수치(KAERS 복사 전 확인 안내), 찾지 못한 날짜, 시간 역전, 불확실한 투약·발생 여부, 남은 척도·의견 불일치. 불가능한 총점 표기를 알립니다. KAERS의 복사 전 확인에서는 선택지 밖 문구가 든 표 칸을 한 줄로 알려 주며, 복사는 바로 할 수 있습니다.</span></div>
           <div class="kv-row"><span class="kv-key">의료진 우선</span><span class="kv-val">직접 적은 표 값, 고른 등급, 확인 질문의 답. AI가 빈칸으로 돌려줘도 지우지 않고, 채팅으로 지우라고 한 칸만 비웁니다.</span></div>
@@ -1704,7 +1704,7 @@
 
             <rect x="253" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
             <text x="305" y="153" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">식약처 DUR</text>
-            <text x="305" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">노인 · 용량</text>
+            <text x="305" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">노인 · 용량 · 기간</text>
             <text x="305" y="189" text-anchor="middle" fill="var(--muted)" font-size="12">병용금기</text>
 
             <rect x="372" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
@@ -1715,7 +1715,7 @@
             <path d="M 66 200 L 66 218 M 185 200 L 185 218 M 305 200 L 305 218 M 424 200 L 424 218 M 66 218 L 424 218 M 245 218 L 245 236" fill="none" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#d3a-ink)" />
 
             <rect x="34" y="240" width="422" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" />
-            <text x="245" y="264" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">30일 캐시 (label-v4) · 새 의심약 추가 조회</text>
+            <text x="245" y="264" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">30일 캐시 (label-v5) · 새 의심약 추가 조회</text>
             <text x="245" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">제품 제형·함량 구분 · 최신 요청만 반영</text>
 
             <line x1="245" y1="298" x2="245" y2="322" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d3a-ink)" />
@@ -1795,7 +1795,7 @@
             <div class="kv-row"><span class="kv-key"><code>MSO4</code> ↔ <code>MgSO4</code></span><span class="kv-val">유사 철자 혼동 경고</span></div>
             <div class="kv-row"><span class="kv-key"><code>5.0mg</code> / <code>.25mg</code></span><span class="kv-val"><code>5mg</code> / <code>0.25mg</code> (10배 과투여 방지)</span></div>
           </div>
-          <p style="font-size:12.5px;">TypeScript와 Rust가 같은 경계 규칙으로 <code>10U</code>·<code>10 u</code>·<code>.5U</code>와 <code>qd</code>·<code>Q.D.</code>·<code>q.d.</code>·<code>q.o.d.</code>·<code>qod</code>를 감지하고, <code>10 Unit</code>·<code>10u/L</code>·<code>50mcg</code>·<code>eqd</code>·<code>squad</code>·<code>q.d.s</code> 같은 안전 표기는 오탐하지 않습니다. 한글 자모 가명 이름(<code>김ㅇㅇ</code>, <code>박ㅇㅇ</code>)도 TS·Rust가 같은 <code>[Oㅇ○*]</code> 기준으로 처리합니다.</p>
+          <p style="font-size:12.5px;"><strong>교정 탭</strong>에서만 경고와 치환을 표시합니다. <code>1.0 mg</code>은 교정 대상으로 안내하고 <code>1.0 mg/dL</code>은 검사 단위 전체를 읽어 그대로 둡니다. TypeScript와 Rust가 같은 경계 규칙으로 <code>10U</code>·<code>10 u</code>·<code>.5U</code>와 <code>qd</code>·<code>Q.D.</code>·<code>q.d.</code>·<code>q.o.d.</code>·<code>qod</code>를 감지하고, <code>10 Unit</code>·<code>10u/L</code>·<code>50mcg</code>·<code>eqd</code>·<code>squad</code>·<code>q.d.s</code> 같은 안전 표기는 오탐하지 않습니다. 한글 자모 가명 이름(<code>김ㅇㅇ</code>, <code>박ㅇㅇ</code>)도 TS·Rust가 같은 <code>[Oㅇ○*]</code> 기준으로 처리합니다.</p>
           <p style="font-size:12.5px;">로컬 MCP 서버(<code>--mcp-stdio</code>): <code>detect_kops</code> · <code>kpic_direct_url</code> · <code>search_meddra</code>.</p>
         </div>
       </div>
@@ -1863,8 +1863,8 @@
 
           <rect x="717" y="50" width="144" height="82" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
           <text x="789" y="75" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">Ollama (2종)</text>
-          <text x="789" y="96" text-anchor="middle" fill="var(--ink-2)" font-size="12">로컬 루프백 전용</text>
-          <text x="789" y="115" text-anchor="middle" fill="var(--muted)" font-size="12">num_ctx 16K–32K</text>
+          <text x="789" y="96" text-anchor="middle" fill="var(--ink-2)" font-size="12">로컬 · 클라우드</text>
+          <text x="789" y="115" text-anchor="middle" fill="var(--muted)" font-size="12">채팅 모델만 선택</text>
 
           <rect x="872" y="50" width="144" height="82" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
           <text x="944" y="75" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">Cloud API (5종)</text>
@@ -1932,7 +1932,7 @@
           <text x="90" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">stdin·SHA-512</text>
           <rect x="172" y="242" width="136" height="66" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
           <text x="240" y="266" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">Ollama (2종)</text>
-          <text x="240" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">루프백·16–32K</text>
+          <text x="240" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">채팅 모델만 선택</text>
           <rect x="322" y="242" width="136" height="66" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
           <text x="390" y="266" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">API (5종)</text>
           <text x="390" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">10s·watch취소</text>
@@ -1967,7 +1967,7 @@
     </section>
 
     <footer class="footer">
-      <div>ADR Note <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.43">v0.1.43</a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
+      <div>ADR Note <a class="source-link" href="https://github.com/Coinyak/adr-note/releases/tag/personal-v0.1.44">v0.1.44</a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
       <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
     </footer>
   </main>
@@ -2035,10 +2035,10 @@
           role: '보안 분기 게이트',
           title: '외부 전송 1회 승인 게이트 (PhiConfirmModal)',
           module: 'src/workspace/usePhiGate.ts · PhiConfirmModal.tsx',
-          summary: '가명 처리된 프롬프트가 외부 AI 공급자로 나가기 전 의료진의 명시적 승인을 1회 받습니다.',
+          summary: '전송 전 확인을 켜면 가명 처리된 내용을 외부 AI에 보내기 전에 승인을 받습니다. Ollama는 채팅을 지원하는 모델을 사용합니다.',
           how: '진입 시 1회 승인을 받으면 분해 파이프라인의 모든 단계와 폴백 호출이 같은 승인 게이트를 재사용합니다. 승인 화면에는 원문과 함께 보내는 표·참고자료·상세내용·규칙을 모두 표시합니다.',
-          guard: '거절(phiCancelled)하면 외부 전송·문서 변경·추가 자동 재시도를 즉시 중단합니다.',
-          example: '합성 예: 재요청 중 거절 → "외부 전송 취소" 안내 종료'
+          guard: '전송을 거절하면 외부 전송·문서 변경·추가 자동 재시도를 중단합니다. Ollama 모델을 조회할 때 지원 기능을 확인해 의사결정 전용 모델을 자동 선택과 재시도 후보에서 제외합니다. 저장된 Clef 모델이 선택돼 있으면 채팅 모델을 고르도록 안내합니다.',
+          example: '합성 예. 선택한 모델이 일시적으로 응답하지 않아 다른 후보로 넘어가더라도 의사결정 전용 모델은 건너뜁니다.'
         },
         n3: {
           step: '03',
@@ -2056,29 +2056,29 @@
           title: '원문 길이 기반 분기 (단문 / 사건표 / 클라우드 60K·로컬 32K)',
           module: 'promptStages.ts · singleReviewExecution.ts · decomposedReviewExecution.ts · wholeSourceLimit.ts',
           summary: '원문 길이와 연결된 AI의 처리 상한에 따라 단문 리뷰와 장문 분해 리뷰 경로를 자동으로 나눕니다.',
-          how: '8,000자 이하는 단문 경로로, 8,000자 초과는 시각순 사건표 작성 후 Step A/B/C로 진행합니다. 클라우드 AI는 60,000자, 로컬·사용자 지정 서버는 32,000자까지 사건표와 의견 단계에 원문을 통째로 전달하고, 이를 넘으면 사건표 분할과 Step A 임상 메모·인용 스팬(최대 6개)을 보강합니다. 개발 중: 단문 리뷰와 Step A는 약을 한 목록에 적으면서 약마다 원인으로 볼 근거와 역할을 고르고, 앱은 그 역할대로 의심약 표와 병용약 표로 나눕니다. 단문 리뷰는 보고된 약인지도 먼저 적어, 원인이 아니라고 본 보고약도 의심약 표에 남깁니다.',
+          how: '8,000자 이하는 단문 경로로, 8,000자 초과는 시각순 사건표 작성 후 Step A/B/C로 진행합니다. 클라우드 AI는 60,000자, 로컬·사용자 지정 서버는 32,000자까지 사건표와 의견 단계에 원문을 통째로 전달하고, 이를 넘으면 사건표 분할과 Step A 임상 메모·인용 스팬(최대 6개)을 보강합니다. 단문 리뷰와 Step A는 약을 한 목록에 적으면서 약마다 원인으로 볼 근거와 역할을 고르고, 앱은 그 역할대로 의심약 표와 병용약 표로 나눕니다. 단문 리뷰는 보고된 약인지도 먼저 적어, 원인이 아니라고 본 보고약도 의심약 표에 남깁니다.',
           guard: '제외한 문단을 뺀 실제 전송 길이만 확인하며, 인증·토큰 오류(401·403)는 재분할하지 않고 소형 AI 전환이나 크기 초과(413·400)일 때만 32,000자 상한으로 다시 나눕니다.',
           example: '40,000자 원문은 클라우드 AI에 통째로 전달하고, 컨텍스트 크기 초과 오류가 나면 32,000자 기준으로 다시 나눕니다.'
         },
         n4: {
           step: '04',
-          role: '공식 DB · 사전 · KOPS',
-          title: '공식 문헌 선조회 · MedDRA · KOPS 금지 약어',
+          role: '공식 DB · 사전',
+          title: '공식 문헌 선조회 · MedDRA 대조',
           module: 'src-tauri/src/lit/ · reviewLiterature.ts · meddraContextLookup.ts · kops.rs',
-          summary: '검토의견 작성 전에 국내외 공식 의약품 DB를 병렬 조회해 새 의심약 문헌을 보강하고, MedDRA 대조와 고위험 약어를 확인합니다(원문 재검색과 별도 단계).',
-          how: '식약처(v08→v06→e약은요)·KPIC·DUR 3종·OpenFDA(limit=3)/DailyMed/PubMed를 병렬 조회하고 30일 캐시를 활용합니다. Step B에서는 기존 문헌과 대조해 새로 찾은 의심약이나 제형·함량·회사 등 제품이 다른 약만 추가로 조회합니다(성분 공통 국외 근거는 재사용). 개발 중: FDA 라벨 본문은 같은 라벨의 DailyMed 원본에서 읽습니다. 1일 최대용량·최대 투여기간과 성분끼리의 병용금기는 DUR 성분정보에서 성분코드로 찾습니다. PubMed는 관련도순 10편을 초록까지 가져옵니다.',
-          guard: '가장 최근 문헌 조회 요청의 결과만 반영해 이전 요청 결과가 섞이지 않게 막습니다. 개발 중: 이상반응과 투여 목적에는 AI가 답한 영문 LLT명을 로컬 사전에서 확인해 한글 LLT명과 코드를 붙이고, 사전에 없으면 비워 둡니다. MedDRA는 사용 중인 8자리 LLT만 적재하며 KOPS 금지 약어는 TS·Rust가 같은 기준으로 검사합니다. 개발 중: 식약처가 내용을 적지 않은 DUR 항목은 보여 주지 않습니다.',
+          summary: '검토의견 작성 전에 국내외 공식 의약품 DB를 병렬 조회해 새 의심약 문헌을 보강하고, MedDRA 용어와 대조합니다. 금지약어 경고와 치환은 교정 탭에서만 표시합니다.',
+          how: '식약처(v08→v06→e약은요)·KPIC·DUR 품목·성분 정보와 openFDA(최대 3건)·DailyMed·PubMed를 병렬 조회하고 30일 캐시를 활용합니다. Step B에서는 기존 문헌과 대조해 새로 찾은 의심약이나 제형·함량·회사 등 제품이 다른 약만 추가로 조회합니다(성분 공통 국외 근거는 재사용). FDA 라벨 본문은 같은 라벨의 DailyMed 원본에서 읽습니다. DUR 성분정보를 신청하면 성분코드로 1일 최대용량·최대 투여기간과 성분 간 병용금기를 확인합니다. 성분정보를 쓸 수 없거나 일치하는 항목이 없으면 품목정보의 다음 쪽까지 확인합니다. PubMed는 관련도순 10편을 초록까지 가져옵니다.',
+          guard: '가장 최근 문헌 조회 요청의 결과만 반영해 이전 요청 결과가 섞이지 않게 막습니다. 이상반응과 투여 목적에는 AI가 답한 영문 LLT명을 로컬 사전에서 확인해 한글 LLT명과 코드를 붙이고, 사전에 없으면 비워 둡니다. MedDRA는 사용 중인 8자리 LLT만 적재하며 KOPS 금지 약어는 TS·Rust가 같은 기준으로 검사합니다. 식약처가 내용을 적지 않은 DUR 항목은 보여 주지 않습니다.',
           example: '합성약정 5mg 문헌만 있는 상태에서 추출 단계에 합성약주 5mg이 추가되면 제형 차이를 구분해 새 약 문헌만 추가로 조회합니다.'
         },
         n5: {
           step: '05',
           role: 'AI 추론 + 결정론 배점',
           title: '쌍별 인과성 평가와 중증도 검토',
-          module: 'pairEvaluation.ts · causalityScoring.ts · clinicalInvariants.ts · whoChoice.ts · gradeStatus.ts',
-          summary: '의심약과 이상반응의 각 조합에서 AI의 제안을 앱의 규칙 평가와 대조합니다.',
-          how: 'AI가 WHO-UMC 등급과 한국형·Naranjo 문항을 제안합니다. 긴 기록에서는 문항, 등급, 검토의견 순으로 작성합니다. 개발 중: 문항보다 먼저 약을 실제로 쓴 근거를 원문에서 옮겨 적습니다. 앱의 규칙은 확인된 근거를 대조하고, AI 값이 없을 때 산출한 값은 규칙 계산으로 표시합니다. CTCAE 등급은 표의 결과와 해당 이상반응의 측정값으로 검토합니다.',
-          guard: 'AI 등급과 문항 점수를 보존하고, 평가자가 고른 등급·잠근 문항·확인 질문의 답을 우선합니다. 공식 배점에 없는 점수는 그대로 두고 해당 척도의 합계를 미산정으로 표시합니다. 규칙과 등급이 다르거나 문항이 비었다는 이유만으로는 알리지 않습니다.',
-          example: '합성 예. WHO-UMC 평가 창의 기준 표시와 사유는 빈 상태에서 시작합니다. 표에 기록된 약·이상반응 정보는 위에서 읽을 수 있고, 평가자가 입력한 기준 표시와 사유는 등급을 바꾸어도 유지되고, 성공적으로 새 AI 평가가 반영되면 비워집니다.'
+          module: 'pairEvaluation.ts · gradeRecheckSignals.ts · gradeRecheck.ts · gradeRecheckOpinion.ts',
+          summary: '약과 이상반응의 쌍마다 AI가 제안한 Probable·Certain이 문항 점수나 표의 조치와 어긋나면, 검증 전에 해당 WHO-UMC 등급만 AI에게 한 번 더 묻습니다.',
+          how: 'AI가 WHO-UMC 등급과 한국형·Naranjo 문항을 제안합니다. 긴 기록에서는 투여 근거, 문항, 등급, 검토의견 순으로 작성합니다. 등급을 다시 물을 때는 사건표가 인용한 원문 단락을 우선 씁니다. 처음과 같거나 낮은 등급만 반영하며, 등급이 바뀌면 처음 등급이 적힌 의견 문장만 AI에게 한 번 더 고치도록 요청할 수 있습니다. 앱의 규칙은 확인된 근거를 대조하고, AI 값이 없을 때 산출한 값은 규칙 계산으로 표시합니다. CTCAE 등급은 표의 결과와 해당 이상반응의 측정값으로 검토합니다.',
+          guard: '평가자가 정한 등급과 잠근 문항, 확인 질문에 답한 항목은 다시 묻지 않습니다. 답을 받을 수 없으면 처음 값을 유지합니다. 첫 등급은 쌍별 평가를 펼쳐 볼 수 있습니다. 공식 배점에 없는 점수는 그대로 두고 해당 척도의 합계를 미산정으로 표시합니다. 규칙과 등급이 다르거나 문항이 비었다는 이유만으로는 알리지 않습니다.',
+          example: '합성 예. AI가 Probable을 제안했는데 중단 후 호전 문항을 한국형과 Naranjo에서 모두 0점으로 답했다면 등급을 다시 묻습니다. 두 문항이 비어 있으면 0점으로 세지 않습니다.'
         },
         n6: {
           step: '06',
@@ -2088,16 +2088,16 @@
           summary: 'AI 결과를 환자 원문·시간·수치·표 정합성·공식 기준·문헌 인용과 AI 호출 없이 독립 대조합니다.',
           how: 'V1 스팬·문맥 → V2 시간 → V3 검사표·용량·외부 자료 수치 분리 대조 → V4 표·의견 일치 → V5 인과성 기준·자기모순 → V6 식별자·약명·증상 대조 순으로 점검합니다. 검증과 교정이 끝난 최종 검토의견에만 평가 도구 명칭 생략을 적용합니다. V3는 BUN·eGFR을 포함한 검사 지표 21종을 다룹니다. 앱은 검사 묶음·단위 없는 표를 원문과 비교하고 검사결과 바로 옆 칸 전체가 단위면 함께 읽으며, 범위는 양 끝의 측정값과 단위를 확인합니다(횟수·시각·표의 명시적 참고치 칸 제외). 문장에서 참고범위처럼 보인 같은 쌍은 그대로 옮기면 통과, 관측값으로 쓰면 확인 안내로 두며, 주입속도는 시간 단위를 살려 환산값이 같으면 인정합니다. 미판독 숫자 중 해당 항목 근거일 수 있는 숫자가 일치하면 모순으로 보지 않습니다.',
           guard: '문헌·사용자 자료의 수치는 환자 원문에 섞지 않으며, 원문과 다른 수치는 유지하고 확인을 표시합니다. 앱은 원문 미발견 수치나 외부 미검증 인용을 확인 안내·구분 배지로 남깁니다. 본문 추정만으로 점수·등급을 강제 변경·교정하지 않으며, V5 오류 표시와 AI 재호출을 구분합니다. V3는 미판독 숫자 중 해당 항목 근거일 수 있는 숫자가 일치하면 확인 안내로 남기고, 한쪽에 단위가 없을 때는 그 사실만으로 모순으로 보지 않으며, 미등록 단위를 숫자에 붙여 써도 띄어 쓴 것과 같이 불확실한 근거는 확인 안내로 둡니다. 측정값과 참고범위 한쪽을 섞은 새 범위나 명시적인 단위 모순은 원문과 다른 값으로 표시하고, 표의 명시적 참고치 칸과 다른 검사·약·날짜로 이미 읽힌 숫자·명확히 다른 단위·속도는 근거로 쓰지 않습니다. 표의 같은 행에 평가자가 확인한 값은 원문과 달라도 확인 안내로 남기며, 다른 행은 근거로 쓰지 않습니다.',
-          example: '합성 예: 용량 오류 시 약명 유지 · 확인된 사실과 충돌하는 V5 오류는 안내하되 단일 쌍 AI 문항·등급 자기모순만 교정 요청 · 주입속도 60 mL/h = 1 mL/min 인정, 120 mL/h는 다른 속도 · "Hb 8~10 g / dL"→"Hb 8~10 mg/dL" 단위 불일치 표시, 한쪽 단위 없음은 모순 아님 · 참고범위("참고 12~16 g/dL", 측정 "9.5 g/dL") 그대로 통과·관측값 확인 안내·섞은 "9.5~16 g/dL" 표시 (세부 예시는 03절 V1–V6)'
+          example: '합성 예: 용량 오류 시 약명 유지 · 확인된 사실과 충돌하는 V5 오류는 확인 안내로 표시 · 주입속도 60 mL/h = 1 mL/min 인정, 120 mL/h는 다른 속도 · "Hb 8~10 g / dL"→"Hb 8~10 mg/dL" 단위 불일치 표시, 한쪽 단위 없음은 모순 아님 · 참고범위("참고 12~16 g/dL", 측정 "9.5 g/dL") 그대로 통과·관측값 확인 안내·섞은 "9.5~16 g/dL" 표시 (세부 예시는 03절 V1–V6)'
         },
         d3: {
           step: '◇',
           role: '자가교정 분기',
           title: '검증 오류 검출 & 1회 지정 교정',
           module: 'src/workspace/ai/targetedRepair.ts',
-          summary: '의견(V4·V6 오류 및 V5 단일 쌍 AI 문항·등급 자기모순)에서 문제가 생긴 구간(상위 12건)만 한 번 교정을 요청합니다. V1·V3에서 발견한 문제는 확인 안내로 표시합니다.',
+          summary: '긴 기록의 검토의견에서 V4·V6 오류가 난 구간(상위 12건)만 한 번 교정을 요청합니다. V1·V3에서 발견한 문제는 확인 안내로 표시합니다.',
           how: '의견 교정에는 활성 사용자 규칙·공식 문헌·실제 내용이 있는 사용자 참고자료와 상세내용 맥락을 함께 넘기고, 결과를 같은 검증기로 다시 확인합니다.',
-          guard: 'V5 오류와 AI 재호출을 구분해 단일 쌍 AI 문항·등급 자기모순 외의 V5 항목, 본문 추정, 확인 안내, 외부 미검증 인용은 교정을 요청하지 않습니다. 의견 교정 호출에 실패하거나 새 오류·오류 증가가 생기면 기존 의견·검증표·원본을 보존하고 미해결 사유를 확인 카드에 남깁니다.',
+          guard: 'V5 항목, 본문 추정, 확인 안내, 외부 미검증 인용은 의견 교정 대상에서 제외합니다. 교정 답변이 바꾼 등급은 반영하지 않습니다. 의견 교정 호출에 실패하거나 새 오류·오류 증가가 생기면 기존 의견·검증표·원본을 보존하고 미해결 사유를 확인 카드에 남깁니다.',
           example: '합성 예. 의견을 교정했더니 오류가 두 건에서 세 건으로 늘면 교정 전 의견과 검증표를 유지합니다.'
         },
         n7: {
@@ -2112,12 +2112,12 @@
         },
         n8: {
           step: '08',
-          role: 'AI 추론 · 앱 확인 · 개발 중',
-          title: '이상반응이 적힌 라벨 문장 찾기',
+          role: 'AI 추론 · 앱 확인',
+          title: '이상반응이 적힌 근거 문장 찾기',
           module: 'labelQuotePick.ts · labelQuote.ts · LabelQuote.tsx',
-          summary: '보고한 이상반응이 식약처 허가사항, FDA 라벨, 논문 초록, NIH LiverTox의 어디에 적혀 있는지 AI가 찾아 원문 문장 그대로 보여 줍니다. 다음 버전에 들어갈 기능으로 개발 중입니다.',
-          how: '리뷰 결과를 먼저 보여 준 뒤 따로 부릅니다. 앱이 라벨 문장에 번호를 붙이고, AI는 이상반응마다 문장 번호와 그 문장의 해당 단어를 답합니다. 이름이 그대로 적힌 문장을 먼저, 같은 뜻의 다른 말로 적힌 문장을 다음에 놓고 해당 단어를 색으로 표시합니다. 표의 행을 고르면 그 표의 제목과 머리글을 함께 보여 줍니다. 논문은 이 약의 결과를 적은 문장만 고르도록 따로 묻고, LiverTox는 문장을 찾았을 때만 근거에 더합니다. 찾은 문장은 KAERS 참고문헌 복사에도 들어가며, 없으면 출처 링크만 남깁니다.',
-          guard: '라벨 원문과 이상반응 이름만 보내고 차트 내용은 보내지 않습니다. 답한 단어가 그 문장에 실제로 있을 때만 받으며, 찾은 문장으로 검토의견·점수·등급을 바꾸지 않습니다. 전송 전 확인을 켠 사용자에게는 외부 AI를 부르지 않고 가져온 원문을 보여 줍니다.',
+          summary: '보고한 이상반응이 식약처 허가사항, FDA 라벨, 논문 초록, NIH LiverTox의 어디에 적혀 있는지 AI가 찾아 원문 문장 그대로 보여 줍니다.',
+          how: '리뷰 결과를 먼저 보여 준 뒤 따로 부릅니다. 앱이 근거 문장에 번호를 붙이고, AI는 이상반응마다 문장 번호와 그 문장의 해당 단어를 답합니다. 이름이 그대로 적힌 문장을 먼저, 같은 뜻의 다른 말로 적힌 문장을 다음에 놓고 해당 단어를 색으로 표시합니다. 표의 행을 고르면 그 표의 제목과 머리글을 함께 보여 줍니다. 논문은 이 약의 결과를 적은 문장만 고르도록 따로 묻고, LiverTox는 문장을 찾았을 때만 근거에 더합니다. 다시 리뷰할 때 약과 이상반응, 근거 원문이 같으면 확인한 인용을 다시 씁니다. 찾은 문장은 KAERS 참고문헌 복사에도 들어가며, 없으면 출처 링크만 남깁니다.',
+          guard: '근거 문장을 찾을 때는 근거 원문과 약명, 이상반응 이름을 보냅니다. 진료 기록은 보내지 않습니다. 답한 단어가 그 문장에 실제로 있을 때만 받으며, 찾은 문장으로 검토의견·점수·등급을 바꾸지 않습니다. 전송 전 확인을 켠 사용자에게는 외부 AI를 부르지 않고 가져온 원문을 보여 줍니다.',
           example: '합성 예. 간효소 상승을 보고하면 허가사항의 "간장 : AST, ALT의 상승"과 FDA 라벨의 "Elevated hepatic enzymes have been reported."를 찾아 해당 단어를 색으로 표시합니다.'
         }
       };
