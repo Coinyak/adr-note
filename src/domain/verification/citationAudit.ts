@@ -11,6 +11,9 @@ const LICENSE_MENTION_RE = /(?:허가사항|첨부문서|식약처\s*허가)/;
 const LEGACY_LICENSE_RE = /(?:허가사항|라벨)/;
 const NEGATED_OR_UNVERIFIED_LICENSE_RE =
   /(?:기재(?:되어|돼)?\s*있지\s*않|기재되지\s*않|명시(?:되어|돼)?\s*있지\s*않|명시되지\s*않|확인하지\s*못|확인되지\s*않|확인\s*불가|미확인|찾을\s*수\s*없|해당\s*사항\s*없|해당사항\s*없|언급되어\s*있지\s*않|언급되지\s*않)/;
+const UNAVAILABLE_LOOKUP_RE = /(?:조회하지\s*못|조회되지\s*않|조회\s*불가|미조회)/;
+const AFFIRMATIVE_LICENSE_CLAIM_RE =
+  /(?:(?:기재|명시|보고|포함|언급)(?:되어|돼)?\s*있|(?:기재|명시|보고|포함|언급)(?:됨|함|되었)|알려져\s*있)(?!는\s*지|을\s*지)/;
 import { isSubstantiveUserRef } from '../../utils/userRefsPrompt';
 const LLT_CODE_RE = /^\d{8}$/;
 const DRUG_STOPWORDS = new Set(['tab', 'tabs', 'cap', 'caps', 'inj', 'syr', 'sol', 'susp', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr', 'xr', 'cr', 'dr']);
@@ -155,7 +158,9 @@ function checkLicenseRelevance(
 ): VerificationViolation[] {
   const sentences = opinion.split(/[.!?。]+(?=\s|$)|\n+/).map((s) => s.trim()).filter(Boolean);
   const affirmativeLicenseSentences = sentences.filter(
-    (sentence) => LICENSE_MENTION_RE.test(sentence) && !NEGATED_OR_UNVERIFIED_LICENSE_RE.test(sentence),
+    (sentence) => LICENSE_MENTION_RE.test(sentence)
+      && !NEGATED_OR_UNVERIFIED_LICENSE_RE.test(sentence)
+      && !(UNAVAILABLE_LOOKUP_RE.test(sentence) && !AFFIRMATIVE_LICENSE_CLAIM_RE.test(sentence)),
   );
   const hasAnyLicenseWord = LICENSE_MENTION_RE.test(opinion) || LEGACY_LICENSE_RE.test(text);
   if (readableEvidence.length === 0) {

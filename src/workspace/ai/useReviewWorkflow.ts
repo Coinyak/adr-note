@@ -29,10 +29,10 @@ import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { carryCaseReactionQuotes } from './labelQuotePick';
 import { useLabelQuoteWork } from './useLabelQuoteWork';
 import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
-import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
+import { applyReviewCausalityGuardrails, applyReviewOpinionFallback } from './reviewCausalityGuard';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import { collectCaseLiteratureTargets } from '../../utils/drugQuery';
-import { buildLocalProseOpinion } from '../../utils/ruleEngine';
+import type { ApplyCaseCausalityOptions } from '../caseCausality';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
 import { nameTableTerms } from '../meddraTableNames';
@@ -99,7 +99,7 @@ interface UseReviewWorkflowOptions {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
+    opts?: ApplyCaseCausalityOptions,
   ) => Promise<AdrCase>;
   changeStep: (nextStep: WorkflowStep) => void;
   showToast: (message: string) => void;
@@ -229,6 +229,8 @@ export function useReviewWorkflow({
       let changedCount = 0;
       let reviewMeddraExtraction: ReviewMeddraExtractionPayload | undefined;
       let hasNewAiPairs = false, newAiReview = false; // 답을 읽어 반영한 때만 새 AI 리뷰다.
+      let aiOpinionMissing = false;
+      let aiCaseWho: string | undefined;
       let reviewDetailCandidate = '';
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
       let verificationSummary: ReviewVerificationSummary | undefined;
@@ -359,6 +361,8 @@ export function useReviewWorkflow({
             reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;
             hasNewAiPairs = applied.hasNewAiPairs;
+            aiOpinionMissing = !applied.hasIncomingOpinion;
+            aiCaseWho = applied.aiCaseWho;
             newAiReview = true;
           } else {
             aiFormatError = true;
@@ -433,7 +437,7 @@ export function useReviewWorkflow({
         const ruleStarted = performance.now();
         working = await applyCaseCausalityFromFacts(working, policy, undefined, {
           recomputePairs: !hasNewAiPairs,
-          newAiReview,
+          newAiReview, aiCaseWho,
           onProgress: reportProgress,
         });
         if (signal.aborted) return abortedResult();
@@ -442,21 +446,18 @@ export function useReviewWorkflow({
         if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
           changedCount += 1;
         }
+        const preserveExistingOpinion = aiOpinionMissing || aiFormatError || aiOfflinePreview || Boolean(aiConnError);
         ({ working, conflicts: reviewCausalityConflicts } = applyReviewCausalityGuardrails(
           working, aiPairsBeforeRules, guardrailWarnings,
+          { preserveOpinion: preserveExistingOpinion, aiCaseWho },
         ));
       }
-      if (!aiOpinionError && !working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
-        const localOpinion = buildLocalProseOpinion(working, reportConfig, {
-          caseRules: reviewCaseRulesSnapshot,
-          writingSettings,
-          policy: reviewPolicy,
-        });
-        if (localOpinion) {
-          working = { ...working, opinion: localOpinion, showOpinion: true };
-          changedCount += 1;
-        }
-      }
+      const opinionFallback = applyReviewOpinionFallback({
+        working, newAiReview, opinionMissing: aiOpinionMissing, aiOpinionError, reportConfig,
+        caseRules: reviewCaseRulesSnapshot, writingSettings, policy: reviewPolicy, guardrailWarnings,
+      });
+      working = opinionFallback.working;
+      if (opinionFallback.changed) changedCount += 1;
 
       const citationAudit = await runCitationAudit({ caseItem: working, audit: auditCitationsSafe, reportProgress });
       if (signal.aborted) return abortedResult();

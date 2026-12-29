@@ -16,10 +16,18 @@ import {
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
 export type { NumericHoldInfo } from '../../domain/verification/numericQuarantine';
 
-export type ParsedReviewWithNumericHold = ParsedReview & { numericHold?: NumericHoldInfo };
+export type ParsedReviewWithNumericHold = ParsedReview & {
+  numericHold?: NumericHoldInfo;
+  /** 분해 파이프라인에서 AI가 who를 생략해 규칙 등급을 대신 넣은 경우. */
+  caseWhoFromRule?: boolean;
+};
 
 export function numericHoldOf(parsed: ParsedReview): NumericHoldInfo | undefined {
   return (parsed as ParsedReviewWithNumericHold).numericHold;
+}
+
+export function isCaseWhoFromRule(parsed: ParsedReview): boolean {
+  return Boolean((parsed as ParsedReviewWithNumericHold).caseWhoFromRule);
 }
 
 interface ReviewPair {
@@ -172,6 +180,9 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);
   if (output.numericHold) {
     (parsed as ParsedReviewWithNumericHold).numericHold = output.numericHold;
+  }
+  if (!opinionMissing && !aiWho && ruleEval?.who) {
+    (parsed as ParsedReviewWithNumericHold).caseWhoFromRule = true;
   }
   return parsed;
 }

@@ -77,6 +77,34 @@ export function recordedIn(facts: readonly DoseFact[], { amounts, unit, rate }: 
   });
 }
 
+export type DoseAmbiguityReason = 'other_drug' | 'multiple_doses';
+
+/** 단위·속도 기준으로 정규화된 용량 동일성 키(복합제와 단일 성분은 순서 무관하게 구분한다). */
+function doseEquivalenceKey({ amounts, unit, rate }: DoseFact): string {
+  return rate ? `rate|${rate.unit}|${keyOf(rate.amounts)}` : `amt|${unit}|${keyOf(amounts)}`;
+}
+
+/** 단위·속도 정규화 후 서로 구별되는 용량 사실의 개수를 센다. */
+export function countDistinctDoses(facts: readonly DoseFact[]): number {
+  return new Set(facts.map(doseEquivalenceKey)).size;
+}
+
+/** 현재 약과 동일성이 확인되지 않은 다른 약 이름이 목록이나 귀속 용량에 있는지 본다. */
+export function hasOtherDrugIn(
+  grounding: { drugs: readonly string[]; facts: ReadonlyArray<{ drug?: string }> },
+  drug: string,
+  sameDrug: (left: string, right: string) => boolean,
+): boolean {
+  return grounding.drugs.some((name) => !sameDrug(name, drug))
+    || grounding.facts.some((item) => Boolean(item.drug) && !sameDrug(item.drug!, drug));
+}
+
+export function ambiguousDoseMessage(fieldLabel: string, raw: string, reason?: DoseAmbiguityReason): string {
+  return reason === 'multiple_doses'
+    ? `${fieldLabel}의 용량('${raw}') 외에도 원문에 구별되는 용량이 여러 개 있습니다. 값을 유지했으니 어떤 용량인지 확인하세요.`
+    : `${fieldLabel}의 용량('${raw}')은 원문에 있으나 같은 문맥의 다른 약물과 혼동될 수 있습니다. 값을 유지했으니 귀속을 확인하세요.`;
+}
+
 /** 같은 약의 용량을 정 수·횟수만큼 곱한 값이면 계산식을 돌려준다. 양쪽 모두 속도이면 배수 계산을 적용하지 않는다. */
 export function calculationOf({ amounts, unit, rate }: DoseFact, own: readonly DoseFact[], usable: readonly DoseFact[]): string | undefined {
   const bases = (own.length > 0 ? own : usable).filter((item) => !item.derived && !(rate && item.rate) && item.unit === unit && item.amounts.length === 1);
