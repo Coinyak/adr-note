@@ -1,5 +1,12 @@
 import type { LlmChatTurn, LlmConfig, PhiMaskResult, ProviderStatus, StructuredPhiTerm } from '../../types/adr';
-import { API_DEFAULT_MODELS, filterSelectableProviderModels, isOllamaCloudTag, isOllamaEmbeddingModel, isOllamaVisionModel, supportsNativeReasoningEffort } from '../../utils/stageEffort';
+import { API_DEFAULT_MODELS, filterSelectableProviderModels, isOllamaCloudTag, isOllamaVisionModel, supportsNativeReasoningEffort } from '../../utils/stageEffort';
+import {
+  formatDecisionOnlyModelError,
+  isDecisionOnlyModelError,
+  isOllamaChatModel,
+  isOllamaDecisionModel,
+  isOllamaProviderId,
+} from '../../utils/ollamaModels';
 import { PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { previewPhiMaskLocal } from '../../utils/phiMask';
 import { delay } from '../../utils/timing';
@@ -97,7 +104,8 @@ function resolveAttemptModel(config: LlmConfig): string {
   const configured = config.model?.trim() ?? '';
   if (configured) return configured;
   if (config.provider === 'auto') return '';
-  const visible = (config.visibleModels?.[config.provider] ?? [])
+  const rawVisible = config.visibleModels?.[config.provider] ?? [];
+  const visible = (isOllamaProviderId(config.provider) ? rawVisible.filter((model) => isOllamaChatModel(model)) : rawVisible)
     .map((model) => model.trim())
     .find(Boolean);
   return visible || API_DEFAULT_MODELS[config.provider] || '';
@@ -263,6 +271,7 @@ export async function sendLlmChatSafe(params: {
 
   const isRetryable = (result: LlmChatSafeResult) => !result.ok && !result.offlinePreview &&
     !result.phiCancelled &&
+    !isDecisionOnlyModelError(result.error) &&
     !/\b(?:400|401)\b/.test(result.error) &&
     (/\b(?:429|5\d\d)\b/.test(result.error) || /호출 실패|CLI 실행 오류|구독 CLI 오류.*(?:connection|network|timeout|timed out|연결)/i.test(result.error));
   const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
@@ -286,12 +295,13 @@ export async function sendLlmChatSafe(params: {
     Boolean(params.allowCloudImages) ||
     Boolean(params.authorizeAttempt);
   const canSendImages = (provider: ProviderStatus) => {
-    if (provider.id === 'ollamaLocal' && provider.models.length > 0 && !hasImages) {
-      const explicitLocal =
+    if (isOllamaProviderId(provider.id) && provider.models.length > 0 && (!hasImages || provider.id === 'ollamaCloud')) {
+      const explicitChat =
+        params.config.provider === provider.id &&
         Boolean(params.config.model.trim()) &&
-        !isOllamaCloudTag(params.config.model) &&
-        !isOllamaEmbeddingModel(params.config.model);
-      if (!explicitLocal && filterSelectableProviderModels('ollamaLocal', provider.models, false).length === 0) {
+        (provider.id !== 'ollamaLocal' || !isOllamaCloudTag(params.config.model)) &&
+        isOllamaChatModel(params.config.model);
+      if (!explicitChat && filterSelectableProviderModels(provider.id, provider.models, hasImages).length === 0) {
         return false;
       }
     }
@@ -318,6 +328,14 @@ export async function sendLlmChatSafe(params: {
     if (preferred || models[0]) initialConfig = { ...params.config, model: preferred || models[0] };
   }
   if (params.signal?.aborted) return cancelled();
+  const initialModel = resolveAttemptModel(initialConfig);
+  if (isOllamaProviderId(initialConfig.provider) && isOllamaDecisionModel(initialModel)) {
+    return {
+      ok: false,
+      offlinePreview: false,
+      error: formatDecisionOnlyModelError(initialModel),
+    };
+  }
   if (params.authorizeAttempt && initialConfig.provider === 'auto') {
     return {
       ok: false,
@@ -342,7 +360,7 @@ export async function sendLlmChatSafe(params: {
     if (id === initialConfig.provider && initialQuotaExhausted) continue;
     if (!canSendImages(provider)) continue;
     const selectable = filterSelectableProviderModels(provider.id, provider.models, hasImages);
-    const models = selectable.length ? selectable : (provider.id === 'ollamaLocal' && provider.models.length > 0 ? [] : ['']);
+    const models = selectable.length ? selectable : (isOllamaProviderId(provider.id) && provider.models.length > 0 ? [] : ['']);
     for (const model of models) {
       if (id === initialConfig.provider && model === initialConfig.model) continue;
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };

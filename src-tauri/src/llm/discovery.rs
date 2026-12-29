@@ -459,15 +459,7 @@ async fn fetch_live_api_models(
             if let Ok(resp) = client.get(&url).bearer_auth(k).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        return json["models"]
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|m| m["name"].as_str().map(String::from))
-                                    .take(60)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        return super::extract_ollama_chat_models(&json, Some(60));
                     }
                 }
             }
@@ -688,16 +680,7 @@ pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bo
         match local_client.get(&tags_url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 let json: serde_json::Value = resp.json().await.unwrap_or_default();
-                let models: Vec<String> = json["models"]
-                    .as_array()
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|m| m["name"].as_str())
-                            .filter(|name| !super::is_ollama_embedding_model(name))
-                            .map(String::from)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let models = super::extract_ollama_chat_models(&json, None);
                 (true, models)
             }
             _ => (false, Vec::new()),

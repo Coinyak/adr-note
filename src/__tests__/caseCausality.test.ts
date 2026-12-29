@@ -183,4 +183,58 @@ describe('workspace/caseCausality', () => {
     });
     expect(guarded.who).toBe('Unassessable (평가불가)');
   });
+
+  test('remoteEval.emrLabelAdvice가 비면 과거 앱 자동 안내만 제거하고 AI·사용자 작성값은 보존한다', async () => {
+    const emptyRemote: tauriClinical.CausalityEvaluationResult = {
+      policy: 'clinical',
+      whoGrade: 'Probable (상당히 확실함)',
+      korScore: 8,
+      korGrade: 'Probable',
+      naranjoScore: 6,
+      naranjoGrade: 'Probable',
+      ctcaeSummary: 'CTCAE 미평가 · 비중대',
+      emrLabelAdvice: '',
+    };
+    const evalSpy = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(emptyRemote);
+
+    for (const staleAuto of [
+      '주의 경고 라벨 등록 검토 (보수적 규제 기준)',
+      '임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단',
+    ]) {
+      const base = makeSyntheticCausalityCase();
+      const result = await applyCaseCausalityFromFacts(
+        { ...base, evalSummary: { ...base.evalSummary, emrBox: staleAuto } },
+        'clinical',
+        DEFAULT_REPORT_CONFIG,
+      );
+      expect(result.evalSummary.emrBox, staleAuto).toBe('');
+    }
+
+    evalSpy.mockResolvedValue({ ...emptyRemote, emrLabelAdvice: '   ' });
+    const base = makeSyntheticCausalityCase();
+    const blankAdvice = await applyCaseCausalityFromFacts(
+      { ...base, evalSummary: { ...base.evalSummary, emrBox: '주의 경고 라벨 등록 검토 (보수적 규제 기준)' } },
+      'clinical',
+      DEFAULT_REPORT_CONFIG,
+    );
+    expect(blankAdvice.evalSummary.emrBox).toBe('');
+
+    evalSpy.mockResolvedValue(emptyRemote);
+    const customAdvice = 'AI가 작성한 맞춤 주의 안내 (추후 재투여 전 협진 권장)';
+    const kept = await applyCaseCausalityFromFacts(
+      { ...base, evalSummary: { ...base.evalSummary, emrBox: customAdvice } },
+      'clinical',
+      DEFAULT_REPORT_CONFIG,
+    );
+    expect(kept.evalSummary.emrBox).toBe(customAdvice);
+
+    const strictAdvice = '주의 경고 라벨 등록 검토 (보수적 규제 기준)';
+    evalSpy.mockResolvedValue({ ...emptyRemote, policy: 'strict', emrLabelAdvice: strictAdvice });
+    const strictResult = await applyCaseCausalityFromFacts(
+      { ...base, evalSummary: { ...base.evalSummary, emrBox: customAdvice } },
+      'strict',
+      DEFAULT_REPORT_CONFIG,
+    );
+    expect(strictResult.evalSummary.emrBox).toBe(strictAdvice);
+  });
 });

@@ -70,6 +70,32 @@ pub(super) async fn fetch_mfds_dur_items(
     partner: Option<&str>,
     kind_label: &str,
 ) -> Vec<LiteratureItem> {
+    fetch_mfds_dur_items_with(
+        ingredient,
+        page_url,
+        drug_name,
+        partner,
+        kind_label,
+        |product, partner_names| async move {
+            ingredient.contraindicated(&product, &partner_names).await
+        },
+    )
+    .await
+}
+
+async fn fetch_mfds_dur_items_with<F, Fut>(
+    ingredient: &IngredientDur<'_>,
+    page_url: impl Fn(u64, u64) -> String,
+    drug_name: &str,
+    partner: Option<&str>,
+    kind_label: &str,
+    mut lookup_contraindicated: F,
+) -> Vec<LiteratureItem>
+where
+    F: FnMut(serde_json::Value, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<serde_json::Value>>>,
+{
+    let mut tried_ingr_codes: Vec<String> = Vec::new();
     for (rows, page) in [(100, 1), (500, 1), (500, 2), (500, 3), (500, 4)] {
         let request = ingredient.client.get(page_url(rows, page)).timeout(std::time::Duration::from_secs(15)).send();
         let Ok(response) = request.await.and_then(reqwest::Response::error_for_status) else { break };
@@ -89,10 +115,17 @@ pub(super) async fn fetch_mfds_dur_items(
             break;
         }
         if let Some(product) = json["body"]["items"].get(0).filter(|_| page == 1) {
-            let partner_names = partner.map(partner_match_tokens).unwrap_or_default();
-            if let Some(rows) = ingredient.contraindicated(product, &partner_names).await {
-                let json = serde_json::json!({ "body": { "items": rows } });
-                return parse_mfds_dur_items(&json, drug_name, partner, kind_label);
+            let ingr_code = product["INGR_CODE"].as_str().unwrap_or("").trim().to_string();
+            if !tried_ingr_codes.contains(&ingr_code) {
+                tried_ingr_codes.push(ingr_code);
+                let partner_names = partner.map(partner_match_tokens).unwrap_or_default();
+                if let Some(matched_rows) = lookup_contraindicated(product.clone(), partner_names).await {
+                    let json = serde_json::json!({ "body": { "items": matched_rows } });
+                    let found = parse_mfds_dur_items(&json, drug_name, partner, kind_label);
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
             }
         }
     }
@@ -195,6 +228,9 @@ fn parse_mfds_dur_items(
 
     results
 }
+
+#[cfg(test)]
+mod pagination_tests;
 
 #[cfg(test)]
 mod tests {

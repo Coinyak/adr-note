@@ -1,4 +1,7 @@
-use super::{error_with_sources, is_ollama_cloud_tag, ProviderKind};
+use super::{
+    error_with_sources, format_ollama_decision_model_error, is_ollama_cloud_tag,
+    is_ollama_decision_model_error, ProviderKind,
+};
 
 const THINK_REJECTION_PHRASES: &[&str] = &[
     "does not support thinking",
@@ -90,6 +93,10 @@ pub(super) async fn send_ollama_chat_request(
         }
         let status = resp.status();
         let error = resp.text().await.unwrap_or_default();
+        if is_ollama_decision_model_error(status.as_u16(), &error) {
+            let requested_model = body.get("model").and_then(|v| v.as_str()).unwrap_or("");
+            return Err(format_ollama_decision_model_error(requested_model, Some(&error)));
+        }
         if allow_local_think_fallback
             && !retried_without_think
             && body.contains_key("think")

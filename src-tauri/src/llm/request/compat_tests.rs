@@ -2,7 +2,7 @@ use super::compat::{
     is_ollama_think_rejection, ollama_think_value, send_ollama_chat_request,
     should_retry_ollama_local_think,
 };
-use super::{build_ollama_request_body, send_llm_chat};
+use super::{build_ollama_request_body, is_ollama_decision_model_error, send_llm_chat};
 use crate::llm::{LlmChatRequest, LlmConfig, ProviderKind};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -286,4 +286,44 @@ async fn send_ollama_chat_request_does_not_retry_ollama_cloud_provider() {
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].auth_header.as_deref(), Some("Bearer test-token"));
     assert_eq!(reqs[0].body["think"], serde_json::json!(true));
+}
+
+#[tokio::test]
+async fn blocks_saved_decision_model_before_calling_ollama_and_formats_server_400() {
+    let err = send_llm_chat(
+        local_ollama_request("http://127.0.0.1:9".into(), "clef:27b", "medium"),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("400"), "{err}");
+    assert!(err.contains("의사결정 전용"), "{err}");
+    assert!(err.contains("clef:27b"), "{err}");
+
+    let raw_400 = r#"{"error":"router-x:latest is a decision model and only supports /v1/systemone"}"#;
+    assert!(is_ollama_decision_model_error(400, raw_400));
+    assert!(!is_ollama_decision_model_error(500, raw_400));
+    assert!(!is_ollama_think_rejection(400, raw_400));
+
+    let (base_url, captured, handle) = spawn_mock_server(vec![(400, raw_400)]).await;
+    let client = reqwest::Client::new();
+    let mut body = serde_json::Map::new();
+    body.insert("model".into(), serde_json::json!("router-x:latest"));
+    body.insert("think".into(), serde_json::json!(true));
+    let report = |_: String| {};
+    let server_err = send_ollama_chat_request(
+        &client,
+        &format!("{base_url}/api/chat"),
+        Some("test-token"),
+        &mut body,
+        true,
+        &report,
+    )
+    .await
+    .unwrap_err();
+    handle.await.expect("server task");
+    assert!(server_err.contains("400"), "{server_err}");
+    assert!(server_err.contains("의사결정 전용"), "{server_err}");
+    assert!(server_err.contains("router-x:latest"), "{server_err}");
+    assert_eq!(captured.lock().unwrap().len(), 1);
 }

@@ -194,6 +194,27 @@ describe('KAERS constants & rule engine', () => {
     expect(detectForbiddenAbbrsLocal(safe)).toEqual([]);
   });
 
+  test('ignores lab concentration units such as 1.0 mg/dL and .5 mg/dL while keeping slash protection and real single doses', () => {
+    const labs = 'Cr 1.0 mg/dL, Cr 1.0 mg / dL, Cr 1.0mg/dL, Cr .5 mg/dL, Cr .5 mg / dL, Cr .5mg/dL, Hb 12.0 g/dL, Level 5.0 mcg/mL, Level .25 mcg/mL, Conc 2.0 mg/L, 1.0 µg/mL';
+    expect(detectForbiddenAbbrsLocal(labs)).toEqual([]);
+
+    const mixed = 'Cr 1.0 mg/dL, Cr 1.0 mg / dL, 약 1.0 mg/kg 및 Morphine 1.0 mg QD';
+    const warns = detectForbiddenAbbrsLocal(mixed);
+    expect(warns.map((w) => w.orig)).toEqual(['QD', '1.0 mg']);
+    expect(applySafeAbbrText(mixed, '1.0 mg', '1mg')).toBe('Cr 1.0 mg/dL, Cr 1.0 mg / dL, 약 1.0 mg/kg 및 Morphine 1mg QD');
+    expect(applySafeAbbrText(mixed, 'QD', '1일 1회(매일)')).toBe('Cr 1.0 mg/dL, Cr 1.0 mg / dL, 약 1.0 mg/kg 및 Morphine 1.0 mg 1일 1회(매일)');
+
+    const leadingMixed = 'Cr .5 mg/dL, Cr .5 mg / dL, 약 .5 mg/kg 및 Digoxin .5 mg';
+    expect(detectForbiddenAbbrsLocal(leadingMixed).map((w) => w.orig)).toEqual(['.5 mg']);
+    expect(applySafeAbbrText(leadingMixed, '.5 mg', '0.5 mg')).toBe('Cr .5 mg/dL, Cr .5 mg / dL, 약 .5 mg/kg 및 Digoxin 0.5 mg');
+
+    expect(detectForbiddenAbbrsLocal('약 1.0 mg/kg').map((w) => w.orig)).toEqual(['1.0 mg']);
+    expect(applySafeAbbrText('약 1.0 mg/kg', '1.0 mg', '1mg')).toBe('약 1.0 mg/kg');
+    expect(detectForbiddenAbbrsLocal('약 1.0 mg/day').map((w) => w.orig)).toEqual(['1.0 mg']);
+    expect(applySafeAbbrText('약 1.0 mg/day', '1.0 mg', '1mg')).toBe('약 1.0 mg/day');
+    expect(detectForbiddenAbbrsLocal('약 1.0 mg\n/ dL').map((w) => w.orig)).toEqual(['1.0 mg']);
+  });
+
   test('applies WHO-UMC hiding, polite style, and English removal idempotently', () => {
     const cfg: ReportConfig = {
       ...baseConfig,

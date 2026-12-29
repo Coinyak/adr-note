@@ -5,6 +5,7 @@ import {
   API_DEFAULT_MODELS,
   effectiveAntigravityModel,
   effectiveGeminiEffort,
+  filterSelectableProviderModels,
   GEMINI_THINKING_MODEL_PREFIXES,
   isLegacyGemini3ProModel,
   OPENAI_EFFORT_MODEL_PREFIXES,
@@ -243,6 +244,37 @@ describe('stageReasoningEffort', () => {
       ],
       true,
     )).toMatchObject({ provider: 'ollamaLocal', model: 'qwen2.5vl:7b' });
+
+    expect(filterSelectableProviderModels('ollamaCloud', [
+      'clef:27b',
+      'clef-2:35b-a3b',
+      'nomic-embed-text:latest',
+      'gemma4:31b',
+      'qwen3:32b-cloud',
+      'nimble:9b',
+      'my-model:decision',
+    ])).toEqual(['gemma4:31b', 'qwen3:32b-cloud', 'nimble:9b', 'my-model:decision']);
+
+    expect(resolveEffectiveProviderConfig(
+      { ...BASE_LLM, provider: 'auto', model: 'old-api-model' },
+      [
+        availableStatus('ollamaCloud', ['clef:27b', 'clef-2:35b-a3b']),
+        availableStatus('openAiApi', ['gpt-6.2-sol']),
+      ],
+      false,
+    )).toMatchObject({ provider: 'openAiApi', model: 'gpt-6.2-sol' });
+
+    expect(resolveWorkBannerConfig({
+      llmConfig: {
+        ...BASE_LLM,
+        provider: 'ollamaCloud',
+        model: '',
+        visibleModels: { ollamaCloud: ['clef:27b', 'qwen3:32b'] },
+        reasoningEffort: 'medium',
+      },
+      providerStatuses: [],
+      stage: 'review',
+    })).toEqual({ model: 'qwen3:32b', effort: 'medium' });
   });
 
   test('keeps TS effort model prefixes synchronized with Rust request.rs', () => {

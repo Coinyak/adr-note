@@ -3,7 +3,8 @@ use super::stream_progress::ApiFormat;
 use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
     build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
-    error_with_sources, is_ollama_cloud_tag,
+    error_with_sources, extract_ollama_chat_models, format_ollama_decision_model_error,
+    is_ollama_cloud_tag, is_ollama_decision_model, is_ollama_decision_model_error,
     load_secret, parse_data_url_image, prepare_cli_stdin, stream_progress,
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, ProviderKind,
 };
@@ -289,14 +290,7 @@ pub async fn send_llm_chat_with_session(
                     if let Ok(resp) = probe.get(&tags_url).send().await {
                         if resp.status().is_success() {
                             if let Ok(json) = resp.json::<serde_json::Value>().await {
-                                let tags: Vec<String> = json["models"]
-                                    .as_array()
-                                    .map(|arr| {
-                                        arr.iter()
-                                            .filter_map(|m| m["name"].as_str().map(String::from))
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
+                                let tags = extract_ollama_chat_models(&json, None);
                                 first_local = select_ollama_local_model(
                                     &tags,
                                     !req.images_base64.is_empty(),
@@ -307,6 +301,9 @@ pub async fn send_llm_chat_with_session(
                 }
                 first_local.unwrap_or_else(|| "qwen2.5:14b".into())
             };
+            if is_ollama_decision_model(&model) {
+                return Err(format_ollama_decision_model_error(&model, None));
+            }
             model_used.clone_from(&model);
             let user_msg = if req.images_base64.is_empty() {
                 serde_json::json!({ "role": "user", "content": masked_user })

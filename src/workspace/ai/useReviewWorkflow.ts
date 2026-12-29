@@ -20,13 +20,13 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
-import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
+import { formatLlmSelectionHint } from '../../utils/llmModels';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
 import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
-import { carryReactionQuotes } from '../../domain/labelQuote';
+import { carryCaseReactionQuotes } from './labelQuotePick';
 import { useLabelQuoteWork } from './useLabelQuoteWork';
 import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
@@ -373,9 +373,7 @@ export function useReviewWorkflow({
           reportProgress(`AI 리뷰 실패 · ${live.error}`);
           const limitHint = /\b429\b/.test(live.error)
             ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
-            : isModelNotFoundError(live.error)
-              ? formatModelNotFoundHint()
-              : '';
+            : formatLlmSelectionHint(live.error);
           setReviewError(
             `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`,
           );
@@ -426,8 +424,8 @@ export function useReviewWorkflow({
           }
         }
       }
-      working = { ...working, evidence: carryReactionQuotes(working.evidence, snap.evidence) };
-
+      working = { ...working, evidence: await carryCaseReactionQuotes(working, snap.evidence) };
+      if (signal.aborted || !isLatestReviewRequest()) return signal.aborted ? abortedResult() : supersededResult();
       reportProgress('규칙으로 인과성 평가 중');
       if (!aiOpinionError) {
         const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];

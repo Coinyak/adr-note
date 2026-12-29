@@ -4,7 +4,7 @@ import { LabelQuote } from '../components/LabelQuote';
 import { createBlankCase } from '../data/seedCases';
 import { citationText, evidenceFingerprint, isLiverTox } from '../domain/labelQuote';
 import type { AdrCase, LiteratureItem, LlmConfig } from '../types/adr';
-import { fillLabelQuotes, pickLabelQuotes } from '../workspace/ai/labelQuotePick';
+import { carryCaseReactionQuotes, fillLabelQuotes, pickLabelQuotes } from '../workspace/ai/labelQuotePick';
 import { useLabelQuoteWork } from '../workspace/ai/useLabelQuoteWork';
 import type { LiveChatResult } from '../workspace/usePhiGate';
 
@@ -62,6 +62,56 @@ describe('논문 초록과 간독성 자료', () => {
 
     const other = await pick(caseOf(['난청'], [label, paper]), answering('난청', ['hearing loss']));
     expect(other?.some(isLiverTox)).toBe(false);
+  });
+
+  test('같은 약·이상반응 재리뷰에서는 추가 호출 없이 유효한 LiverTox 인용만 재사용하고 삭제·변경 시 제거한다', async () => {
+    let first = caseOf(['간효소 상승'], [label, paper]);
+    await fillLabelQuotes({
+      caseItem: first, llmConfig, signal: new AbortController().signal, send: answering('간효소 상승', ['aminotransferase elevations']) as never,
+      updateCaseById: (_id, update) => { first = update(first); },
+    });
+    expect(first.evidence.filter(isLiverTox)).toHaveLength(1);
+
+    const sameRefetched = { ...first, evidence: [label, paper] };
+    const reused = await carryCaseReactionQuotes(sameRefetched, first.evidence);
+    expect(reused.filter(isLiverTox)).toHaveLength(1);
+    const repeatSend = vi.fn();
+    expect(await pick({ ...sameRefetched, evidence: reused }, repeatSend)).toBeNull();
+    expect(repeatSend).not.toHaveBeenCalled();
+
+    const deletedDrug = { ...first, suspectRows: [], evidence: [label, paper] };
+    expect((await carryCaseReactionQuotes(deletedDrug, first.evidence)).some(isLiverTox)).toBe(false);
+
+    const otherDrugPaper: LiteratureItem = { ...paper, drug: 'atorvastatin (PubMed)', url: 'https://example.test/22' };
+    const changedDrug = { ...first, evidence: [label, otherDrugPaper] };
+    expect((await carryCaseReactionQuotes(changedDrug, first.evidence)).some(isLiverTox)).toBe(false);
+
+    const changedReaction = {
+      ...first,
+      adrRows: [{ ...first.adrRows[0], term: '난청' }],
+      evidence: [label, paper],
+    };
+    expect((await carryCaseReactionQuotes(changedReaction, first.evidence)).some(isLiverTox)).toBe(false);
+
+    const changedWhileWaiting = caseOf(['간효소 상승'], [label, paper]);
+    let latest: AdrCase = { ...changedWhileWaiting, suspectRows: [] };
+    await fillLabelQuotes({
+      caseItem: changedWhileWaiting, llmConfig, signal: new AbortController().signal,
+      send: answering('간효소 상승', ['aminotransferase elevations']) as never,
+      updateCaseById: (_id, update) => { latest = update(latest); },
+    });
+    expect(latest.evidence.some(isLiverTox)).toBe(false);
+
+    let reactionChanged: AdrCase = {
+      ...changedWhileWaiting,
+      adrRows: [{ ...changedWhileWaiting.adrRows[0], term: '난청' }],
+    };
+    await fillLabelQuotes({
+      caseItem: changedWhileWaiting, llmConfig, signal: new AbortController().signal,
+      send: answering('간효소 상승', ['aminotransferase elevations']) as never,
+      updateCaseById: (_id, update) => { reactionChanged = update(reactionChanged); },
+    });
+    expect(reactionChanged.evidence.some(isLiverTox)).toBe(false);
   });
 
   test('논문을 묻다 실패해도 라벨에서 찾은 문장은 남기고, 논문은 다음에 다시 묻는다', async () => {

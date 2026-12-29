@@ -62,9 +62,9 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
     };
   }
 
-  test('탭 전환만으로 AI를 호출하지 않고 교정 실행 클릭 시에만 호출하며 리뷰 탭에서도 KOPS·MedDRA를 보여 준다', async () => {
+  test('탭 전환만으로 AI를 호출하지 않고 교정 실행 클릭 시에만 호출하며 금지약어 경고는 교정 탭에만 보여 준다', async () => {
     const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
-    const load = loadSavedCase(tabCase());
+    const load = loadSavedCase(tabCase({ detail: 'Cr 1.0 mg/dL, 합성약 A QD 처방 후 PO 투여, 발진 발생.' }));
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '```adr-update\n{"edits":[]}\n```', providerUsed: 'test', phiMasked: false },
@@ -80,7 +80,8 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       const proofreadTab = within(rightPane).getByRole('tab', { name: /교정/ });
       expect(reviewTab).toHaveAttribute('aria-selected', 'true');
       expect(proofreadTab).toHaveTextContent(/교정\s*1/);
-      expect(within(rightPane).getByText(/금지약어 경고/)).toBeInTheDocument();
+      expect(within(rightPane).queryByText(/금지약어 경고/)).toBeNull();
+      expect(within(rightPane).queryByRole('button', { name: /안전 표기/ })).toBeNull();
       expect(within(rightPane).getByText(/MedDRA 표준 용어/)).toBeInTheDocument();
 
       fireEvent.click(proofreadTab);
@@ -91,11 +92,43 @@ describe('우측 패널 크롬형 탭 · 레거시 단계 호환 · 사후 안�
       expect(within(rightPane).getByText(/표준 의학용어/)).toBeInTheDocument();
       expect(within(rightPane).getByText(/MedDRA 표준 용어/)).toBeInTheDocument();
       expect(within(rightPane).getByText(/금지약어 경고/)).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: /안전 표기 "1일 1회\(매일\)"/ })).toBeInTheDocument();
+      expect(within(rightPane).queryByText(/1\.0 mg/)).toBeNull();
       expect(within(rightPane).getByRole('button', { name: '추적 보고' })).toBeInTheDocument();
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '다시 교정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0][0].proofread).toBe(true);
+    } finally {
+      send.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+      load.mockRestore();
+      save.mockRestore();
+    }
+  });
+
+  test('리뷰 오류 화면에서도 KOPS·ISMP 금지약어 경고를 중복 표시하지 않는다', async () => {
+    const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
+    const load = loadSavedCase(tabCase({ id: 'review_error_no_kops_synth', lastStep: 1, detail: '합성약 A QD 복용 후 발진.' }));
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: false,
+      error: '선택한 Ollama 모델(clef:27b)은 의사결정 전용(/v1/systemone) 모델이어서 리뷰·일반 채팅에 사용할 수 없습니다. [모델 관리…]에서 채팅 가능 모델로 변경해 주세요. (400)',
+    });
+    const { lookup, evaluate } = mockReviewBackends();
+    try {
+      render(createElement(App));
+      const card = await screen.findByTestId('doc-card-review_error_no_kops_synth');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      openReviewFromToolbar();
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => expect(within(rightPane).getByText(/의사결정 전용/)).toBeInTheDocument());
+      expect(within(rightPane).queryByText(/금지약어 경고/)).toBeNull();
+      expect(within(rightPane).queryByRole('button', { name: /안전 표기/ })).toBeNull();
+      fireEvent.click(within(rightPane).getByRole('tab', { name: /교정/ }));
+      expect(within(rightPane).getByText(/금지약어 경고/)).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: /안전 표기 "1일 1회\(매일\)"/ })).toBeInTheDocument();
     } finally {
       send.mockRestore();
       lookup.mockRestore();

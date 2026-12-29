@@ -5,10 +5,16 @@ use codex_cli_args::build_codex_cli_args;
 
 mod cli_progress;
 mod discovery;
+mod ollama_models;
 mod request;
 mod stream_progress;
 
 pub use discovery::{detect_providers, detect_providers_with_options, login_codex};
+pub(super) use ollama_models::{
+    extract_ollama_chat_models, format_ollama_decision_model_error, is_ollama_chat_model_name,
+    is_ollama_cloud_tag, is_ollama_decision_model, is_ollama_decision_model_error,
+    is_ollama_vision_model,
+};
 pub use request::{send_llm_chat, send_llm_chat_with_session};
 #[cfg(test)]
 use discovery::filter_openai_models;
@@ -88,62 +94,6 @@ impl Default for LlmConfig {
             reasoning_effort: String::new(),
         }
     }
-}
-
-pub(super) fn is_ollama_cloud_tag(model: &str) -> bool {
-    let lower = model.trim().to_ascii_lowercase();
-    lower.ends_with(":cloud") || lower.ends_with("-cloud")
-}
-
-pub(super) fn is_ollama_embedding_model(model: &str) -> bool {
-    let lower = model.trim().to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    name.contains("embed")
-        || name.starts_with("bge-")
-        || name.starts_with("bge:")
-        || name.starts_with("all-minilm")
-        || name.starts_with("paraphrase-multilingual")
-}
-
-pub(super) fn is_ollama_vision_model(model: &str) -> bool {
-    if is_ollama_embedding_model(model) {
-        return false;
-    }
-    let lower = model.trim().to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    if name == "qwen2.5vl"
-        || [
-            "vision",
-            "-vl",
-            "_vl",
-            ":vl",
-            "vl-",
-            "vl:",
-            "llava",
-            "bakllava",
-            "moondream",
-            "minicpm-v",
-            "pixtral",
-            "internvl",
-            "multimodal",
-            "omni",
-        ]
-        .iter()
-        .any(|token| name.contains(token))
-    {
-        return true;
-    }
-    if name.starts_with("llama4")
-        || name.starts_with("gemma4")
-        || name.starts_with("mistral-small3.1")
-        || name.starts_with("mistral-small3.2")
-        || name.starts_with("qwen3.5")
-    {
-        return true;
-    }
-    name.starts_with("gemma3")
-        && !name.starts_with("gemma3:1b")
-        && !name.starts_with("gemma3:270m")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

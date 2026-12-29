@@ -108,10 +108,19 @@ export function computeCtcaeSummary(facts: ClinicalFactsPayload): string {
   return `CTCAE ${validGrade ? `G${validGrade}` : '미평가'} · ${saeText}`;
 }
 
+const STRICT_EMR_LABEL_ADVICE = '주의 경고 라벨 등록 검토 (보수적 규제 기준)';
+const LEGACY_CLINICAL_EMR_LABEL_ADVICE = '임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단';
+
+/** 과거 앱이 자동으로 채우던 기본 EMR 라벨 안내 문구인지 판별한다. AI·사용자 작성값은 제외한다. */
+export function isAutoEmrLabelAdvice(value?: string): boolean {
+  const trimmed = value?.trim();
+  return trimmed === STRICT_EMR_LABEL_ADVICE || trimmed === LEGACY_CLINICAL_EMR_LABEL_ADVICE;
+}
+
 /** 1차 주입반응(firstDoseIrr) 편향 없이 재투여·정책만으로 라벨 안내를 정한다. 검토할 근거가 없으면 빈 글이다. */
 export function computeEmrLabelAdvice(facts: ClinicalFactsPayload, policy: 'clinical' | 'strict'): string {
   if (policy === 'strict' || facts.rechallengeRecurred === true) {
-    return '주의 경고 라벨 등록 검토 (보수적 규제 기준)';
+    return STRICT_EMR_LABEL_ADVICE;
   }
   return '';
 }

@@ -77,6 +77,34 @@ describe('이상반응과 투여 목적의 한글 LLT명과 코드', () => {
     expect(lltText(named, text)).toBe('설사(10012735), 두드러기(10046735), 합성증상');
   });
 
+  test('앞 글자만 같은 다른 공식 LLT명은 원문과 함께 표시하고 대체 표기 중복은 막는다', () => {
+    const prefixCase: AdrCase = {
+      ...caseOf(['발열', '오심'], ['발진']),
+      lltNames: {
+        발열: { code: '10016288', ko: '발열성 호중구 감소증' },
+        오심: { code: '10028817', ko: '오심 및 구토' },
+        발진: { code: '10037868', ko: '발진 · 홍반' },
+        위식도역류질환: { code: '10017885', ko: '위 식도 역류 질환' },
+      },
+      adrRows: [
+        { ...caseOf(['발열'], []).adrRows[0], meddra: '10016288' },
+        { ...caseOf(['오심'], []).adrRows[0], meddra: '10028817' },
+      ],
+    };
+    expect(lltLabel(prefixCase, '발열', '10016288')).toBe('발열 · 발열성 호중구 감소증(10016288)');
+    expect(lltLabel(prefixCase, '오심', '10028817')).toBe('오심 · 오심 및 구토(10028817)');
+    expect(lltLabel(prefixCase, '발진', '10037868')).toBe('발진 · 발진 · 홍반(10037868)');
+    expect(lltLabel(prefixCase, '위식도역류질환', '10017885')).toBe('위 식도 역류 질환(10017885)');
+
+    const fallbackCase = caseOf(['가려움증'], []);
+    expect(lltLabel(fallbackCase, '가려움증', '발진 (10037844)')).toBe('가려움증 · 발진(10037844)');
+    expect(lltLabel(fallbackCase, '', '발진 (10037844)')).toBe('발진(10037844)');
+
+    const { allText } = buildKaersReportText(prefixCase);
+    expect(allText).toContain('발열 · 발열성 호중구 감소증(10016288)');
+    expect(allText).toContain('오심 · 오심 및 구토(10028817)');
+  });
+
   test('이름이 같으면 한 줄로 보이고, 누르면 적힌 말만 남아 고칠 수 있으며, 고치면 예전 코드가 사라진다', async () => {
     const start = await nameTableTerms(caseOf(['오심'], ['고혈압']), [ai('오심', 'Nausea'), ai('고혈압', 'Hypertension')], undefined, search);
     const Tables = () => {

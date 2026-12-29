@@ -17,13 +17,11 @@ import {
   POLICY_MODE_LABELS,
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
-import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { PairEvalGroups } from './rightpanel/PairEvalGroups';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
-import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
 import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
 import { ConfirmProposalCard } from './rightpanel/ConfirmProposalCard';
 import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
@@ -174,8 +172,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const clarificationNotices = reviewClarificationNotices(curCase);
-  const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
-  const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
   const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
   const resolvedProfiles = evaluationProfiles ?? reportConfig?.evaluationProfiles ?? [];
   const resolvedProfileId = activeEvaluationProfileId !== undefined
@@ -444,8 +440,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               </section>
             )}
-
-            <ForbiddenAbbrWarnings warnings={reviewKopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
 
             <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard

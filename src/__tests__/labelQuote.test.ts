@@ -112,6 +112,42 @@ describe('이상반응이 적힌 문장', () => {
     expect(carryReactionQuotes([label()], [label({ reactionQuotes }), label()])[0].reactionQuotes).toEqual(reactionQuotes);
   });
 
+  test('유효한 LiverTox 인용만 재사용하고 원문·약·이상반응이 어긋나면 남기지 않는다', () => {
+    const liverTox = (over: Partial<LiteratureItem> = {}): LiteratureItem => ({
+      drug: 'Synthetic (LiverTox)',
+      role: '2순위 · NIH LiverTox',
+      status: '외부 공신력 문헌 ✓',
+      quote: 'Synthetic aminotransferase elevations occurred.',
+      sourceLabel: 'LiverTox (Synthetic) ↗',
+      url: 'https://example.test/livertox/synthetic',
+      ...over,
+    });
+    const liverQuote = { '간효소 상승': [{ sentence: 'Synthetic aminotransferase elevations occurred.', word: 'aminotransferase elevations' }] };
+    const valid = new Map([['https://example.test/livertox/synthetic', 'Synthetic aminotransferase elevations occurred.']]);
+    const previous = [label(), liverTox({ reactionQuotes: liverQuote })];
+
+    const kept = carryReactionQuotes([label()], previous, { terms: ['간효소 상승'], validLiverTox: valid });
+    expect(kept.map((entry) => entry.url)).toEqual([label().url, 'https://example.test/livertox/synthetic']);
+    expect(kept[1].reactionQuotes).toEqual(liverQuote);
+
+    expect(carryReactionQuotes([label()], previous, { terms: ['난청'], validLiverTox: valid })).toEqual([label()]);
+    expect(carryReactionQuotes([label()], previous, { terms: ['간효소 상승'], validLiverTox: new Map() })).toEqual([label()]);
+    expect(carryReactionQuotes([label()], previous, {
+      terms: ['간효소 상승'],
+      validLiverTox: new Map([['https://example.test/livertox/synthetic', 'Changed text']]),
+    })).toEqual([label()]);
+    expect(carryReactionQuotes(
+      [label(), liverTox({ reactionQuotes: { 난청: [] } })],
+      [label(), liverTox({ reactionQuotes: { 난청: [] } })],
+      { terms: ['난청'], validLiverTox: valid },
+    )).toEqual([label()]);
+    expect(carryReactionQuotes(
+      [label({ quote: 'Synthetic aminotransferase elevations occurred.' })],
+      [liverTox({ reactionQuotes: liverQuote })],
+      { terms: ['간효소 상승'], validLiverTox: valid },
+    )[0].reactionQuotes).toBeUndefined();
+  });
+
   test('문장 표시가 채워져도 근거가 바뀐 것으로 보지 않는다', () => {
     expect(evidenceFingerprint([label({ reactionQuotes: { 두드러기: [] } })])).toBe(evidenceFingerprint([label()]));
     expect(evidenceFingerprint([label({ quote: LIVER })])).not.toBe(evidenceFingerprint([label()]));

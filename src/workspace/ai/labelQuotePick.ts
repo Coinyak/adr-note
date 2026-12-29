@@ -3,7 +3,7 @@ import { carryReactionQuotes, findWord, isLabelItem, isLiverTox, isSameWord, lab
 import { collectPatientNames, collectStructuredPhiTerms, isCloudRecipientNeedingConfirmation } from '../../utils/phiMask';
 import { WHOLE_SOURCE_MAX_CHARS } from '../../utils/promptStages';
 import type { LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
-import { liverToxItems } from './liverTox';
+import { liverToxItems, sameLiverToxScope, validLiverToxMap } from './liverTox';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 
 const SYSTEM_PROMPT = '당신은 의약품 라벨에서 문장을 찾는 보조다. 제공된 지시와 JSON 형식만 따른다.';
@@ -174,12 +174,35 @@ export async function pickLabelQuotes(opts: Omit<LabelQuotePickOptions, 'updateC
   return answered.filter((item, index) => index < caseItem.evidence.length || Object.values(item.reactionQuotes ?? {}).some((picks) => picks.length > 0));
 }
 
+/**
+ * 재조회로 교체된 근거에 기존 유효 인용을 이어 붙인다.
+ * LiverTox 항목은 현재 의심약·원문·이상반응이 모두 일치하고 유효한 인용이 남아 있을 때만 추가 호출 없이 재사용한다.
+ */
+export async function carryCaseReactionQuotes(
+  caseItem: Pick<AdrCase, 'suspectRows' | 'adrRows' | 'evidence'>,
+  previous: readonly LiteratureItem[],
+): Promise<LiteratureItem[]> {
+  const terms = reactionTerms(caseItem);
+  if (!previous.some(isLiverTox) && !caseItem.evidence.some(isLiverTox)) {
+    return carryReactionQuotes(caseItem.evidence, previous, { terms });
+  }
+  const validLiverTox = await validLiverToxMap(caseItem);
+  return carryReactionQuotes(caseItem.evidence, previous, { terms, validLiverTox });
+}
+
 /** 리뷰를 반영한 뒤 뒤에서 돈다. 실패하거나 새 리뷰가 시작되면 조용히 그만둔다. */
 export async function fillLabelQuotes(opts: LabelQuotePickOptions): Promise<void> {
   const evidence = await pickLabelQuotes(opts).catch(() => null);
   if (!evidence || opts.signal.aborted) return;
-  opts.updateCaseById(opts.caseItem.id, (current) => {
-    const added = evidence.filter((item) => isLiverTox(item) && !current.evidence.some(({ url }) => url === item.url));
-    return { ...current, evidence: [...carryReactionQuotes(current.evidence, evidence), ...added] };
-  });
+  const validLiverTox = evidence.some(isLiverTox) || opts.caseItem.evidence.some(isLiverTox)
+    ? await validLiverToxMap(opts.caseItem)
+    : new Map<string, string>();
+  if (opts.signal.aborted) return;
+  opts.updateCaseById(opts.caseItem.id, (current) => ({
+    ...current,
+    evidence: carryReactionQuotes(current.evidence, evidence, {
+      terms: reactionTerms(current),
+      validLiverTox: sameLiverToxScope(current, opts.caseItem) ? validLiverTox : new Map<string, string>(),
+    }),
+  }));
 }

@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
-import { getAllCandidateModelsForProvider, getUnavailableSavedModels, getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
+import {
+  formatLlmSelectionHint,
+  getAllCandidateModelsForProvider,
+  getUnavailableSavedModels,
+  getVisibleModelsForProvider,
+  isSelectedModelDecisionOnly,
+  PROVIDER_GROUP_META,
+} from '../utils/llmModels';
 
 const provider: ProviderStatus = { id: 'codexCli', label: 'Codex', category: 'subscription_cli', detail: '', available: true, models: ['gpt-6.2-sol', 'gpt-7-future'] };
 const config: LlmConfig = { provider: 'codexCli', model: '', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '', maskPhiForCloud: true };
@@ -89,5 +96,33 @@ describe('자동 모델 표시', () => {
     expect(isNotFound!('Ollama 오류 (404): model "gemma4:12b" not found')).toBe(true);
     expect(isNotFound!('HTTP 404 Not Found from custom endpoint')).toBe(false);
     expect(isNotFound!('429 Too Many Requests')).toBe(false);
+  });
+
+  test('Ollama 의사결정 전용 모델(clef:27b 등)을 후보·표시·커스텀 목록에서 제외하고 안내를 제공한다', () => {
+    const cloud: ProviderStatus = {
+      id: 'ollamaCloud',
+      label: 'Ollama Cloud',
+      category: 'ollama',
+      available: true,
+      detail: '연결됨',
+      models: ['clef:27b', 'nomic-embed-text:latest', 'gemma4:31b', 'qwen3:32b-cloud'],
+    };
+    const saved: LlmConfig = {
+      ...config,
+      provider: 'ollamaCloud',
+      model: 'clef:27b',
+      visibleModels: { ollamaCloud: ['clef:27b'] },
+      customModels: { ollamaCloud: ['clef:27b', 'my-private-chat:7b'] },
+      visibleModelModes: { ollamaCloud: 'manual' },
+    };
+    expect(getVisibleModelsForProvider(cloud, saved)).toEqual(['gemma4:31b', 'qwen3:32b-cloud']);
+    expect(getAllCandidateModelsForProvider(cloud, saved)).toEqual(['gemma4:31b', 'qwen3:32b-cloud', 'my-private-chat:7b']);
+    expect(isSelectedModelDecisionOnly('ollamaCloud', 'clef:27b')).toBe(true);
+    expect(isSelectedModelDecisionOnly('ollamaLocal', 'clef:27b-cloud')).toBe(true);
+    expect(isSelectedModelDecisionOnly('ollamaCloud', 'gemma4:31b')).toBe(false);
+    expect(isSelectedModelDecisionOnly('openAiApi', 'clef:27b')).toBe(false);
+    expect(formatLlmSelectionHint('Ollama 오류 (400): clef:27b is a decision model and only supports /v1/systemone')).toContain('의사결정 전용');
+    expect(formatLlmSelectionHint('선택한 Ollama 모델(clef:27b)은 의사결정 전용(/v1/systemone) 모델이어서 리뷰·일반 채팅에 사용할 수 없습니다. [모델 관리…]에서 채팅 가능 모델로 변경해 주세요. (400)')).toBe('');
+    expect(formatLlmSelectionHint('Ollama 오류 (404): model "gemma4:12b" not found')).toContain('404');
   });
 });

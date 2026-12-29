@@ -1,5 +1,5 @@
 use super::super::{
-    is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model, LlmChatMessage,
+    is_ollama_chat_model_name, is_ollama_cloud_tag, is_ollama_vision_model, LlmChatMessage,
     LlmConfig, ProviderKind, ProviderStatus,
 };
 #[path = "context_budget.rs"]
@@ -51,22 +51,32 @@ pub(super) fn select_ollama_local_model(models: &[String], has_images: bool) -> 
     } else {
         models
             .iter()
-            .find(|m| !is_ollama_cloud_tag(m) && !is_ollama_embedding_model(m))
+            .find(|m| !is_ollama_cloud_tag(m) && is_ollama_chat_model_name(m))
             .cloned()
     }
 }
 
+fn ollama_status_has_chat_model(statuses: &[ProviderStatus], id: &str, has_images: bool) -> bool {
+    statuses.iter().any(|s| {
+        if s.id != id || !s.available {
+            return false;
+        }
+        if s.models.is_empty() {
+            return !has_images || id == "ollamaCloud";
+        }
+        s.models.iter().any(|m| {
+            if id == "ollamaLocal" {
+                !is_ollama_cloud_tag(m)
+                    && if has_images { is_ollama_vision_model(m) } else { is_ollama_chat_model_name(m) }
+            } else {
+                is_ollama_chat_model_name(m)
+            }
+        })
+    })
+}
+
 pub(crate) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Option<ProviderKind> {
     let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
-    let ollama_local_vision_avail = || {
-        statuses.iter().any(|s| {
-            s.id == "ollamaLocal"
-                && s.available
-                && s.models
-                    .iter()
-                    .any(|m| !is_ollama_cloud_tag(m) && is_ollama_vision_model(m))
-        })
-    };
     if has_images {
         for (id, kind) in [
             ("ollamaLocal", ProviderKind::OllamaLocal),
@@ -78,8 +88,8 @@ pub(crate) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
             ("openRouterApi", ProviderKind::OpenRouterApi),
             ("customOpenAi", ProviderKind::CustomOpenAi),
         ] {
-            let ready = if kind == ProviderKind::OllamaLocal {
-                ollama_local_vision_avail()
+            let ready = if matches!(kind, ProviderKind::OllamaLocal | ProviderKind::OllamaCloud) {
+                ollama_status_has_chat_model(statuses, id, true)
             } else {
                 is_avail(id)
             };
@@ -102,7 +112,12 @@ pub(crate) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
         ("customOpenAi", ProviderKind::CustomOpenAi),
         ("ollamaLocal", ProviderKind::OllamaLocal),
     ] {
-        if is_avail(id) {
+        let ready = if matches!(kind, ProviderKind::OllamaLocal | ProviderKind::OllamaCloud) {
+            ollama_status_has_chat_model(statuses, id, false)
+        } else {
+            is_avail(id)
+        };
+        if ready {
             return Some(kind);
         }
     }
@@ -353,11 +368,16 @@ pub(crate) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) 
         ProviderKind::GeminiCli => "geminiCli",
         ProviderKind::Auto => return None,
     };
+    let is_ollama = matches!(provider, ProviderKind::OllamaCloud | ProviderKind::OllamaLocal);
     cfg.visible_models
         .get(key)
         .and_then(|models| models.iter().find_map(|m| {
             let trimmed = m.trim();
-            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+            if trimmed.is_empty() || (is_ollama && !is_ollama_chat_model_name(trimmed)) {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
         }))
 }
 
