@@ -7,14 +7,22 @@ const MAX_SPAN_CHARS: usize = 2000;
 
 static RE_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}").unwrap());
-static RE_HEADER_DATE_LABEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:작성일시?|기록일시?|진료일시?|보고일시?|검사일시?|Date)\s*[:：]").unwrap());
-static RE_STANDALONE_HEADER_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:#\s*|\[)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\]|\s+(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*\([^)]*\))?\s*$").unwrap());
+static RE_HEADER_DATE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:작성|기록|진료|보고|검사)일(?:시|자)?|Date)\s*[:：]").unwrap()
+});
+static RE_HISTORY_SECTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:past\s+(?:medical\s+|surgical\s+)?history|family\s+history|social\s+history|pmhx?|pshx?|fhx|shx|과거(?:병)?력|기왕력|가족력|사회력)(?:\s*[:：]|\s*\([^)]*\)\s*$|$)").unwrap()
+});
+static RE_STANDALONE_HEADER_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:#\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?|\[(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?\])(?:\s*\([^)]*\))?\s*$").unwrap()
+});
 static RE_HASH_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b").unwrap());
-static RE_TIMESTAMPED_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap());
+static RE_TIMESTAMPED_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap()
+});
+static RE_LEADING_BLOCK_DATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-*·]\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b").unwrap());
 static RE_TIME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap());
 static RE_DEPT: LazyLock<Regex> =
@@ -22,15 +30,31 @@ static RE_DEPT: LazyLock<Regex> =
 static RE_TITLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:#+\s*)?([^\n]{1,120})").unwrap());
 
-fn extract_header_date(trimmed: &str, starts_doc: bool, has_dept: bool) -> Option<String> {
+fn extract_header_date(
+    trimmed: &str,
+    starts_doc: bool,
+    has_dept: bool,
+    starts_block: bool,
+    in_history_section: bool,
+) -> Option<String> {
     if starts_doc || has_dept || RE_HEADER_DATE_LABEL.is_match(trimmed) {
         return RE_DATE.find(trimmed).map(|m| normalize_date(m.as_str()));
+    }
+    if in_history_section {
+        return None;
     }
     RE_STANDALONE_HEADER_DATE
         .captures(trimmed)
         .or_else(|| RE_HASH_DATE.captures(trimmed))
         .or_else(|| RE_TIMESTAMPED_DATE.captures(trimmed))
-        .and_then(|caps| caps.get(1))
+        .or_else(|| {
+            if starts_block {
+                RE_LEADING_BLOCK_DATE.captures(trimmed)
+            } else {
+                None
+            }
+        })
+        .and_then(|caps| caps.get(1).or_else(|| caps.get(2)))
         .map(|m| normalize_date(m.as_str()))
 }
 
@@ -134,7 +158,14 @@ fn detect_section(line: &str) -> Option<&'static str> {
     if trimmed.starts_with("정규 오더") || trimmed.starts_with("추가 오더") || trimmed.starts_with("오더") {
         return Some("order");
     }
-    if trimmed.starts_with("Assessment") || trimmed == "A]" || trimmed.starts_with("A]") || trimmed.starts_with("A])") {
+    if RE_HISTORY_SECTION.is_match(trimmed) {
+        return Some("history");
+    }
+    if trimmed.starts_with("Assessment")
+        || trimmed == "A]"
+        || trimmed.starts_with("A]")
+        || trimmed.starts_with("A])")
+    {
         return Some("assessment");
     }
     if trimmed == "P]" || trimmed.starts_with("P]") || trimmed.starts_with("Plan") {
@@ -188,6 +219,7 @@ pub fn segment_emr(
     let mut current_date: Option<String> = None;
     let mut current_time: Option<String> = None;
 
+    let mut prev_blank = true;
     for (idx, raw_line) in raw_text.split_inclusive('\n').enumerate() {
         let line_no = idx + 1;
         // TS/JS의 UTF-16 `.length` 오프셋과 호환되도록 UTF-16 코드 단위로 누적한다.
@@ -197,6 +229,8 @@ pub fn segment_emr(
         char_pos = end_char;
         let trimmed = raw_line.trim_end_matches(['\r', '\n']);
         let trimmed = trimmed.trim();
+        let starts_block = idx == 0 || prev_blank;
+        prev_blank = trimmed.is_empty();
 
         let doc_header = detect_doc_header(trimmed);
         let section_header = detect_section(trimmed);
@@ -220,14 +254,32 @@ pub fn segment_emr(
                 has_dept = true;
             }
         }
-        if let Some(header_date) = extract_header_date(trimmed, starts_doc, has_dept) {
+        let in_history_section = current_section == "history";
+        if let Some(header_date) = extract_header_date(
+            trimmed,
+            starts_doc,
+            has_dept,
+            starts_block,
+            in_history_section,
+        ) {
+            let date_changed = current_date.as_deref() != Some(header_date.as_str());
             current_date = Some(header_date);
             current_time = RE_TIME
                 .find(trimmed)
                 .map(|m| m.as_str().to_string())
-                .or_else(|| if starts_doc { None } else { current_time.clone() });
+                .or_else(|| {
+                    if starts_doc || date_changed {
+                        None
+                    } else {
+                        current_time.clone()
+                    }
+                });
         } else if starts_doc {
             current_time = RE_TIME.find(trimmed).map(|m| m.as_str().to_string());
+        } else if !in_history_section {
+            if let Some(clock) = RE_TIME.find(trimmed).filter(|m| m.start() == 0) {
+                current_time = Some(clock.as_str().to_string());
+            }
         }
         lines.push(LineInfo {
             line_no,
@@ -447,6 +499,10 @@ pub fn concat_spans(spans: &[EmrSpan]) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "segmenter_date_tests.rs"]
+mod segmenter_date_tests;
 
 #[cfg(test)]
 mod tests {
