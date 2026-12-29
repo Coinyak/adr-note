@@ -3,23 +3,31 @@ import type { EmrPageIndexNode, EmrSpan } from '../../types/emrIndex';
 export const EMR_PARSER_VERSION = 'emr-index-v1';
 
 const RE_DATE = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
-const RE_HEADER_DATE_LABEL = /^(?:작성일시?|기록일시?|진료일시?|보고일시?|검사일시?|Date)\s*[:：]/i;
-const RE_STANDALONE_HEADER_DATE = /^(?:#\s*|\[)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\]|\s+(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*\([^)]*\))?\s*$/;
+const RE_HEADER_DATE_LABEL = /^(?:(?:작성|기록|진료|보고|검사)일(?:시|자)?|Date)\s*[:：]/i;
+const RE_STANDALONE_HEADER_DATE = /^(?:(?:#\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?|\[(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?\])(?:\s*\([^)]*\))?\s*$/;
 const RE_HASH_DATE = /^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/;
 const RE_TIMESTAMPED_DATE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/;
+const RE_LEADING_BLOCK_DATE = /^(?:[-*·]\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/;
 export const RE_DATE_ALL = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
 export const RE_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/;
 const RE_DEPT = /작성과\s*[:：]\s*([^\n(]+)/;
 
-function extractHeaderDate(trimmed: string, startsDoc: boolean, hasDept: boolean): string | null {
+function extractHeaderDate(
+  trimmed: string,
+  startsDoc: boolean,
+  hasDept: boolean,
+  startsBlock: boolean,
+): string | null {
   if (startsDoc || hasDept || RE_HEADER_DATE_LABEL.test(trimmed)) {
     const match = trimmed.match(RE_DATE);
     return match ? normalizeDate(match[0]) : null;
   }
   const matched = trimmed.match(RE_STANDALONE_HEADER_DATE)
     ?? trimmed.match(RE_HASH_DATE)
-    ?? trimmed.match(RE_TIMESTAMPED_DATE);
-  return matched ? normalizeDate(matched[1]) : null;
+    ?? trimmed.match(RE_TIMESTAMPED_DATE)
+    ?? (startsBlock ? trimmed.match(RE_LEADING_BLOCK_DATE) : null);
+  const dateToken = matched?.[1] ?? matched?.[2];
+  return dateToken ? normalizeDate(dateToken) : null;
 }
 
 export function normalizeDate(raw: string): string {
@@ -102,8 +110,11 @@ export function segmentEmr(
   let dept: string | null = null;
   let eventDate: string | null = null;
   let eventTime: string | null = null;
+  let prevBlank = true;
   const lines: LineInfo[] = splitLinesWithOffsets(rawText).map((line, idx) => {
     const trimmed = line.text.replace(/[\r\n]+$/, '').trim();
+    const startsBlock = idx === 0 || prevBlank;
+    prevBlank = trimmed.length === 0;
     const docHeader = detectDocHeader(trimmed);
     const sectionHeader = detectSection(trimmed);
     const startsDoc = docHeader !== null;
@@ -117,14 +128,19 @@ export function segmentEmr(
     const deptMatch = trimmed.match(RE_DEPT);
     const hasDept = Boolean(deptMatch && deptMatch[1].trim());
     if (hasDept && deptMatch) dept = deptMatch[1].trim();
-    const headerDate = extractHeaderDate(trimmed, startsDoc, hasDept);
+    const headerDate = extractHeaderDate(trimmed, startsDoc, hasDept, startsBlock);
     if (headerDate) {
+      const dateChanged = eventDate !== headerDate;
       eventDate = headerDate;
       const timeMatch = trimmed.match(RE_TIME);
-      eventTime = timeMatch ? timeMatch[0] : (startsDoc ? null : eventTime);
+      eventTime = timeMatch ? timeMatch[0] : (startsDoc || dateChanged ? null : eventTime);
     } else if (startsDoc) {
+      eventDate = null;
       const timeMatch = trimmed.match(RE_TIME);
       eventTime = timeMatch ? timeMatch[0] : null;
+    } else {
+      const clock = trimmed.match(RE_TIME);
+      if (clock?.index === 0) eventTime = clock[0];
     }
     return {
       lineNo: idx + 1,

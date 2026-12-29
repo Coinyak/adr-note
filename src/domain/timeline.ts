@@ -122,22 +122,20 @@ function extractUniqueUnitClock(text: string): string | undefined {
   return clocks.size === 1 ? [...clocks][0] : undefined;
 }
 
-function splitTimelineUnits(line: string): string[] {
+function splitTimelineUnits(line: string): Array<{ text: string; historical: boolean }> {
   const sentences = line
     .split(/(?<=[.!?。])\s+/)
     .map((part) => part.trim())
     .filter(Boolean);
-  if (sentences.length <= 1) {
-    const single = sentences[0] ?? line;
-    const clocks = [...single.matchAll(UNIT_CLOCK_RE)];
-    if (clocks.length < 2) return [line];
-  }
   return sentences.flatMap((sentence) => {
+    const historical = /^\s*(?:과거력|병력)\s*[:：]/.test(sentence);
+    const clocks = [...sentence.matchAll(UNIT_CLOCK_RE)];
+    if (clocks.length < 2) return [{ text: sentence, historical }];
     const clauses = sentence
       .split(/,\s+|(?<=으며|하고|하여|되었으며|하였으며)\s+/)
       .map((part) => part.trim())
       .filter(Boolean);
-    return clauses.length > 1 ? clauses : [sentence];
+    return (clauses.length > 1 ? clauses : [sentence]).map((text) => ({ text, historical }));
   });
 }
 
@@ -188,6 +186,7 @@ function extractClockTimeFromCase(
   const reportYear = date.slice(0, 4) || c.dateSort.slice(0, 4);
   const recoveryRe = /(?:없음|소실|호전|회복|감소|완화|종료|괜찮|좋아졌|나아졌)/;
   const resolvedRe = /(?:없음|소실|사라짐|사라졌|관찰되지\s*않)/;
+  const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
 
   const scanForGroup = (keywords: string[]): string | undefined => {
     if (keywords.length === 0) return undefined;
@@ -214,7 +213,7 @@ function extractClockTimeFromCase(
         const datedClock = line.slice(standaloneDate[0].length).match(/^\s+(\d{1,2}:\d{2})\b/);
         currentTime = datedClock ? padClockTime(datedClock[1]) : undefined;
       }
-      const matchUnit = (unit: string, unitTime: string | undefined) => {
+      const matchUnit = (unit: string, unitTime: string | undefined, historical = false) => {
         const dateMatches = !hasAnyDateHeader || !currentDate || currentDate === date;
         if (!dateMatches || !unitTime) return;
 
@@ -241,31 +240,44 @@ function extractClockTimeFromCase(
           if (resolvedRe.test(unit)) resolvedHits.add(unitTime);
           return;
         }
-        if (mode === 'adrOnset' && (recoveryRe.test(unit) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(unit))) return;
+        if (mode === 'adrOnset') {
+          if (historical || recoveryRe.test(unit) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(unit)) return;
+        }
         hits.add(unitTime);
       };
 
       const units = splitTimelineUnits(line);
+      const lineTimeMatch = line.match(/^\s*(?:[-*·]\s*)?(\d{1,2}:\d{2})(?:경)?\b/);
       if (units.length > 1) {
+        const leadingClock = headerMatch || standaloneDate
+          ? currentTime
+          : (lineTimeMatch ? padClockTime(lineTimeMatch[1]) : undefined);
+        const lineClocks = NON_EVENT_CLOCK_CTX_RE.test(line)
+          ? new Set<string>()
+          : new Set(Array.from(line.matchAll(UNIT_CLOCK_RE), (m) => padClockTime(`${m[1]}:${m[2]}`)).filter(Boolean));
+        const isChildLine = /^\s*[-*·]/.test(line) || /^\s+\S/.test(line);
+        const sharedLineClock = leadingClock && lineClocks.size === 1
+          ? leadingClock
+          : (isChildLine && lineClocks.size === 0 && !NON_EVENT_CLOCK_CTX_RE.test(line) ? currentTime : undefined);
         for (const unit of units) {
-          const unitDateMatch = unit.match(/^\s*#?\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+          const unitDateMatch = unit.text.match(/^\s*#?\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
           if (unitDateMatch) {
             const y = unitDateMatch[1] || `${reportYear.slice(0, 2)}${unitDateMatch[2]}`;
             currentDate = `${y}-${unitDateMatch[3].padStart(2, '0')}-${unitDateMatch[4].padStart(2, '0')}`;
           }
-          matchUnit(unit, extractUniqueUnitClock(unit));
+          // 문장에 시각이 등장한다는 이유만으로 해당 증상의 발현 시각으로 쓰지 않는다.
+          if (mode === 'adrOnset' && !phase.test(unit.text)) continue;
+          matchUnit(unit.text, extractUniqueUnitClock(unit.text) ?? sharedLineClock, unit.historical);
         }
-        currentTime = undefined;
+        currentTime = sharedLineClock;
         continue;
       }
 
-      const lineTimeMatch = line.match(/^\s*(?:[-*·]\s*)?(\d{1,2}:\d{2})(?:경)?\b/);
       if (lineTimeMatch) {
         currentTime = padClockTime(lineTimeMatch[1]);
-      } else if (!/^\s*[-*]/.test(line) && !/^\s+\S/.test(line) && line.trim() !== '') {
+      } else if (!/^\s*[-*·]/.test(line) && !/^\s+\S/.test(line) && line.trim() !== '') {
         if (!headerMatch && !standaloneDate) {
           const inline = line.match(/\b(\d{1,2}:\d{2})(?:에|경)?\b/);
-          const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
           const matchesSubject = keywords.some((kw) => line.toLowerCase().includes(kw));
           currentTime = inline && matchesSubject && phase.test(line) && !NON_EVENT_CLOCK_CTX_RE.test(line)
             ? padClockTime(inline[1])
@@ -273,7 +285,7 @@ function extractClockTimeFromCase(
         }
       }
 
-      matchUnit(line, currentTime);
+      matchUnit(line, currentTime, units[0]?.historical ?? false);
     }
     if (mode === 'adrEnd' && resolvedHits.size === 1) {
       const resolved = [...resolvedHits][0];
