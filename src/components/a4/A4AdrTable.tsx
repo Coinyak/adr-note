@@ -1,6 +1,6 @@
 import React from 'react';
-import type { AdrCase } from '../../types/adr';
-import { gradeStatusLabel } from '../../domain/gradeStatus';
+import type { AdrCase, PairEval } from '../../types/adr';
+import { needsGradeCheck } from '../../domain/gradeStatus';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { blankAdrRow } from '../../workspace/caseBlank';
 import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
@@ -11,6 +11,13 @@ import type { EvalToolSelection } from '../../utils/evalToolSelection';
 import { ALL_EVAL_TOOLS } from '../../utils/evalToolSelection';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
+/** 칩에는 등급 하나만 적는다. 나머지 척도는 펼친 표와 리뷰 패널에, 중대성은 옆 칸에 있다. */
+const shownGrade = (pair: PairEval, tools: EvalToolSelection) => {
+  if (tools.who) return shortWhoLabel(pair.who);
+  if (tools.kor) return `한국형 ${pair.kor}`;
+  return tools.naranjo ? `Naranjo ${shortNaranjoScore(pair.naranjo)}` : '평가 보기';
+};
+
 interface A4AdrTableProps {
   curCase: AdrCase;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
@@ -101,30 +108,21 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         {r.timeNote && (
                           <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
                         )}
-                        {r.evidenceSpans && r.evidenceSpans.length > 0 && (
-                          <div className="span-evidence-list">
-                            {r.evidenceSpans.map((ref, refIdx) => (
-                              <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
-                            ))}
-                          </div>
-                        )}
-                        {rowPairEval && (
-                          <button
-                            type="button"
-                            className="adr-pair-eval-btn"
-                            aria-expanded={Boolean(rowEvalOpen)}
-                            title={`이 반응의 쌍별 인과성 평가(${[evalTools.who ? 'WHO-UMC' : '', evalTools.kor ? '한국형' : '', evalTools.naranjo ? 'Naranjo' : '', evalTools.ctcae ? 'CTCAE' : ''].filter(Boolean).join(' · ')})를 펼칩니다`}
-                            onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
-                          >
-                            <span>{[
-                              evalTools.who ? `인과성 ${shortWhoLabel(rowPairEval.who)}` : '',
-                              evalTools.kor ? `한국형 ${rowPairEval.kor}` : '',
-                              evalTools.naranjo ? `Naranjo ${shortNaranjoScore(rowPairEval.naranjo)}` : '',
-                              rowPairEval.sae,
-                            ].filter(Boolean).join(' · ')}{gradeStatusLabel(rowPairEval) && ` · ${gradeStatusLabel(rowPairEval)}`}</span>
-                            <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
-                          </button>
-                        )}
+                        <div className="cell-links">
+                          {rowPairEval && (
+                            <button
+                              type="button"
+                              className="adr-pair-eval-btn"
+                              aria-expanded={Boolean(rowEvalOpen)}
+                              title={`이 반응의 쌍별 인과성 평가(${[evalTools.who ? 'WHO-UMC' : '', evalTools.kor ? '한국형' : '', evalTools.naranjo ? 'Naranjo' : '', evalTools.ctcae ? 'CTCAE' : ''].filter(Boolean).join(' · ')})를 펼칩니다`}
+                              onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
+                            >
+                              <span>{shownGrade(rowPairEval, evalTools)}{needsGradeCheck(rowPairEval) && ' · 등급 확인'}</span>
+                              <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
+                            </button>
+                          )}
+                          <SpanEvidenceChip spans={r.evidenceSpans} onClick={onOpenSpan} />
+                        </div>
                       </td>
                       <td data-label="발현일">
                         <input

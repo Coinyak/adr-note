@@ -79,18 +79,14 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                             }));
                           }}
                         />
-                        {kpicTarget && (
-                          <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
-                            약학정보원 ↗
-                          </a>
-                        )}
-                        {r.evidenceSpans && r.evidenceSpans.length > 0 && (
-                          <div className="span-evidence-list">
-                            {r.evidenceSpans.map((ref, refIdx) => (
-                              <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
-                            ))}
-                          </div>
-                        )}
+                        <div className="cell-links no-print">
+                          {kpicTarget && (
+                            <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                              약학정보원
+                            </a>
+                          )}
+                          <SpanEvidenceChip spans={r.evidenceSpans} onClick={onOpenSpan} />
+                        </div>
                       </td>
                       <td data-label="용량">
                         <WrappedCellInput

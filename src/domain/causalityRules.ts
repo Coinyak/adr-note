@@ -108,12 +108,12 @@ export function computeCtcaeSummary(facts: ClinicalFactsPayload): string {
   return `CTCAE ${validGrade ? `G${validGrade}` : '미평가'} · ${saeText}`;
 }
 
-/** 1차 주입반응(firstDoseIrr) 편향 없이 재투여·정책만으로 라벨 안내를 결정한다. */
+/** 1차 주입반응(firstDoseIrr) 편향 없이 재투여·정책만으로 라벨 안내를 정한다. 검토할 근거가 없으면 빈 글이다. */
 export function computeEmrLabelAdvice(facts: ClinicalFactsPayload, policy: 'clinical' | 'strict'): string {
   if (policy === 'strict' || facts.rechallengeRecurred === true) {
     return '주의 경고 라벨 등록 검토 (보수적 규제 기준)';
   }
-  return '임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단';
+  return '';
 }
 
 export interface WhatIfCondition {

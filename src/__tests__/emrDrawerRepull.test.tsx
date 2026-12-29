@@ -69,7 +69,7 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
       ...createBlankCase(),
       adrRows: [{
         term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '',
-        evidenceSpans: [{ spanId: 'S0003', quote: '발진 발생' }],
+        evidenceSpans: [{ spanId: 'S0003', quote: '발진 발생' }, { spanId: 'S0009', quote: '발진 호전' }],
       }],
     };
     const onOpenSpan = vi.fn();
@@ -83,11 +83,14 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
         onOpenSpan={onOpenSpan}
       />,
     );
-    const link = screen.getByRole('button', { name: '원문 보기: 발진 발생' });
+    const link = screen.getByRole('button', { name: '원문 보기 (2곳 중 1번째): 발진 발생' });
+    expect(screen.getAllByRole('button', { name: /원문 보기/ })).toHaveLength(1);
     expect(link).toHaveTextContent('원문');
     expect(container.textContent).not.toContain('S0003');
     fireEvent.click(link);
-    expect(onOpenSpan).toHaveBeenCalledWith('S0003');
+    expect(onOpenSpan).toHaveBeenLastCalledWith('S0003');
+    fireEvent.click(screen.getByRole('button', { name: '원문 보기 (2곳 중 2번째): 발진 호전' }));
+    expect(onOpenSpan).toHaveBeenLastCalledWith('S0009');
   });
 
   test('의심약·병용약 행도 같은 원문 링크로 스팬을 연다', () => {

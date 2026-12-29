@@ -177,7 +177,8 @@ export interface EvalSummary {
   ctcaeReason?: string;
   ctcaeSource?: 'ai' | 'auto' | 'manual';
   conditions: ConditionShift[];
-  kaersBox: string;
+  /** 예전 문서에만 있다. 화면에 쓰지 않는다. */
+  kaersBox?: string;
   emrBox: string;
   doubts: DoubtItem[];
   /** 이상반응 행(또는 의심약-이상반응 쌍)별 등급. 여러 건을 한 값으로 덮지 않기 위해 쓴다. */

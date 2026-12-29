@@ -2534,7 +2534,7 @@ test('리뷰 진행 중 문헌 제외를 지시하면 규칙 저장 없이 남�
 
 test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고 동일 약물 쌍별 그룹·인라인 분리 제안·상시 변동 조건·통합 점검 카드를 렌더링한다', async () => {
     const splitResponse = '```adr-update\n' + JSON.stringify({
-      causality: { who: 'Possible (가능함)', kor: '가능함 (Possible)', kaersBox: '유해사례 보고', emrBox: 'EMR 확인 필요' },
+      causality: { who: 'Possible (가능함)', kor: '가능함 (Possible)', emrBox: 'EMR 확인 필요' },
       reportSplit: {
         recommended: true,
         reason: '서로 다른 임상 발현 사건으로 분리 보고 가능',
@@ -2796,7 +2796,7 @@ test('날짜만 있는 합성 가로 차트는 날짜 축의 마커와 상세를
     } finally { spy.mockRestore(); }
   });
 
-test('renders KAERS highlights, time-grouped suspect timeline, clean link-only literature links, and Settings version footer', async () => {
+test('renders time-grouped suspect timeline, clean link-only literature links, and Settings version footer', async () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
 
@@ -2811,16 +2811,14 @@ test('renders KAERS highlights, time-grouped suspect timeline, clean link-only l
     expect(await screen.findByTestId('update-version-info')).toHaveTextContent(/현재 버전/);
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
 
-    // 합성 c1 리뷰 화면에서 KAERS 강조·타임라인 그룹·문헌 링크 필터 확인
+    // 합성 c1 리뷰 화면에서 타임라인 그룹·문헌 링크 필터 확인
     loadSamplesAndOpenFirstFromHome();
     const rightPane = document.getElementById('rightPane') as HTMLElement;
     const step3Btn = within(rightPane).queryByRole('button', { name: '② 리뷰' });
     if (step3Btn) fireEvent.click(step3Btn);
 
-    const kaersBox = await within(rightPane).findByTestId('kaers-summary-box');
-    expect(kaersBox.querySelectorAll('.kaers-hl').length).toBeGreaterThan(0);
-
-    const vertTl = within(rightPane).getByTestId('vertical-timeline');
+    const vertTl = await within(rightPane).findByTestId('vertical-timeline');
+    expect(rightPane).not.toHaveTextContent('① KAERS 보고');
     expect(vertTl.querySelector('.tl-entry.suspect')).toBeInTheDocument();
   });
 

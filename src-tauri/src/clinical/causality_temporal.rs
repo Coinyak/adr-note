@@ -142,12 +142,12 @@ pub fn ctcae_summary(facts: &ClinicalFacts) -> String {
     format!("CTCAE {grade} · {sae_label}")
 }
 
-/// 1차 주입반응(first_dose_irr) 전용 문구 편향을 제거한 중립 라벨 안내.
+/// 1차 주입반응(first_dose_irr) 전용 문구 편향을 제거한 중립 라벨 안내. 검토할 근거가 없으면 빈 글이다.
 pub fn emr_label_advice(facts: &ClinicalFacts, policy: &str) -> String {
     if policy == "strict" || facts.rechallenge_recurred == Some(true) {
         "주의 경고 라벨 등록 검토 (보수적 규제 기준)".to_string()
     } else {
-        "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단".to_string()
+        String::new()
     }
 }
 
@@ -204,7 +204,7 @@ mod tests {
         let strict = who_grade(&f);
         assert_eq!(clinical, "Probable (상당히 확실함)");
         assert_eq!(strict, "Probable (상당히 확실함)");
-        assert_eq!(emr_label_advice(&f, "clinical"), "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단");
+        assert_eq!(emr_label_advice(&f, "clinical"), "");
         assert!(!emr_label_advice(&f, "clinical").contains("IRR"));
     }
 

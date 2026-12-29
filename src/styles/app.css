@@ -412,7 +412,6 @@
   }
   .hover-tip.show { display: block; }
 
-  .split-2box { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .mini-box {
     background: var(--surface-sub); border: 1px solid var(--border);
     border-radius: 7px; padding: 7px 8px; font-size: 11.5px; line-height: 1.4;
