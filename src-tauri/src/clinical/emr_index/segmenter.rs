@@ -7,14 +7,20 @@ const MAX_SPAN_CHARS: usize = 2000;
 
 static RE_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}").unwrap());
-static RE_HEADER_DATE_LABEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:(?:작성|기록|진료|보고|검사)일(?:시|자)?|Date)\s*[:：]").unwrap());
-static RE_STANDALONE_HEADER_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:(?:#\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?|\[(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?\])(?:\s*\([^)]*\))?\s*$").unwrap());
+static RE_HEADER_DATE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:작성|기록|진료|보고|검사)일(?:시|자)?|Date)\s*[:：]").unwrap()
+});
+static RE_HISTORY_SECTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:past\s+(?:medical\s+|surgical\s+)?history|family\s+history|social\s+history|pmhx?|pshx?|fhx|shx|과거(?:병)?력|기왕력|가족력|사회력)(?:\s*[:：]|\s*\([^)]*\)\s*$|$)").unwrap()
+});
+static RE_STANDALONE_HEADER_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:(?:#\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?|\[(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?\])(?:\s*\([^)]*\))?\s*$").unwrap()
+});
 static RE_HASH_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b").unwrap());
-static RE_TIMESTAMPED_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap());
+static RE_TIMESTAMPED_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b").unwrap()
+});
 static RE_LEADING_BLOCK_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:[-*·]\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b").unwrap());
 static RE_TIME: LazyLock<Regex> =
@@ -29,9 +35,13 @@ fn extract_header_date(
     starts_doc: bool,
     has_dept: bool,
     starts_block: bool,
+    in_history_section: bool,
 ) -> Option<String> {
     if starts_doc || has_dept || RE_HEADER_DATE_LABEL.is_match(trimmed) {
         return RE_DATE.find(trimmed).map(|m| normalize_date(m.as_str()));
+    }
+    if in_history_section {
+        return None;
     }
     RE_STANDALONE_HEADER_DATE
         .captures(trimmed)
@@ -148,7 +158,14 @@ fn detect_section(line: &str) -> Option<&'static str> {
     if trimmed.starts_with("정규 오더") || trimmed.starts_with("추가 오더") || trimmed.starts_with("오더") {
         return Some("order");
     }
-    if trimmed.starts_with("Assessment") || trimmed == "A]" || trimmed.starts_with("A]") || trimmed.starts_with("A])") {
+    if RE_HISTORY_SECTION.is_match(trimmed) {
+        return Some("history");
+    }
+    if trimmed.starts_with("Assessment")
+        || trimmed == "A]"
+        || trimmed.starts_with("A]")
+        || trimmed.starts_with("A])")
+    {
         return Some("assessment");
     }
     if trimmed == "P]" || trimmed.starts_with("P]") || trimmed.starts_with("Plan") {
@@ -237,7 +254,14 @@ pub fn segment_emr(
                 has_dept = true;
             }
         }
-        if let Some(header_date) = extract_header_date(trimmed, starts_doc, has_dept, starts_block) {
+        let in_history_section = current_section == "history";
+        if let Some(header_date) = extract_header_date(
+            trimmed,
+            starts_doc,
+            has_dept,
+            starts_block,
+            in_history_section,
+        ) {
             let date_changed = current_date.as_deref() != Some(header_date.as_str());
             current_date = Some(header_date);
             current_time = RE_TIME
@@ -251,10 +275,11 @@ pub fn segment_emr(
                     }
                 });
         } else if starts_doc {
-            current_date = None;
             current_time = RE_TIME.find(trimmed).map(|m| m.as_str().to_string());
-        } else if let Some(clock) = RE_TIME.find(trimmed).filter(|m| m.start() == 0) {
-            current_time = Some(clock.as_str().to_string());
+        } else if !in_history_section {
+            if let Some(clock) = RE_TIME.find(trimmed).filter(|m| m.start() == 0) {
+                current_time = Some(clock.as_str().to_string());
+            }
         }
         lines.push(LineInfo {
             line_no,

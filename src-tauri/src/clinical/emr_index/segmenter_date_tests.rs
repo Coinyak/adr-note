@@ -64,3 +64,57 @@ fn label_date_clears_old_time_and_bracket_datetime_and_nursing_note_are_preserve
     assert_eq!(bracket.event_date.as_deref(), Some("2026-12-08"));
     assert_eq!(bracket.event_time.as_deref(), Some("09:30"));
 }
+
+#[test]
+fn history_section_ignores_date_after_blank_line_until_next_section() {
+    for (section, follow_up) in [
+        ("Past History", None),
+        ("과거력", Some("2026-09-09 발진 관찰.\n")),
+    ] {
+        let mut raw = format!(
+            "입원초진 작성과: 합성내과 (2026-09-08)\n{section}\n합성질환\n\n2024-05-10 합성시술 시행.\n\nAssessment\n"
+        );
+        if let Some(extra) = follow_up {
+            raw.push('\n');
+            raw.push_str(extra);
+        }
+        let (spans, _, _) = segment_emr(&raw, "src_ph", "case_ph");
+        assert_eq!(concat_spans(&spans), raw);
+        let past = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("2024-05-10"))
+            .unwrap();
+        let assessment = spans
+            .iter()
+            .find(|s| s.raw_excerpt.contains("Assessment"))
+            .unwrap();
+        assert_eq!(past.event_date.as_deref(), Some("2026-09-08"));
+        assert_eq!(assessment.event_date.as_deref(), Some("2026-09-08"));
+        if follow_up.is_some() {
+            let next = spans
+                .iter()
+                .find(|s| s.raw_excerpt.contains("2026-09-09"))
+                .unwrap();
+            assert_eq!(next.event_date.as_deref(), Some("2026-09-09"));
+        }
+    }
+}
+
+#[test]
+fn dateless_doc_keyword_line_does_not_clear_event_date() {
+    let raw =
+        "간호일지 (2026-09-08)\n09:00 상태 확인.\n응급실 방문력 있다고 함.\n10:00 발진 관찰.\n";
+    let (spans, _, _) = segment_emr(raw, "src_keep_date", "case_keep_date");
+    assert_eq!(concat_spans(&spans), raw);
+    let visit = spans
+        .iter()
+        .find(|s| s.raw_excerpt.contains("응급실 방문력"))
+        .unwrap();
+    let rash = spans
+        .iter()
+        .find(|s| s.raw_excerpt.contains("10:00 발진 관찰"))
+        .unwrap();
+    assert_eq!(visit.event_date.as_deref(), Some("2026-09-08"));
+    assert_eq!(rash.event_date.as_deref(), Some("2026-09-08"));
+    assert_eq!(rash.event_time.as_deref(), None);
+}

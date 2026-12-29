@@ -63,6 +63,56 @@ describe('EMR segmenter date/time regression (#241)', () => {
     expect(bracketSpan?.eventDate).toBe('2026-12-08');
     expect(bracketSpan?.eventTime).toBe('09:30');
   });
+
+  test('does not let dates after blank lines inside Past History or 과거력 override document date', () => {
+    const enRaw = [
+      '입원초진 작성과: 합성내과 (2026-09-08)',
+      'Past History',
+      '합성질환',
+      '',
+      '2024-05-10 합성시술 시행.',
+      '',
+      'Assessment',
+    ].join('\n');
+    const { spans: enSpans } = segmentEmr(enRaw, 'src_ph_en', 'case_ph_en');
+    expect(verifyLosslessSpans(enRaw, enSpans)).toBe(true);
+    expect(enSpans.find((span) => span.rawExcerpt.includes('2024-05-10'))?.eventDate).toBe('2026-09-08');
+    expect(enSpans.find((span) => span.rawExcerpt.includes('Assessment'))?.eventDate).toBe('2026-09-08');
+
+    const koRaw = [
+      '입원초진 작성과: 합성내과 (2026-09-08)',
+      '과거력',
+      '합성질환',
+      '',
+      '2024-05-10 합성시술 시행.',
+      '',
+      'Assessment',
+      '',
+      '2026-09-09 발진 관찰.',
+    ].join('\n');
+    const { spans: koSpans } = segmentEmr(koRaw, 'src_ph_ko', 'case_ph_ko');
+    expect(verifyLosslessSpans(koRaw, koSpans)).toBe(true);
+    expect(koSpans.find((span) => span.rawExcerpt.includes('2024-05-10'))?.eventDate).toBe('2026-09-08');
+    expect(koSpans.find((span) => span.rawExcerpt.includes('Assessment'))?.eventDate).toBe('2026-09-08');
+    expect(koSpans.find((span) => span.rawExcerpt.includes('2026-09-09'))?.eventDate).toBe('2026-09-09');
+  });
+
+  test('preserves eventDate when a dateless line matches a document keyword such as 응급실 방문력', () => {
+    const raw = [
+      '간호일지 (2026-09-08)',
+      '09:00 상태 확인.',
+      '응급실 방문력 있다고 함.',
+      '10:00 발진 관찰.',
+    ].join('\n');
+
+    const { spans } = segmentEmr(raw, 'src_keep_date', 'case_keep_date');
+    expect(verifyLosslessSpans(raw, spans)).toBe(true);
+    const visitSpan = spans.find((span) => span.rawExcerpt.includes('응급실 방문력'));
+    const rashSpan = spans.find((span) => span.rawExcerpt.includes('10:00 발진 관찰'));
+    expect(visitSpan?.eventDate).toBe('2026-09-08');
+    expect(rashSpan?.eventDate).toBe('2026-09-08');
+    expect(rashSpan?.eventTime).toBeNull();
+  });
 });
 
 describe('timeline clock extraction regression (#241)', () => {
@@ -184,5 +234,51 @@ describe('timeline clock extraction regression (#241)', () => {
     const adr = events.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현');
     expect(drug?.time).toBe('2026-09-08 09:00');
     expect(adr?.time).toBe('2026-09-08');
+  });
+
+  test('leaves subsequent adr event time unknown after a drug administration sentence', () => {
+    for (const detail of [
+      '09:00 합성약 A 10mg 투여함. 이후 발진 발생.',
+      '09:00 합성약 A 10mg 투여함. 발진 발생하여 처치함.',
+    ]) {
+      const events = buildTimelineFromCase(makeCase(detail));
+      expect(events.find((ev) => ev.label === '합성약 A' && ev.tag === '의심약 · 투약 개시')?.time).toBe('2026-09-08 09:00');
+      expect(events.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08');
+    }
+  });
+
+  test('extracts explicit onset clocks for observed or appeared rash while rejecting education clocks', () => {
+    const observed = buildTimelineFromCase(makeCase('10:00 발진 관찰됨. 담당의에게 알림.'));
+    expect(observed.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08 10:00');
+
+    const appeared = buildTimelineFromCase(makeCase('09:00 합성약 A 투여함. 10:00 전신 발진 나타남.'));
+    expect(appeared.find((ev) => ev.label === '합성약 A' && ev.tag === '의심약 · 투약 개시')?.time).toBe('2026-09-08 09:00');
+    expect(appeared.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08 10:00');
+
+    const singleEdu = buildTimelineFromCase(makeCase('09:00 발진 예방 교육을 시행함.'));
+    expect(singleEdu.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08');
+
+    const negatedAppear = buildTimelineFromCase(makeCase('10:00 발진 나타나지 않음.'));
+    expect(negatedAppear.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08');
+  });
+
+  test('splits clause commas without breaking drug-dose commas and keeps recovery time unknown', () => {
+    const holdEvents = buildTimelineFromCase(
+      makeCase('09:00 합성약 A 10mg 투여함, 다른 약은 보류함. 특이사항 없음.'),
+    );
+    expect(holdEvents.find((ev) => ev.label === '합성약 A' && ev.tag === '의심약 · 투약 개시')?.time).toBe('2026-09-08 09:00');
+
+    const recoveryCase = makeCase('09:00 합성약 A 투여함. 10:00 발진 발생, 처치 후 호전됨.');
+    recoveryCase.adrRows[0].endDate = '2026-09-08';
+    const recoveryEvents = buildTimelineFromCase(recoveryCase);
+    expect(recoveryEvents.find((ev) => ev.label === '합성약 A' && ev.tag === '의심약 · 투약 개시')?.time).toBe('2026-09-08 09:00');
+    expect(recoveryEvents.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08 10:00');
+    expect(recoveryEvents.find((ev) => ev.label === '발진' && ev.tag === '회복됨')?.time).toBe('2026-09-08');
+
+    const repeatedRecoveryCase = makeCase('10:00 발진 발생, 처치 후 발진 호전됨.');
+    repeatedRecoveryCase.adrRows[0].endDate = '2026-09-08';
+    const repeatedEvents = buildTimelineFromCase(repeatedRecoveryCase);
+    expect(repeatedEvents.find((ev) => ev.label === '발진' && ev.tag === '이상반응 발현')?.time).toBe('2026-09-08 10:00');
+    expect(repeatedEvents.find((ev) => ev.label === '발진' && ev.tag === '회복됨')?.time).toBe('2026-09-08');
   });
 });

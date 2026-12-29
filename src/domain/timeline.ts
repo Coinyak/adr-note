@@ -111,6 +111,19 @@ function hasPerformedAdministration(text: string): boolean {
 
 const UNIT_CLOCK_RE = /(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/g;
 const NON_EVENT_CLOCK_CTX_RE = /(?:NRS|SBP|DBP|비율|체중)/i;
+const ADR_ONSET_RE = /(?:발현|발생|호소|관찰(?:됨|되어|되었|되(?:고|며))|나타(?:남|났|나(?:고|며|서))|생김|생겼)/;
+const RECOVERY_RE = /(?:없음|소실|호전|회복|감소|완화|종료|괜찮|좋아졌|나아졌)/;
+const RECOVERY_EVENT_RE = /(?:소실|호전|회복|감소|완화|괜찮|좋아졌|나아졌)/;
+const CESSATION_RE = /중단|중지|종료|보류/;
+
+function unitEventPhases(text: string): string[] {
+  const out: string[] = [];
+  if (hasPerformedAdministration(text) && !CESSATION_RE.test(text)) out.push('drugStart');
+  if (CESSATION_RE.test(text)) out.push('drugEnd');
+  if (ADR_ONSET_RE.test(text) && !RECOVERY_RE.test(text)) out.push('adrOnset');
+  if (RECOVERY_EVENT_RE.test(text)) out.push('adrEnd');
+  return out;
+}
 
 function extractUniqueUnitClock(text: string): string | undefined {
   if (NON_EVENT_CLOCK_CTX_RE.test(text)) return undefined;
@@ -129,13 +142,20 @@ function splitTimelineUnits(line: string): Array<{ text: string; historical: boo
     .filter(Boolean);
   return sentences.flatMap((sentence) => {
     const historical = /^\s*(?:과거력|병력)\s*[:：]/.test(sentence);
-    const clocks = [...sentence.matchAll(UNIT_CLOCK_RE)];
-    if (clocks.length < 2) return [{ text: sentence, historical }];
-    const clauses = sentence
-      .split(/,\s+|(?<=으며|하고|하여|되었으며|하였으며)\s+/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-    return (clauses.length > 1 ? clauses : [sentence]).map((text) => ({ text, historical }));
+    const hasMultipleClocks = [...sentence.matchAll(UNIT_CLOCK_RE)].length >= 2;
+    const merged: string[] = [];
+    for (const part of sentence.split(/,\s+/).map((p) => p.trim()).filter(Boolean)) {
+      const prev = merged[merged.length - 1];
+      // 약명과 용량 사이의 쉼표는 지킨다. 새 시각이나 앞의 완결된 사건이 경계다.
+      const breakHere = prev && (extractUniqueUnitClock(part) || unitEventPhases(prev).length > 0);
+      if (breakHere) merged.push(part);
+      else if (prev) merged[merged.length - 1] = `${prev}, ${part}`;
+      else merged.push(part);
+    }
+    const clauses = hasMultipleClocks
+      ? merged.flatMap((c) => c.split(/(?<=으며|하고|하여|되었으며|하였으며)\s+/).map((p) => p.trim()).filter(Boolean))
+      : merged;
+    return (clauses.length > 0 ? clauses : [sentence]).map((text) => ({ text, historical }));
   });
 }
 
@@ -184,9 +204,9 @@ function extractClockTimeFromCase(
   const lines = [c.detail, c.rawEmr].filter(Boolean).join('\n\u0000\n').split(/\r?\n/);
   const hasAnyDateHeader = lines.some((l) => /(?:^#\s*|^\s*)(?:20)?\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/.test(l));
   const reportYear = date.slice(0, 4) || c.dateSort.slice(0, 4);
-  const recoveryRe = /(?:없음|소실|호전|회복|감소|완화|종료|괜찮|좋아졌|나아졌)/;
+  const recoveryRe = RECOVERY_RE;
   const resolvedRe = /(?:없음|소실|사라짐|사라졌|관찰되지\s*않)/;
-  const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
+  const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? CESSATION_RE : mode === 'adrEnd' ? recoveryRe : ADR_ONSET_RE;
 
   const scanForGroup = (keywords: string[]): string | undefined => {
     if (keywords.length === 0) return undefined;
@@ -219,7 +239,7 @@ function extractClockTimeFromCase(
 
         const lowLine = unit.toLowerCase();
         if (!keywords.some((kw) => lowLine.includes(kw))) return;
-        const cessation = /중단|중지|종료|보류/.test(unit);
+        const cessation = CESSATION_RE.test(unit);
         if (mode === 'drugStart') {
           const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
           const bareItem = unit.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
@@ -241,7 +261,8 @@ function extractClockTimeFromCase(
           return;
         }
         if (mode === 'adrOnset') {
-          if (historical || recoveryRe.test(unit) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(unit)) return;
+          const nonOnsetEdu = /예방|교육|안내|설명|자료|수령|상담/.test(unit) && !ADR_ONSET_RE.test(unit);
+          if (historical || nonOnsetEdu || recoveryRe.test(unit) || /과거력|병력|부인|관찰되지\s*않|발생하지\s*않|호소하지\s*않|나타나지\s*않|(?:발현|발생|호소)\s*(?:여부|미확인|의심)/.test(unit)) return;
         }
         hits.add(unitTime);
       };
@@ -259,17 +280,24 @@ function extractClockTimeFromCase(
         const sharedLineClock = leadingClock && lineClocks.size === 1
           ? leadingClock
           : (isChildLine && lineClocks.size === 0 && !NON_EVENT_CLOCK_CTX_RE.test(line) ? currentTime : undefined);
+        const priorPhases = new Set<string>();
         for (const unit of units) {
           const unitDateMatch = unit.text.match(/^\s*#?\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
           if (unitDateMatch) {
             const y = unitDateMatch[1] || `${reportYear.slice(0, 2)}${unitDateMatch[2]}`;
             currentDate = `${y}-${unitDateMatch[3].padStart(2, '0')}-${unitDateMatch[4].padStart(2, '0')}`;
           }
+          const unitPhases = unitEventPhases(unit.text);
+          const hasPhaseConflict = unitPhases.some((p) => [...priorPhases].some((prev) => prev !== p));
+          const explicitClock = extractUniqueUnitClock(unit.text);
+          const inheritsClock = !hasPhaseConflict && (priorPhases.size === 0 || isChildLine);
+          const unitTime = explicitClock ?? (inheritsClock ? sharedLineClock : undefined);
+          for (const p of unitPhases) priorPhases.add(p);
           // 문장에 시각이 등장한다는 이유만으로 해당 증상의 발현 시각으로 쓰지 않는다.
           if (mode === 'adrOnset' && !phase.test(unit.text)) continue;
-          matchUnit(unit.text, extractUniqueUnitClock(unit.text) ?? sharedLineClock, unit.historical);
+          matchUnit(unit.text, unitTime, unit.historical);
         }
-        currentTime = sharedLineClock;
+        currentTime = priorPhases.size > 1 ? undefined : sharedLineClock;
         continue;
       }
 

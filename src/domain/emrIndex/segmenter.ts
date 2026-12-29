@@ -4,6 +4,7 @@ export const EMR_PARSER_VERSION = 'emr-index-v1';
 
 const RE_DATE = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
 const RE_HEADER_DATE_LABEL = /^(?:(?:작성|기록|진료|보고|검사)일(?:시|자)?|Date)\s*[:：]/i;
+const RE_HISTORY_SECTION = /^(?:past\s+(?:medical\s+|surgical\s+)?history|family\s+history|social\s+history|pmhx?|pshx?|fhx|shx|과거(?:병)?력|기왕력|가족력|사회력)(?:\s*[:：]|\s*\([^)]*\)\s*$|$)/i;
 const RE_STANDALONE_HEADER_DATE = /^(?:(?:#\s*)?(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?|\[(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})(?:\s+(?:[01]?\d|2[0-3]):[0-5]\d)?\])(?:\s*\([^)]*\))?\s*$/;
 const RE_HASH_DATE = /^#\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\b/;
 const RE_TIMESTAMPED_DATE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/;
@@ -17,11 +18,13 @@ function extractHeaderDate(
   startsDoc: boolean,
   hasDept: boolean,
   startsBlock: boolean,
+  inHistorySection: boolean,
 ): string | null {
   if (startsDoc || hasDept || RE_HEADER_DATE_LABEL.test(trimmed)) {
     const match = trimmed.match(RE_DATE);
     return match ? normalizeDate(match[0]) : null;
   }
+  if (inHistorySection) return null;
   const matched = trimmed.match(RE_STANDALONE_HEADER_DATE)
     ?? trimmed.match(RE_HASH_DATE)
     ?? trimmed.match(RE_TIMESTAMPED_DATE)
@@ -57,6 +60,7 @@ function detectSection(line: string): string | null {
   const t = line.trim();
   if (!t) return null;
   if (t.startsWith('정규 오더') || t.startsWith('추가 오더') || t.startsWith('오더')) return 'order';
+  if (RE_HISTORY_SECTION.test(t)) return 'history';
   if (t.startsWith('Assessment') || t.startsWith('A]')) return 'assessment';
   if (t.startsWith('P]') || t.startsWith('Plan')) return 'plan';
   if (t === '소견' || t.startsWith('Progress note') || t.startsWith('경과')) return 'note';
@@ -128,17 +132,17 @@ export function segmentEmr(
     const deptMatch = trimmed.match(RE_DEPT);
     const hasDept = Boolean(deptMatch && deptMatch[1].trim());
     if (hasDept && deptMatch) dept = deptMatch[1].trim();
-    const headerDate = extractHeaderDate(trimmed, startsDoc, hasDept, startsBlock);
+    const inHistorySection = sectionKind === 'history';
+    const headerDate = extractHeaderDate(trimmed, startsDoc, hasDept, startsBlock, inHistorySection);
     if (headerDate) {
       const dateChanged = eventDate !== headerDate;
       eventDate = headerDate;
       const timeMatch = trimmed.match(RE_TIME);
       eventTime = timeMatch ? timeMatch[0] : (startsDoc || dateChanged ? null : eventTime);
     } else if (startsDoc) {
-      eventDate = null;
       const timeMatch = trimmed.match(RE_TIME);
       eventTime = timeMatch ? timeMatch[0] : null;
-    } else {
+    } else if (!inHistorySection) {
       const clock = trimmed.match(RE_TIME);
       if (clock?.index === 0) eventTime = clock[0];
     }
