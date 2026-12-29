@@ -46,6 +46,7 @@ export interface StepAPairLink {
 }
 
 export interface StepAExtraction {
+  title?: string;
   patient?: Record<string, string>;
   adrRows: AdrRow[];
   suspectRows: SuspectRow[];
@@ -84,6 +85,8 @@ export interface StepCReply {
   opinion: string;
   detail: string;
   aiWho: string;
+  aiCtcae?: string;
+  aiCtcaeReason?: string;
   aiPairs: StepCAiPair[];
 }
 
@@ -159,7 +162,9 @@ const fillRow = <T extends object>(row: T, blank: Omit<T, 'evidenceSpans'>): T =
 
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null, spans: readonly EmrSpan[] = []): StepAExtraction {
   const source = splitDrugRoles(parsed ?? {});
+  const title = trimmedText(source.title);
   const extraction: StepAExtraction = {
+    ...(title ? { title } : {}),
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
     adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => splitClock(fillRow(row, ADR_BLANK), 'timeNote')), spans),
     suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' }), 'startTime')), spans),
@@ -168,7 +173,7 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning
       : undefined,
-    questions: Array.isArray(source.questions) ? source.questions : [],
+    questions: Array.isArray(source.questions) ? source.questions : undefined,
   };
   if (Array.isArray(source.meddraTerms)) extraction.meddraTerms = source.meddraTerms;
   if (Array.isArray(source.clearedCells)) extraction.clearedCells = parseClearedCells(source.clearedCells);
@@ -356,12 +361,12 @@ function mergeStepCPairs(
   return Array.from(merged.values());
 }
 
-/** Step C 응답에서 검토의견·상세내용·AI WHO 등급·쌍별 체크리스트를 파싱한다. 생략 시 이전 값을 유지한다. */
+/** Step C 응답에서 검토의견·상세내용·AI WHO/CTCAE 등급·쌍별 체크리스트를 파싱한다. 생략 시 이전 값을 유지한다. */
 export function parseStepCReply(
   reply: string,
   previousPairs: readonly StepCAiPair[] = [],
   previousDetail = '',
-  previous: { opinion: string; aiWho: string } = { opinion: '', aiWho: '' },
+  previous: { opinion: string; aiWho: string; aiCtcae?: string; aiCtcaeReason?: string } = { opinion: '', aiWho: '' },
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply, { repairBrackets: true });
   const causality = parsed?.causality;
@@ -370,16 +375,20 @@ export function parseStepCReply(
     : null;
   // 새 형식은 pairs·who가 최상위에 있고, 예전 형식과 괄호가 어긋난 답은 causality 안에 있다.
   // 두 곳의 값이 다르면 하나를 말없이 고르지 않고 읽지 못한 답으로 둔다.
-  const both = ['pairs', 'who', 'detail', 'opinion'].map((key) => (key === 'who' ? [record?.[key], parsed?.[key]] : [parsed?.[key], record?.[key]])
+  const both = ['pairs', 'who', 'detail', 'opinion', 'ctcae', 'ctcaeReason'].map((key) => (key === 'who' || key === 'ctcae' || key === 'ctcaeReason' ? [record?.[key], parsed?.[key]] : [parsed?.[key], record?.[key]])
     .filter((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value))));
   // 같은 등급의 다른 표기와 공백만 다른 글은 같은 값이다. 값은 고치지 않고 한쪽 원문을 그대로 쓴다.
   const spaced = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : JSON.stringify(value);
-  const sameAs = [spaced, (value: unknown) => extractWhoKey(spaced(value)) ?? spaced(value), spaced, spaced];
-  const conflicted = both.some((values, index) => values.length > 1 && sameAs[index](values[0]) !== sameAs[index](values[1]));
-  const [pairs, who, detail, opinion] = conflicted ? [] : both.map((values) => values[0]);
+  const sameAs = [spaced, (value: unknown) => extractWhoKey(spaced(value)) ?? spaced(value), spaced, spaced, spaced, spaced];
+  const conflicted = both.slice(0, 4).some((values, index) => values.length > 1 && sameAs[index](values[0]) !== sameAs[index](values[1]));
+  const [pairs, who, detail, opinion, ctcae, ctcaeReason] = conflicted ? [] : both.map((values, index) => (
+    values.length > 1 && sameAs[index](values[0]) !== sameAs[index](values[1]) ? undefined : values[0]
+  ));
   const parsedOpinion = trimmedText(opinion);
   const parsedDetail = trimmedText(detail);
   const aiWho = trimmedText(who);
+  const aiCtcae = trimmedText(ctcae) || previous.aiCtcae || undefined;
+  const aiCtcaeReason = trimmedText(ctcaeReason) || previous.aiCtcaeReason || undefined;
   const aiPairs = parseStepCPairs(pairs);
   // 보완 답이 표만 고쳐 보내면 의견이 빠진다. JSON 답 자체를 의견으로 쓰지 않고 앞의 의견을 남긴다. 앞의 의견도 없으면 비운다.
   const isJsonReply = Boolean(parsed) || /```|^\s*\{/.test(reply);
@@ -388,6 +397,8 @@ export function parseStepCReply(
     opinion: stripInternalSpanMarkers(parsedOpinion || opinionWithoutField),
     detail: parsedDetail || previousDetail,
     aiWho: aiWho || previous.aiWho,
+    ...(aiCtcae ? { aiCtcae } : {}),
+    ...(aiCtcaeReason ? { aiCtcaeReason } : {}),
     aiPairs: mergeStepCPairs(previousPairs, aiPairs),
   };
 }

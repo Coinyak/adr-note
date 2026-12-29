@@ -1,6 +1,5 @@
 import type { PairEval } from '../types/adr';
-import { extractWhoKey } from './evalChecklist';
-import { WHO_GRADE_ORDER } from './evalChecklistOpinion';
+import { extractWhoKey, WHO_GRADE_ORDER } from './evalChecklistOpinion';
 import { isImpossibleSummary } from './summaryValidity';
 
 const differs = (pe: PairEval) => Boolean(pe.aiWho && pe.ruleWho) && extractWhoKey(pe.aiWho!) !== extractWhoKey(pe.ruleWho!);

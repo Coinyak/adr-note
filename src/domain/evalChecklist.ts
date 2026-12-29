@@ -1,21 +1,18 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
-import { WHO_OFFICIAL_CATS } from '../constants/kaers';
 import type {
   AdrCase,
   CausalityChecklistItem,
-  ConditionShift,
   EvalCheckState,
   ExistingLockedItems,
   PolicyMode,
   WhoCheckItem,
 } from '../types/adr';
 import { getSeedWhoChecks } from '../data/seedWhoChecks';
-import { extractCaseContext } from './evalContext';
 import { ruleItemContext } from './ruleItemEvidence';
 import { extractWhoKey } from './evalChecklistOpinion';
+import { buildWhoChecksFromKorItems } from './whoEvidence';
 import { deriveClinicalFacts } from './temporalFacts';
 import {
-  buildTemporalWhatIfMatrix,
   computeCtcaeSummary,
   computeDataSufficiency,
   computeEmrLabelAdvice,
@@ -25,6 +22,7 @@ import {
   formatNaranjoSummary,
   resolveTemporalState,
 } from './causalityRules';
+export { buildDynamicConditions } from './conditionDisplay';
 export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
 export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
@@ -331,44 +329,12 @@ export function getCaseNaranjoItems(curCase: AdrCase): CausalityChecklistItem[] 
 }
 
 /**
- * 저장된 표시가 없을 때 보여 주는 기준표. 등급에서 근거를 거꾸로 만들지 않고 모든 기준을 미확인으로 둔다.
- * 표시와 사유는 평가자가 채운다. 시드 예시 문서만 사람이 적어 둔 메모를 보여 준다.
+ * 저장된 표시가 없을 때 보여 주는 기준표. 등급에서 근거를 거꾸로 만들지 않고,
+ * AI가 이미 작성한 한국형 v2.0 문항 근거(korItems)가 있을 때만 해당 기준에 투영한다.
+ * 표시와 사유는 평가자가 직접 수정할 수 있으며, 시드 예시 문서는 사람이 적어 둔 메모를 보여 준다.
  */
 export function buildDefaultWhoChecks(curCase: AdrCase): Record<string, WhoCheckItem[]> {
-  return getSeedWhoChecks(curCase.id) ?? Object.fromEntries(
-    WHO_OFFICIAL_CATS.map((cat) => [cat.key, cat.items.map((): WhoCheckItem => ({ state: 'na', note: '' }))]),
-  );
-}
-
-export function buildDynamicConditions(
-  curCase: AdrCase,
-  facts: ClinicalFactsPayload | null,
-): ConditionShift[] {
-  if (!facts) return [];
-  const ctx = extractCaseContext(curCase);
-  const out: ConditionShift[] = [];
-  if (ctx.concomNames) {
-    out.push({
-      term: `병용약(${ctx.concomNames.split(',')[0].trim()}) 상호작용·감별`,
-      tip: `병용 투여된 ${ctx.concomNames} 역시 이상반응 기여 가능성이 있으면 주 의심약 단일 설명력이 낮아집니다.`,
-      result: facts.rechallengeRecurred ? 'Probable (상당히 확실함) 검토' : 'Possible (가능함) 유지·하향',
-    });
-  }
-  if (!facts.rechallengeRecurred) {
-    out.push({
-      term: '재투여 정보 확보 시',
-      tip: '동일 의심약 재투여 시 이상사례 재발 여부가 확인되면 WHO-UMC Certain 상향 또는 Naranjo +2/-1 변동됩니다.',
-      result: 'Certain 상향 또는 Unlikely 검토',
-    });
-  }
-  for (const whatIf of buildTemporalWhatIfMatrix(facts, computeWhoGrade(facts))) {
-    out.push({
-      term: whatIf.condition,
-      tip: `현재 ${whatIf.current} · 미충족: ${whatIf.missingCriteria.join(', ') || '없음'}`,
-      result: whatIf.ifSatisfied,
-    });
-  }
-  return out;
+  return getSeedWhoChecks(curCase.id) ?? buildWhoChecksFromKorItems(curCase);
 }
 
 /**

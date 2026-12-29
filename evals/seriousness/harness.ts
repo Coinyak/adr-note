@@ -87,7 +87,11 @@ export async function runReview(working: AdrCase, ask: AskModel, userPrompt = RE
     working, parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress: () => undefined,
   });
   const final = await applyCaseCausalityFromFacts(
-    applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, { recomputePairs: !applied.hasNewAiPairs },
+    applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, {
+      recomputePairs: !applied.hasNewAiPairs,
+      newAiReview: true,
+      ...(applied.aiCaseWho ? { aiCaseWho: applied.aiCaseWho } : {}),
+    },
   );
   return { aiRows, final, held: applied.confirmProposals, violations: verification?.violations ?? [] };
 }

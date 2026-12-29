@@ -21,6 +21,7 @@ import {
   type ConfirmedCase,
 } from './numericEvidence';
 import { buildDoseGrounding, fieldContainsDoseToken, isDirectlySupportedByRowQuote, validateDoseAgainstRowQuotes, validateDoseText } from './numericDosing';
+import { ambiguousDoseMessage } from './numericDoseAmounts';
 import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import { createOwnRowEvidence, rowText } from './numericOwnRow';
 import { evaluateAnalyteRangeEntry } from './numericRangeGuard';
@@ -474,7 +475,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             finding.fact, verifiedQuotes, allowed, { knownDrugs, ...(rowDrug ? { rowDrug } : {}), ...(wholeGrounding.identity ? { identity: wholeGrounding.identity } : {}) },
           )))
         : spanFindings;
-      for (const { fact, drug, calculation, ambiguousAttribution } of [...filteredSpanFindings, ...quoteFindings]) {
+      for (const { fact, drug, calculation, ambiguousAttribution, ambiguityReason } of [...filteredSpanFindings, ...quoteFindings]) {
         const rawUnit = fact.raw.replace(/^[\d.,\s/]+/, '').trim();
         const unreadHit = !calculation && !ambiguousAttribution
           && unreadFor(item, scoped, isAdrAction).some((idx) => idx.hasDrugNumber(drug, fact.rawAmounts, rawUnit, wholeGrounding.identity));
@@ -488,7 +489,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             message: calculation
               ? `${fieldLabel}의 용량('${fact.raw}')은 원문에 없는 계산값입니다(${calculation}). 계산이 맞는지 확인하세요.`
               : ambiguousAttribution
-                ? `${fieldLabel}의 용량('${fact.raw}')은 원문에 있으나 같은 문맥의 다른 약물과 혼동될 수 있습니다. 값을 유지했으니 귀속을 확인하세요.`
+                ? ambiguousDoseMessage(fieldLabel, fact.raw, ambiguityReason)
                 : unreadHit ? unreadNumericMessage(fieldLabel, fact.raw)
                   : `${fieldLabel}의 용량·함량 표기('${fact.raw}', ${fact.normalized})가 원문 인용에 없거나 다릅니다.`,
             rowKey: item.rowKey ?? item.label,

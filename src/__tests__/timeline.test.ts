@@ -155,4 +155,92 @@ describe('domain/timeline', () => {
     expect(groups[0].items.map((item) => item.label)).toEqual(['약물 A', '약물 B']);
     expect(groups[1].items.map((item) => item.label)).toEqual(['발진']);
   });
+
+  test('isolates per-sentence clocks inside a single-paragraph detail instead of reusing the first clock (#240-1)', () => {
+    const base = createBlankCase();
+    const paragraphCase = {
+      ...base,
+      isBlank: false,
+      suspectRows: [
+        {
+          drug: '합성약 A',
+          kpicQuery: '',
+          dose: '1',
+          doseNote: '10mg',
+          freq: '',
+          interval: '',
+          startDate: '2026-09-08',
+          endDate: '2026-09-08',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '',
+          lot: '',
+        },
+      ],
+      adrRows: [
+        {
+          term: '발진',
+          meddra: '',
+          startDate: '2026-09-08',
+          endDate: '2026-09-08',
+          timeNote: '',
+          outcome: '회복됨',
+          sae: '비중대',
+          action: '',
+        },
+      ],
+      detail: '2026-09-08 09:00경부터 합성약 A 10mg을 투여하였다. 09:30경 투여 중 발진이 발생하였으며, 즉시 투약을 중단하였다. 이후 14:10경 발진이 감소하며 회복되었다.',
+    };
+
+    const events = buildTimelineFromCase(paragraphCase);
+    const byTag = Object.fromEntries(events.map((ev) => [ev.tag, ev.time]));
+    expect(byTag['의심약 · 투약 개시']).toBe('2026-09-08 09:00');
+    expect(byTag['이상반응 발현']).toBe('2026-09-08 09:30');
+    expect(byTag['의심약 · 투여중지']).not.toBe('2026-09-08 09:00');
+    expect(['2026-09-08', '2026-09-08 09:30']).toContain(byTag['의심약 · 투여중지']);
+    expect(byTag['회복됨']).toBe('2026-09-08 14:10');
+  });
+
+  test('does not leak a clock when a single sentence contains multiple distinct clocks', () => {
+    const base = createBlankCase();
+    const multiClockCase = {
+      ...base,
+      isBlank: false,
+      suspectRows: [
+        {
+          drug: '합성약 B',
+          kpicQuery: '',
+          dose: '1',
+          doseNote: '',
+          freq: '',
+          interval: '',
+          startDate: '2026-09-08',
+          endDate: '2026-09-08',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '',
+          lot: '',
+        },
+      ],
+      adrRows: [
+        {
+          term: '두드러기',
+          meddra: '',
+          startDate: '2026-09-08',
+          endDate: '2026-09-08',
+          timeNote: '',
+          outcome: '회복됨',
+          sae: '비중대',
+          action: '',
+        },
+      ],
+      detail: '2026-09-08 10:00경 두드러기 발생 후 10:05경 합성약 B 중단하고 10:30경 회복됨.',
+    };
+    const events = buildTimelineFromCase(multiClockCase);
+    const byTag = Object.fromEntries(events.map((ev) => [ev.tag, ev.time]));
+    expect(byTag['의심약 · 투여중지']).not.toBe('2026-09-08 10:00');
+    expect(byTag['회복됨']).not.toBe('2026-09-08 10:00');
+  });
 });

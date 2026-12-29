@@ -129,6 +129,8 @@ export interface LongEmrPipelineOutput {
   opinion: string;
   detail?: string;
   aiWho?: string;
+  aiCtcae?: string;
+  aiCtcaeReason?: string;
   aiPairs?: StepCAiPair[];
   timeline: TimelineEvent[];
   mapCalls: number;
@@ -342,6 +344,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let opinion = '';
   let aiDetail = '';
   let aiWho = '';
+  let aiCtcae: string | undefined;
+  let aiCtcaeReason: string | undefined;
   let aiPairs: StepCAiPair[] = [];
   let opinionMissing = false;
   let opinionError = '';
@@ -356,11 +360,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   try {
     const first = await askOpinionOnce(stepCPrompt);
     if (first.ok) {
-      ({ opinion, detail: aiDetail, aiWho, aiPairs } = first.parsed);
+      ({ opinion, detail: aiDetail, aiWho, aiCtcae, aiCtcaeReason, aiPairs } = first.parsed);
     } else if (hasValidatedRows) {
       const retry = await askOpinionOnce(appendStepCRetryNotice(stepCPrompt, first.error));
       if (retry.ok) {
-        ({ opinion, detail: aiDetail, aiWho, aiPairs } = retry.parsed);
+        ({ opinion, detail: aiDetail, aiWho, aiCtcae, aiCtcaeReason, aiPairs } = retry.parsed);
       } else {
         opinionMissing = true;
         opinionError = retry.error;
@@ -547,6 +551,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     opinion,
     detail: aiDetail,
     aiWho,
+    ...(aiCtcae ? { aiCtcae } : {}),
+    ...(aiCtcaeReason ? { aiCtcaeReason } : {}),
     aiPairs,
     timeline,
     mapCalls,

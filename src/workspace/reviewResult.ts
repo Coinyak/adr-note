@@ -19,17 +19,48 @@ import { isPositiveRecoveryOutcome } from '../domain/causalityScoring';
 import { parseOutcomeState } from '../domain/dechallengeFacts';
 import { hasExplicitRecoveryEvidence } from '../domain/temporalFacts';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
+import { validAiWhoGrade } from './caseCausality';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
-import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { isCaseWhoFromRule, numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
-import { replaceAiPairEvals } from './pairEvaluation';
+import { pairKey, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
+
+interface IncomingPairLike {
+  term?: string;
+  drug?: string;
+  who?: string;
+  kor?: string;
+  naranjo?: string;
+  ctcae?: string;
+  korItems?: readonly unknown[];
+  naranjoItems?: readonly unknown[];
+}
+
+function isGradedValue(value?: string): boolean {
+  const trimmed = value?.trim() ?? '';
+  return Boolean(trimmed && trimmed !== '미평가');
+}
+
+function hasPairWhoGrade(pair: IncomingPairLike): boolean {
+  return Boolean(pair.term?.trim() && validAiWhoGrade(pair.who));
+}
+
+function hasEvaluatedPairGrade(pair: IncomingPairLike): boolean {
+  if (!pair.term?.trim()) return false;
+  return hasPairWhoGrade(pair)
+    || isGradedValue(pair.kor)
+    || isGradedValue(pair.naranjo)
+    || isGradedValue(pair.ctcae)
+    || Boolean(pair.korItems?.length)
+    || Boolean(pair.naranjoItems?.length);
+}
 
 export function applyReviewResponse(
   source: AdrCase,
@@ -58,6 +89,22 @@ export function applyReviewResponse(
   }
 
   const causality = parsed.data.causality;
+  const incomingPairs = causality?.pairs ?? [];
+  const hasNewAiPairs = incomingPairs.some(hasEvaluatedPairGrade);
+  const hasNewAiPairWho = incomingPairs.some(hasPairWhoGrade);
+  const links = incomingPairs.filter((pair) => pair.term?.trim() && pair.drug?.trim());
+  const previous = source.evalSummary.pairEvals ?? [];
+  const protectedLinks = source.evalSummary.whoLockedFor || previous.some((pair) =>
+    pair.whoLocked || pair.korItems?.some((item) => item.locked) || pair.naranjoItems?.some((item) => item.locked),
+  );
+  const shouldReplacePairs = hasNewAiPairs || (links.length > 0 && !protectedLinks);
+  const linkNotices = shouldReplacePairs ? [] : links
+    .filter((link) => !previous.some((old) => pairKey(old.term, old.drug) === pairKey(link.term, link.drug)))
+    .map((link) => link.drug + ' — ' + link.term + ' 연결을 AI가 제안했습니다. 직접 선택한 평가를 유지했으니 연결을 확인하세요.');
+  const aiCaseWho = !hasNewAiPairWho && !isCaseWhoFromRule(parsed)
+    ? validAiWhoGrade(causality?.who)
+    : undefined;
+  const hasIncomingOpinion = Boolean(parsed.data.opinion?.trim());
   if (causality) {
     const incomingCtcaeGrade = extractCtcaeGradeNumber(causality.ctcae);
     const ctcaePatch =
@@ -72,26 +119,26 @@ export function applyReviewResponse(
       ...working,
       evalSummary: {
         ...working.evalSummary,
+        ...(aiCaseWho && !source.evalSummary.whoLockedFor ? { who: aiCaseWho } : {}),
         ...ctcaePatch,
         emrBox: causality.emrBox || working.evalSummary.emrBox,
       },
     };
   }
-  if (causality?.pairs?.length) {
+  if (shouldReplacePairs && incomingPairs.length > 0) {
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: replaceAiPairEvals(causality.pairs, source.evalSummary.pairEvals),
+        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals),
       },
     };
   }
-  if (working.opinion && !opts?.preserveOpinion) {
+  if (working.opinion && !opts?.preserveOpinion && hasIncomingOpinion) {
     working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
-  const hasNewAiPairs = Boolean(causality?.pairs?.length);
   const opinionWarnings = (() => {
-    if (!parsed.data.opinion) return [];
+    if (!parsed.data.opinion?.trim()) return [];
     if (!hasNewAiPairs) {
       const facts = deriveClinicalFacts(working);
       return [
@@ -120,12 +167,14 @@ export function applyReviewResponse(
   })();
   const cleared = clearedCellLabels(parsed.data);
   const clearedNotice = cleared.length > 0 ? [`요청에 따라 표에서 비웠습니다: ${cleared.join(', ')}`] : [];
-  const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice]));
+  const guardrailWarnings = Array.from(new Set([...parsed.warnings, ...opinionWarnings, ...clearedNotice, ...linkNotices]));
   return {
     working,
     changedCount,
     confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal)),
-    hasNewAiPairs: Boolean(causality?.pairs?.length),
+    hasNewAiPairs,
+    hasIncomingOpinion,
+    aiCaseWho,
     guardrailWarnings,
   };
 }
@@ -269,6 +318,8 @@ export function applyParsedReview(args: {
     changedCount: review.changedCount,
     confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,
+    hasIncomingOpinion: review.hasIncomingOpinion,
+    aiCaseWho: review.aiCaseWho,
     detailCandidate,
   };
 }

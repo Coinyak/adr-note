@@ -32,6 +32,12 @@ If a saved Ollama model only supports decision requests, select a chat model in 
 
 You can skip the literature search during review. The app compares lab values, doses, and quotes written by AI against the source and flags discrepancies for confirmation without deleting or hiding them. Values already entered by the reviewer are not overwritten by different AI values. If the AI's item scores or the table's drug action contradict its WHO-UMC grade, the app asks the AI once more for that grade only, accepts an answer that is not higher, and keeps the first answer in the pair detail. For long records it asks using only the original paragraphs the AI quoted, and if the review opinion still names the first grade, the AI corrects those sentences. If you import a MedDRA file, the app also checks reactions against its standard terms and shows original / Korean LLT name (code) / English LLT name tables with hospital-entry copy actions in chat and review.
 
+When a line has several timestamps, the timeline checks which one belongs to each event in its sentence or clause. The source view recognizes dates at the start of a new block and times at the start of nursing notes.
+
+If the AI omits its opinion, the app keeps any existing text, leaves an empty field blank, and alerts you. If the AI gives a case-level WHO-UMC grade without grades for individual drug–reaction pairs, the summary retains that grade. Individual evaluations may differ. Automatically generated conditions reflect the displayed grade. For a Probable grade, a single row explains both outcomes of a rechallenge.
+
+When no manual marks are saved, the WHO-UMC checklist shows AI Korean item evidence only for the unique drug–reaction pair matching the current table, while manual marks and locked items take precedence. In the KAERS completeness audit, a suspected drug counts as complete only when both its dose and indication are filled in.
+
 ## Useful links
 
 - [AI connections and updates](docs/guides/adr-note.en.md#setup) · [Korean drug API setup (Korean)](docs/guides/data-go-kr-api-guide.md)

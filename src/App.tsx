@@ -13,7 +13,7 @@ import { getSavedWorkflowStep, hasUnappliedCorrections } from './workspace/works
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
-import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
+import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts, type ApplyCaseCausalityOptions } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
 import { applyEvalSummaryPatch, choosePairWho } from './workspace/whoChoice';
 import { UpdatePrompt } from './components/AppUpdate';
@@ -460,7 +460,7 @@ export const App: React.FC = () => {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void }
+    opts?: ApplyCaseCausalityOptions
   ): Promise<AdrCase> =>
     evaluateCaseCausalityFromFacts(targetCase, targetPolicy, reportConfig, extraPatch, opts);
 

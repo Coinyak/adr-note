@@ -2,7 +2,7 @@ import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '
 import { dateMarkersIn } from './numericDates';
 import { buildDrugIdentityIndex, drugIdentityKey, type DrugIdentityIndex } from './drugIdentity';
 import { extractAnalyteEntries, pairedAnalyteRangesIn } from './numericAnalytes';
-import { calculationOf, doseUnitConversion, parseDoseAmountAndUnit, recordedIn, tidy, type DoseFact } from './numericDoseAmounts';
+import { calculationOf, countDistinctDoses, doseUnitConversion, hasOtherDrugIn, parseDoseAmountAndUnit, recordedIn, tidy, type DoseAmbiguityReason, type DoseFact } from './numericDoseAmounts';
 import { DRUG_MODIFIER_SUFFIXES, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
 import { stripAbnormalFlags } from './numericLabTableCells';
 
@@ -371,6 +371,7 @@ export interface DoseFinding {
   calculation?: string;
   /** 원문에 같은 용량이 있으나 다른 약과 같은 절에 있어 귀속이 애매한 경우(값 유지·확인 안내). */
   ambiguousAttribution?: boolean;
+  ambiguityReason?: DoseAmbiguityReason;
 }
 
 /** allowed는 이 필드가 근거로 삼은 원문, whole은 원문 전체다. */
@@ -412,12 +413,11 @@ export function validateDoseText(
       if (!findings.has(findingKey)) findings.set(findingKey, { fact, ...(findingDrug ? { drug: findingDrug } : {}), ambiguousAttribution: true });
       continue;
     }
-    // 인접 약명이 없는 미귀속 용량: 같은 약에 직접 연결된 용량이 없고 다른 약(또는 복수 미귀속 기본 용량)이 함께 있으면 비파괴 확인 경고로 남긴다.
+    // 인접 약명이 없는 미귀속 용량: 다른 약이나 구별되는 복수 미귀속 기본 용량이 있으면 비파괴 확인 경고로 남긴다.
     if (matches.length > 0 && drug) {
-      const hasOtherDrugs = allowed.drugs.some((name) => !sameDrug(name, drug));
-      const hasMultipleUnattributed = allowed.facts.filter((item) => !item.derived && !item.drug).length > 1;
-      if (!hasOtherDrugs && !hasMultipleUnattributed) continue;
-      if (!findings.has(findingKey)) findings.set(findingKey, { fact, drug: findingDrug, ambiguousAttribution: true });
+      const hasOtherDrugs = hasOtherDrugIn(allowed, drug, sameDrug);
+      if (!hasOtherDrugs && countDistinctDoses(allowed.facts.filter((item) => !item.derived && !item.drug)) <= 1) continue;
+      if (!findings.has(findingKey)) findings.set(findingKey, { fact, drug: findingDrug, ambiguousAttribution: true, ...(hasOtherDrugs ? {} : { ambiguityReason: 'multiple_doses' as const }) });
       continue;
     }
     // 다른 약이나 인용하지 않은 곳에 적힌 값이면 계산값으로 보지 않는다.
@@ -470,7 +470,7 @@ export function validateDoseAgainstRowQuotes(
     if (spanMatches.length === 0) continue;
     if (opts.rowDrug && spanMatches.some((item) => item.drug && sameDrug(item.drug, opts.rowDrug!))) continue;
     seen.add(fact.normalized);
-    findings.push({ fact, ambiguousAttribution: true });
+    findings.push({ fact, ambiguousAttribution: true, ...(!opts.rowDrug || hasOtherDrugIn(spanGrounding, opts.rowDrug, sameDrug) ? {} : { ambiguityReason: 'multiple_doses' as const }) });
   }
   return findings;
 }
@@ -502,5 +502,5 @@ export function isDirectlySupportedByRowQuote(
   if (opts.rowDrug && matching.some((item) => item.drug && sameDrug(item.drug, opts.rowDrug!))) {
     return true;
   }
-  return quoteGrounding.facts.filter((item) => !item.derived).length === 1;
+  return countDistinctDoses(quoteGrounding.facts.filter((item) => !item.derived)) === 1;
 }

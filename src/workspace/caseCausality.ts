@@ -19,6 +19,7 @@ import {
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
 import { keptWho } from './whoChoice';
+import { resolveConditionsForDisplay } from '../domain/conditionDisplay';
 import type {
   AdrCase,
   CausalityChecklistItem,
@@ -184,6 +185,21 @@ export function selectRepresentativeCausalitySummary(params: {
   };
 }
 
+/** 공백·'미평가'를 제외한 유효 WHO-UMC 등급 문자열만 반환한다. */
+export function validAiWhoGrade(value?: string): string | undefined {
+  const trimmed = value?.trim() ?? '';
+  return trimmed && trimmed !== '미평가' && extractWhoKey(trimmed) !== null ? trimmed : undefined;
+}
+
+export interface ApplyCaseCausalityOptions {
+  recomputePairs?: boolean;
+  /** newAiReview: AI가 새로 검토한 결과일 때만 WHO 기준표의 표시를 비운다. */
+  newAiReview?: boolean;
+  /** 유효 평가쌍 없이 새 AI가 명시적으로 반환한 사례 단위 WHO 등급(저장 형식 무변경). */
+  aiCaseWho?: string;
+  onProgress?: (message: string) => void;
+}
+
 /**
  * Recomputes case-level and pair-level causality via the Rust engine (with local
  * fallback on web preview or bridge failure), preserving manual checklist locks.
@@ -193,12 +209,12 @@ export async function applyCaseCausalityFromFacts(
   targetPolicy: PolicyMode,
   reportConfig: ReportConfig,
   extraPatch?: Partial<AdrCase>,
-  /** newAiReview: AI가 새로 검토한 결과일 때만 WHO 기준표의 표시를 비운다. */
-  opts?: { recomputePairs?: boolean; newAiReview?: boolean; onProgress?: (message: string) => void },
+  opts?: ApplyCaseCausalityOptions,
 ): Promise<AdrCase> {
   // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
   // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
   const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
+  const validAiCaseWho = opts?.newAiReview ? validAiWhoGrade(opts.aiCaseWho) : undefined;
   const caseFactsBundle = deriveCaseFactsWithSources(merged);
   const facts = caseFactsBundle?.facts ?? null;
   if (!facts || !caseFactsBundle) {
@@ -206,7 +222,7 @@ export async function applyCaseCausalityFromFacts(
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
-        who: '미평가',
+        who: validAiCaseWho || '미평가',
         kor: '미평가',
         naranjo: '미평가',
         pairEvals: [],
@@ -242,10 +258,6 @@ export async function applyCaseCausalityFromFacts(
           : mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, merged), merged.evalSummary.naranjoItems),
       }
     : evaluateFactsLocalFallback(facts, targetPolicy, merged);
-  const nextConditions =
-    merged.evalSummary.conditions.length > 0
-      ? merged.evalSummary.conditions
-      : buildDynamicConditions(merged, facts);
   const nextPairEvals = await buildPairEvalsForCase(
     merged,
     targetPolicy,
@@ -281,13 +293,22 @@ export async function applyCaseCausalityFromFacts(
     nextPairEvals,
     ctcaeSummary,
   });
+  const lockedCaseWho = keptWho(merged.evalSummary, nextPairEvals);
+  const hasManualPairWhoLock = nextPairEvals.some((pair) => pair.whoLocked);
+  const hasAiPairWho = nextPairEvals.some((pair) => Boolean(validAiWhoGrade(pair.aiWho)));
+  const caseWho = !hasManualPairWhoLock && !hasAiPairWho ? validAiCaseWho : undefined;
+  const who = lockedCaseWho.who ?? caseWho ?? panelSummary.who;
+  const nextConditions = merged.evalSummary.conditions.length
+    ? resolveConditionsForDisplay({ ...merged, evalSummary: { ...merged.evalSummary, who } }, facts)
+    : buildDynamicConditions(merged, facts, who);
   return rebuildCaseTexts(
     {
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
         ...panelSummary,
-        ...keptWho(merged.evalSummary, nextPairEvals),
+        ...lockedCaseWho,
+        who,
         conditions: nextConditions,
         pairEvals: nextPairEvals,
         ...(opts?.newAiReview ? { whoChecks: undefined } : {}),
