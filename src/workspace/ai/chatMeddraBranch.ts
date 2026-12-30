@@ -1,5 +1,6 @@
 import { extractMeddraCodes, isMeddraRecheckRequest } from '../../domain/meddraChatBoundary';
 import { searchMeddraSafe } from '../../services/tauri/meddra';
+import { compactMeddraKey } from '../meddraLexical';
 import type { AdrCase, ChatMessage } from '../../types/adr';
 import type { LocalChatAction } from '../../domain/chatActions';
 import type { MeddraFollowUp } from '../../domain/chatActions';
@@ -57,13 +58,40 @@ export async function runChatMeddraBranch(args: ChatMeddraBranchArgs): Promise<v
     const meddraPatientNames = collectPatientNames(targetCaseSnap, text);
     const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
     let phiCancelled = false;
-    const followUpTerms = meddraFollowUp?.kind === 'lookup' ? meddraFollowUp.terms : undefined;
+    let followUpTerms = meddraFollowUp?.kind === 'lookup' ? [...meddraFollowUp.terms] : undefined;
     const searches = new Map<string, ReturnType<MeddraSearcher>>();
     const search: MeddraSearcher = (term) => {
       const hits = searches.get(term) ?? searchMeddraSafe(term);
       searches.set(term, hits);
       return hits;
     };
+    const isExactActiveHit = (hits: Awaited<ReturnType<MeddraSearcher>>, term: string) => {
+      const key = compactMeddraKey(term);
+      return Boolean(hits?.some((hit) => hit.currency === 'Y' && compactMeddraKey(hit.term) === key));
+    };
+    // For a bare follow-up token ending with a Korean particle (e.g. "구토는", "구토도"),
+    // prefer the raw form if present in the dictionary, otherwise strip the particle when
+    // the stem matches an active entry. This keeps behavior consistent with and without "?".
+    if (followUpTerms && !isMeddraRecheckRequest(text) && !/[?？!.]$/.test(text.trim())) {
+      const resolvedTerms: string[] = [];
+      for (const term of followUpTerms) {
+        const stem = term.replace(/[은는이가을를도만]$/, '').trim();
+        if (stem.length >= 2 && stem !== term) {
+          const rawHits = await search(term);
+          if (controller.signal.aborted) return;
+          if (!isExactActiveHit(rawHits, term)) {
+            const stemHits = await search(stem);
+            if (controller.signal.aborted) return;
+            if (isExactActiveHit(stemHits, stem)) {
+              resolvedTerms.push(stem);
+              continue;
+            }
+          }
+        }
+        resolvedTerms.push(term);
+      }
+      followUpTerms = resolvedTerms;
+    }
     const confirmedEntries = new Set<string>();
     // A multiword follow-up can be an ordinary question. Require a real
     // dictionary entry before inheriting the previous lookup in that case.
@@ -73,7 +101,7 @@ export async function runChatMeddraBranch(args: ChatMeddraBranchArgs): Promise<v
     for (const term of candidates) {
       const hits = await search(term);
       if (controller.signal.aborted) return;
-      if (hits?.some((hit) => hit.currency === 'Y' && hit.term.toLowerCase() === term.toLowerCase())) {
+      if (isExactActiveHit(hits, term)) {
         confirmedEntries.add(term);
       } else if (followUpTerms) {
         return 'unresolved';

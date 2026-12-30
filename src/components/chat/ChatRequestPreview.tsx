@@ -1,6 +1,8 @@
 import type { ChatScope, ChatStructuredContext } from '../../types/adr';
 import { isMeddraLookupRequest, looksLikeLongClinicalPaste, parseChatRuleCommand } from '../../domain/chatActions';
-import { refersToReport, requestsDocumentAction } from '../../domain/chatRequest';
+import { refersToReport } from '../../domain/chatRequest';
+import { isMedicalQuestion } from '../../utils/medicalSources';
+import { willExecuteChatRequest } from '../../workspace/ai/chatRequestPlan';
 
 interface Props {
   context: ChatStructuredContext;
@@ -20,7 +22,11 @@ export function ChatRequestPreview({ context, draft, scope, attached, includeRep
   const change = context.lastAppliedChange;
   const automatic = Boolean(selection) || refersToReport(draft) || attached || looksLikeLongClinicalPaste(draft);
   const allowInclude = scope === 'ask' && draft && !automatic && !lookup && !rule;
-  const execute = scope !== 'ask' && requestsDocumentAction(draft);
+  const execute = scope !== 'ask' && willExecuteChatRequest({
+    text: draft,
+    hasAttachments: attached,
+    medicalQuestion: isMedicalQuestion(draft),
+  });
   const summary = () => {
     if (rule && scope === 'ask') return '질문에서는 규칙이 바뀌지 않아요.';
     if (rule) return [

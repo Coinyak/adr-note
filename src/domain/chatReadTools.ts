@@ -49,10 +49,11 @@ function record(value: unknown): value is Record<string, unknown> {
 export function parseReadRequest(reply: string, input: string): ReadRequest | 'invalid' | null {
   if (!reply.includes('"adr_query"')) return null;
   let body = reply.trim();
-  if (body.length > 8000) return 'invalid';
+  if (body.length > 8000) return body.startsWith('{') || body.startsWith('```') ? 'invalid' : null;
   if (body.startsWith('```') && body.endsWith('```')) {
     body = body.slice(body.indexOf('\n') + 1, -3).trim();
   }
+  if (!body.startsWith('{')) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(body); } catch { return 'invalid'; }
   if (!record(parsed) || Object.keys(parsed).some((key) => !['adr_query', 'terms', 'output'].includes(key))) return 'invalid';

@@ -97,14 +97,20 @@ const LIST_ITEM_PREFIX_RE =
   /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])(?:\s*\.)*\s*|\d{1,2}[.)](?:\s*\.)*\s*|[①-⑳]\s*|[-•*]\s+)/;
 
 // Separate a trailing instruction from its operands before stripping particles.
-// Keep an inline term even when the instruction has no explicit lookup verb.
+// Keep an inline clinical term (e.g. "약물 금단 증상") before the explicit MedDRA cue.
 export function splitMeddraInstruction(line: string) {
   const words = line.trim().split(/\s+/);
-  let end = words.length;
-  while (end && isMeddraInstructionOnly(words[end - 1])) end--;
-  const directive = words.slice(end).join(' ');
-  const hasDirective = MEDDRA_DIRECT_TOPIC_RE.test(directive);
-  return { hasDirective, content: hasDirective ? words.slice(0, end).join(' ') : line };
+  let topicIdx = -1;
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    if (MEDDRA_DIRECT_TOPIC_RE.test(words[i])) {
+      topicIdx = i;
+      break;
+    }
+  }
+  if (topicIdx < 0) return { hasDirective: false, content: line };
+  const tailIsInstructionOnly = words.slice(topicIdx).every(isMeddraInstructionOnly);
+  if (!tailIsInstructionOnly) return { hasDirective: false, content: line };
+  return { hasDirective: true, content: words.slice(0, topicIdx).join(' ') };
 }
 
 export function stripMeddraBoilerplate(line: string): string {

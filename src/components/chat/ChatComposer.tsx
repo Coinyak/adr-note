@@ -35,7 +35,7 @@ interface ChatComposerProps {
   cancelEditing: () => void;
   activity?: string;
   cancelCurrentWork: () => void;
-  submit: (includeReport?: boolean) => void;
+  submit: (includeReport?: boolean) => boolean;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   onSelectLlm: (provider: ProviderKind, model: string) => void;
@@ -68,8 +68,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     syncDraftText();
   }, [activity, editingMessageId, syncDraftText]);
   const handleSubmit = () => {
-    submit(includeReport && chatScope === 'ask');
-    setIncludeReport(false);
+    const accepted = submit(includeReport && chatScope === 'ask');
+    if (accepted) {
+      setIncludeReport(false);
+    }
     syncDraftText();
   };
   const canSubmitWhileBusy =

@@ -28,6 +28,11 @@ export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chat
 export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
 export { parseProposalFollowup } from './chatProposalFollowup';
 import { isRuleQuestion, isRuleSaveRefusal, parseInProgressScopeNarrow, withoutRuleQuotes } from './chatRuleIntentGuards';
+import {
+  RULE_CONNECTIVE_BOUNDARY_RE,
+  separateRuleTasks as splitRuleAndTaskClauses,
+  splitRuleClauseSegments,
+} from './chatRuleTaskSplit';
 export { parseInProgressScopeNarrow } from './chatRuleIntentGuards';
 export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
@@ -462,6 +467,9 @@ export function planLocalChat(
   if (dateValue) {
     tools.dates = true;
     results.push(dateValue);
+    if (tools.dates && asksForDateComparison(normalized)) {
+      results.push(dateCheckAction(curCase));
+    }
   } else if (tools.dates) {
     results.push(dateCheckAction(curCase));
   }
@@ -538,28 +546,6 @@ const THIS_REQUEST_ONLY_RE =
 // 승격 조건은 한 절 안에서만 찾는다. 서로 다른 절의 범위·참조·동사를 합치면
 // "이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야." 같은 문장이
 // 전역 승격으로 오인된다. 문장부호와 연결어미를 절 경계로 본다.
-const RULE_CLAUSE_BOUNDARY_RE =
-  /(?:[!?。！？;\n]+)|(?:\.(?=\s|$))|(?:(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)(?=\s|[,.!?]|$))/g;
-
-type RuleClauseSegment = { text: string; boundary: string };
-
-const RULE_CONNECTIVE_BOUNDARY_RE = /^(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)$/;
-
-// 연결어미는 앞 절의 부정 서술을 완성하므로("적용하지 말고") 경계를 앞 절 끝에 붙인다.
-function splitRuleClauseSegments(text: string): RuleClauseSegment[] {
-  const segments: RuleClauseSegment[] = [];
-  let start = 0;
-  for (const match of text.matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
-    const end = (match.index ?? 0) + match[0].length;
-    const clause = text.slice(start, end).trim();
-    if (clause) segments.push({ text: clause, boundary: match[0] });
-    start = end;
-  }
-  const tail = text.slice(start).trim();
-  if (tail) segments.push({ text: tail, boundary: '' });
-  return segments;
-}
-
 function splitRuleClauses(text: string): string[] {
   return splitRuleClauseSegments(text).map((segment) => segment.text);
 }
@@ -629,34 +615,16 @@ function extractExplicitGlobalRuleText(text: string): string | null {
 const RULE_STYLE_CUE_RE =
   /(?:존댓말|반말|문체|어조|말투|평서체|보고체|개조식|서술형|표기|간결|요약|분량|길이|형식|서식)/;
 
-// Keep the original text on both sides of a boundary. A connector alone is
-// insufficient: exactly one side needs rule scope and the other a task.
-function splitRuleTask(clause: string) {
-  const words = clause.split(/\s+/);
-  for (let i = words.length - 2; i >= 0; i--) {
-    const word = words[i];
-    const separator = word === '그리고' || word === '후' || word === '뒤';
-    const connected = (word.endsWith('고') && word !== '말고') || word.endsWith('하며') || word.endsWith('하면서');
-    if (!separator && !connected && !word.endsWith(',')) continue;
-    const left = words.slice(0, separator ? i : i + 1).join(' ');
-    const right = words.slice(i + 1).join(' ');
-    if (!left || hasRuleScope(left) === hasRuleScope(right)) continue;
-    if (hasRuleScope(left) && isSeparateTask(right)) {
-      const sharedEnding = connected ? ['작성해 주고', '작성하고', '써 주고', '써주고', '쓰고', '하면서', '하며', '하고']
-        .find((ending) => left.endsWith(ending)) : undefined;
-      const rule = sharedEnding ? left.slice(0, -sharedEnding.length).trim() : left;
-      if (rule) return { rule, task: right };
-    }
-    if (hasRuleScope(right) && isSeparateTask(left)) {
-      return { rule: right, task: left };
-    }
-  }
-  return null;
+function asksForDateComparison(text: string): boolean {
+  return /(?:대조|비교|일치|불일치|맞는지|맞아|다른지|틀린|오류|본문)/.test(text);
+}
+
+function hasGlobalRuleScope(value: string): boolean {
+  return GLOBAL_SCOPE_RE.test(value) || GLOBAL_APPLICABILITY_RE.test(value) || EXPLICIT_RULE_SAVE_RE.test(value);
 }
 
 function hasRuleScope(value: string): boolean {
-  return GLOBAL_SCOPE_RE.test(value) || GLOBAL_APPLICABILITY_RE.test(value) ||
-    REPORT_ONLY_SCOPE_RE.test(value) || EXPLICIT_RULE_SAVE_RE.test(value);
+  return hasGlobalRuleScope(value) || REPORT_ONLY_SCOPE_RE.test(value);
 }
 
 function isSeparateTask(value: string): boolean {
@@ -664,27 +632,13 @@ function isSeparateTask(value: string): boolean {
     isMeddraLookupRequest(value) || requestsDocumentAction(value);
 }
 
-function separateRuleTasks(source: string): { rule: string; remainingRequest?: string } {
-  const rules: string[] = [];
-  const tasks: string[] = [];
-  let continued = false;
-  for (const segment of splitRuleClauseSegments(source)) {
-    const clause = segment.text;
-    const compound = splitRuleTask(clause);
-    if (compound) {
-      rules.push(compound.rule);
-      tasks.push(compound.task);
-    } else if (!hasRuleScope(clause) && !isCurrentPatientLimitedClause(clause) && !THIS_REQUEST_ONLY_RE.test(clause) && isSeparateTask(clause) &&
-      !RULE_CONNECTIVE_BOUNDARY_RE.test(segment.boundary) && !continued) {
-      tasks.push(clause);
-    } else {
-      rules.push(clause);
-    }
-    continued = RULE_CONNECTIVE_BOUNDARY_RE.test(segment.boundary);
-  }
-  if (!tasks.length || !rules.length) return { rule: source };
-  return { rule: rules.join(' '), remainingRequest: tasks.join(' ') };
-}
+const RULE_SPLIT_MATCHERS = {
+  hasGlobalScope: hasGlobalRuleScope,
+  hasReportScope: (value: string) => REPORT_ONLY_SCOPE_RE.test(value),
+  isCurrentPatientLimited: isCurrentPatientLimitedClause,
+  isThisRequestOnly: (value: string) => THIS_REQUEST_ONLY_RE.test(value),
+  isSeparateTask,
+};
 
 /**
  * Classifies whether a short chat directive sets a report-only temporary rule,
@@ -697,10 +651,15 @@ export function parseChatRuleCommand(
   const source = text.trim();
   if (!source || source.length > 600 || (source.match(/\n/g)?.length ?? 0) > 5) return null;
   if (!hasRuleScope(withoutRuleQuotes(source)) || isRuleSaveRefusal(source) || KEEP_RULES_UNCHANGED_RE.test(source)) return null;
-  const { rule, remainingRequest } = withoutRuleQuotes(source) === source
-    ? separateRuleTasks(source) : { rule: source, remainingRequest: undefined };
+  const { rule, reportRule, remainingRequest } = splitRuleAndTaskClauses(source, RULE_SPLIT_MATCHERS);
   const command = parseRuleOnly(rule, lastReportRule);
-  return command && remainingRequest ? { ...command, remainingRequest } : command;
+  if (!command) return null;
+  const merged = remainingRequest ? { ...command, remainingRequest } : command;
+  if (reportRule && merged.scope === 'global') {
+    const cleanReport = reportRule.replace(REPORT_ONLY_PREFIX_RE, '').trim();
+    return { ...merged, reportText: cleanReport.length >= 2 ? cleanReport : reportRule };
+  }
+  return merged;
 }
 
 function parseRuleOnly(trimmed: string, lastReportRule?: string | null): ChatRuleCommand | null {

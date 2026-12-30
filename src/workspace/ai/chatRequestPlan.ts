@@ -10,6 +10,42 @@ type ModelRoute =
   | { kind: 'execute'; intent: 'report'; readOnlyRequest: false; caseContextQuestion: false }
   | { kind: 'answer'; intent: 'question' | 'casual'; readOnlyRequest: true; caseContextQuestion: boolean };
 
+export function willExecuteChatRequest(params: {
+  text: string;
+  forceLongPasteWrite?: boolean;
+  medicalQuestion?: boolean;
+  hasHistory?: boolean;
+  hasAttachments?: boolean;
+  partial?: boolean;
+  readOnlyRequest?: boolean;
+  adopted?: boolean;
+  clarificationJudgment?: boolean;
+}): boolean {
+  const {
+    text,
+    forceLongPasteWrite = false,
+    medicalQuestion = false,
+    hasHistory = false,
+    hasAttachments = false,
+    partial = false,
+    readOnlyRequest = false,
+    adopted = false,
+    clarificationJudgment = false,
+  } = params;
+  if (readOnlyRequest || partial) return false;
+  const paste = looksLikeLongClinicalPaste(text);
+  const purpose = classifyChatIntent(text, [], { hasHistory });
+  const explicit = requestsDocumentAction(text);
+  return Boolean(
+    adopted ||
+    forceLongPasteWrite ||
+    explicit ||
+    clarificationJudgment ||
+    (paste && purpose === 'report' && !medicalQuestion) ||
+    (hasAttachments && !medicalQuestion && !hasExplicitEdgeQuestion(text)),
+  );
+}
+
 /** Scope limits permission. A document mention, the length of a request, and
  * a model response containing adr-update can never confer it. */
 function modelRoute(
@@ -19,11 +55,18 @@ function modelRoute(
   const { forceLongPasteWrite, refersToCase, medicalQuestion } = request;
   const paste = looksLikeLongClinicalPaste(text);
   const purpose = classifyChatIntent(text, [], { hasHistory });
-  const explicit = requestsDocumentAction(text);
   const adopted = options?.choiceId === 'adopt_emr_write' || options?.choiceId === 'adopt_emr_edit';
-  const execute = !request.readOnlyRequest && !partial &&
-    (adopted || forceLongPasteWrite || explicit || options?.clarificationJudgment ||
-      (paste && purpose === 'report' && !medicalQuestion) || (hasAttachments && !medicalQuestion && !hasExplicitEdgeQuestion(text)));
+  const execute = willExecuteChatRequest({
+    text,
+    forceLongPasteWrite,
+    medicalQuestion,
+    hasHistory,
+    hasAttachments,
+    partial,
+    readOnlyRequest: request.readOnlyRequest,
+    adopted,
+    clarificationJudgment: Boolean(options?.clarificationJudgment),
+  });
   if (execute) return { kind: 'execute', intent: 'report', readOnlyRequest: false, caseContextQuestion: false };
   const caseContextQuestion = refersToCase || (paste && !medicalQuestion) ||
     hasAttachments;

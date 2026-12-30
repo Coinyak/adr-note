@@ -34,15 +34,25 @@ export function refersToReport(text: string, sources: string[] = []): boolean {
   return false;
 }
 
-const auxiliaries = [
+const questionAuxiliaries = [
   '주실수있나요', '줄수있나요', '주실수있을까요', '줄수있어', '주실래요', '주시겠어요',
-  '주십시오', '주고', '주세요', '줄래요', '줄래', '줘요', '줘', '부탁해', '부탁해요', '부탁합니다', '부탁드립니다',
+  '줄래요', '줄래',
+];
+const directiveAuxiliaries = [
+  '주십시오', '주고', '주세요', '줘요', '줘', '부탁해', '부탁해요', '부탁합니다', '부탁드립니다', '부탁드려요',
 ];
 
-function predicate(text: string): string {
+function parsePredicate(text: string): { command: string; kind: 'none' | 'question' | 'directive' } {
   const compact = text.replace(/[?？.!。~\s]+$/g, '').replace(/\s+/g, '');
-  const ending = auxiliaries.find((aux) => compact.endsWith(aux));
-  return ending ? compact.slice(0, -ending.length) : compact;
+  const qEnding = questionAuxiliaries.find((aux) => compact.endsWith(aux));
+  if (qEnding) return { command: compact.slice(0, -qEnding.length), kind: 'question' };
+  const dEnding = directiveAuxiliaries.find((aux) => compact.endsWith(aux));
+  if (dEnding) return { command: compact.slice(0, -dEnding.length), kind: 'directive' };
+  return { command: compact, kind: 'none' };
+}
+
+function predicate(text: string): string {
+  return parsePredicate(text).command;
 }
 
 const operations = [
@@ -55,10 +65,13 @@ const sentences = new Intl.Segmenter('ko', { granularity: 'sentence' });
 
 export function requestsDocumentAction(text: string): boolean {
   // Keep punctuation when distinguishing requests from questions. Don't
-  // scan the body of a pasted record for imperatives.
-  const lines = text.trim().split('\n');
-  const edges = lines.length === 1 ? lines : [lines[0], lines[lines.length - 1]];
-  return edges.some((line) => {
+  // scan the body of a long pasted record for imperatives, but inspect all
+  // lines of short everyday multi-line requests.
+  const trimmed = text.trim();
+  const lines = trimmed.split('\n');
+  const isLongPaste = lines.length > 5 || trimmed.length > 400;
+  const targets = isLongPaste ? [lines[0], lines[lines.length - 1]] : lines;
+  return targets.some((line) => {
     for (const { segment } of sentences.segment(line)) {
       if (isActionSentence(segment.trim())) return true;
     }
@@ -67,11 +80,14 @@ export function requestsDocumentAction(text: string): boolean {
 }
 
 function isActionSentence(last: string): boolean {
-  const command = predicate(last);
-  // A bare interrogative about an operation is not permission. A polite
-  // request has a separable request auxiliary, including before a question mark.
-  const bare = last.replace(/[?？.!。~\s]+$/g, '').replace(/\s+/g, '');
-  if (bare === command && (last.endsWith('?') || last.endsWith('？') || isInquiry(last))) return false;
+  const { command, kind } = parsePredicate(last);
+  const endsWithQuestionMark = last.endsWith('?') || last.endsWith('？');
+  const hasInquiryCue = isInquiry(last);
+  // A bare or polite-question inquiry about how/why/what to edit is never
+  // permission to mutate the document, even if the question mark is omitted.
+  if (kind === 'none' && (endsWithQuestionMark || hasInquiryCue)) return false;
+  if (kind === 'question' && hasInquiryCue) return false;
+  if (kind === 'directive' && endsWithQuestionMark && hasInquiryCue) return false;
   const hasDestination = destinations.some((name) => command.includes(name));
   if (operations.some((verb) => command.endsWith(verb + '해') ||
       (hasDestination && command.endsWith(verb)))) return true;
