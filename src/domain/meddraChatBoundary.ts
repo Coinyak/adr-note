@@ -96,8 +96,20 @@ const MEDDRA_FOLLOWUP_RECHECK_RE =
 const LIST_ITEM_PREFIX_RE =
   /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])(?:\s*\.)*\s*|\d{1,2}[.)](?:\s*\.)*\s*|[①-⑳]\s*|[-•*]\s+)/;
 
+// Separate a trailing instruction from its operands before stripping particles.
+// Keep an inline term even when the instruction has no explicit lookup verb.
+export function splitMeddraInstruction(line: string) {
+  const words = line.trim().split(/\s+/);
+  let end = words.length;
+  while (end && isMeddraInstructionOnly(words[end - 1])) end--;
+  const directive = words.slice(end).join(' ');
+  const hasDirective = MEDDRA_DIRECT_TOPIC_RE.test(directive);
+  return { hasDirective, content: hasDirective ? words.slice(0, end).join(' ') : line };
+}
+
 export function stripMeddraBoilerplate(line: string): string {
-  return line
+  const { content } = splitMeddraInstruction(line);
+  return content
     .replace(LIST_ITEM_PREFIX_RE, '')
     .replace(
       /^(?:기타|과거력|기저\s*질환|병력|진단명?|주호소|현병력|Past\s+Medical\s+History|Past\s+History|PMHx?|Medical\s+History|History|Other|Etc)\s*[:：-]?\s+(?=\S)/i,

@@ -1,5 +1,5 @@
 import type { AdrCase } from '../types/adr';
-import { extractMeddraLookupTerms } from './chatActions';
+import { extractMeddraLookupTerms, splitMeddraListTerms } from './chatActions';
 import { extractMeddraCodes, isMeddraInstructionOnly, stripMeddraBoilerplate } from './meddraChatBoundary';
 
 export type MeddraChatMode = 'codes' | 'simple' | 'contextual';
@@ -20,7 +20,14 @@ const CONTEXTUAL_LINE_RE = new RegExp(
 );
 
 export function meddraLineLooksContextual(line: string): boolean {
-  return CONTEXTUAL_LINE_RE.test(line);
+  if (!CONTEXTUAL_LINE_RE.test(line)) return false;
+  const parts = splitMeddraListTerms(line);
+  if (parts.length === 1) return true;
+  // A modifier at a comma can be a separate diagnosis. Keep standalone
+  // qualifiers and clinical context (negation, grade, uncertainty) intact.
+  return parts.some((part) =>
+    CONTEXTUAL_LINE_RE.test(part) || (!part.includes(' ') && CONTEXTUAL_LINE_RE.test(', ' + part)));
+
 }
 
 function isSimpleTerm(term: string): boolean {
@@ -112,15 +119,6 @@ export function isMeddraRequestOrJudgmentTerm(term: string): boolean {
 
 export function filterMeddraLookupContextTerms(terms: readonly string[]): string[] {
   return terms.filter((term) => !isMeddraRequestOrJudgmentTerm(term));
-}
-
-/** True when a date/blank lookup request also carries another judgment or code request. */
-export function hasRemainingAnalysisRequest(text: string): boolean {
-  const normalized = (text || '').replace(/\s+/g, ' ').trim();
-  if (!normalized) return false;
-  return /(?:인과성|상관성|인과\s*관계|약과\s*관련|관련\s*있는지|관련성|평가|판단|분석|해석|설명해|메드라|meddra|\bllt\b|표준\s*용어\s*코드|8자리|코드도|코드좀)/i.test(
-    normalized,
-  );
 }
 
 /** Removes date/blank verification clauses so a combined request keeps its actual code terms. */

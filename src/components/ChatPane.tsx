@@ -198,7 +198,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     onCancel?.();
   };
 
-  const submit = () => {
+  const submit = (includeReport = false) => {
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
     if (activity && !editingMessageId && !(attachments.length === 0 && parseInProgressScopeNarrow(raw))) return;
     if (!raw && attachments.length === 0) return;
@@ -206,6 +206,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
     const texts = attachments.map((a) => a.textContent).filter((x): x is string => Boolean(x));
     onSend(raw, labels, images, texts, {
+      ...(includeReport ? { includeReport } : {}),
       ...(editingMessageId ? { editedMessageId: editingMessageId } : {}),
       ...(structuredContextRef?.current ? { structuredContext: structuredContextRef.current } : {}),
     });

@@ -101,7 +101,7 @@ export function assembleChatPrompt(args: {
   const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(args.text, args.currentMessages);
   const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical;
   const needsMeddraContext = meddraTopic;
-  const shouldRepull = args.intent !== 'casual' && args.targetCaseSnap.rawEmr.length > 8_000;
+  const shouldRepull = (args.intent === 'report' || args.caseContextQuestion) && args.targetCaseSnap.rawEmr.length > 8_000;
   const loadRepull = async (): Promise<{ block: string; hits: EmrSpanSearchHit[] }> => {
     if (!shouldRepull) return { block: '', hits: [] };
     try {

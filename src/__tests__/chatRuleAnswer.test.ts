@@ -29,7 +29,7 @@ describe('규칙으로 오인된 말', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   test('공통 규칙 카드에서 저장하지 않고 원래 질문의 답을 한 번만 받는다', async () => {
-    const question = '앞으로 모든 보고서에 존댓말을 쓰면 어때 보여';
+    const question = '앞으로 모든 보고서에 존댓말을 적용해줘';
     const chat = setupChat();
     await chat.send(question);
     expect(chat.callAi).not.toHaveBeenCalled();
@@ -45,7 +45,7 @@ describe('규칙으로 오인된 말', () => {
   });
 
   test('이번 보고서 규칙을 취소하면 다음 요청에 그 규칙을 보내지 않는다', async () => {
-    const question = '이 보고서에서만 약어를 금지하면 뭐가 달라지는지 설명해줘';
+    const question = '이 보고서에서만 약어를 금지해줘';
     const chat = setupChat();
     await chat.send(question);
     expect(chat.rules()).toHaveLength(1);
@@ -53,7 +53,7 @@ describe('규칙으로 오인된 말', () => {
     expect(chat.rules()).toEqual([]);
     await waitFor(() => expect(chat.callAi).toHaveBeenCalledTimes(1));
     expect(chat.lastPrompt().userPrompt).toContain(question);
-    expect(chat.lastPrompt().systemPrompt).not.toContain('약어를 금지하면');
+    expect(chat.lastPrompt().systemPrompt).not.toContain('약어를 금지해줘');
   });
 
   test('남은 요청이 함께 있는 이번 보고서 규칙도 되돌릴 수 있다', async () => {

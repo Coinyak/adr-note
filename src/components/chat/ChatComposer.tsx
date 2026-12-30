@@ -1,3 +1,4 @@
+import { ChatRequestPreview } from './ChatRequestPreview';
 import React from 'react';
 import { parseInProgressScopeNarrow } from '../../domain/chatActions';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../types/adr';
@@ -34,7 +35,7 @@ interface ChatComposerProps {
   cancelEditing: () => void;
   activity?: string;
   cancelCurrentWork: () => void;
-  submit: () => void;
+  submit: (includeReport?: boolean) => void;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   onSelectLlm: (provider: ProviderKind, model: string) => void;
@@ -53,9 +54,12 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath, structuredContext,
 }) => {
   const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
+  const [includeReport, setIncludeReport] = React.useState(false);
   const [draftText, setDraftText] = React.useState('');
   const syncDraftText = React.useCallback(() => {
-    setDraftText((composerRef.current?.textContent ?? '').trim());
+    const text = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
+    setDraftText(text);
+    if (!text) setIncludeReport(false);
   }, [composerRef]);
   React.useEffect(() => {
     if (chatScope !== 'ask') lastExecRef.current = chatScope;
@@ -64,7 +68,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     syncDraftText();
   }, [activity, editingMessageId, syncDraftText]);
   const handleSubmit = () => {
-    submit();
+    submit(includeReport && chatScope === 'ask');
+    setIncludeReport(false);
     syncDraftText();
   };
   const canSubmitWhileBusy =
@@ -300,35 +305,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         )}
 
         {structuredContext && (
-          <div className="composer-context-summary" aria-label="AI에 전달할 현재 맥락">
-            <span className="composer-context-line">
-              AI에 전달할 맥락:{' '}
-              {[
-                structuredContext.selection?.text
-                  ? `선택 영역 ${structuredContext.selection.text.length}자`
-                  : '',
-                structuredContext.lastAppliedChange ? '직전 AI 수정' : '',
-                structuredContext.mentionedDrugs.length > 0
-                  ? `언급 약물 ${structuredContext.mentionedDrugs.length}`
-                  : '',
-                structuredContext.mentionedConditions.length > 0
-                  ? `언급 조건 ${structuredContext.mentionedConditions.length}`
-                  : '',
-              ].filter(Boolean).join(' · ') || '없음'}
-            </span>
-            {structuredContext?.selection?.text && (
-              <details>
-                <summary>선택한 문장 보기</summary>
-                <p>{structuredContext.selection.text}</p>
-              </details>
-            )}
-            {structuredContext?.lastAppliedChange && (
-              <details>
-                <summary>직전 AI 수정 · {structuredContext.lastAppliedChange.label}</summary>
-                <p>{structuredContext.lastAppliedChange.summaryBefore} → {structuredContext.lastAppliedChange.summaryAfter}</p>
-              </details>
-            )}
-          </div>
+          <ChatRequestPreview
+            context={structuredContext}
+            draft={draftText}
+            scope={chatScope}
+            attached={attachments.length > 0}
+            includeReport={includeReport && chatScope === 'ask'}
+            onInclude={setIncludeReport}
+            onExecute={() => setChatScope(lastExecRef.current)}
+          />
         )}
 
         <div
