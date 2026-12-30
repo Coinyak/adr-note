@@ -26,8 +26,9 @@ function modelRoute(
       (paste && purpose === 'report' && !medicalQuestion) || (hasAttachments && !medicalQuestion && !hasExplicitEdgeQuestion(text)));
   if (execute) return { kind: 'execute', intent: 'report', readOnlyRequest: false, caseContextQuestion: false };
   const caseContextQuestion = refersToCase || (paste && !medicalQuestion) ||
-    hasAttachments || Boolean(options?.approvedRuleConfig);
-  const casual = purpose === 'casual' && !caseContextQuestion && !medicalQuestion && !request.explicitChatOnly;
+    hasAttachments;
+  const casual = purpose === 'casual' && !caseContextQuestion && !medicalQuestion &&
+    !request.explicitChatOnly && !partial;
   return { kind: 'answer', intent: casual ? 'casual' : 'question', readOnlyRequest: true, caseContextQuestion };
 }
 
@@ -50,7 +51,11 @@ export function planChatRequest(args: Parameters<typeof resolveChatMeddraFollowU
   const followUp = action || direct ? null : resolveChatMeddraFollowUp(args);
   if (followUp?.kind === 'explain') return followUp;
   if (direct || followUp?.kind === 'lookup') {
-    return { kind: 'meddra' as const, followUp, action };
+    const fallback = {
+      kind: 'answer' as const, intent: 'question' as const, readOnlyRequest: true as const,
+      caseContextQuestion: request.refersToCase, passiveRagBlocks: [],
+    };
+    return { kind: 'meddra' as const, followUp, action, fallback };
   }
   return {
     ...modelRoute(text, request, options, messages.length > 0, hasAttachments, Boolean(action)),

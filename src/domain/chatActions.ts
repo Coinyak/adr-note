@@ -1,5 +1,5 @@
 import { combineLookups, localQueryCovered, lookupDateValues } from './chatLocalQuery';
-import { requestsAnswer, requestsDocumentAction, refersToReport } from './chatRequest';
+import { isInquiry, requestsAnswer, requestsDocumentAction, refersToReport } from './chatRequest';
 import type { AdrCase, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
 import { getTodayIsoLocal, isEndBeforeStart } from '../utils/dateValidation';
 import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from '../utils/dateGaps';
@@ -27,7 +27,7 @@ import { looksLikeLongClinicalPaste } from './chatPaste';
 export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chatClarificationCards';
 export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
 export { parseProposalFollowup } from './chatProposalFollowup';
-import { isRuleQuestion, isRuleSaveRefusal, parseInProgressScopeNarrow } from './chatRuleIntentGuards';
+import { isRuleQuestion, isRuleSaveRefusal, parseInProgressScopeNarrow, withoutRuleQuotes } from './chatRuleIntentGuards';
 export { parseInProgressScopeNarrow } from './chatRuleIntentGuards';
 export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
@@ -84,7 +84,7 @@ function asksForDateCheck(text: string): boolean {
   return mentionsDate && asksVerification && !requestsMutation;
 }
 
-function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string {
+export function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string {
   const active = rules.filter((rule) => rule.enabled);
   const cleanReportRules = reportRules.map((rule) => rule.trim()).filter(Boolean);
   const reportBlock =
@@ -181,7 +181,7 @@ function collectBlankFields(curCase: AdrCase): BlankField[] {
   return blanks;
 }
 
-function blankFieldsAction(curCase: AdrCase): LocalChatAction {
+export function blankFieldsAction(curCase: AdrCase): LocalChatAction {
   const hasTableRows = curCase.adrRows.length > 0 || curCase.suspectRows.length > 0 || curCase.concomRows.length > 0;
   if (!hasTableRows) {
     return {
@@ -318,7 +318,7 @@ function extractNarrativeDates(text: string): ParsedDayDate[] {
   return found;
 }
 
-function dateCheckAction(curCase: AdrCase): LocalChatAction {
+export function dateCheckAction(curCase: AdrCase): LocalChatAction {
   const narrativeDates = extractNarrativeDates(curCase.detail || '');
   const tableDates: Array<{
     rowLabel: string;
@@ -633,7 +633,7 @@ const RULE_STYLE_CUE_RE =
 // insufficient: exactly one side needs rule scope and the other a task.
 function splitRuleTask(clause: string) {
   const words = clause.split(/\s+/);
-  for (let i = 0; i + 1 < words.length; i++) {
+  for (let i = words.length - 2; i >= 0; i--) {
     const word = words[i];
     const separator = word === '그리고' || word === '후' || word === '뒤';
     const connected = (word.endsWith('고') && word !== '말고') || word.endsWith('하며') || word.endsWith('하면서');
@@ -696,8 +696,9 @@ export function parseChatRuleCommand(
 ): ChatRuleCommand | null {
   const source = text.trim();
   if (!source || source.length > 600 || (source.match(/\n/g)?.length ?? 0) > 5) return null;
-  if (!hasRuleScope(source) || isRuleSaveRefusal(source) || KEEP_RULES_UNCHANGED_RE.test(source)) return null;
-  const { rule, remainingRequest } = separateRuleTasks(source);
+  if (!hasRuleScope(withoutRuleQuotes(source)) || isRuleSaveRefusal(source) || KEEP_RULES_UNCHANGED_RE.test(source)) return null;
+  const { rule, remainingRequest } = withoutRuleQuotes(source) === source
+    ? separateRuleTasks(source) : { rule: source, remainingRequest: undefined };
   const command = parseRuleOnly(rule, lastReportRule);
   return command && remainingRequest ? { ...command, remainingRequest } : command;
 }
@@ -715,7 +716,9 @@ function parseRuleOnly(trimmed: string, lastReportRule?: string | null): ChatRul
   }
   if (isRuleSaveRefusal(normalized)) return null;
   // 규칙과 질문을 함께 보내면 규칙 절만 보고 질문인지 정한다.
-  if (isRuleQuestion(normalized) || requestsAnswer(normalized) || asksForInformation(normalized)) return null;
+  if (isRuleQuestion(normalized) || isInquiry(withoutRuleQuotes(normalized))) return null;
+  if (requestsAnswer(normalized) && !GLOBAL_APPLICABILITY_RE.test(normalized) &&
+      !(LASTING_SCOPE_RE.test(normalized) && RULE_STYLE_CUE_RE.test(normalized))) return null;
 
   const globalRuleCandidate = extractExplicitGlobalRuleText(normalized);
   if (REPORT_ONLY_SCOPE_RE.test(normalized)) {
@@ -957,13 +960,10 @@ const MEDDRA_FOLLOWUP_CONVERSATIONAL_ENDING_RE =
 const MEDDRA_FOLLOWUP_SIMILARITY_RE =
   /(?:비슷한|유사한|가까운|대체할|대신할|관련된|추천|다른\s*(?:거|것|표현|용어|코드|후보)|없어|없나|없나요|없을까|있을까|있나요|뭐가\s*(?:있|좋|맞)|어울리|쓸\s*수\s*있)/;
 
-// A lookup can inherit the previous tool only when a new operand survives
-// extraction. A request to change answer format has no such operand.
+// Test the extracted operand, independent of the language of the term.
 function isTermOperand(value: string): boolean {
-  const words = value.split(/\s+/);
-  if (words.length === 1) return true;
-  // Unmarked multiword English dictionary entries and explicit codes.
-  return MEDDRA_CODE_RE.test(value) || words.every((word) => /^[A-Za-z-]+$/.test(word));
+  return MEDDRA_CODE_RE.test(value) || value.split(/\s+/).every((word) =>
+    /^[\p{L}\p{N}-]+$/u.test(word));
 }
 
 /** 직전 조회 주제를 이어받을 수 있는 짧은 용어 질문인지 판단한다. */
@@ -987,7 +987,7 @@ export function isMeddraFollowupRequest(text: string): boolean {
   if (asksForActiveRules(normalized) || asksForBlankFields(normalized) || asksForDateCheck(normalized)) return false;
   if (requestsDocumentAction(normalized) || refersToReport(normalized)) return false;
   const phrase = normalized.replace(/[?？!.]+$/, '');
-  return !phrase.endsWith('로') && terms.every(isTermOperand);
+  return !['로', '히', '게'].some((ending) => phrase.endsWith(ending)) && !isInquiry(phrase) && terms.every(isTermOperand);
 }
 
 export type MeddraFollowUp =
@@ -1048,7 +1048,7 @@ export function resolveMeddraFollowUp(
   // A bare noun needs an immediately preceding result. A new explicit search
   // or topic-particle question can resume a lookup across intervening turns.
   const terms = extractMeddraFollowupTerms(normalized);
-  const explicitOperand = terms.length === 1 && terms[0] !== normalized && normalized.startsWith(terms[0]);
+  const explicitOperand = terms.length === 1 && terms[0] !== normalized.replace(/[?？!.]+$/, '') && normalized.startsWith(terms[0]);
   if (!lastAiRecord && !explicitOperand) return null;
   return terms.length > 0 ? { kind: 'lookup', terms } : null;
 }

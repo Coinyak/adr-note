@@ -30,6 +30,8 @@ If a saved Ollama model only supports decision requests, select a chat model in 
 
 General questions omit the current report body and tables by default. Refer to the report in your message or choose **현재 보고서 참고** to include it for one question. **질문** keeps documents and rules unchanged. Advice and explanations stay in chat even in **실행** mode.
 
+When you ask a follow-up such as “How many days later did symptoms start?”, the AI can ask the app for dates. The app checks the current tables, calculates the interval and labels the lookup in the reply.
+
 You can combine a writing rule and a question. In **실행**, the confirmation card separates the proposed shared rule from the follow-up request. Approval saves the rule and continues the request once. With an imported MedDRA dictionary, consecutive simple lists use the same copyable LLT table.
 
 ## How AI review works

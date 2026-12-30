@@ -6,11 +6,24 @@ const references = ['이', '이번', '해당', '현재', '지금', '본', '올�
 const locatives = ['에서', '에는', '의', '에적힌', '에쓰인', '에있는', '에나온', '에기록된'];
 
 export function refersToReport(text: string, sources: string[] = []): boolean {
-  const compact = text.replace(/\s+/g, '');
-  if (compact.toUpperCase().includes('EMR') || fields.some((name) => compact.includes(name))) return true;
-  if (documents.some((name) =>
-    references.some((ref) => compact.includes(ref + name)) ||
-    locatives.some((particle) => compact.includes(name + particle)))) return true;
+  // Keep word boundaries. A generic patient population or a word ending
+  // in a demonstrative is not a pointer to the open document.
+  const words = text.trim().split(/[\s.,!?。！？()]+/);
+  if (words.some((word, i) => {
+    const next = words[i + 1] ?? '';
+    if (word.toUpperCase().startsWith('EMR') || fields.some((name) =>
+      word.startsWith(name) || (word.length >= 2 && (word + next).startsWith(name)))) return true;
+    return documents.some((name) => {
+      const prefix = references.find((ref) => word.startsWith(ref + name));
+      const target = prefix ? word.slice(prefix.length) : references.includes(word) ? next : '';
+      if (target.startsWith(name)) {
+        const suffix = target.slice(name.length);
+        if (name !== '표' || !suffix || ['에', '의', '가', '를', '는', '도', '만'].some((p) => suffix.startsWith(p))) return true;
+      }
+      return ['보고서', '문서', '표'].includes(name) && word.startsWith(name) &&
+        locatives.some((particle) => (word + next).startsWith(name + particle));
+    });
+  })) return true;
   // A quoted word may occur by chance in the document. Match an excerpt
   // with a word boundary inside it or a complete source field.
   for (const match of text.matchAll(/["“「]([^"”」\n]+)["”」]/g)) {
@@ -23,7 +36,7 @@ export function refersToReport(text: string, sources: string[] = []): boolean {
 
 const auxiliaries = [
   '주실수있나요', '줄수있나요', '주실수있을까요', '줄수있어', '주실래요', '주시겠어요',
-  '주십시오', '주고', '주세요', '줄래요', '줄래', '줘요', '줘', '부탁해', '부탁합니다',
+  '주십시오', '주고', '주세요', '줄래요', '줄래', '줘요', '줘', '부탁해', '부탁해요', '부탁합니다', '부탁드립니다',
 ];
 
 function predicate(text: string): string {
@@ -38,15 +51,30 @@ const operations = [
 const imperatives = ['써', '고쳐', '다듬어', '바꿔', '채워', '넣어', '만들어'];
 const destinations = ['본문', '보고서', '문서', '상세내용', '검토의견', '표', '초안'];
 
+const sentences = new Intl.Segmenter('ko', { granularity: 'sentence' });
+
 export function requestsDocumentAction(text: string): boolean {
+  // Keep punctuation when distinguishing requests from questions. Don't
+  // scan the body of a pasted record for imperatives.
   const lines = text.trim().split('\n');
-  const last = lines[lines.length - 1].trim();
-  if (lines.length > 1 && !last.endsWith('?') && !last.endsWith('？') &&
-      requestsDocumentAction(lines[0]) && !requestsAnswer(last)) return true;
+  const edges = lines.length === 1 ? lines : [lines[0], lines[lines.length - 1]];
+  return edges.some((line) => {
+    for (const { segment } of sentences.segment(line)) {
+      if (isActionSentence(segment.trim())) return true;
+    }
+    return false;
+  });
+}
+
+function isActionSentence(last: string): boolean {
   const command = predicate(last);
+  // A bare interrogative about an operation is not permission. A polite
+  // request has a separable request auxiliary, including before a question mark.
+  const bare = last.replace(/[?？.!。~\s]+$/g, '').replace(/\s+/g, '');
+  if (bare === command && (last.endsWith('?') || last.endsWith('？') || isInquiry(last))) return false;
   const hasDestination = destinations.some((name) => command.includes(name));
   if (operations.some((verb) => command.endsWith(verb + '해') ||
-      (hasDestination && !last.endsWith('?') && !last.endsWith('？') && command.endsWith(verb)))) return true;
+      (hasDestination && command.endsWith(verb)))) return true;
   if (imperatives.some((verb) => command.endsWith(verb))) return true;
   if (['진행해', '실행해', '시작해', '돌려'].some((verb) => command.endsWith(verb))) {
     return operations.some((operation) => command.includes(operation));
@@ -68,4 +96,10 @@ export function requestsAnswer(text: string): boolean {
   const command = predicate(text);
   return ['알려', '보여', '설명해', '답변해', '확인해', '요약해', '정리해', '어때', '어때요'].some(
     (verb) => command.endsWith(verb));
+}
+
+// The same inquiry can refer to a lasting convention or a document action.
+export function isInquiry(text: string): boolean {
+  return text.split(/\s+/).some((word) =>
+    ['어떻게', '어떤', '어때', '왜', '무엇', '뭐가', '어디', '언제'].some((cue) => word.startsWith(cue)));
 }

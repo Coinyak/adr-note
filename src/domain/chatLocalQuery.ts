@@ -30,6 +30,10 @@ export function lookupDateValues(
   const interval = ['며칠', '간격', '기간', '차이'].some((word) => rest.includes(word));
   // A check without a request for a value still compares the body and table.
   if (requestedCheck && !interval && !rest.includes('언제')) return null;
+  return dateFieldResult(report, fields, interval);
+}
+
+export function dateFieldResult(report: AdrCase, fields: DateField[], interval: boolean): LocalChatAction {
   const values = fields.map((field) => dateValues(report, field));
   const reply = fields.map((field, i) => {
     const dates = values[i];

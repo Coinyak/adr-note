@@ -80,7 +80,7 @@ for (const width of [1440, 920]) {
     const card = page.getByTestId('chat-rule-confirm-card');
     await expect(card).toContainText('저장 후 이어서 처리');
     await expect(card).not.toContainText(compound);
-    await expect(page.locator('.chat-head')).toBeInViewport();
+    await expect(page.locator('.chat-pane > .chat-head')).toBeInViewport();
     await expect(card.getByRole('button', { name: '공통 규칙 저장', exact: true })).toBeInViewport();
     await page.screenshot({ path: info.outputPath('rule.png') });
     const calls = (await prompts()).length;

@@ -20,14 +20,25 @@ const CONTEXTUAL_LINE_RE = new RegExp(
 );
 
 export function meddraLineLooksContextual(line: string): boolean {
-  if (!CONTEXTUAL_LINE_RE.test(line)) return false;
-  const parts = splitMeddraListTerms(line);
-  if (parts.length === 1) return true;
-  // A modifier at a comma can be a separate diagnosis. Keep standalone
-  // qualifiers and clinical context (negation, grade, uncertainty) intact.
-  return parts.some((part) =>
-    CONTEXTUAL_LINE_RE.test(part) || (!part.includes(' ') && CONTEXTUAL_LINE_RE.test(', ' + part)));
+  return CONTEXTUAL_LINE_RE.test(line);
+}
 
+/** A modifier after a comma can begin an independent entry. Let dictionary
+ * evidence resolve that ambiguity. Standalone qualifiers, negation and
+ * clinical uncertainty remain attached to the original line. */
+export function ambiguousListEntries(text: string): string[] {
+  const candidates = new Set<string>();
+  for (const { cleaned } of extractMeddraRequestContentLines(text)) {
+    if (!meddraLineLooksContextual(cleaned)) continue;
+    const parts = splitMeddraListTerms(cleaned);
+    if (parts.length < 2 || parts.some(meddraLineLooksContextual)) return [];
+    for (const part of parts.slice(1)) {
+      if (!meddraLineLooksContextual(', ' + part)) continue;
+      if (!part.includes(' ')) return [];
+      candidates.add(part);
+    }
+  }
+  return [...candidates];
 }
 
 function isSimpleTerm(term: string): boolean {
@@ -79,7 +90,7 @@ function isPureCodeLine(line: ContentLine): boolean {
 export function classifyMeddraChatInput(
   text: string,
   curCase: AdrCase,
-  options: { terms?: string[] } = {},
+  options: { terms?: string[]; confirmedEntries?: ReadonlySet<string> } = {},
 ): MeddraChatMode {
   if (options.terms && options.terms.length > 0) return 'simple';
   const trimmed = text.trim();
@@ -87,7 +98,8 @@ export function classifyMeddraChatInput(
   const contentLines = extractMeddraRequestContentLines(trimmed);
   if (contentLines.length === 0) return 'simple';
   if (contentLines.some((line) => !isPureCodeLine(line) && meddraLineLooksContextual(line.cleaned))) {
-    return 'contextual';
+    const entries = ambiguousListEntries(trimmed);
+    if (!entries.length || !entries.every((term) => options.confirmedEntries?.has(term))) return 'contextual';
   }
   const hasExplicitCodes = extractMeddraCodes(trimmed).length > 0;
   const naive = extractMeddraLookupTerms(trimmed, curCase);
@@ -97,11 +109,7 @@ export function classifyMeddraChatInput(
     const allSimpleOrCode = naive.terms.every((term) => /^\d{8}$/.test(term) || isSimpleTerm(term));
     return allSimpleOrCode ? 'codes' : 'contextual';
   }
-  if (naive.fromCurrentCase) return 'simple';
-  const terms = naive.terms;
-  if (terms.some((term) => !isSimpleTerm(term))) return 'contextual';
-  if (terms.length >= 2) return 'simple';
-  return 'simple';
+  return naive.fromCurrentCase || naive.terms.every(isSimpleTerm) ? 'simple' : 'contextual';
 }
 
 export function isMeddraRequestOrJudgmentTerm(term: string): boolean {

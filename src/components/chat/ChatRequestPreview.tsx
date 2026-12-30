@@ -30,7 +30,7 @@ export function ChatRequestPreview({ context, draft, scope, attached, includeRep
     if (lookup) return 'MedDRA 조회 · 문서 변경 없음';
     if (execute) return '현재 보고서 · 실행 요청';
     if (automatic || includeReport) return '현재 보고서 참고 · 답변만';
-    return draft ? '질문에 따라 맥락 자동 선택' : '대화 맥락 자동 선택';
+    return draft ? '필요한 항목 자동 조회 · 답변만' : '대화 맥락 자동 선택';
   };
   return (
     <div className="composer-context-summary" aria-label="AI에 전달할 현재 맥락">

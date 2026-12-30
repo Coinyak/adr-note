@@ -75,6 +75,8 @@ EMR section headers such as `Past History` or `과거력` are filtered from sear
 
 The composer previews the request. General questions omit the current document title, body, tables and raw EMR retrieval. Mention the current report or use **현재 보고서 참고** for one question. Earlier messages remain in the same conversation.
 
+For follow-ups the AI can request a single batch of lookups covering suspect or concomitant drugs, reactions, diagnosis, narrative, opinion, dates, blank fields, writing rules and dictionary terms. The app can show results directly. If an explanation is needed, it sends the results through the same privacy checks and labels the sources in the reply. These lookups cannot open another report, fetch raw EMR text or change saved rules.
+
 Use **실행으로 전환** to change rules. The draft stays in the composer until you send it. The confirmation card separates a shared rule from **저장 후 이어서 처리**, the request that runs once after approval.
 
 Ask for a recorded date, the days between reaction onset and the start of a suspect drug, or a consistency check between the table and the narrative. The app calculates an interval only for two unambiguous calendar dates. Ask about blank fields and active rules together to get both results.

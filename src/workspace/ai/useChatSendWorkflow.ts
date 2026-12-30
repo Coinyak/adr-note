@@ -1,3 +1,4 @@
+import { answerWithReadTools } from './chatReadTools';
 import { useEffect, useRef, useState } from 'react';
 import { auditCitationsSafe, fetchLiteratureSafe } from '../../services/tauri/literature';
 import type { LlmAttemptInfo, sendLlmChatSafe } from '../../services/tauri/ai';
@@ -572,14 +573,14 @@ export function useChatSendWorkflow({
       return;
     }
     if (plan.kind === 'meddra') {
-      await runChatMeddraBranch({
+      const outcome = await runChatMeddraBranch({
         text: requestText, targetCaseSnap, targetCaseId, threadId, afterUser,
         meddraFollowUp: plan.followUp, localAction: plan.action,
         appendReplyToThread, showToast, startMascotWork, updateMascotWorkBanner, showReviewProgress, sendChatRequest,
       });
-      return;
+      if (outcome !== 'unresolved' || curCaseIdRef.current !== targetCaseId || activeThreadIdRef.current !== threadId) return;
     }
-    const { intent, readOnlyRequest, caseContextQuestion, passiveRagBlocks } = plan;
+    const { intent, readOnlyRequest, caseContextQuestion, passiveRagBlocks } = plan.kind === 'meddra' ? plan.fallback : plan;
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
     // 빈 A4에 채팅 write·.txt 첨부·adopt_emr_write로 보낸 EMR 원문 후보를 보존한다.
     const chatEmrSource = resolveChatEmrSource({
@@ -683,6 +684,7 @@ export function useChatSendWorkflow({
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
+      let readResult: Awaited<ReturnType<typeof answerWithReadTools>> | undefined;
       let cleanReply = '';
       const appliedFields: string[] = [];
       const conflictedFields: string[] = [];
@@ -757,7 +759,14 @@ export function useChatSendWorkflow({
           if (conflictOutcome.toast) showToast(conflictOutcome.toast);
         }
       } else {
-        const sent = await sendChatRequest({
+        readResult = await answerWithReadTools({
+          report: targetCaseSnap,
+          config: ruleRoute.activeReportConfig,
+          caseRules: ruleRoute.activeCaseReportRules,
+          input: requestText,
+          active: isStillScoped,
+          send: sendChatRequest,
+        }, {
           actionLabel: '채팅 요청',
           caseId: targetCaseId,
           systemPrompt,
@@ -773,6 +782,7 @@ export function useChatSendWorkflow({
           onProgress: (message) => showReviewProgress(controller, message),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
+        const sent = readResult.live;
         if (!sent) {
           showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
           return;
@@ -816,13 +826,17 @@ export function useChatSendWorkflow({
           : undefined;
         if (readOnlyRequest || caseContextQuestion) {
           const readOnlyReply = await verifyChatMeddraReply(parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.', controller.signal);
+          const table = readResult?.extras?.meddraTable;
+          const notes = table && !readResult?.display ? [readOnlyReply, ...(table.notes ?? [])] : undefined;
           appendReplyToThread(threadId, afterUser, withRepullHits({
             id: `a_${crypto.randomUUID()}`,
             sender: 'ai',
             text: readOnlyReply,
+            ...readResult?.extras,
+            ...(table && notes ? { meddraTable: { ...table, notes } } : {}),
             ...(medicalSources ? { medicalSources } : {}),
             ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
-            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
+            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}${readResult?.sources ? ' · 참고 ' + readResult.sources : ''}`,
           }, repullHits));
           return;
         }

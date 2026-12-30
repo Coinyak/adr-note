@@ -148,10 +148,12 @@ export function stripMeddraBoilerplate(line: string): string {
 export function extractMeddraFollowupTerms(text: string): string[] {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return [];
-  const stripped = stripMeddraBoilerplate(normalized)
-    .replace(MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE, '')
-    .replace(/[?？!.]+\s*$/, '')
-    .trim();
+  const content = stripMeddraBoilerplate(normalized);
+  const stem = content.replace(MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE, '').trim();
+  // A lone final syllable can be part of an unmarked dictionary entry.
+  // Strip a particle only with a request or question to attach it to.
+  const stripped = content === normalized && content.length === stem.length + 1 &&
+    !/[?？!.]$/.test(content) ? content : stem;
   const terms = stripped
     .split(/[,;·]+|\s+\/\s+/)
     .map((part) => part.replace(/^(?:그리고|또|그럼|그러면)\s+/, '').trim())
