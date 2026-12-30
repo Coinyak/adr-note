@@ -41,7 +41,10 @@ export function dateFieldResult(report: AdrCase, fields: DateField[], interval: 
     return `${field} · ${dates[0] || '입력된 날짜가 없어요.'}`;
   });
   if (interval) {
-    if (values.length === 2 && values.every((dates) => dates.length === 1 && isValidIsoDate(dates[0]))) {
+    // The form validator accepts an empty optional field. Arithmetic needs a value.
+    const exactPair = values.length === 2 && values.every((dates) =>
+      dates.length === 1 && dates[0] !== '' && isValidIsoDate(dates[0]));
+    if (exactPair) {
       const [a, b] = values.map(([iso]) => Date.parse(iso));
       reply.push(`두 날짜의 간격은 ${Math.abs(a - b) / 86_400_000}일입니다.`);
     } else {

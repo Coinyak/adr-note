@@ -161,7 +161,9 @@ test.each([
 test('날짜가 누락되거나 여러 행이면 기간을 추측하지 않는다', () => {
   const { curCase } = setup();
   const question = '발현일과 투여 시작일 사이가 며칠인지 확인해줘';
-  for (const adrRows of [[], [...curCase.adrRows, ...curCase.adrRows], [{ ...curCase.adrRows[0], startDate: '2026-02-30' }]]) {
+  const incomplete = ['', 'YYYY-MM-DD', '2026-09', '2026년 9월', '2026-02-30']
+    .map((startDate) => [{ ...curCase.adrRows[0], startDate }]);
+  for (const adrRows of [[], [...curCase.adrRows, ...curCase.adrRows], ...incomplete]) {
     const action = resolveLocalChatAction(question, [], { ...curCase, adrRows });
     expect(action?.reply).toContain('특정해야');
     expect(action?.reply).not.toContain('일입니다');
@@ -300,4 +302,18 @@ test('조회한 규칙과 예문은 채팅 응답의 말투 지시와 분리한�
   const prompt = h.send.mock.calls[1][0].systemPrompt;
   expect(prompt).toContain(activeRule);
   expect(prompt).not.toContain('동료 약사');
+});
+
+test('같은 대화 중 표의 발현일을 바꾸고 지우면 조회 때마다 현재 값으로 간격을 판단한다', async () => {
+  const query = JSON.stringify({ adr_query: ['dates'], output: 'show' });
+  const h = setup('ask', [query, query, query]);
+  expect((await h.ask('그럼 얼마 뒤에 증상이 나타났지?')).text).toContain('2일입니다');
+  h.curCase.adrRows[0].startDate = '2026-09-23';
+  expect((await h.ask('지금 기록으론 얼마나 걸렸어?')).text).toContain('8일입니다');
+  h.curCase.adrRows[0].startDate = '';
+  const missing = await h.ask('다시 계산해 줄래?');
+  expect(missing.text).toContain('각각 하루로 특정');
+  expect(missing.text).not.toContain('일입니다');
+  expect(missing.text).not.toContain('NaN');
+  expect(h.updateCaseById).not.toHaveBeenCalled();
 });
