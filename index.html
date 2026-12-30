@@ -1103,7 +1103,7 @@
             <rect class="node-shape" x="24" y="240" width="194" height="88" rx="9" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
             <text x="38" y="263" fill="var(--muted)" font-size="12" font-weight="700">04 · 공식 DB · 사전</text>
             <text x="38" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">문헌 선조회 · MedDRA</text>
-            <text x="38" y="307" fill="var(--ink-2)" font-size="12">문헌 · 연속 LLT 조회(개발 중)</text>
+            <text x="38" y="307" fill="var(--ink-2)" font-size="12">문헌 · AI 자료 조회(개발 중)</text>
           </g>
 
           <line x1="218" y1="284" x2="244" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
@@ -1250,7 +1250,7 @@
           <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA">
             <rect class="node-shape" x="88" y="522" width="304" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
             <text x="102" y="546" fill="var(--ink)" font-size="13.5" font-weight="700">04 · 문헌 선조회 · MedDRA</text>
-            <text x="102" y="566" fill="var(--ink-2)" font-size="12">공식 문헌 · 연속 LLT 조회(개발 중)</text>
+            <text x="102" y="566" fill="var(--ink-2)" font-size="12">공식 문헌 · 연속 LLT · AI 자료 조회(개발 중)</text>
           </g>
           <line x1="240" y1="580" x2="240" y2="596" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
@@ -1780,7 +1780,7 @@
         <div class="sub-card">
           <span class="module-ref">storage/mod.rs · meddraContextLookup.ts · MeddraLltTable.tsx</span>
           <h3>MedDRA 표준 용어 조회</h3>
-          <p><strong>다음 릴리스 · 개발 중</strong> 연속 조회에서도 지시문과 용어를 구분합니다. 사전에서 확인된 단순 목록은 모델 호출 없이 같은 LLT 표로 보여 줍니다. 새 질문이 날짜나 규칙에 관한 것이면 앞의 검색을 이어가지 않습니다.</p>
+          <p><strong>다음 릴리스 · 개발 중</strong> 연속 조회에서도 지시문과 용어를 구분합니다. 사전에서 확인된 단순 목록은 모델 호출 없이 같은 LLT 표로 보여 줍니다. 주제가 바뀌면 새 질문에 맞춰 답합니다. AI가 요청한 날짜나 빈칸 등은 앱이 현재 보고서에서 확인합니다. 답변 아래에서 조회한 항목을 볼 수 있습니다.</p>
           <ul class="bullets">
             <li><strong>Current 전용(<code>currency=Y</code>) 8자리 LLT</strong>만 적재합니다. 8자리 코드는 <code>(code, lang)</code> 기본키 직접 조회를 먼저 수행하고, 없을 때만 <strong>3단계 SQL <code>LIKE</code></strong>(EMR FTS5와 분리)로 폴백합니다.</li>
             <li>한글·영문 사전을 모두 불러오면 같은 코드로 두 언어의 용어를 연결합니다. 한쪽 이름만 있으면 <code>한글명 미등록</code>/<code>영문명 미등록</code>으로 표시합니다.</li>
@@ -2066,11 +2066,11 @@
           step: '04',
           role: '공식 DB · 사전',
           title: '공식 문헌 선조회 · MedDRA 대조',
-          module: 'src-tauri/src/lit/ · reviewLiterature.ts · meddraContextLookup.ts · kops.rs',
+          module: 'src-tauri/src/lit/ · reviewLiterature.ts · meddraContextLookup.ts · chatReadTools.ts · kops.rs',
           summary: '검토의견 작성 전에 국내외 공식 의약품 DB를 병렬 조회해 새 의심약 문헌을 보강하고, MedDRA 용어와 대조합니다. 금지약어 경고와 치환은 교정 탭에서만 표시합니다.',
-          how: '식약처(v08→v06→e약은요)·KPIC·DUR 품목·성분 정보와 openFDA(최대 3건)·DailyMed·PubMed를 병렬 조회하고 30일 캐시를 활용합니다. Step B에서는 기존 문헌과 대조해 새로 찾은 의심약이나 제형·함량·회사 등 제품이 다른 약만 추가로 조회합니다(성분 공통 국외 근거는 재사용). FDA 라벨 본문은 같은 라벨의 DailyMed 원본에서 읽습니다. DUR 성분정보를 신청하면 성분코드로 1일 최대용량·최대 투여기간과 성분 간 병용금기를 확인합니다. 성분정보를 쓸 수 없거나 일치하는 항목이 없으면 품목정보의 다음 쪽까지 확인합니다. PubMed는 관련도순 10편을 초록까지 가져옵니다. 다음 릴리스의 채팅은 규칙·날짜·빈칸 조회를 합치고 추가 요약이나 설명이 필요하면 조회 근거와 질문을 모델에 보냅니다.',
+          how: '식약처(v08→v06→e약은요)·KPIC·DUR 품목·성분 정보와 openFDA(최대 3건)·DailyMed·PubMed를 병렬 조회하고 30일 캐시를 활용합니다. Step B에서는 기존 문헌과 대조해 새로 찾은 의심약이나 제형·함량·회사 등 제품이 다른 약만 추가로 조회합니다(성분 공통 국외 근거는 재사용). FDA 라벨 본문은 같은 라벨의 DailyMed 원본에서 읽습니다. DUR 성분정보를 신청하면 성분코드로 1일 최대용량·최대 투여기간과 성분 간 병용금기를 확인합니다. 성분정보를 쓸 수 없거나 일치하는 항목이 없으면 품목정보의 다음 쪽까지 확인합니다. PubMed는 관련도순 10편을 초록까지 가져옵니다. 다음 릴리스의 채팅에서 AI는 필요한 보고서 항목이나 작성 규칙, 사전 용어를 한 번에 요청할 수 있습니다. 앱은 허용된 항목만 조회합니다. 날짜 간격은 앱에서 계산하고, 해설이 필요하면 확인한 결과를 AI에 보냅니다.',
           guard: '가장 최근 문헌 조회 요청의 결과만 반영해 이전 요청 결과가 섞이지 않게 막습니다. 이상반응과 투여 목적에는 AI가 답한 영문 LLT명을 로컬 사전에서 확인해 한글 LLT명과 코드를 붙이고, 사전에 없으면 비워 둡니다. MedDRA는 사용 중인 8자리 LLT만 적재하며 KOPS 금지 약어는 TS·Rust가 같은 기준으로 검사합니다. 식약처가 내용을 적지 않은 DUR 항목은 보여 주지 않습니다.',
-          example: '합성약정 5mg 문헌만 있는 상태에서 추출 단계에 합성약주 5mg이 추가되면 제형 차이를 구분해 새 약 문헌만 추가로 조회합니다. 개발 중인 채팅은 단순 용어 목록 뒤에 “메드라좀”이라고 붙여도 같은 LLT 표로 답하고, 이어서 “규칙 알려줘”라고 하면 규칙을 보여줍니다.'
+          example: '합성약정 5mg 문헌만 있는 상태에서 추출 단계에 합성약주 5mg이 추가되면 제형 차이를 구분해 새 약 문헌만 추가로 조회합니다. 개발 중인 채팅에서 용어 목록에 “메드라좀”을 붙이면 LLT 표가 나옵니다. 이어 “며칠 뒤에 증상이 생겼지?”라고 물으면 AI가 날짜를 요청할 수 있습니다. 앱은 투여 시작일과 발현일이 각각 하나로 확인될 때만 간격을 표시합니다.'
         },
         n5: {
           step: '05',
