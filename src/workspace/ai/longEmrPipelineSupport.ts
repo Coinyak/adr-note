@@ -10,6 +10,7 @@ import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/cli
 import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
+import { readPatientFields } from '../../utils/patientFields';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
 import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge, normalizeSae } from '../../utils/kaersValues';
 import { repairJsonBrackets } from '../../utils/jsonStringRepair';
@@ -166,7 +167,7 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   const title = trimmedText(source.title);
   const extraction: StepAExtraction = {
     ...(title ? { title } : {}),
-    patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
+    patient: readPatientFields(source.patient),
     adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => {
       const filled = splitClock(fillRow(row, ADR_BLANK), 'timeNote');
       return { ...filled, outcome: normalizeOutcome(filled.outcome), sae: normalizeSae(filled.sae) };

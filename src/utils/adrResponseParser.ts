@@ -18,6 +18,7 @@ import { hyphenateCompactDate } from './dateValidation';
 import { repairJsonStrings } from './jsonStringRepair';
 import { normalizeModelText } from './modelText';
 import { splitDrugRoles } from './drugRoleRows';
+import { readPatientFields } from './patientFields';
 export { normalizeModelText, repairJsonStrings };
 
 export interface ParsedAdrEdit {
@@ -378,8 +379,8 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     if (edits.length > 0) data.edits = edits;
   }
 
-  if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
-    const p = obj.patient as Record<string, unknown>;
+  const p = readPatientFields(obj.patient);
+  if (p) {
     const knownPatientValue = (value: unknown) => (isUnknownText(asTrimmedString(value)) ? '' : asTrimmedString(value));
     const patient: ParsedPatientPatch = {
       weight: knownPatientValue(p.weight),
