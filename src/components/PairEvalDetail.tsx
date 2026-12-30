@@ -1,6 +1,6 @@
 import { ruleOrigin } from '../domain/gradeStatus';
 import { shortWhoLabel } from '../domain/evalChecklist';
-import { describeScaleTotal, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from '../domain/scaleTotal';
+import { describeScaleTotal, resolveEffectiveScaleSummary, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from '../domain/scaleTotal';
 import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
@@ -16,8 +16,8 @@ export const PairEvalGrid: React.FC<{
   <div className="pair-eval-grid">
     {tools.who && <PairWhoChoice pe={pe} onSelectWho={onSelectWho} />}
     {tools.who && <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>}
-    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>}
-    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{pe.naranjo}</b></div>}
+    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor')}</b></div>}
+    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo')}</b></div>}
     {tools.ctcae && <div className="pair-eval-cell"><span className="pair-eval-lbl">CTCAE</span><b>{pe.ctcae}</b></div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">중대성</span><b>{pe.sae || '미입력'}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">결과</span><b>{pe.outcome || '미입력'}</b></div>

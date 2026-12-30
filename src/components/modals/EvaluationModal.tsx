@@ -20,6 +20,7 @@ import {
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
+import { resolveEffectiveScaleSummary } from '../../domain/scaleTotal';
 import { CtcaeGuidelinePanel } from '../CtcaeGuidelinePanel';
 import { WrittenTableFacts } from './WrittenTableFacts';
 
@@ -320,7 +321,9 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
               {(evalTab === 'kor' || evalTab === 'naranjo') && (() => {
                 const isKor = evalTab === 'kor';
                 const items = isKor ? korItems : naranjoItems;
-                const summary = isKor ? curCase.evalSummary.kor : curCase.evalSummary.naranjo;
+                const summary = isKor
+                  ? resolveEffectiveScaleSummary(curCase.evalSummary.kor, curCase.evalSummary.korItems, 'kor')
+                  : resolveEffectiveScaleSummary(curCase.evalSummary.naranjo, curCase.evalSummary.naranjoItems, 'naranjo');
                 const guide = isKor
                   ? '한국형 v2.0 기준: 확실함 ≥12 · 상당히 확실함 6~11 · 가능함 2~5'
                   : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';

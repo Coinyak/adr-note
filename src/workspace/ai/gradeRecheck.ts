@@ -231,7 +231,6 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
 }
 
 export type GradeRecheckEventKind =
-  | 'user_opinion_preserved'
   | 'kept_existing_opinion_on_grade_change'
   | 'opinion_fix_incomplete'
   | 'reason_check_after_grade_change';
@@ -257,8 +256,6 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   pairs: readonly P[];
   who?: string;
   opinion: string;
-  /** opinion이 방금 받은 새 AI 응답인지('ai', 기본) 보호할 기존 사용자 의견인지('user'). */
-  opinionOrigin?: 'ai' | 'user';
   rows: Rows;
   evaluator: AdrCase;
   ask?: GradeAsk;
@@ -297,13 +294,7 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   const changedLabel = lowered.map((item) => `${item.drug} — ${item.term}: ${item.from} → ${item.to}`).join(', ');
   // 옛 등급이 적혀 있지 않으면 표와 어긋나는 것이 없으므로 요청하지 않는다.
   if (lowered.length > 0) {
-    if (input.opinionOrigin === 'user' && opinion.trim()) {
-      opinionEvents.push({
-        kind: 'user_opinion_preserved',
-        changed: lowered,
-        message: `등급이 변경되었습니다(${changedLabel}). 직접 편집한 검토의견을 유지했으니 결론과 이유 문장을 확인하세요.`,
-      });
-    } else if (!opinion.trim()) {
+    if (!opinion.trim()) {
       if (input.evaluator.opinion.trim()) {
         opinionEvents.push({
           kind: 'kept_existing_opinion_on_grade_change',
@@ -311,11 +302,11 @@ export async function recheckGrades<P extends RecheckPair>(input: {
           message: `등급이 변경되었습니다(${changedLabel}). 새 AI 응답에 검토의견이 빠져 기존 검토의견을 유지했으니 결론과 이유 문장을 확인하세요.`,
         });
       }
-    } else if (namesOldGrade(opinion, lowered)) {
+    } else if (namesOldGrade(opinion, lowered, pairs)) {
       const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed: lowered, onlyPair, reason: reply }), 'opinion');
       const report = fix ? correctOpinionWithReport(opinion, fix, { changed: lowered, pairs }) : null;
       if (report) opinion = report.opinion;
-      if (!fix || namesOldGrade(opinion, lowered) || (report?.rejectedCount ?? 0) > 0) {
+      if (!fix || namesOldGrade(opinion, lowered, pairs) || (report?.rejectedCount ?? 0) > 0) {
         const reasonNote = report?.skippedReasonOnly
           ? '일부 이유 문장은 자동 치환하지 않았습니다.'
           : '자동 수정이 완료되지 않았거나 일부 문장이 보존되었습니다.';

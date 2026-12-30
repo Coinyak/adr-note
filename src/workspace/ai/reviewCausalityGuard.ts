@@ -85,7 +85,7 @@ function isCoveredByRecheckEvent(
   if (conflict.field !== 'who' || !recheckEvents?.length) return false;
   const targetKey = conflict.pairKey === 'case' ? null : pairKey(conflict.term, conflict.drug);
   return recheckEvents.some((event) => {
-    if (event.kind !== 'opinion_fix_incomplete' && event.kind !== 'user_opinion_preserved') return false;
+    if (event.kind !== 'opinion_fix_incomplete') return false;
     if (targetKey === null) return event.changed.length > 0;
     return event.changed.some((item) => pairKey(item.term, item.drug) === targetKey);
   });

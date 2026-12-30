@@ -418,7 +418,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     pairs: aiPairs,
     who: aiWho,
     opinion,
-    opinionOrigin: 'ai',
     rows,
     evaluator: input.evaluator ?? fallbackRule.caseLike,
     ask: async (prompt, kind) => {

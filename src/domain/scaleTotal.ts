@@ -96,3 +96,24 @@ export function describeScaleTotal(
 export function scaleTotalOf(items: readonly CausalityChecklistItem[], kind: 'kor' | 'naranjo'): number | null {
   return describeScaleTotal(items, kind).total;
 }
+
+/**
+ * 저장된 요약 문자열을 문항 완결성 기준에 맞춰 표시한다(저장 형식 무변경).
+ * 문항 자체가 없는 구형 요약, 미평가·평가불가, 완성(유효 0점 포함) 상태는 저장값을 그대로 유지한다.
+ */
+export function resolveEffectiveScaleSummary(
+  storedSummary: string,
+  items: readonly CausalityChecklistItem[] | undefined,
+  kind: 'kor' | 'naranjo',
+): string {
+  const summary = (storedSummary || '').trim();
+  if (!items?.length || !summary || summary === '미평가' || summary.includes('평가불가')) {
+    return storedSummary;
+  }
+  const assessment = describeScaleTotal(items, kind);
+  if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
+  if (assessment.status === 'incomplete') {
+    return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
+  }
+  return storedSummary;
+}

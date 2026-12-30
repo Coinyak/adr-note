@@ -327,6 +327,7 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
   test('쌍이 여럿이면 바뀐 쌍의 약과 이상반응을 적는다', async () => {
     const answer = JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Unlikely' }] });
     const { ask } = await run(null, {
+      opinion: '합성약 A 발진은 WHO-UMC Probable로 평가한다. 합성약 B 설사는 WHO-UMC Probable로 평가한다.',
       rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']),
       pairs: [pair('합성약 A', '발진', response), pair('합성약 B', '설사')],
     }, answer);

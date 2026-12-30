@@ -22,9 +22,42 @@ const gradesIn = (text: string) => extractWhoMentions(text).flatMap((mention) =>
   return [mention.canonicalKey ?? extractWhoKey(mention.grade)];
 });
 
-/** 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내를 내는 것과 같은 판독기로 본다. */
-export function namesOldGrade(opinion: string, changed: readonly ChangedGrade[]): boolean {
-  return gradesIn(opinion).some((grade) => changed.some((item) => item.from === grade));
+/**
+ * 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내를 내는 것과 같은 판독기로 본다.
+ * 다중 쌍에서는 문장을 귀속 가능한 쌍과 대조해, 바뀌지 않은 다른 쌍의 정상 등급이나
+ * 미변경 쌍이 여전히 유지 중인 등급을 가리키는 문장 때문에 오탐하지 않는다.
+ */
+export function namesOldGrade(
+  opinion: string,
+  changed: readonly ChangedGrade[],
+  pairs?: readonly { drug: string; term: string; who?: string }[],
+): boolean {
+  if (!pairs || pairs.length <= 1) {
+    return gradesIn(opinion).some((grade) => changed.some((item) => item.from === grade));
+  }
+  const changedKey = new Set(changed.map((item) => `${item.drug}\u0000${item.term}`));
+  const unchangedGrades = new Set(
+    pairs
+      .filter((pair) => !changedKey.has(`${pair.drug}\u0000${pair.term}`))
+      .map((pair) => extractWhoKey(pair.who ?? ''))
+      .filter((grade): grade is string => Boolean(grade)),
+  );
+  for (const { sentence } of splitSentencesKeepingSeparators(opinion)) {
+    const trimmed = sentence.trim();
+    if (!trimmed) continue;
+    const sentGrades = gradesIn(trimmed);
+    if (sentGrades.length === 0) continue;
+    const matched = matchPairForSentence(trimmed, pairs);
+    if (matched) {
+      const move = changed.find((item) => item.drug === matched.drug && item.term === matched.term);
+      if (move && sentGrades.includes(move.from)) return true;
+      continue;
+    }
+    if (changed.some((item) => sentGrades.includes(item.from) && !unchangedGrades.has(item.from))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const CLOSING_DELIM_PREFIX_RE = /^['"’”)\]]*/;
