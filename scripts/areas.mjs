@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
+const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'chatRuleConfirm', 'chatWriteScope', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -90,7 +90,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA 후속 질문과 코드 조회',
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
-  ], ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatRequestPlan', 'chatRuleEntry', 'chatRuleAnswer', 'chatRuleConfirm', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
+  ], ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatRequestPlan', 'chatWriteScope', 'chatRuleEntry', 'chatRuleAnswer', 'chatRuleConfirm', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
   privacy: [[
     '오프라인 PHI 비식별화 · 전송 전 확인',
     '등록번호와 이름의 마스킹 범위',

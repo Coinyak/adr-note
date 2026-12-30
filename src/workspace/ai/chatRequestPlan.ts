@@ -1,8 +1,8 @@
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste, planLocalChat } from '../../domain/chatActions';
 import { combineLookups } from '../../domain/chatLocalQuery';
-import type { AdrCase, ChatSendOptions, ReportConfig } from '../../types/adr';
+import type { AdrCase, ChatScope, ChatSendOptions, ReportConfig } from '../../types/adr';
 import { classifyChatIntent } from '../../utils/chatPrompt';
-import { requestsDocumentAction } from '../../domain/chatRequest';
+import { allowsDocumentMutationForScope, analyzeChatWriteScope, isWriteForbiddenForScope, type ChatWriteScope } from '../../domain/chatRequest';
 import type { ChatIntent } from './chatIntent';
 import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
 
@@ -10,8 +10,19 @@ type ModelRoute =
   | { kind: 'execute'; intent: 'report'; readOnlyRequest: false; caseContextQuestion: false }
   | { kind: 'answer'; intent: 'question' | 'casual'; readOnlyRequest: true; caseContextQuestion: boolean };
 
-export function willExecuteChatRequest(params: {
+interface ChatExecutionDecision {
+  writeScope: ChatWriteScope;
+  forbidden: boolean;
+  readOnlyRequest: boolean;
+  paste: boolean;
+  purpose: ReturnType<typeof classifyChatIntent>;
+  explicit: boolean;
+  execute: boolean;
+}
+
+export function evaluateChatExecution(params: {
   text: string;
+  scope?: ChatScope;
   forceLongPasteWrite?: boolean;
   medicalQuestion?: boolean;
   hasHistory?: boolean;
@@ -20,23 +31,26 @@ export function willExecuteChatRequest(params: {
   readOnlyRequest?: boolean;
   adopted?: boolean;
   clarificationJudgment?: boolean;
-}): boolean {
+}): ChatExecutionDecision {
   const {
     text,
+    scope,
     forceLongPasteWrite = false,
     medicalQuestion = false,
     hasHistory = false,
     hasAttachments = false,
     partial = false,
-    readOnlyRequest = false,
+    readOnlyRequest: readOnlyOverride = false,
     adopted = false,
     clarificationJudgment = false,
   } = params;
-  if (readOnlyRequest || partial) return false;
+  const writeScope = analyzeChatWriteScope(text);
+  const forbidden = isWriteForbiddenForScope(writeScope, scope);
+  const readOnlyRequest = Boolean(readOnlyOverride || scope === 'ask' || forbidden);
   const paste = looksLikeLongClinicalPaste(text);
   const purpose = classifyChatIntent(text, [], { hasHistory });
-  const explicit = requestsDocumentAction(text);
-  return Boolean(
+  const explicit = allowsDocumentMutationForScope(writeScope, scope);
+  const execute = !readOnlyRequest && !partial && Boolean(
     adopted ||
     forceLongPasteWrite ||
     explicit ||
@@ -44,6 +58,7 @@ export function willExecuteChatRequest(params: {
     (paste && purpose === 'report' && !medicalQuestion) ||
     (hasAttachments && !medicalQuestion && !hasExplicitEdgeQuestion(text)),
   );
+  return { writeScope, forbidden, readOnlyRequest, paste, purpose, explicit, execute };
 }
 
 /** Scope limits permission. A document mention, the length of a request, and
@@ -52,12 +67,11 @@ function modelRoute(
   text: string, request: ChatIntent, options: ChatSendOptions | undefined,
   hasHistory: boolean, hasAttachments: boolean, partial: boolean,
 ): ModelRoute {
-  const { forceLongPasteWrite, refersToCase, medicalQuestion } = request;
-  const paste = looksLikeLongClinicalPaste(text);
-  const purpose = classifyChatIntent(text, [], { hasHistory });
+  const { forceLongPasteWrite, refersToCase, medicalQuestion, effectiveScope } = request;
   const adopted = options?.choiceId === 'adopt_emr_write' || options?.choiceId === 'adopt_emr_edit';
-  const execute = willExecuteChatRequest({
+  const decision = evaluateChatExecution({
     text,
+    scope: effectiveScope,
     forceLongPasteWrite,
     medicalQuestion,
     hasHistory,
@@ -67,10 +81,12 @@ function modelRoute(
     adopted,
     clarificationJudgment: Boolean(options?.clarificationJudgment),
   });
-  if (execute) return { kind: 'execute', intent: 'report', readOnlyRequest: false, caseContextQuestion: false };
-  const caseContextQuestion = refersToCase || (paste && !medicalQuestion) ||
+  if (decision.execute) return { kind: 'execute', intent: 'report', readOnlyRequest: false, caseContextQuestion: false };
+  const caseContextQuestion = refersToCase ||
+    decision.writeScope.prohibited.some((target) => target !== 'rules') ||
+    (decision.paste && !medicalQuestion) ||
     hasAttachments;
-  const casual = purpose === 'casual' && !caseContextQuestion && !medicalQuestion &&
+  const casual = decision.purpose === 'casual' && !caseContextQuestion && !medicalQuestion &&
     !request.explicitChatOnly && !partial;
   return { kind: 'answer', intent: casual ? 'casual' : 'question', readOnlyRequest: true, caseContextQuestion };
 }

@@ -1,8 +1,7 @@
-import { refersToReport } from '../../domain/chatRequest';
+import { analyzeChatWriteScope, isWriteForbiddenForScope, refersToReport } from '../../domain/chatRequest';
 import type { ChatScope, ChatSendOptions, ChatStructuredContext, ChatThread } from '../../types/adr';
 import {
   hasExplicitEdgeQuestion,
-  isChatOnlyRequest,
   isMeddraLookupRequest,
   looksLikeLongClinicalPaste,
 } from '../../domain/chatActions';
@@ -48,10 +47,13 @@ export function resolveChatIntent(params: {
         ? 'edit'
         : chatScope;
   const isAskScope = effectiveScope === 'ask';
+  const writeScope = analyzeChatWriteScope(text);
   const refersToCase = options?.includeReport === true || refersToReport(text, [detail, params.opinion ?? '']) ||
+    writeScope.prohibited.some((target) => target !== 'rules') ||
     Boolean(structuredContext.selection?.text.trim()) || contextPlan.usesAppliedChange;
   const explicitChatOnly =
-    options?.choiceId === 'summary' || options?.choiceId === 'draft' || options?.choiceId === 'rule_answer' || isChatOnlyRequest(text);
+    options?.choiceId === 'summary' || options?.choiceId === 'draft' || options?.choiceId === 'rule_answer' ||
+    isWriteForbiddenForScope(writeScope, effectiveScope);
   const forceLongPasteWrite =
     !isAskScope &&
     !explicitChatOnly &&

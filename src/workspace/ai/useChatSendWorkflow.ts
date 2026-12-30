@@ -497,7 +497,7 @@ export function useChatSendWorkflow({
       return;
     }
 
-    if (!isAskScope && !options?.choiceMessageId) {
+    if (!requestIntent.readOnlyRequest && !options?.choiceMessageId) {
       const choicePrompt = buildAmbiguousChatChoice(text, attachments);
       if (choicePrompt) {
         const choiceMessageId = `choice_${crypto.randomUUID()}`;

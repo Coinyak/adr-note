@@ -1,8 +1,8 @@
 import type { ChatScope, ChatStructuredContext } from '../../types/adr';
-import { isMeddraLookupRequest, looksLikeLongClinicalPaste, parseChatRuleCommand } from '../../domain/chatActions';
-import { refersToReport } from '../../domain/chatRequest';
+import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste, parseChatRuleCommand } from '../../domain/chatActions';
+import { isWriteForbiddenForScope, refersToReport } from '../../domain/chatRequest';
 import { isMedicalQuestion } from '../../utils/medicalSources';
-import { willExecuteChatRequest } from '../../workspace/ai/chatRequestPlan';
+import { evaluateChatExecution } from '../../workspace/ai/chatRequestPlan';
 
 interface Props {
   context: ChatStructuredContext;
@@ -16,17 +16,29 @@ interface Props {
 
 /** Preview is advisory. Switching mode never submits text or confirms a change. */
 export function ChatRequestPreview({ context, draft, scope, attached, includeReport, onInclude, onExecute }: Props) {
-  const rule = !attached && parseChatRuleCommand(draft);
-  const lookup = !attached && !rule && isMeddraLookupRequest(draft);
-  const selection = context.selection?.text;
-  const change = context.lastAppliedChange;
-  const automatic = Boolean(selection) || refersToReport(draft) || attached || looksLikeLongClinicalPaste(draft);
-  const allowInclude = scope === 'ask' && draft && !automatic && !lookup && !rule;
-  const execute = scope !== 'ask' && willExecuteChatRequest({
+  const forceLongPasteWrite =
+    scope === 'write' &&
+    (context.document?.detailLength ?? 0) === 0 &&
+    !isMeddraLookupRequest(draft) &&
+    !hasExplicitEdgeQuestion(draft) &&
+    looksLikeLongClinicalPaste(draft);
+  const decision = evaluateChatExecution({
     text: draft,
+    scope,
+    forceLongPasteWrite,
     hasAttachments: attached,
     medicalQuestion: isMedicalQuestion(draft),
   });
+  const blockedByText = isWriteForbiddenForScope(decision.writeScope, scope === 'ask' ? undefined : scope);
+  const rule = !attached && !blockedByText && parseChatRuleCommand(draft);
+  const lookup = !attached && !rule && isMeddraLookupRequest(draft);
+  const selection = context.selection?.text;
+  const change = context.lastAppliedChange;
+  const automatic = Boolean(selection) || refersToReport(draft) ||
+    decision.writeScope.prohibited.some((target) => target !== 'rules') ||
+    attached || decision.paste;
+  const allowInclude = scope === 'ask' && draft && !automatic && !lookup && !rule;
+  const execute = decision.execute;
   const summary = () => {
     if (rule && scope === 'ask') return '질문에서는 규칙이 바뀌지 않아요.';
     if (rule) return [
