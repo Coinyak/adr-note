@@ -22,7 +22,7 @@ import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChe
 import { validAiWhoGrade } from './caseCausality';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
-import { isCaseWhoFromRule, numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { isCaseWhoFromRule, numericHoldCollection, numericHoldOf, recheckEventsOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
@@ -321,6 +321,7 @@ export function applyParsedReview(args: {
     hasIncomingOpinion: review.hasIncomingOpinion,
     aiCaseWho: review.aiCaseWho,
     detailCandidate,
+    recheckEvents: recheckEventsOf(args.parsed) ?? [],
   };
 }
 

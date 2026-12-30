@@ -32,6 +32,22 @@ describe('등급만 다시 묻는 신호', () => {
     expect(run({ actions: undefined })).toEqual([]);
   });
 
+  test.each([['중단'], ['중지'], ['투여 중단'], ['투약 중단'], ['약물 중단'], ['감량']])('S3: 동일 의미 조치 표기(%j)는 중단·감량으로 정규화되어 불필요한 재확인 신호가 나지 않는다', (action) => {
+    expect(run({ actions: [action] })).toEqual([]);
+  });
+
+  test.each([['유지'], ['용량 유지'], ['변경 없음'], ['알 수 없음'], ['미확인 조치'], ['투여중지 안함']])('S3: 실제 유지·미확인·정규화 불가 조치(%j)는 중단·감량으로 간주하지 않는다', (action) => {
+    expect(run({ actions: [action] })).toEqual(['S3']);
+  });
+
+  test('S3: 여러 행 중 일부만 중단 별칭이면 중단으로 본다', () => {
+    expect(run({ actions: ['용량변경없음', '중단'] })).toEqual([]);
+  });
+
+  test('대조군: 투여중지 표기가 정상이어도 문항 불일치(S4)는 유지된다', () => {
+    expect(run({ actions: ['투여중지'], korItems: items({ 2: 3, 4: 2, 5: 1 }), naranjoItems: items({ 3: 0 }) })).toEqual(['S4']);
+  });
+
   test('S4: 두 문항 가운데 하나만 양수', () => {
     expect(run({ korItems: items({ 2: 3 }), naranjoItems: items({ 3: 0 }) })).toEqual(['S4']);
     expect(run({ korItems: items({ 2: 0 }), naranjoItems: items({ 3: 1 }) })).toEqual(['S4']);

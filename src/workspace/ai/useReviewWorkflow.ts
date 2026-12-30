@@ -23,13 +23,13 @@ import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatLlmSelectionHint } from '../../utils/llmModels';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
-import { REWRITTEN_EXCLUDED_SENT } from './singleReviewPrompt';
 import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { carryCaseReactionQuotes } from './labelQuotePick';
 import { useLabelQuoteWork } from './useLabelQuoteWork';
 import { fetchReviewEvidence, mergeLiteratureItems, recordFetchedEvidence, resolveStepBLiteraturePlan } from './reviewLiterature';
-import { applyReviewCausalityGuardrails, applyReviewOpinionFallback } from './reviewCausalityGuard';
+import { collectReviewVerificationWarnings, finalizeReviewPostCausality } from './reviewPostProcess';
+import type { GradeRecheckEvent } from './gradeRecheck';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import { collectCaseLiteratureTargets } from '../../utils/drugQuery';
 import type { ApplyCaseCausalityOptions } from '../caseCausality';
@@ -231,6 +231,7 @@ export function useReviewWorkflow({
       let hasNewAiPairs = false, newAiReview = false; // 답을 읽어 반영한 때만 새 AI 리뷰다.
       let aiOpinionMissing = false;
       let aiCaseWho: string | undefined;
+      let recheckEvents: GradeRecheckEvent[] = [];
       let reviewDetailCandidate = '';
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
       let verificationSummary: ReviewVerificationSummary | undefined;
@@ -347,22 +348,14 @@ export function useReviewWorkflow({
             reviewQuestionsStatus = applied.questionsStatus;
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
-            if (reviewAiResult.rewrittenExcluded?.length) guardrailWarnings.add(REWRITTEN_EXCLUDED_SENT);
-            verification?.violations.forEach((item) => {
-              if (
-                (item.severity === 'warning' && item.code === 'V1')
-                || (item.severity === 'error' && item.code === 'V3')
-                || (aiOpinionError && (item.code === 'V4' || item.code === 'V5') && (item.severity === 'warning' || item.severity === 'error'))
-              ) {
-                guardrailWarnings.add(item.message);
-              }
-            });
+            collectReviewVerificationWarnings({ verification, rewrittenExcluded: reviewAiResult.rewrittenExcluded, opinionError: aiOpinionError }).forEach((warning) => guardrailWarnings.add(warning));
             changedCount += applied.changedCount;
             reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;
             hasNewAiPairs = applied.hasNewAiPairs;
             aiOpinionMissing = !applied.hasIncomingOpinion;
             aiCaseWho = applied.aiCaseWho;
+            recheckEvents = applied.recheckEvents;
             newAiReview = true;
           } else {
             aiFormatError = true;
@@ -431,8 +424,9 @@ export function useReviewWorkflow({
       working = { ...working, evidence: await carryCaseReactionQuotes(working, snap.evidence) };
       if (signal.aborted || !isLatestReviewRequest()) return signal.aborted ? abortedResult() : supersededResult();
       reportProgress('규칙으로 인과성 평가 중');
+      let aiPairsBeforeRules: NonNullable<AdrCase['evalSummary']['pairEvals']> = [];
       if (!aiOpinionError) {
-        const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
+        aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
         const prevWho = working.evalSummary.who;
         const ruleStarted = performance.now();
         working = await applyCaseCausalityFromFacts(working, policy, undefined, {
@@ -446,18 +440,15 @@ export function useReviewWorkflow({
         if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
           changedCount += 1;
         }
-        const preserveExistingOpinion = aiOpinionMissing || aiFormatError || aiOfflinePreview || Boolean(aiConnError);
-        ({ working, conflicts: reviewCausalityConflicts } = applyReviewCausalityGuardrails(
-          working, aiPairsBeforeRules, guardrailWarnings,
-          { preserveOpinion: preserveExistingOpinion, aiCaseWho },
-        ));
       }
-      const opinionFallback = applyReviewOpinionFallback({
-        working, newAiReview, opinionMissing: aiOpinionMissing, aiOpinionError, reportConfig,
-        caseRules: reviewCaseRulesSnapshot, writingSettings, policy: reviewPolicy, guardrailWarnings,
+      const postCausality = finalizeReviewPostCausality({
+        working, aiPairsBeforeRules, guardrailWarnings, newAiReview, opinionMissing: aiOpinionMissing,
+        aiFormatError, aiOfflinePreview, aiConnError, aiOpinionError, aiCaseWho, recheckEvents,
+        reportConfig, caseRules: reviewCaseRulesSnapshot, writingSettings, policy: reviewPolicy,
       });
-      working = opinionFallback.working;
-      if (opinionFallback.changed) changedCount += 1;
+      working = postCausality.working;
+      reviewCausalityConflicts = postCausality.conflicts;
+      changedCount += postCausality.changedCountDelta;
 
       const citationAudit = await runCitationAudit({ caseItem: working, audit: auditCitationsSafe, reportProgress });
       if (signal.aborted) return abortedResult();

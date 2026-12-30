@@ -11,6 +11,7 @@ import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, str
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
+import { normalizeDrugAction, normalizeOutcome, normalizeRechallenge, normalizeSae } from '../../utils/kaersValues';
 import { repairJsonBrackets } from '../../utils/jsonStringRepair';
 import { parseClearedCells, type ClearedCell } from '../../utils/clearedCells';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -166,9 +167,18 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null,
   const extraction: StepAExtraction = {
     ...(title ? { title } : {}),
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
-    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => splitClock(fillRow(row, ADR_BLANK), 'timeNote')), spans),
-    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' }), 'startTime')), spans),
-    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => splitClock(fillRow(row, { ...DRUG_BLANK, note: '' }), 'startTime')), spans),
+    adrRows: alignEvidenceRefs(asRows<AdrRow>(source.adrRows).map((row) => {
+      const filled = splitClock(fillRow(row, ADR_BLANK), 'timeNote');
+      return { ...filled, outcome: normalizeOutcome(filled.outcome), sae: normalizeSae(filled.sae) };
+    }), spans),
+    suspectRows: alignEvidenceRefs(asRows<SuspectRow>(source.suspectRows).map((row) => {
+      const filled = splitClock(fillRow(row, { ...DRUG_BLANK, rechallenge: '', lot: '' }), 'startTime');
+      return { ...filled, action: normalizeDrugAction(filled.action), rechallenge: normalizeRechallenge(filled.rechallenge) };
+    }), spans),
+    concomRows: alignEvidenceRefs(asRows<ConcomRow>(source.concomRows).map((row) => {
+      const filled = splitClock(fillRow(row, { ...DRUG_BLANK, note: '' }), 'startTime');
+      return { ...filled, action: normalizeDrugAction(filled.action) };
+    }), spans),
     pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning

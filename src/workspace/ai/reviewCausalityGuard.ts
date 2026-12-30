@@ -2,9 +2,10 @@ import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../../t
 import { reconcileOpinionCausality, shortWhoLabel } from '../../domain/evalChecklist';
 import { severityRecordNotices } from '../../domain/severityInference';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
+import type { GradeRecheckEvent } from './gradeRecheck';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { validAiWhoGrade } from '../caseCausality';
-import { drugNameMatches } from '../pairEvaluation';
+import { drugNameMatches, pairKey } from '../pairEvaluation';
 
 type PairEval = NonNullable<AdrCase['evalSummary']['pairEvals']>[number];
 
@@ -30,12 +31,15 @@ export function applyReviewOpinionFallback(params: {
   writingSettings?: WritingSettings;
   policy: PolicyMode;
   guardrailWarnings: Set<string>;
+  /** 등급 재확인에서 이미 통합 안내를 생성한 사건 목록. */
+  recheckEvents?: readonly GradeRecheckEvent[];
 }): { working: AdrCase; changed: boolean } {
-  const { working, newAiReview, opinionMissing, aiOpinionError, guardrailWarnings } = params;
+  const { working, newAiReview, opinionMissing, aiOpinionError, guardrailWarnings, recheckEvents } = params;
   if (aiOpinionError) return { working, changed: false };
   if (newAiReview && opinionMissing) {
     if (working.opinion.trim()) {
-      guardrailWarnings.add(KEPT_EXISTING_OPINION_NOTICE);
+      const alreadyNoticed = Boolean(recheckEvents?.some((event) => event.kind === 'kept_existing_opinion_on_grade_change'));
+      if (!alreadyNoticed) guardrailWarnings.add(KEPT_EXISTING_OPINION_NOTICE);
     } else if (!working.customOpinionEdited) {
       guardrailWarnings.add(MISSING_AI_OPINION_NOTICE);
     }
@@ -70,6 +74,21 @@ export interface ReviewCausalityGuardOptions {
   preserveOpinion?: boolean;
   /** 유효 쌍별 WHO 없이 새 AI가 반환한 사례 단위 WHO 등급. */
   aiCaseWho?: string;
+  /** 등급 재확인에서 이미 같은 (약, 이상반응) 쌍의 WHO 불일치를 알렸는지 확인하는 사건 목록. */
+  recheckEvents?: readonly GradeRecheckEvent[];
+}
+
+function isCoveredByRecheckEvent(
+  conflict: OpinionCausalityConflict,
+  recheckEvents: readonly GradeRecheckEvent[] | undefined,
+): boolean {
+  if (conflict.field !== 'who' || !recheckEvents?.length) return false;
+  const targetKey = conflict.pairKey === 'case' ? null : pairKey(conflict.term, conflict.drug);
+  return recheckEvents.some((event) => {
+    if (event.kind !== 'opinion_fix_incomplete' && event.kind !== 'user_opinion_preserved') return false;
+    if (targetKey === null) return event.changed.length > 0;
+    return event.changed.some((item) => pairKey(item.term, item.drug) === targetKey);
+  });
 }
 
 /** Adds AI-vs-final grade warnings and reconciles opinion causality against final pair grades. */
@@ -115,7 +134,15 @@ export function applyReviewCausalityGuardrails(
           } else if (reconciled.opinion !== working.opinion) {
             working = { ...working, opinion: reconciled.opinion };
           }
-          reconciled.warnings.forEach((warning) => guardrailWarnings.add(warning));
+          const suppressedWarnings = new Set(
+            reconciled.conflicts
+              .filter((conflict) => isCoveredByRecheckEvent(conflict, opts?.recheckEvents))
+              .map((conflict) => conflict.warningText)
+              .filter((text): text is string => Boolean(text)),
+          );
+          reconciled.warnings.forEach((warning) => {
+            if (!suppressedWarnings.has(warning)) guardrailWarnings.add(warning);
+          });
         }
       }
   return { working, conflicts };

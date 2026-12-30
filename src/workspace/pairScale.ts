@@ -2,8 +2,15 @@
 import { formatKorSummary, formatNaranjoSummary } from '../domain/causalityRules';
 import { buildScaleOmittedFallback, isAnsweredItem, sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
 import type { FactAnswerOverrides } from '../domain/clinicalFactAuthority';
-import { mergeLockedChecklistItems } from '../domain/evalChecklist';
-import type { CausalityChecklistItem } from '../types/adr';
+import {
+  buildDefaultKorItems,
+  buildDefaultNaranjoItems,
+  enrichChecklistItems,
+  formatCausalityScaleSummary,
+  mergeLockedChecklistItems,
+} from '../domain/evalChecklist';
+import type { ClinicalFactsPayload } from '../services/tauri/clinical';
+import type { AdrCase, CausalityChecklistItem } from '../types/adr';
 
 type Scale = 'kor' | 'naranjo';
 
@@ -75,5 +82,33 @@ export function resolvePairScale(params: {
   }
   const base = rule.items ? mergeLockedChecklistItems(rule.items, locked) : undefined;
   const items = base && applyEvaluatorAnswers(base, kind, overrides);
-  return { summary: items && items !== base ? format(items) : rule.summary, items, fromAi: false };
+  const hasLocked = Boolean(locked?.some((item) => item.locked));
+  return { summary: items && (hasLocked || items !== base) ? format(items) : rule.summary, items, fromAi: false };
+}
+
+/**
+ * 원격(Rust) 인과성 평가 결과에서 한국형·Naranjo 문항과 요약 문자열을 일관되게 만든다.
+ * 평가불가 응답은 점수를 확정 표기하지 않고 `평가불가 (정보 부족)` 형식으로 유지한다.
+ */
+export function resolveRemoteCausalityScale(params: {
+  kind: Scale;
+  remoteItems?: CausalityChecklistItem[];
+  remoteScore: number;
+  remoteGrade: string;
+  facts: ClinicalFactsPayload;
+  targetCase: AdrCase;
+  existingLocked?: CausalityChecklistItem[];
+}): { items: CausalityChecklistItem[]; summary: string } {
+  const { kind, remoteItems, remoteScore, remoteGrade, facts, targetCase, existingLocked } = params;
+  const base = remoteItems?.length
+    ? enrichChecklistItems(remoteItems, kind)
+    : (kind === 'kor' ? buildDefaultKorItems(facts, targetCase) : buildDefaultNaranjoItems(facts, targetCase));
+  const items = mergeLockedChecklistItems(base, existingLocked);
+  const isUnassessable = remoteGrade === 'Unassessable' || remoteGrade === '평가불가';
+  const summary = isUnassessable
+    ? formatCausalityScaleSummary(remoteScore, remoteGrade)
+    : kind === 'kor'
+      ? formatKorSummary(items)
+      : formatNaranjoSummary(items);
+  return { items, summary };
 }

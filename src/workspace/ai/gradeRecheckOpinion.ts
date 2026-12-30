@@ -1,9 +1,9 @@
 /**
- * 등급을 다시 물어 바뀐 뒤, 검토의견에서 그 등급과 이유를 말한 문장만 AI가 고치게 한다.
- * 앱은 수치와 약 이름을 지킨 문장만 옮기고, 그 밖에는 의견을 쓴 그대로 둔다.
+ * 등급을 다시 물어 바뀐 뒤, 검토의견에서 명확한 WHO-UMC 등급 표기만 바뀐 문장을 반영한다.
+ * 등급 표기와 직후 필요한 조사(으로/로)를 제외한 나머지 본문이 같지 않으면 원문을 보존한다.
  */
 import { extractWhoKey, matchPairForSentence, splitSentencesKeepingSeparators, WHO_KO_LABEL } from '../../domain/evalChecklistOpinion';
-import { extractWhoMentions } from '../../domain/opinionGradeContext';
+import { extractWhoMentions, findAutoReplaceableWhoMention, hasDetachedLineContext } from '../../domain/opinionGradeContext';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 
 export interface ChangedGrade {
@@ -15,26 +15,76 @@ export interface ChangedGrade {
 
 const gradeName = (grade: string) => `${grade} (${WHO_KO_LABEL[grade]})`;
 
-const gradesIn = (text: string) => extractWhoMentions(text).map((mention) => extractWhoKey(mention.grade));
+const gradesIn = (text: string) => extractWhoMentions(text).flatMap((mention) => {
+  if (mention.internalMismatch && mention.enPart && mention.koPart) {
+    return [mention.enPart.key, mention.koPart.key];
+  }
+  return [mention.canonicalKey ?? extractWhoKey(mention.grade)];
+});
 
 /** 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내를 내는 것과 같은 판독기로 본다. */
 export function namesOldGrade(opinion: string, changed: readonly ChangedGrade[]): boolean {
   return gradesIn(opinion).some((grade) => changed.some((item) => item.from === grade));
 }
 
+const CLOSING_DELIM_PREFIX_RE = /^['"’”)\]]*/;
+const PARTICLE_PREFIX_RE = /^(?:으로|로)(?=$|[\s.,;!?])/;
+
+function resolveTailWithOptionalParticle(beforeTail: string, afterTail: string): string | null {
+  if (beforeTail === afterTail) return beforeTail;
+  const beforeClose = beforeTail.match(CLOSING_DELIM_PREFIX_RE)?.[0] ?? '';
+  const afterClose = afterTail.match(CLOSING_DELIM_PREFIX_RE)?.[0] ?? '';
+  if (beforeClose !== afterClose) return null;
+  const beforeRest = beforeTail.slice(beforeClose.length);
+  const afterRest = afterTail.slice(afterClose.length);
+  const beforeParticle = beforeRest.match(PARTICLE_PREFIX_RE)?.[0];
+  const afterParticle = afterRest.match(PARTICLE_PREFIX_RE)?.[0];
+  if (!beforeParticle || !afterParticle) return null;
+  const beforeRemainder = beforeRest.slice(beforeParticle.length);
+  const afterRemainder = afterRest.slice(afterParticle.length);
+  if (beforeRemainder !== afterRemainder) return null;
+  return `${beforeClose}${afterParticle}${beforeRemainder}`;
+}
+
 /**
- * 바뀐 쌍의 처음 등급이 적힌 한 문장을 새 등급으로 고친 것인지. 문장이 가리키는 쌍을 하나로 고를 수 없으면
- * 보고서의 모든 쌍이 똑같이 바뀐 때만 받는다.
+ * 바뀐 쌍의 WHO-UMC 등급 표기(및 직후 조사 으로/로)만 교체된 단일 문장인지 원문 그대로 비교해,
+ * 안전할 때만 원문 문장에 검증된 등급 표기 구간과 필요한 조사만 끼워 넣은 문자열을 돌려준다.
+ * NFKC 전체 정규화를 하지 않으므로 위첨자·아래첨자·단위 기호·특수문자·공백 변경을 구조적으로 차단한다.
  */
-function correctsGrade(before: string, after: string, changed: readonly ChangedGrade[], pairs: readonly { drug: string; term: string }[]): boolean {
-  if (splitSentencesKeepingSeparators(before.trim()).length !== 1) return false;
-  const named = pairs.length > 1 ? matchPairForSentence(before, pairs) : null;
+function buildSafeGradeOnlyReplacement(
+  before: string,
+  after: string,
+  changed: readonly ChangedGrade[],
+  pairs: readonly { drug: string; term: string }[],
+): string | null {
+  const beforeTrimmed = before.trim();
+  const afterTrimmed = after.trim();
+  if (splitSentencesKeepingSeparators(beforeTrimmed).length !== 1) return null;
+  if (splitSentencesKeepingSeparators(afterTrimmed).length !== 1) return null;
+  const named = pairs.length > 1 ? matchPairForSentence(beforeTrimmed, pairs) : null;
   const moves = (named ? [named] : pairs).map((pair) => changed.find((item) => item.drug === pair.drug && item.term === pair.term));
   const [move] = moves;
-  if (!move || moves.some((item) => item?.from !== move.from || item.to !== move.to)) return false;
-  const old = gradesIn(before);
-  const next = gradesIn(after);
-  return old.includes(move.from) && next.includes(move.to) && next.every((grade) => grade === move.to || old.includes(grade));
+  if (!move || moves.some((item) => item?.from !== move.from || item.to !== move.to)) return null;
+  if (pairs.length > 1) {
+    const afterNamed = matchPairForSentence(afterTrimmed, pairs);
+    if ((afterNamed?.drug ?? null) !== (named?.drug ?? null) || (afterNamed?.term ?? null) !== (named?.term ?? null)) {
+      return null;
+    }
+  }
+  const beforeMatch = findAutoReplaceableWhoMention(beforeTrimmed, move);
+  const afterMatch = findAutoReplaceableWhoMention(afterTrimmed, move);
+  if (!beforeMatch || !afterMatch) return null;
+  if (beforeMatch.key !== move.from || afterMatch.key !== move.to) return null;
+  const next = gradesIn(afterTrimmed);
+  if (next.length !== 1 || next[0] !== move.to) return null;
+  if (beforeTrimmed.slice(0, beforeMatch.spanStart) !== afterTrimmed.slice(0, afterMatch.spanStart)) return null;
+  const safeTail = resolveTailWithOptionalParticle(
+    beforeTrimmed.slice(beforeMatch.spanEnd),
+    afterTrimmed.slice(afterMatch.spanEnd),
+  );
+  if (safeTail === null) return null;
+  const afterGradeText = afterTrimmed.slice(afterMatch.spanStart, afterMatch.spanEnd);
+  return `${beforeTrimmed.slice(0, beforeMatch.spanStart)}${afterGradeText}${safeTail}`;
 }
 
 export function buildOpinionFixPrompt(input: {
@@ -58,38 +108,78 @@ export function buildOpinionFixPrompt(input: {
   ].join('\n');
 }
 
-const numbersOf = (text: string) => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).sort().join('|');
-
-/** 표의 약 칸에서 이름 낱말만 뽑는다. `아스피린(aspirin) 100mg`은 `아스피린`과 `aspirin`이다. */
-const nameWords = (drugs: readonly string[]) =>
-  drugs.flatMap((drug) => drug.toLowerCase().split(/[\s()[\],/+·]+/)).filter((word) => word.length > 1 && !/\d/.test(word));
-
 interface OpinionFixScope {
   changed: readonly ChangedGrade[];
   /** 보고서의 모든 쌍. */
   pairs: readonly { drug: string; term: string }[];
-  drugs: readonly string[];
 }
 
-/** 의견에 한 번만 나오는 등급 문장을, 수치가 같고 약 이름을 지킨 문장으로만 바꾼다. 등급이 없는 문장은 임상 사실일 수 있어 바꾸지 않는다. */
-export function applyOpinionSentences(
+export interface OpinionFixReport {
+  opinion: string;
+  appliedCount: number;
+  rejectedCount: number;
+  skippedReasonOnly: boolean;
+}
+
+/** 의견에 한 번만 나오는 완전한 WHO-UMC 등급 문장에서 등급 표기(및 조사 으로/로)만 바꾼 제안만 적용한다. */
+export function applyOpinionSentencesWithReport(
   opinion: string,
   sentences: readonly { before?: unknown; after?: unknown }[],
-  { changed, pairs, drugs }: OpinionFixScope,
-): string {
-  const names = nameWords(drugs);
-  return sentences.reduce<string>((text, item) => {
+  { changed, pairs }: OpinionFixScope,
+): OpinionFixReport {
+  let text = opinion;
+  let appliedCount = 0;
+  let rejectedCount = 0;
+  let skippedReasonOnly = false;
+  for (const item of sentences) {
     const before = typeof item?.before === 'string' ? item.before : '';
     const after = typeof item?.after === 'string' ? item.after : '';
-    if (!before || !after.trim()) return text;
-    const parts = text.split(before);
-    const keeps = correctsGrade(before, after, changed, pairs) && numbersOf(before) === numbersOf(after)
-      && names.every((name) => !before.toLowerCase().includes(name) || after.toLowerCase().includes(name));
-    return parts.length === 2 && keeps ? parts.join(after) : text;
-  }, opinion);
+    const beforeTrimmed = before.trim();
+    const afterTrimmed = after.trim();
+    if (!beforeTrimmed || !afterTrimmed) {
+      rejectedCount += 1;
+      continue;
+    }
+    const segments = splitSentencesKeepingSeparators(text);
+    const matchingIndexes = segments
+      .map((segment, index) => (segment.sentence.trim() === beforeTrimmed ? index : -1))
+      .filter((index) => index >= 0);
+    if (matchingIndexes.length !== 1) {
+      rejectedCount += 1;
+      if (gradesIn(beforeTrimmed).length === 0) skippedReasonOnly = true;
+      continue;
+    }
+    const targetIndex = matchingIndexes[0];
+    let segmentStart = 0;
+    for (let i = 0; i < targetIndex; i += 1) {
+      segmentStart += segments[i].sentence.length + segments[i].separator.length;
+    }
+    const rawSegment = segments[targetIndex].sentence;
+    const matchedFullSentence = rawSegment.trim();
+    if (hasDetachedLineContext(text, segmentStart)) {
+      rejectedCount += 1;
+      if (gradesIn(matchedFullSentence).length === 0) skippedReasonOnly = true;
+      continue;
+    }
+    const replaced = buildSafeGradeOnlyReplacement(matchedFullSentence, afterTrimmed, changed, pairs);
+    if (replaced !== null) {
+      const bounds = rawSegment.match(/^(\s*)([\s\S]*?)(\s*)$/);
+      const leading = bounds?.[1] ?? '';
+      const trailing = bounds?.[3] ?? '';
+      segments[targetIndex] = { ...segments[targetIndex], sentence: `${leading}${replaced}${trailing}` };
+      text = segments.map((segment) => `${segment.sentence}${segment.separator}`).join('');
+      appliedCount += 1;
+    } else {
+      rejectedCount += 1;
+      if (gradesIn(matchedFullSentence).length === 0) skippedReasonOnly = true;
+    }
+  }
+  return { opinion: text, appliedCount, rejectedCount, skippedReasonOnly };
 }
 
-export function correctOpinion(opinion: string, reply: string, scope: OpinionFixScope): string {
+export function correctOpinionWithReport(opinion: string, reply: string, scope: OpinionFixScope): OpinionFixReport {
   const sentences = extractJsonFromReply<{ sentences?: unknown }>(reply)?.sentences;
-  return Array.isArray(sentences) ? applyOpinionSentences(opinion, sentences, scope) : opinion;
+  return Array.isArray(sentences)
+    ? applyOpinionSentencesWithReport(opinion, sentences, scope)
+    : { opinion, appliedCount: 0, rejectedCount: 0, skippedReasonOnly: false };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS } from '../domain/causalityScoring';
 import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
   buildDefaultCtcaeGrades,
@@ -294,11 +295,13 @@ describe('합성 점수 경계와 조합 불변식', () => {
   };
 
   test('한국형과 Naranjo 등급은 각 경계의 양쪽에서 바뀐다', () => {
+    const withTotal = (labels: readonly string[], score: number) =>
+      labels.map((label, idx) => ({ label, state: 'na' as const, score: idx === 0 ? score : 0, note: '', locked: idx === 0 }));
     for (const [score, expected] of [[-1, 'Unlikely'], [1, 'Unlikely'], [2, 'Possible'], [5, 'Possible'], [6, 'Probable'], [11, 'Probable'], [12, 'Certain']] as const) {
-      expect(formatKorSummary([{ label: '', state: 'na', score, note: '' }]), `한국형 ${score}`).toBe(`${score}점 (${expected})`);
+      expect(formatKorSummary(withTotal(KOR_CHECKLIST_LABELS, score)), `한국형 ${score}`).toBe(`${score}점 (${expected})`);
     }
     for (const [score, expected] of [[-1, 'Doubtful'], [0, 'Doubtful'], [1, 'Possible'], [4, 'Possible'], [5, 'Probable'], [8, 'Probable'], [9, 'Definite']] as const) {
-      expect(formatNaranjoSummary([{ label: '', state: 'na', score, note: '' }]), `Naranjo ${score}`).toBe(`${score}점 (${expected})`);
+      expect(formatNaranjoSummary(withTotal(NARANJO_CHECKLIST_LABELS, score)), `Naranjo ${score}`).toBe(`${score}점 (${expected})`);
     }
   });
 

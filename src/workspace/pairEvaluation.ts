@@ -11,7 +11,7 @@ import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
 import { summaryConflict } from '../domain/summaryValidity';
-import { resolvePairScale } from './pairScale';
+import { resolvePairScale, resolveRemoteCausalityScale } from './pairScale';
 import { offTablePairEval, retainsTableNames, splitOffTablePairs, tableNamesOf } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
 import { NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
@@ -23,11 +23,7 @@ import {
   snapshotRawAiItems,
 } from '../domain/causalityScoring';
 import {
-  buildDefaultKorItems,
-  buildDefaultNaranjoItems,
-  enrichChecklistItems,
   evaluateFactsLocalFallback,
-  formatCausalityScaleSummary,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
 
@@ -299,21 +295,36 @@ export async function buildPairEvalsForCase(
         || (aiPair?.ctcae && aiPair.ctcae !== '미평가'),
       );
       const remoteEval = await evaluateCausalitySafe(facts, policy, existingLocked).catch(() => null);
+      const remoteKor = remoteEval
+        ? resolveRemoteCausalityScale({
+            kind: 'kor',
+            remoteItems: remoteEval.korItems,
+            remoteScore: remoteEval.korScore,
+            remoteGrade: remoteEval.korGrade,
+            facts,
+            targetCase: sliceCase,
+            existingLocked: existingLocked.korItems,
+          })
+        : null;
+      const remoteNar = remoteEval
+        ? resolveRemoteCausalityScale({
+            kind: 'naranjo',
+            remoteItems: remoteEval.naranjoItems,
+            remoteScore: remoteEval.naranjoScore,
+            remoteGrade: remoteEval.naranjoGrade,
+            facts,
+            targetCase: sliceCase,
+            existingLocked: existingLocked.naranjoItems,
+          })
+        : null;
       const computed = remoteEval
         ? {
             who: remoteEval.whoGrade,
-            kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
-            naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
+            kor: remoteKor!.summary,
+            naranjo: remoteNar!.summary,
             ctcae: remoteEval.ctcaeSummary,
-            korItems: remoteEval.korItems?.length
-              ? enrichChecklistItems(remoteEval.korItems, 'kor')
-              : mergeLockedChecklistItems(buildDefaultKorItems(facts, sliceCase), existingLocked.korItems),
-            naranjoItems: remoteEval.naranjoItems?.length
-              ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-              : mergeLockedChecklistItems(
-                  buildDefaultNaranjoItems(facts, sliceCase),
-                  existingLocked.naranjoItems,
-                ),
+            korItems: remoteKor!.items,
+            naranjoItems: remoteNar!.items,
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
       const scaleOf = (kind: 'kor' | 'naranjo') => (suspect

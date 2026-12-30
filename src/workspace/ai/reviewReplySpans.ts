@@ -4,6 +4,7 @@ import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
+import type { GradeRecheckEvent } from './gradeRecheck';
 import type { VerificationViolation } from '../../domain/verification/types';
 import {
   NUMERIC_ROW_COLLECTION_BY_KIND,
@@ -20,10 +21,16 @@ export type ParsedReviewWithNumericHold = ParsedReview & {
   numericHold?: NumericHoldInfo;
   /** 분해 파이프라인에서 AI가 who를 생략해 규칙 등급을 대신 넣은 경우. */
   caseWhoFromRule?: boolean;
+  /** 등급 재확인 단계에서 발생한 구조화된 안내 사건. */
+  recheckEvents?: GradeRecheckEvent[];
 };
 
 export function numericHoldOf(parsed: ParsedReview): NumericHoldInfo | undefined {
   return (parsed as ParsedReviewWithNumericHold).numericHold;
+}
+
+export function recheckEventsOf(parsed: ParsedReview): GradeRecheckEvent[] | undefined {
+  return (parsed as ParsedReviewWithNumericHold).recheckEvents;
 }
 
 export function isCaseWhoFromRule(parsed: ParsedReview): boolean {
@@ -189,6 +196,14 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   }
   if (!opinionMissing && !aiWho && ruleEval?.who) {
     (parsed as ParsedReviewWithNumericHold).caseWhoFromRule = true;
+  }
+  if (output.opinionWarnings?.length) {
+    const withWarnings: ParsedReviewWithNumericHold = { ...parsed, warnings: [...parsed.warnings, ...output.opinionWarnings] };
+    if (output.opinionEvents?.length) withWarnings.recheckEvents = output.opinionEvents;
+    return withWarnings;
+  }
+  if (output.opinionEvents?.length) {
+    (parsed as ParsedReviewWithNumericHold).recheckEvents = output.opinionEvents;
   }
   return parsed;
 }

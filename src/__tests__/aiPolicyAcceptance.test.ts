@@ -316,7 +316,7 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     ]);
     const [evaluatedLock] = await buildPairEvalsForCase(makeCase(), 'clinical', omittedWithLock);
     expect(evaluatedLock.aiKor).toBe('미평가');
-    expect(evaluatedLock.kor).toBe('3점 (Possible)');
+    expect(evaluatedLock.kor).toBe('미완성 (1/8문항)');
     const reopenedLock = JSON.parse(JSON.stringify(evaluatedLock)) as PairEval;
     const [reevaluatedLock] = await buildPairEvalsForCase(makeCase(), 'clinical', [reopenedLock]);
     expect(reevaluatedLock.aiKor).toBe('미평가');

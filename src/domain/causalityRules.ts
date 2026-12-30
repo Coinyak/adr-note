@@ -1,5 +1,5 @@
 import { extractWhoKey, WHO_GRADE_ORDER } from './evalChecklistOpinion';
-import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from './scaleTotal';
+import { describeScaleTotal, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from './scaleTotal';
 import type {
   ClinicalFactsPayload,
   DataSufficiency,
@@ -75,13 +75,19 @@ export function computeNaranjoGrade(score: number): string {
 }
 
 export function formatKorSummary(items: CausalityChecklistItem[]): string {
-  const total = scaleTotalOf(items, 'kor');
-  return total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점 (${computeKorGrade(total)})`;
+  const assessment = describeScaleTotal(items, 'kor');
+  if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
+  if (assessment.status === 'incomplete') return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
+  const total = assessment.total ?? 0;
+  return `${total}점 (${computeKorGrade(total)})`;
 }
 
 export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
-  const total = scaleTotalOf(items, 'naranjo');
-  return total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점 (${computeNaranjoGrade(total)})`;
+  const assessment = describeScaleTotal(items, 'naranjo');
+  if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
+  if (assessment.status === 'incomplete') return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
+  const total = assessment.total ?? 0;
+  return `${total}점 (${computeNaranjoGrade(total)})`;
 }
 
 /** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */

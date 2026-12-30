@@ -15,7 +15,7 @@ import { deriveCaseFactsWithSources } from '../scopedFactAuthority';
 import { resolveSinglePairAiWho } from './stepCVerification';
 import { recheckSingleReview } from './gradeRecheckReview';
 import type { GradeAsk } from './gradeRecheck';
-import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
+import { resolveRemoteCausalityScale } from '../pairScale';
 import { runCrossVerification } from '../../domain/verification/crossVerify';
 import {
   buildFactsFromRows,
@@ -111,8 +111,24 @@ export async function evaluateRowsForReview(
     sources,
     ruleEval: {
       who: remote.whoGrade,
-      kor: formatCausalityScaleSummary(remote.korScore, remote.korGrade),
-      naranjo: formatCausalityScaleSummary(remote.naranjoScore, remote.naranjoGrade),
+      kor: resolveRemoteCausalityScale({
+        kind: 'kor',
+        remoteItems: remote.korItems,
+        remoteScore: remote.korScore,
+        remoteGrade: remote.korGrade,
+        facts,
+        targetCase: provisional,
+        existingLocked: existingLocked.korItems,
+      }).summary,
+      naranjo: resolveRemoteCausalityScale({
+        kind: 'naranjo',
+        remoteItems: remote.naranjoItems,
+        remoteScore: remote.naranjoScore,
+        remoteGrade: remote.naranjoGrade,
+        facts,
+        targetCase: provisional,
+        existingLocked: existingLocked.naranjoItems,
+      }).summary,
       ctcae: remote.ctcaeSummary,
       emrBox: remote.emrLabelAdvice,
       dataSufficiency: remote.dataSufficiency,

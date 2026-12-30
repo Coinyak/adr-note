@@ -124,7 +124,7 @@ function resolveSlot(label: string, specs: readonly ScoreItemSpec[]): number | n
 export const AI_UNANSWERED_NOTE = 'AI 미응답';
 
 /** 평가자가 잠갔거나 AI가 점수를 적은 문항인지. 적지 않은 0점과 AI의 0점을 구분한다. */
-export const isAnsweredItem = (item: CausalityChecklistItem) => item.locked === true || !item.unanswered;
+export const isAnsweredItem = (item: CausalityChecklistItem) => !item.unanswered;
 
 /** 필터·잠금 병합 전 AI가 제출한 비잠금 문항을 점수 그대로 보존한다. */
 export function snapshotRawAiItems(

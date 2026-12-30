@@ -2,7 +2,7 @@
 import type { AdrCase } from '../../types/adr';
 import { keepTableValues } from '../../domain/verification/previousRows';
 import { recheckGrades, type GradeAsk } from './gradeRecheck';
-import type { ParsedReview } from './reviewReplySpans';
+import type { ParsedReview, ParsedReviewWithNumericHold } from './reviewReplySpans';
 import type { ReviewAiCallOptions } from './reviewAiCall';
 
 export async function recheckSingleReview(
@@ -26,6 +26,7 @@ export async function recheckSingleReview(
     pairs: causality.pairs,
     who: causality.who,
     opinion,
+    opinionOrigin: 'ai',
     rows: {
       adrRows: (rows.adrRows ?? working.adrRows) as AdrCase['adrRows'],
       suspectRows: (rows.suspectRows ?? working.suspectRows) as AdrCase['suspectRows'],
@@ -34,12 +35,15 @@ export async function recheckSingleReview(
     evaluator: working,
     ask,
   });
-  return {
+  const next: ParsedReviewWithNumericHold = {
     ...parsed,
+    ...(result.opinionWarnings?.length ? { warnings: [...parsed.warnings, ...result.opinionWarnings] } : {}),
+    ...(result.opinionEvents?.length ? { recheckEvents: result.opinionEvents } : {}),
     data: {
       ...parsed.data,
       ...(result.opinion !== opinion ? { opinion: result.opinion } : {}),
       causality: { ...causality, pairs: result.pairs, ...(result.who ? { who: result.who } : {}) },
     },
   };
+  return next;
 }

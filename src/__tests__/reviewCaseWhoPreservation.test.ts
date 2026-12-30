@@ -299,7 +299,16 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
       { naranjo: '4점 (Possible)' },
       {
         kor: '3점 (Possible)',
-        korItems: [{ label: '1. 투여와 발현의 시간적 관련성', state: 'ok', score: 3, note: '합성 근거' }],
+        korItems: [
+          { label: '1. 시간적 선후관계', state: 'ok', score: 3, note: '합성 근거' },
+          { label: '2. 감량 또는 중단', state: 'na', score: 0, note: '정보 부족' },
+          { label: '3. 이상사례 과거력', state: 'na', score: 0, note: '정보 부족' },
+          { label: '4. 병용약물', state: 'na', score: 0, note: '정보 부족' },
+          { label: '5. 비약물요인', state: 'na', score: 0, note: '정보 부족' },
+          { label: '6. 약물에 대해 알려진 정보', state: 'na', score: 0, note: '정보 부족' },
+          { label: '7. 재투약', state: 'na', score: 0, note: '정보 부족' },
+          { label: '8. 특이적인 검사', state: 'na', score: 0, note: '정보 부족' },
+        ],
       },
     ]) {
       const parsed = makeParsed({

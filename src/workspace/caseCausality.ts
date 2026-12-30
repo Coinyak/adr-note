@@ -5,14 +5,10 @@ import {
 } from '../constants/ctcaeGuideline';
 import { formatKorSummary, formatNaranjoSummary, isAutoEmrLabelAdvice } from '../domain/causalityRules';
 import {
-  buildDefaultKorItems,
-  buildDefaultNaranjoItems,
   buildDynamicConditions,
   deriveClinicalFacts,
-  enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
-  formatCausalityScaleSummary,
   inferObjectiveCtcaeFromCase,
   mergeLockedChecklistItems,
   reconcileAdrSeverity,
@@ -31,6 +27,7 @@ import type {
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { representativePair } from '../domain/gradeStatus';
 import { buildPairEvalsForCase } from './pairEvaluation';
+import { resolveRemoteCausalityScale } from './pairScale';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 
 export interface ComputedCaseCausality {
@@ -161,7 +158,8 @@ export function selectRepresentativeCausalitySummary(params: {
     const own = kind === 'kor' ? representative.korItems : representative.naranjoItems;
     const locked = (kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems)?.filter((item) => item.locked);
     if (locked?.length) {
-      const items = mergeLockedChecklistItems(own?.length ? own : locked, locked);
+      const base = own?.length ? own : (representative.source !== 'ai' ? (computed[kind === 'kor' ? 'korItems' : 'naranjoItems'] ?? locked) : locked);
+      const items = mergeLockedChecklistItems(base, locked);
       return { summary: kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items), items };
     }
     // AI 요약만 있는 쌍 아래에는 규칙 문항을 만들어 붙이지 않는다.
@@ -243,19 +241,37 @@ export async function applyCaseCausalityFromFacts(
     naranjoItems: merged.evalSummary.naranjoItems,
   };
   const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
+  const remoteKor = remoteEval
+    ? resolveRemoteCausalityScale({
+        kind: 'kor',
+        remoteItems: remoteEval.korItems,
+        remoteScore: remoteEval.korScore,
+        remoteGrade: remoteEval.korGrade,
+        facts,
+        targetCase: merged,
+        existingLocked: existingLocked.korItems,
+      })
+    : null;
+  const remoteNar = remoteEval
+    ? resolveRemoteCausalityScale({
+        kind: 'naranjo',
+        remoteItems: remoteEval.naranjoItems,
+        remoteScore: remoteEval.naranjoScore,
+        remoteGrade: remoteEval.naranjoGrade,
+        facts,
+        targetCase: merged,
+        existingLocked: existingLocked.naranjoItems,
+      })
+    : null;
   const computed: ComputedCaseCausality = remoteEval
     ? {
         who: remoteEval.whoGrade,
-        kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
-        naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
+        kor: remoteKor!.summary,
+        naranjo: remoteNar!.summary,
         ctcae: remoteEval.ctcaeSummary || merged.evalSummary.ctcae,
         emrBox: remoteEval.emrLabelAdvice.trim() || (isAutoEmrLabelAdvice(merged.evalSummary.emrBox) ? '' : merged.evalSummary.emrBox),
-        korItems: remoteEval.korItems?.length
-          ? enrichChecklistItems(remoteEval.korItems, 'kor')
-          : mergeLockedChecklistItems(buildDefaultKorItems(facts, merged), merged.evalSummary.korItems),
-        naranjoItems: remoteEval.naranjoItems?.length
-          ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-          : mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, merged), merged.evalSummary.naranjoItems),
+        korItems: remoteKor!.items,
+        naranjoItems: remoteNar!.items,
       }
     : evaluateFactsLocalFallback(facts, targetPolicy, merged);
   const nextPairEvals = await buildPairEvalsForCase(

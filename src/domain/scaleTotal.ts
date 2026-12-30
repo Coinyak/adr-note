@@ -28,17 +28,71 @@ export const NARANJO_ALLOWED_SCORES: Record<number, readonly number[]> = {
 };
 
 export const SCALE_TOTAL_UNCOMPUTED = '미산정';
+export const SCALE_TOTAL_INCOMPLETE = '미완성';
+
+export type ScaleTotalStatus = 'empty' | 'invalid' | 'incomplete' | 'complete';
+
+export interface ScaleTotalAssessment {
+  status: ScaleTotalStatus;
+  total: number | null;
+  answeredCount: number;
+  unansweredCount: number;
+  totalCount: number;
+}
+
+function expectedSlotsOf(allowed: Record<number, readonly number[]>): number[] {
+  return Object.keys(allowed).map(Number).sort((a, b) => a - b);
+}
+
+function slotNumberOf(label: string): number {
+  return Number(/^\D{0,2}(\d+)/.exec(label)?.[1]);
+}
+
+/** 척도의 응답 완결성과 합산 가능 여부를 함께 계산한다. 범위 밖(invalid)이 미완성(incomplete)보다 우선한다. */
+export function describeScaleTotal(
+  items: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+): ScaleTotalAssessment {
+  const allowed = kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES;
+  const expectedSlots = expectedSlotsOf(allowed);
+  const totalCount = expectedSlots.length;
+  if (items.length === 0) {
+    return { status: 'empty', total: 0, answeredCount: 0, unansweredCount: 0, totalCount };
+  }
+  const bySlot = new Map<number, CausalityChecklistItem>();
+  for (const item of items) {
+    const slot = slotNumberOf(item.label);
+    if (Number.isInteger(slot) && slot in allowed && !bySlot.has(slot)) {
+      bySlot.set(slot, item);
+    }
+  }
+  let total = 0;
+  let hasInvalid = false;
+  let unansweredCount = 0;
+  for (const slot of expectedSlots) {
+    const item = bySlot.get(slot);
+    if (!item || item.unanswered) {
+      unansweredCount += 1;
+      continue;
+    }
+    const score = item.score || 0;
+    // 평가자가 직접 잠근 값은 그대로 합산한다.
+    if (!item.locked && !allowed[slot].includes(score)) {
+      hasInvalid = true;
+    }
+    total += score;
+  }
+  const answeredCount = totalCount - unansweredCount;
+  if (hasInvalid) {
+    return { status: 'invalid', total: null, answeredCount, unansweredCount, totalCount };
+  }
+  if (unansweredCount > 0) {
+    return { status: 'incomplete', total: null, answeredCount, unansweredCount, totalCount };
+  }
+  return { status: 'complete', total, answeredCount, unansweredCount: 0, totalCount };
+}
 
 /** 문항 점수의 합. 공식 배점에 없는 점수가 하나라도 있으면 null이다. */
 export function scaleTotalOf(items: readonly CausalityChecklistItem[], kind: 'kor' | 'naranjo'): number | null {
-  const allowed = kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES;
-  let total = 0;
-  for (const item of items) {
-    const score = item.score || 0;
-    const slot = Number(/^\D{0,2}(\d+)/.exec(item.label)?.[1]);
-    // 평가자가 직접 잠근 값은 그대로 합산한다.
-    if (!item.locked && allowed[slot] && !allowed[slot].includes(score)) return null;
-    total += score;
-  }
-  return total;
+  return describeScaleTotal(items, kind).total;
 }

@@ -3,6 +3,7 @@
  * 신호가 있어도 앱은 값을 바꾸지 않고 AI에게 그 등급만 다시 묻는다(`workspace/ai/gradeRecheck.ts`).
  */
 import type { CausalityChecklistItem } from '../types/adr';
+import { normalizeDrugAction } from '../utils/kaersValues';
 import { findAiRepairableSelfContradiction, isAnsweredItem, snapshotRawAiItems } from './causalityScoring';
 import { extractWhoKey } from './evalChecklistOpinion';
 
@@ -46,7 +47,10 @@ export function gradeRecheckSignals(input: GradeRecheckInput): GradeRecheckSigna
     const nar3 = scoreOf(input.naranjoItems, 'naranjo', 3);
     const both = kor2 !== null && nar3 !== null;
     if (both && kor2 <= 0 && nar3 <= 0) signals.push('S1');
-    const stopped = input.actions?.some((action) => action.startsWith('투여중지') || action.startsWith('용량감소'));
+    const stopped = input.actions?.some((action) => {
+      const normalized = normalizeDrugAction(action);
+      return normalized === '투여중지' || normalized === '용량감소';
+    });
     if (input.actions && !stopped && ((kor2 ?? 0) > 0 || (nar3 ?? 0) > 0)) signals.push('S3');
     if (both && (kor2 > 0) !== (nar3 > 0)) signals.push('S4');
   }

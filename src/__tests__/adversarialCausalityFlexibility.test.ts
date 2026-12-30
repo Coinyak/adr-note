@@ -234,7 +234,12 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
       { label: '1. 기존 보고 여부', state: 'ok', score: 1, note: '문헌 보고' },
       { label: '2. 투여 후 발현', state: 'ok', score: 2, note: '병용 후 발현' },
       { label: '3. 중단 후 호전', state: 'ok', score: 1, note: '중단 후 호전' },
+      { label: '4. 재투여 시 재발', state: 'na', score: 0, note: '미확인' },
       { label: '5. 대체 원인', state: 'no', score: -1, note: '기여 가능 상대약·탈수 존재' },
+      { label: '6. 위약 투여 시 재발', state: 'na', score: 0, note: '미확인' },
+      { label: '7. 혈중 독성 농도', state: 'na', score: 0, note: '미확인' },
+      { label: '8. 용량/속도 반응', state: 'na', score: 0, note: '미확인' },
+      { label: '9. 과거 유사 반응', state: 'na', score: 0, note: '미확인' },
       { label: '10. 객관적 증거', state: 'ok', score: 1, note: '검사 수치 확인' },
     ], 'naranjo')!;
 

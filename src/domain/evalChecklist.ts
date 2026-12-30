@@ -113,6 +113,7 @@ export function enrichChecklistItems(
       score: typeof item.score === 'number' ? item.score : 0,
       note: item.note || '',
       locked: Boolean(item.locked),
+      ...(item.unanswered ? { unanswered: true } : {}),
       okScore: item.okScore ?? matchedSpec?.okScore ?? 1,
       noScore: item.noScore ?? matchedSpec?.noScore ?? 0,
     };
@@ -132,7 +133,10 @@ export function mergeLockedChecklistItems(
         old.locked &&
         (old.label === item.label || (prefix ? old.label.startsWith(`${prefix}.`) : false)),
     );
-    return locked ? { ...item, ...locked, locked: true } : item;
+    if (!locked) return item;
+    const { unanswered: _baseUnanswered, ...baseRest } = item;
+    const { unanswered: lockedUnanswered, ...lockedRest } = locked;
+    return { ...baseRest, ...lockedRest, locked: true, ...(lockedUnanswered ? { unanswered: true } : {}) };
   });
 }
 

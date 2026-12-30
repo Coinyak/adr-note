@@ -1,7 +1,7 @@
-import type { EditQuestionItem } from '../../types/adr';
+import type { AdrCase, EditQuestionItem } from '../../types/adr';
 import type { EmrSpanSearchHit } from '../../types/emrIndex';
 import type { VerificationViolation } from '../../domain/verification/types';
-import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
+import { conflictTargetSignature, reconcileOpinionCausality, type OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 
 export interface ReviewVerificationQuestion {
   question: string;
@@ -58,6 +58,33 @@ export function collectBlockedRowKeys(violations: readonly VerificationViolation
       .map((item) => item.rowKey?.trim() || '')
       .filter(Boolean),
   ));
+}
+
+/** 카드 표시와 동기화 클릭 처리가 동일한 기준(적용 후 되돌린 항목 재노출 포함)으로 충돌 목록을 계산한다. */
+export function resolveDisplayedCausalityConflicts(
+  rawConflicts: readonly OpinionCausalityConflict[],
+  curCase?: Pick<AdrCase, 'opinion' | 'evalSummary'>,
+): OpinionCausalityConflict[] {
+  if (!curCase?.opinion.trim() || !rawConflicts.some((item) => item.applied)) {
+    return [...rawConflicts];
+  }
+  const live = reconcileOpinionCausality(curCase.opinion, curCase.evalSummary, { apply: false }).conflicts;
+  const used = new Set<number>();
+  const consume = (predicate: (candidate: OpinionCausalityConflict) => boolean): OpinionCausalityConflict | undefined => {
+    const idx = live.findIndex((candidate, i) => !used.has(i) && predicate(candidate));
+    if (idx < 0) return undefined;
+    used.add(idx);
+    return live[idx];
+  };
+  return rawConflicts.map((item) => {
+    if (!item.applied) return item;
+    const itemSig = conflictTargetSignature(item);
+    const reintroduced =
+      consume((candidate) => conflictTargetSignature(candidate) === itemSig)
+      ?? consume((candidate) => candidate.pairKey === item.pairKey && candidate.field === item.field && candidate.sentence === item.sentence)
+      ?? consume((candidate) => candidate.pairKey === item.pairKey && candidate.field === item.field);
+    return reintroduced ? { ...reintroduced, applied: false } : item;
+  });
 }
 
 export function withReviewCausalityConflicts(

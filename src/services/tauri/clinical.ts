@@ -56,8 +56,8 @@ export async function evaluateCausalitySafe(
   if (!isTauriEnv()) return null;
   const lockedItems = existingLocked
     ? {
-        korItems: (existingLocked.korItems ?? []).filter((item) => item.locked),
-        naranjoItems: (existingLocked.naranjoItems ?? []).filter((item) => item.locked),
+        korItems: (existingLocked.korItems ?? []).filter((item) => item.locked && !item.unanswered),
+        naranjoItems: (existingLocked.naranjoItems ?? []).filter((item) => item.locked && !item.unanswered),
       }
     : null;
   return tauriInvoke<CausalityEvaluationResult>('evaluate_causality_cmd', {

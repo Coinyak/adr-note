@@ -1,5 +1,28 @@
-import type { AdrCase } from '../types/adr';
-import { comparedMention, extractWhoMentions, koreanWhoKey, otherValuesNotice, sentenceAround } from './opinionGradeContext';
+import type { AdrCase, CausalityChecklistItem } from '../types/adr';
+import {
+  canSafelySyncWhoMention,
+  sentenceAround,
+  type SyncPairTarget,
+} from './opinionGradeContext';
+import {
+  comparedMention,
+  normalizeWhoGradeToken,
+  otherValuesNotice,
+  parseOpinionScaleMentions,
+  type ScaleMention,
+  type WhoMention,
+} from './opinionGradeParser';
+import {
+  applyTextEdits,
+  hasOverlappingEdits,
+  reconcileScaleText,
+  type FieldConflict,
+  type FieldOutcome,
+  type OpinionTextEdit,
+} from './scaleOpinionReconcile';
+import { SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from './scaleTotal';
+
+export type { OpinionTextEdit };
 
 /** 앱의 대표 쌍 선택용 등급 순서. */
 export const WHO_GRADE_ORDER = [
@@ -41,23 +64,19 @@ export const WHO_KO_LABEL: Record<string, string> = {
   Unassessable: '평가불가',
 };
 
-function whoGradeKey(value: string): string | null {
-  const match = (value || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
-  return match ? match[1] : null;
-}
-
 function pairWhoGrades(evalSummary: AdrCase['evalSummary']): string[] {
   return (evalSummary.pairEvals || [])
-    .map((pair) => whoGradeKey(pair.who))
+    .map((pair) => extractWhoKey(pair.who))
     .filter((key): key is string => Boolean(key));
 }
 
 function pairScaleKey(value?: string): string | null {
   const text = (value || '').trim();
-  if (!text) return null;
+  if (!text || text === '미평가') return null;
   if (text.includes('평가불가')) return '평가불가';
-  const score = text.match(/(-?\d+)\s*점/)?.[1];
-  return score ?? null;
+  if (text.startsWith(SCALE_TOTAL_INCOMPLETE)) return SCALE_TOTAL_INCOMPLETE;
+  if (text.startsWith(SCALE_TOTAL_UNCOMPUTED)) return SCALE_TOTAL_UNCOMPUTED;
+  return text.match(/(-?\d+)\s*점/)?.[1] ?? null;
 }
 
 function pairScaleKeys(evalSummary: AdrCase['evalSummary'], field: 'kor' | 'naranjo'): string[] {
@@ -76,11 +95,25 @@ export interface OpinionCausalityConflict {
   sentence: string;
   reason: string;
   applied: boolean;
+  autoFixable?: boolean;
+  warningText?: string;
+  spanStart?: number;
+  spanEnd?: number;
+  edits?: OpinionTextEdit[];
+}
+
+export function conflictTargetSignature(
+  conflict: Pick<OpinionCausalityConflict, 'pairKey' | 'field' | 'found' | 'expected' | 'sentence' | 'spanStart' | 'spanEnd'>,
+): string {
+  const base = [conflict.pairKey, conflict.field, conflict.found, conflict.expected, conflict.sentence];
+  return conflict.spanStart !== undefined && conflict.spanEnd !== undefined
+    ? JSON.stringify([...base, conflict.spanStart, conflict.spanEnd])
+    : JSON.stringify(base);
 }
 
 export interface ReconcileOpinionOptions {
-  /** 불일치 문장을 평가자가 선택했을 때만 true로 적용한다. */
   apply?: boolean;
+  allowedTargetSignatures?: ReadonlySet<string>;
 }
 
 export interface ReconcileOpinionResult {
@@ -127,182 +160,204 @@ export function splitSentencesKeepingSeparators(text: string): Array<{ sentence:
   return parts;
 }
 
-function applyEdits(text: string, edits: Array<{ start: number; end: number; value: string }>): string {
-  if (edits.length === 0) return text;
-  return [...edits]
-    .sort((left, right) => right.start - left.start)
-    .reduce((current, edit) => current.slice(0, edit.start) + edit.value + current.slice(edit.end), text);
-}
-
-interface FieldConflict {
-  found: string;
-  expected: string;
-  sentence: string;
-  reason: string;
-}
-
-interface FieldOutcome {
-  normalizedText: string;
-  appliedText: string;
-  conflict?: FieldConflict;
-}
-
-function reconcileWhoText(text: string, expectedRaw: string): FieldOutcome {
-  const targetWho = extractWhoKey(expectedRaw) || whoGradeKey(expectedRaw);
-  if (!targetWho) return { normalizedText: text, appliedText: text };
+function reconcileWhoText(
+  text: string,
+  expectedRaw: string,
+  mentions: readonly WhoMention[],
+  targetPair?: SyncPairTarget,
+): FieldOutcome {
+  const targetWho = extractWhoKey(expectedRaw) || normalizeWhoGradeToken(expectedRaw);
+  if (!targetWho) return {};
   const targetKo = WHO_KO_LABEL[targetWho];
-  const mentions = extractWhoMentions(text);
-  const isTarget = (grade: string) => (whoGradeKey(grade) || grade).toLowerCase() === targetWho.toLowerCase();
-  const finalMention = comparedMention(mentions, (mention) => isTarget(mention.grade));
-  if (!finalMention) return { normalizedText: text, appliedText: text };
-  const paren = finalMention.paren;
-  const parenKey = paren ? koreanWhoKey(paren.content) : null;
-  const mentionKey = whoGradeKey(finalMention.grade) || finalMention.grade;
-  const parenDisplay = paren ? ` (${paren.content.trim()})` : '';
-  const replaceMention = (gradeValue: string, parenContent?: string) => applyEdits(text, [
-    ...(gradeValue !== finalMention.grade
-      ? [{ start: finalMention.gradeStart, end: finalMention.gradeEnd, value: gradeValue }]
-      : []),
-    ...(paren && parenContent !== undefined && parenContent !== paren.content
-      ? [{ start: paren.contentStart, end: paren.contentEnd, value: parenContent }]
-      : []),
-  ]);
+  const finalMention = comparedMention(
+    mentions,
+    (mention) => !mention.internalMismatch && mention.clinicalParen?.kind !== 'mixed' && mention.canonicalKey === targetWho,
+  );
+  if (!finalMention) return {};
+
   const sentence = sentenceAround(text, finalMention.start, finalMention.end);
-  if (mentionKey.toLowerCase() === targetWho.toLowerCase()) {
-    if (paren && parenKey && targetKo && parenKey !== targetWho) {
-      const found = `${finalMention.grade}${parenDisplay}`;
-      return {
-        normalizedText: text,
-        appliedText: replaceMention(finalMention.grade, targetKo),
-        conflict: {
-          found,
-          expected: expectedRaw,
-          sentence,
-          reason: `검토의견의 WHO-UMC(${found}) 한국어 표기가 최종 평가표(${targetWho})와 다릅니다.`,
-        },
-      };
-    }
-    if (paren && parenKey === targetWho && targetKo && paren.content !== targetKo) {
-      return { normalizedText: replaceMention(finalMention.grade, targetKo), appliedText: replaceMention(finalMention.grade, targetKo) };
-    }
-    return { normalizedText: text, appliedText: text };
-  }
-  const found = `${finalMention.grade}${parenDisplay}`;
-  const reason = `검토의견의 WHO-UMC(${finalMention.grade}${paren ? ` ${paren.content.trim()}` : ''})가 최종 평가표(${targetWho})와 다릅니다.`;
-  const parenFix = paren && parenKey && targetKo ? targetKo : undefined;
-  return {
-    normalizedText: text,
-    appliedText: replaceMention(targetWho, parenFix),
-    conflict: { found, expected: expectedRaw, sentence, reason },
-  };
-}
+  const found = finalMention.displayFound;
+  const { enPart, koPart } = finalMention;
 
-interface ScaleMention {
-  start: number;
-  end: number;
-  label: string;
-  score: string;
-  scoreStart: number;
-  grade?: string;
-}
-
-const KOR_MENTION_RE = /(한국형(?:\s*v?2\.0)?)\s*(?:체크(?:리스트)?|기준|점수|:)?\s*(-?\d+)\s*점(?:\s*\(([^)]+)\))?/gi;
-const NARANJO_MENTION_RE = /(Naranjo|나란조)\s*(?:척도|알고리즘|점수|:)?\s*(-?\d+)\s*점(?:\s*\(([^)]+)\))?/gi;
-const SCALE_GRADE_LABEL_RE =
-  /^(?:Certain|Probable|Possible|Unlikely|Conditional|Unassessable|Definite|Doubtful|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가|조건부)$/i;
-
-function extractScaleMentions(text: string, field: 'kor' | 'naranjo'): ScaleMention[] {
-  const pattern = field === 'kor' ? KOR_MENTION_RE : NARANJO_MENTION_RE;
-  const mentions: ScaleMention[] = [];
-  for (const match of text.matchAll(new RegExp(pattern.source, pattern.flags))) {
-    const start = match.index ?? 0;
-    mentions.push({
-      start,
-      end: start + match[0].length,
-      label: match[1],
-      score: match[2],
-      scoreStart: start + match[0].indexOf(match[2], match[1].length),
-      ...(match[3] ? { grade: match[3] } : {}),
-    });
-  }
-  return mentions.sort((left, right) => left.start - right.start);
-}
-
-function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw: string): FieldOutcome {
-  const expected = expectedRaw.trim();
-  if (!expected || expected === '미평가') return { normalizedText: text, appliedText: text };
-  const expectedScore = expected.match(/(-?\d+)\s*점/)?.[1];
-  const finalMention = comparedMention(extractScaleMentions(text, field), (mention) => mention.score === expectedScore);
-  if (!finalMention) return { normalizedText: text, appliedText: text };
-  const scaleLabel = field === 'kor' ? '한국형' : 'Naranjo';
-  const sentence = sentenceAround(text, finalMention.start, finalMention.end);
-  const found = `${finalMention.score}점${finalMention.grade ? ` ${finalMention.grade.trim()}` : ''}`;
-  const gradeIsLabel = Boolean(finalMention.grade && SCALE_GRADE_LABEL_RE.test(finalMention.grade.trim()));
-  const targetGrade = expected.match(/\(([^)]+)\)/)?.[1]?.trim();
-  // 괄호 안이 등급이 아니라 근거 설명이면 점수 자리만 바꾸고 나머지 본문은 그대로 둔다.
-  const appliedText = applyEdits(text, [finalMention.grade && !gradeIsLabel && expectedScore !== undefined
-    ? { start: finalMention.scoreStart, end: finalMention.scoreStart + finalMention.score.length, value: expectedScore }
-    : { start: finalMention.start, end: finalMention.end, value: `${finalMention.label} ${expected}` }]);
-  if (expected.includes('평가불가')) {
+  // 1) 한영 병기 내부 모순 또는 등급·근거 혼합 괄호는 항상 직접 확인으로 남긴다.
+  if (finalMention.internalMismatch || finalMention.clinicalParen?.kind === 'mixed') {
+    const reason = finalMention.internalMismatch
+      ? `검토의견의 WHO-UMC(${found}) 한국어 표기와 영문 표기가 서로 다르며 최종 평가표(${targetWho})와 일치하지 않습니다.`
+      : `검토의견의 WHO-UMC(${found}) 괄호에 등급과 임상 근거가 함께 있어 직접 확인해 주세요.`;
     return {
-      normalizedText: text,
-      appliedText,
       conflict: {
         found,
         expected: expectedRaw,
         sentence,
-        reason: `검토의견의 ${scaleLabel} 표기(${found})가 최종 평가표(${expectedRaw})와 다릅니다.`,
+        reason,
+        autoFixable: false,
+        spanStart: finalMention.unitStart,
+        spanEnd: finalMention.unitEnd,
+        edits: [],
       },
     };
   }
-  const mismatch = (expectedScore !== undefined && finalMention.score !== expectedScore)
-    || Boolean(gradeIsLabel && finalMention.grade && targetGrade && finalMention.grade.trim().toLowerCase() !== targetGrade.toLowerCase());
-  if (!mismatch) return { normalizedText: text, appliedText: text };
+
+  // 2) 평가표와 일치하는 경우 (단, 동의어 정규화 `조건부`→`평가곤란`은 독립 문장이고 충돌 없을 때만)
+  if (finalMention.canonicalKey === targetWho) {
+    if (koPart && targetKo && koPart.text !== targetKo && canSafelySyncWhoMention(text, finalMention, mentions, targetPair)) {
+      return { synonymEdit: { start: koPart.start, end: koPart.end, value: targetKo } };
+    }
+    return {};
+  }
+
+  // 3) 평가표와 불일치하는 경우: 복수 서로 다른 등급이 있으면 자동 치환하지 않는다.
+  const distinctKeys = new Set(mentions.map((m) => m.canonicalKey).filter(Boolean));
+  const safe = distinctKeys.size === 1 && canSafelySyncWhoMention(text, finalMention, mentions, targetPair);
+  const edits: OpinionTextEdit[] = [];
+  if (enPart && enPart.text !== targetWho) {
+    edits.push({ start: enPart.start, end: enPart.end, value: targetWho });
+  }
+  if (koPart && targetKo && koPart.text !== targetKo) {
+    edits.push({ start: koPart.start, end: koPart.end, value: targetKo });
+  }
+  edits.sort((a, b) => a.start - b.start);
+  const autoFixable = safe && edits.some((edit) => text.slice(edit.start, edit.end) !== edit.value);
   return {
-    normalizedText: text,
-    appliedText,
     conflict: {
       found,
       expected: expectedRaw,
       sentence,
-      reason: `검토의견의 ${scaleLabel} 표기(${found})가 최종 평가표(${expectedRaw})와 다릅니다.`,
+      reason: `검토의견의 WHO-UMC(${found})가 최종 평가표(${targetWho})와 다릅니다.`,
+      autoFixable,
+      spanStart: finalMention.unitStart,
+      spanEnd: finalMention.unitEnd,
+      edits: autoFixable ? edits : [],
     },
   };
 }
 
 type ScaleField = 'who' | 'kor' | 'naranjo';
+type FieldSpec = { field: ScaleField; expected: string; items?: readonly CausalityChecklistItem[] };
 
-function otherValuesIn(text: string, field: ScaleField, expected: string): string | null {
-  if (field === 'who') {
-    return otherValuesNotice('WHO-UMC', extractWhoMentions(text).map((mention) => mention.grade), extractWhoKey(expected) ?? '');
-  }
-  const scores = extractScaleMentions(text, field).map((mention) => `${mention.score}점`);
-  return otherValuesNotice(field === 'kor' ? '한국형' : 'Naranjo', scores, `${expected.match(/(-?\d+)\s*점/)?.[1]}점`);
+function shiftEdits(edits: readonly OpinionTextEdit[] | undefined, offset: number): OpinionTextEdit[] {
+  return (edits ?? []).map((edit) => ({ ...edit, start: edit.start + offset, end: edit.end + offset }));
 }
 
-function reconcileFields(
-  text: string,
-  fields: ReadonlyArray<{ field: ScaleField; expected: string }>,
+function otherValuesInParsed(
+  field: ScaleField,
+  expected: string,
+  whoMentions: readonly WhoMention[],
+  scaleMentions: readonly ScaleMention[],
+): string | null {
+  if (field === 'who') {
+    const key = extractWhoKey(expected);
+    return key
+      ? otherValuesNotice(
+        'WHO-UMC',
+        whoMentions.map((m) => ({ key: m.canonicalKey, display: m.displayFound })),
+        key,
+      )
+      : null;
+  }
+  const expectedScore = expected.match(/(-?\d+)\s*점/)?.[1];
+  if (!expectedScore) return null;
+  return otherValuesNotice(
+    field === 'kor' ? '한국형' : 'Naranjo',
+    scaleMentions.map((m) => ({ key: `${m.score}점`, display: `${m.score}점` })),
+    `${expectedScore}점`,
+  );
+}
+
+function collectSlicePlan(
+  sliceText: string,
+  baseOffset: number,
+  fields: ReadonlyArray<FieldSpec>,
   apply: boolean,
-): { text: string; conflicts: Array<FieldConflict & { field: ScaleField }>; notices: string[] } {
-  let working = text;
+  pairKey: string,
+  allowedTargetSignatures?: ReadonlySet<string>,
+  targetPair?: SyncPairTarget,
+): {
+  conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }>;
+  synonymEdits: OpinionTextEdit[];
+  notices: string[];
+} {
+  // 단일 패스 척도 귀속 파싱: 타 척도 점수·등급 단독 언급을 먼저 소유시킨 뒤 WHO를 추출한다.
+  const parsed = parseOpinionScaleMentions(sliceText);
+  const conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }> = [];
+  const synonymEdits: OpinionTextEdit[] = [];
   const notices: string[] = [];
-  const conflicts: Array<FieldConflict & { field: ScaleField }> = [];
-  for (const { field, expected } of fields) {
-    if (!expected || expected === '미평가') continue;
+
+  for (const { field, expected, items } of fields) {
+    if ((!expected || expected === '미평가') && !items?.length) continue;
     const outcome = field === 'who'
-      ? reconcileWhoText(working, expected)
-      : reconcileScaleText(working, field, expected);
+      ? reconcileWhoText(sliceText, expected, parsed.who, targetPair)
+      : reconcileScaleText(
+        sliceText,
+        field,
+        expected,
+        items,
+        field === 'kor'
+          ? { scores: parsed.kor, gradeOnly: parsed.korGradeOnly }
+          : { scores: parsed.naranjo, gradeOnly: parsed.naranjoGradeOnly },
+        targetPair,
+      );
     if (outcome.conflict) {
-      conflicts.push({ field, ...outcome.conflict });
-      if (apply) working = outcome.appliedText;
+      const shiftedStart = outcome.conflict.spanStart !== undefined ? outcome.conflict.spanStart + baseOffset : undefined;
+      const shiftedEnd = outcome.conflict.spanEnd !== undefined ? outcome.conflict.spanEnd + baseOffset : undefined;
+      const shiftedEdits = shiftEdits(outcome.conflict.edits, baseOffset);
+      const signature = conflictTargetSignature({
+        pairKey,
+        field,
+        found: outcome.conflict.found,
+        expected: outcome.conflict.expected,
+        sentence: outcome.conflict.sentence,
+        spanStart: shiftedStart,
+        spanEnd: shiftedEnd,
+      });
+      const legacySignature = conflictTargetSignature({
+        pairKey,
+        field,
+        found: outcome.conflict.found,
+        expected: outcome.conflict.expected,
+        sentence: outcome.conflict.sentence,
+      });
+      const allowed = !allowedTargetSignatures
+        || allowedTargetSignatures.has(signature)
+        || allowedTargetSignatures.has(legacySignature);
+      const canApply = apply && allowed && outcome.conflict.autoFixable && shiftedEdits.length > 0;
+      conflicts.push({
+        field,
+        ...outcome.conflict,
+        spanStart: shiftedStart,
+        spanEnd: shiftedEnd,
+        edits: shiftedEdits,
+        applied: canApply,
+      });
     } else {
-      const notice = otherValuesIn(working, field, expected);
+      const notice = otherValuesInParsed(field, expected, parsed.who, field === 'kor' ? parsed.kor : parsed.naranjo);
       if (notice) notices.push(notice);
-      working = apply ? outcome.appliedText : outcome.normalizedText;
+      if (outcome.synonymEdit) synonymEdits.push(...shiftEdits([outcome.synonymEdit], baseOffset));
     }
   }
-  return { text: working, conflicts, notices };
+  return { conflicts, synonymEdits, notices };
+}
+
+function finalizeAtomicEdits(
+  original: string,
+  allConflicts: OpinionCausalityConflict[],
+  synonymEdits: OpinionTextEdit[],
+  apply: boolean,
+): string {
+  const acceptedEdits: OpinionTextEdit[] = [];
+  for (const conflict of allConflicts) {
+    if (!conflict.applied || !conflict.edits?.length) continue;
+    if (hasOverlappingEdits([...acceptedEdits, ...conflict.edits])) {
+      conflict.applied = false;
+      continue;
+    }
+    acceptedEdits.push(...conflict.edits);
+  }
+  if (apply && acceptedEdits.length > 0) return applyTextEdits(original, acceptedEdits);
+  if (allConflicts.length === 0 && synonymEdits.length > 0 && !hasOverlappingEdits(synonymEdits)) {
+    return applyTextEdits(original, synonymEdits);
+  }
+  return original;
 }
 
 export function reconcileOpinionCausality(
@@ -311,90 +366,91 @@ export function reconcileOpinionCausality(
   options: ReconcileOpinionOptions = {},
 ): ReconcileOpinionResult {
   const original = (opinion || '').trim();
-  if (!original || !evalSummary.who || evalSummary.who === '미평가') {
-    return { opinion, warnings: [], conflicts: [] };
-  }
+  const isEvaluated = (v?: string) => { const s = (v || '').trim(); return Boolean(s) && s !== '미평가'; };
+  const pairs = evalSummary.pairEvals || [];
+  const hasEvaluated = isEvaluated(evalSummary.who) || isEvaluated(evalSummary.kor) || isEvaluated(evalSummary.naranjo)
+    || pairs.some((p) => isEvaluated(p.who) || isEvaluated(p.kor) || isEvaluated(p.naranjo));
+  if (!original || !hasEvaluated) return { opinion, warnings: [], conflicts: [] };
   const apply = options.apply === true;
   const warnings: string[] = [];
   const conflicts: OpinionCausalityConflict[] = [];
-  const pairs = evalSummary.pairEvals || [];
+  const synonymEdits: OpinionTextEdit[] = [];
 
   if (pairs.length > 1) {
     const mixedWho = new Set(pairWhoGrades(evalSummary)).size > 1;
     const mixedKor = new Set(pairScaleKeys(evalSummary, 'kor')).size > 1;
     const mixedNaranjo = new Set(pairScaleKeys(evalSummary, 'naranjo')).size > 1;
     if (mixedWho || mixedKor || mixedNaranjo) {
-      const parts = splitSentencesKeepingSeparators(opinion).map(({ sentence, separator }) => {
-        if (!sentence.trim()) return sentence + separator;
-        const matched = matchPairForSentence(sentence, pairs);
-        if (!matched) return sentence + separator;
-        const fields: Array<{ field: ScaleField; expected: string }> = [
-          { field: 'who', expected: matched.who },
-          { field: 'kor', expected: matched.kor },
-          { field: 'naranjo', expected: matched.naranjo },
-        ];
-        const detected = reconcileFields(sentence, fields, false);
-        for (const conflict of detected.conflicts) {
-          conflicts.push({
-            pairKey: `${matched.drug}::${matched.term}`,
-            term: matched.term,
-            drug: matched.drug,
-            field: conflict.field,
-            found: conflict.found,
-            expected: conflict.expected,
-            sentence: conflict.sentence,
-            reason: conflict.reason,
-            applied: apply,
-          });
-          warnings.push(`${matched.drug} — ${matched.term}: ${conflict.reason}`);
+      let offset = 0;
+      for (const { sentence, separator } of splitSentencesKeepingSeparators(opinion)) {
+        if (sentence.trim()) {
+          const matched = matchPairForSentence(sentence, pairs);
+          if (matched) {
+            const pk = `${matched.drug}::${matched.term}`;
+            const fields: FieldSpec[] = [
+              { field: 'who', expected: matched.who },
+              { field: 'kor', expected: matched.kor, items: matched.korItems },
+              { field: 'naranjo', expected: matched.naranjo, items: matched.naranjoItems },
+            ];
+            const plan = collectSlicePlan(
+              sentence,
+              offset,
+              fields,
+              apply,
+              pk,
+              options.allowedTargetSignatures,
+              { drug: matched.drug, term: matched.term },
+            );
+            for (const conflict of plan.conflicts) {
+              const warningText = `${matched.drug} — ${matched.term}: ${conflict.reason}`;
+              conflicts.push({
+                pairKey: pk, term: matched.term, drug: matched.drug, field: conflict.field,
+                found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
+                reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
+                warningText, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
+              });
+              warnings.push(warningText);
+            }
+            synonymEdits.push(...plan.synonymEdits);
+            warnings.push(...plan.notices.map((notice) => `${matched.drug} — ${matched.term}: ${notice}`));
+          }
         }
-        warnings.push(...detected.notices.map((notice) => `${matched.drug} — ${matched.term}: ${notice}`));
-        const nextSentence = apply && detected.conflicts.length > 0
-          ? reconcileFields(sentence, fields, true).text
-          : detected.conflicts.length === 0
-            ? detected.text
-            : sentence;
-        return nextSentence + separator;
-      });
+        offset += sentence.length + separator.length;
+      }
       if (conflicts.length === 0) {
         warnings.push('쌍별 인과성 등급이 서로 달라 검토의견의 등급 표기를 자동 동기화하지 않았습니다.');
       }
-      return {
-        opinion: apply && conflicts.length > 0 ? parts.join('') : opinion,
-        warnings: Array.from(new Set(warnings)),
-        conflicts,
-      };
+      return { opinion: finalizeAtomicEdits(opinion, conflicts, synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
     }
   }
 
   const basePair = pairs.length === 1 ? pairs[0] : undefined;
-  const fields: Array<{ field: ScaleField; expected: string }> = [
+  const pk = basePair ? `${basePair.drug}::${basePair.term}` : 'case';
+  const fields: FieldSpec[] = [
     { field: 'who', expected: evalSummary.who },
-    { field: 'kor', expected: evalSummary.kor },
-    { field: 'naranjo', expected: evalSummary.naranjo },
+    { field: 'kor', expected: evalSummary.kor, items: evalSummary.korItems ?? basePair?.korItems },
+    { field: 'naranjo', expected: evalSummary.naranjo, items: evalSummary.naranjoItems ?? basePair?.naranjoItems },
   ];
-  const detected = reconcileFields(opinion, fields, false);
-  const finalOpinion = detected.conflicts.length === 0
-    ? detected.text
-    : apply
-      ? reconcileFields(opinion, fields, true).text
-      : opinion;
-  for (const conflict of detected.conflicts) {
+  const plan = collectSlicePlan(
+    opinion,
+    0,
+    fields,
+    apply,
+    pk,
+    options.allowedTargetSignatures,
+    basePair ? { drug: basePair.drug, term: basePair.term } : undefined,
+  );
+  for (const conflict of plan.conflicts) {
     conflicts.push({
-      pairKey: basePair ? `${basePair.drug}::${basePair.term}` : 'case',
-      term: basePair?.term || '',
-      drug: basePair?.drug || '',
-      field: conflict.field,
-      found: conflict.found,
-      expected: conflict.expected,
-      sentence: conflict.sentence,
-      reason: conflict.reason,
-      applied: apply,
+      pairKey: pk, term: basePair?.term || '', drug: basePair?.drug || '', field: conflict.field,
+      found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
+      reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
+      warningText: conflict.reason, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
     });
     warnings.push(conflict.reason);
   }
-  warnings.push(...detected.notices);
-  return { opinion: finalOpinion, warnings: Array.from(new Set(warnings)), conflicts };
+  warnings.push(...plan.notices);
+  return { opinion: finalizeAtomicEdits(opinion, conflicts, plan.synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
 }
 
 /** "Possible (가능함)" → "Possible" 처럼 등급 표기를 짧게 줄인다. */

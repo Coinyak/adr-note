@@ -2,7 +2,7 @@ import { pairKey } from '../../workspace/pairEvaluation';
 import React from 'react';
 
 import type { AdrCase } from '../../types/adr';
-import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
+import { resolveDisplayedCausalityConflicts, type ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
 import type { VerificationViolation } from '../../domain/verification/types';
 import { deriveDateGapQuestions, normalizeClarificationQuestions } from '../../workspace/clarification';
 import { needsGradeCheck } from '../../domain/gradeStatus';
@@ -94,7 +94,12 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   const questions = summary?.questions ?? [];
   const repullHits = summary?.repullHits ?? [];
   const blockedRowKeys = summary?.blockedRowKeys ?? [];
-  const causalityConflicts = summary?.causalityConflicts ?? [];
+  const causalityConflicts = React.useMemo(
+    () => resolveDisplayedCausalityConflicts(summary?.causalityConflicts ?? [], curCase),
+    [summary?.causalityConflicts, curCase],
+  );
+  const unresolvedConflicts = causalityConflicts.filter((item) => !item.applied);
+  const fixableConflicts = unresolvedConflicts.filter((item) => item.autoFixable !== false);
   const sortedHits = [...repullHits].sort(
     (a, b) => (POOL_ORDER[a.pool] ?? 9) - (POOL_ORDER[b.pool] ?? 9) || a.span.seq - b.span.seq,
   );
@@ -168,7 +173,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   const hasActionableCheck =
     violations.length > 0
     || blockedRowKeys.length > 0
-    || causalityConflicts.length > 0
+    || unresolvedConflicts.length > 0
     || questions.length > 0
     || openQuestions.length > 0
     || dateGapQuestions.length > 0
@@ -222,7 +227,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
           </li>
         ))}
         {causalityConflicts.length > 0 && (
-          <li>검토의견 등급 표기 확인 {causalityConflicts.length}건</li>
+          <li>
+            {unresolvedConflicts.length > 0
+              ? `검토의견 등급 표기 확인 ${unresolvedConflicts.length}건`
+              : `검토의견 등급 표기 동기화 완료 ${causalityConflicts.length}건`}
+          </li>
         )}
         {questions.length > 0 && (
           <li>추가 확인 질문 {questions.length}건</li>
@@ -271,12 +280,12 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                     <strong>{[conflict.drug, conflict.term].filter(Boolean).join(' — ') || conflict.pairKey}</strong>
                     {' · '}{FIELD_LABELS[conflict.field] ?? '등급'}: {conflict.found} → {conflict.expected}
                     {conflict.sentence ? <span> · 원문: “{conflict.sentence}”</span> : null}
-                    {conflict.applied ? ' (적용됨)' : ''}
+                    {conflict.applied ? ' (적용됨)' : conflict.autoFixable === false ? ' (직접 확인 필요)' : ''}
                     {conflict.reason ? <em> · {conflict.reason}</em> : null}
                   </li>
                 ))}
               </ul>
-              {causalityConflicts.filter((item) => !item.applied).length > 0 && onApplyCausalityFix && (
+              {fixableConflicts.length > 0 && onApplyCausalityFix && (
                 <div className="verify-detail-actions">
                   <button
                     type="button"
@@ -287,6 +296,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                     평가표 등급으로 검토의견 동기화
                   </button>
                 </div>
+              )}
+              {unresolvedConflicts.length > 0 && fixableConflicts.length === 0 && (
+                <p className="verify-blocked-note">
+                  자동 동기화할 수 없는 항목은 검토의견을 직접 확인해 수정해 주세요.
+                </p>
               )}
             </div>
           )}

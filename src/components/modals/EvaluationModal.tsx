@@ -97,7 +97,8 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
               : nextState === 'no'
                 ? (target.noScore ?? 0)
                 : 0;
-          list[idx] = { ...target, state: nextState, score: nextScore, locked: true };
+          const { unanswered: _dropUnanswered, ...targetRest } = target;
+          list[idx] = { ...targetRest, state: nextState, score: nextScore, locked: true };
           if (kind === 'kor') {
             onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) });
           } else {
@@ -348,7 +349,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                               )}
                             </td>
                             <td><b>{item.label}</b></td>
-                            <td><b>{item.score > 0 ? `+${item.score}점` : `${item.score}점`}</b></td>
+                            <td><b>{item.unanswered ? '미응답' : item.score > 0 ? `+${item.score}점` : `${item.score}점`}</b></td>
                             <td>
                               <input
                                 type="text"
