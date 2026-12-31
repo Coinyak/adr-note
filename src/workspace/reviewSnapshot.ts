@@ -1,13 +1,14 @@
-import { continuedActionState } from './clarificationApply';
+import { classifyDechallengeQuestionScope, continuedActionState } from './clarificationApply';
 import { clarificationCoverageFingerprint, deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import type { AdrCase, EditQuestionItem, ReportConfig } from '../types/adr';
 import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
-import { deriveDechallengeImproved } from '../domain/evalChecklist';
+import { deriveDechallengeEvidence } from '../domain/dechallengeFacts';
 import { isKeptValue } from '../utils/kaersValues';
 import { evidenceFingerprint } from '../domain/labelQuote';
-import { deriveHasStopped } from '../domain/temporalFacts';
+import { buildDechallengeDrugScope, deriveHasStopped } from '../domain/temporalFacts';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { drugNameMatchesExactOrParticle } from '../utils/drugNameMatch';
 
 /** Capture all user-editable inputs that a review may otherwise overwrite. */
 export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => boolean {
@@ -53,14 +54,6 @@ function finalDateMatches(answer: { kind: 'date'; value: string } | { kind: 'emp
   if (answer.value.length === 10) return value.slice(0, 10) === answer.value;
   if (answer.value.length === 7) return value.slice(0, 7) === answer.value;
   return value.slice(5, 10) === answer.value;
-}
-
-function drugNamesMatch(rowName: string, target: string): boolean {
-  const row = normalizedText(rowName);
-  const wanted = normalizedText(target);
-  if (!row || !wanted) return false;
-  if (row === wanted) return true;
-  return wanted.length >= 2 && (row.includes(wanted) || wanted.includes(row));
 }
 
 /**
@@ -153,7 +146,7 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     if (!kind) return null;
     const target = alternativeCauseTarget(q, c);
     if (!target) return null;
-    const exists = [...c.suspectRows, ...c.concomRows].some(row => drugNamesMatch(row.drug, target));
+    const exists = [...c.suspectRows, ...c.concomRows].some(row => drugNameMatchesExactOrParticle(row.drug, target));
     if (kind === 'absent') return !exists;
     // 약물 존재를 인정하고 원인에서만 배제한 답변은 표의 다른 약물 존재와 충돌하지 않는다.
     if (kind === 'present_excluded') return true;
@@ -194,7 +187,14 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const allowGenericSubject = new Set(
       c.adrRows.filter((r) => !isPlaceholderText(r.term)).map((r) => normalizedText(r.term)).filter(Boolean),
     ).size <= 1;
-    const improved = deriveDechallengeImproved(hasStopped, adrRow.outcome, c.detail, adrRow.term, allowGenericSubject);
+    const drugScope = buildDechallengeDrugScope(c, suspect && 'drug' in suspect ? suspect.drug : undefined, c.detail);
+    const evidence = deriveDechallengeEvidence(hasStopped, adrRow.outcome, c.detail, adrRow.term, allowGenericSubject, drugScope, action);
+    const qScope = classifyDechallengeQuestionScope(q);
+    const improved = qScope === 'dose_reduction'
+      ? evidence.doseReductionImproved
+      : qScope === 'discontinuation'
+        ? evidence.discontinuationImproved
+        : evidence.anyDechallengeImproved;
     return improved === null ? null : improved === (q.answerValue.value === 'yes');
   }
   return null;
@@ -215,7 +215,7 @@ export function appliedClarificationAnswerIds(previous: AdrCase, next: AdrCase):
     const adr = normalizedText(q.targetAdr);
     if (drug || adr) {
       return JSON.stringify([
-        drug ? [...c.suspectRows, ...c.concomRows].filter(row => drugNamesMatch(row.drug, drug)) : [],
+        drug ? [...c.suspectRows, ...c.concomRows].filter(row => drugNameMatchesExactOrParticle(row.drug, drug)) : [],
         adr ? c.adrRows.filter(row => normalizedText(row.term) === adr) : [],
       ]);
     }

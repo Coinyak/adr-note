@@ -28,6 +28,7 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
+import { resolveStepAExtractionScope } from '../../domain/governance/presentationScope';
 import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
 import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
@@ -216,10 +217,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
 
   const confirmedAnswers = input.confirmedAnswers?.trim() || undefined;
-  const extractionSlot = compiledRules.slots.find((slot) => slot.slot === 'extractionScope');
-  const extractionScopeText = extractionSlot?.overridden
-    ? extractionSlot.value.replace(/^추출 범위:\s*/, '').trim()
-    : undefined;
+  const extractionScopeText = resolveStepAExtractionScope(compiledRules, input.writingSettings);
+  const stepAReviewInstruction = input.reviewInstruction?.trim() || undefined;
   const buildExtractionPrompt = () => buildStepAPrompt({
     spans,
     extractionScope: input.writingSettings?.extractionScope,
@@ -227,7 +226,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     timeline: formatTimeline(timeline),
     pageIndexPaths: pageIndexPaths(doc.pageIndex, spans),
     confirmedAnswers,
-    reviewInstruction: input.reviewInstruction,
+    reviewInstruction: stepAReviewInstruction,
     includeClinicalReasoning: !wholeSource,
   });
 
@@ -338,6 +337,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     sourceText: wholeSource ? sentText : undefined,
     timeline: formatTimeline(timeline),
     clinicalReasoning: wholeSource ? undefined : rows.clinicalReasoning,
+    confirmedAnswers,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,

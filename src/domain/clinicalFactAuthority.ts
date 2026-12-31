@@ -1,6 +1,20 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
+import type { CausalityChecklistItem, EvalCheckState } from '../types/adr';
 import { hasPriorExposureOrAggravationOrConflict, type SameDayPairContext } from './temporalCompare';
 import { evaluateTableDates, type TemporalEvidenceResult } from './temporalFacts';
+
+export interface ChecklistAnswerConflict {
+  kind: 'kor' | 'naranjo';
+  slot: number;
+  answerSummary: string;
+  correctionScore: number;
+  correctionState: EvalCheckState;
+  correctionNote: string;
+  keepScore?: number;
+  keepState?: EvalCheckState;
+  keepNote?: string;
+  message: string;
+}
 
 export type FactEvidenceSource = 'narrative' | 'user_answer' | 'unknown';
 
@@ -10,10 +24,17 @@ export interface ClinicalFactSources {
   nonDrug: FactEvidenceSource;
 }
 
+export type TriAnswerOverride = 'yes' | 'no' | 'clear' | 'none';
+
 export interface FactAnswerOverrides {
   continued: boolean;
-  dechallenge: 'yes' | 'no' | 'clear' | 'none';
-  rechallenge: 'yes' | 'no' | 'clear' | 'none';
+  /** 감량 또는 중단 후 호전 여부(한국형 2번 기준). */
+  dechallenge: TriAnswerOverride;
+  /** 완전 중단 후 호전 여부(Naranjo 3번 기준). 생략 시 구버전 호출 호환으로 dechallenge를 따른다. */
+  discontinuation?: TriAnswerOverride;
+  /** 감량 후 호전 여부(Naranjo 8번 기준). */
+  doseReduction?: TriAnswerOverride;
+  rechallenge: TriAnswerOverride;
   alternativeCause: { nonDrug: boolean; concom: boolean } | 'clear' | 'none';
 }
 
@@ -29,6 +50,8 @@ export interface DerivedFactBundle {
 export const NO_ANSWER_OVERRIDES: FactAnswerOverrides = {
   continued: false,
   dechallenge: 'none',
+  discontinuation: 'none',
+  doseReduction: 'none',
   rechallenge: 'none',
   alternativeCause: 'none',
 };
@@ -39,6 +62,124 @@ export const UNKNOWN_FACT_SOURCES: ClinicalFactSources = {
   nonDrug: 'unknown',
 };
 
+function effectiveDiscontinuationOverride(overrides: FactAnswerOverrides): TriAnswerOverride {
+  return overrides.discontinuation !== undefined ? overrides.discontinuation : overrides.dechallenge;
+}
+
+/**
+ * 평가자의 확인 질문 답변이 점수를 하나로 정하는 문항만 고르는 단일 결정 지점.
+ * 계속 투여·모름·보류·감량 단독의 N3는 아무것도 덮어쓰지 않는다.
+ */
+export function resolveAnsweredChecklistScores(
+  kind: 'kor' | 'naranjo',
+  overrides: FactAnswerOverrides,
+): Map<number, { score: number; note: string; syncNoteOnSameScore?: boolean }> {
+  const scores = new Map<number, { score: number; note: string; syncNoteOnSameScore?: boolean }>();
+  const { dechallenge, rechallenge, alternativeCause: alt, continued, doseReduction = 'none' } = overrides;
+  const disc = effectiveDiscontinuationOverride(overrides);
+  if (kind === 'kor') {
+    if (!continued && dechallenge === 'yes') {
+      const resolved = disc !== 'yes' && doseReduction === 'yes'
+        ? { score: 3, note: '평가자 답변 반영 (감량 후 호전)', syncNoteOnSameScore: true }
+        : disc === 'yes' && doseReduction === 'yes'
+          ? { score: 3, note: '평가자 답변 반영 (감량·중단 후 호전)', syncNoteOnSameScore: true }
+          : disc === 'yes'
+            ? { score: 3, note: '평가자 답변 반영 (중단 후 호전)', syncNoteOnSameScore: true }
+            : { score: 3, note: '평가자 답변 반영' };
+      scores.set(2, resolved);
+    } else if (!continued && dechallenge === 'no') {
+      const resolved = disc === 'no' && doseReduction === 'no'
+        ? { score: -2, note: '평가자 답변 반영 (감량·중단 후 호전 없음)', syncNoteOnSameScore: true }
+        : disc === 'no'
+          ? { score: -2, note: '평가자 답변 반영 (중단 후 호전 없음)', syncNoteOnSameScore: true }
+          : doseReduction === 'no'
+            ? { score: -2, note: '평가자 답변 반영 (감량 후 호전 없음)', syncNoteOnSameScore: true }
+            : { score: -2, note: '평가자 답변 반영' };
+      scores.set(2, resolved);
+    }
+    if (rechallenge === 'yes') scores.set(7, { score: 3, note: '평가자 답변 반영' });
+    if (rechallenge === 'no') scores.set(7, { score: -2, note: '평가자 답변 반영' });
+    if (typeof alt === 'object') {
+      if (alt.concom) scores.set(4, { score: -3, note: '평가자 답변 반영' });
+      if (alt.nonDrug) scores.set(5, { score: -1, note: '평가자 답변 반영' });
+      if (!alt.concom && !alt.nonDrug) {
+        scores.set(4, { score: 2, note: '평가자 답변 반영' });
+        scores.set(5, { score: 1, note: '평가자 답변 반영' });
+      }
+    }
+  } else {
+    // N3(중단/길항제)와 N8(용량/속도)는 독립 근거가 공존할 수 있으므로 부정 답변으로 0점 덮어쓰지 않는다.
+    if (!continued && disc === 'yes') scores.set(3, { score: 1, note: '평가자 답변 반영' });
+    if (!continued && doseReduction === 'yes') scores.set(8, { score: 1, note: '평가자 답변 반영 (감량 후 호전)' });
+    if (rechallenge === 'yes') scores.set(4, { score: 2, note: '평가자 답변 반영' });
+    if (rechallenge === 'no') scores.set(4, { score: -1, note: '평가자 답변 반영' });
+    if (typeof alt === 'object') {
+      if (alt.concom || alt.nonDrug) scores.set(5, { score: -1, note: '평가자 답변 반영' });
+      else scores.set(5, { score: 2, note: '평가자 답변 반영' });
+    }
+  }
+  return scores;
+}
+
+/**
+ * 구조화된 평가자 답변과 AI/비잠금 문항 점수 간 상충을 자유서술 파싱 없이 식별한다.
+ * 독립 근거 가능성(특이 길항제·증량 악화·감량 호전)이 있는 문항은 점수를 덮어쓰지 않고
+ * 확인·정정 가능한 상충으로 반환한다.
+ */
+export function resolveChecklistAnswerConflicts(
+  kind: 'kor' | 'naranjo',
+  items: readonly CausalityChecklistItem[] | undefined,
+  overrides: FactAnswerOverrides,
+): ChecklistAnswerConflict[] {
+  if (!items?.length || overrides.continued) return [];
+  const disc = effectiveDiscontinuationOverride(overrides);
+  const red = overrides.doseReduction ?? 'none';
+  const conflicts: ChecklistAnswerConflict[] = [];
+  for (const item of items) {
+    if (item.locked || item.unanswered || item.score <= 0) continue;
+    const slot = Number.parseInt(item.label, 10);
+    if (kind === 'naranjo' && slot === 3 && disc === 'no') {
+      conflicts.push({
+        kind,
+        slot,
+        answerSummary: '중단 후 호전 없음',
+        correctionScore: 0,
+        correctionState: 'no',
+        correctionNote: '평가자 답변 반영 (중단 후 호전 없음)',
+        keepScore: item.score,
+        keepState: item.state,
+        message: 'Naranjo 3번(+1) 근거와 평가자 답변(중단 후 호전 없음) 상충 — 중단 근거만이면 0점으로 정정, 특이 길항제 근거가 있으면 유지',
+      });
+    } else if (kind === 'naranjo' && slot === 8 && red === 'no') {
+      conflicts.push({
+        kind,
+        slot,
+        answerSummary: '감량 후 호전 없음',
+        correctionScore: 0,
+        correctionState: 'no',
+        correctionNote: '평가자 답변 반영 (감량 후 호전 없음)',
+        keepScore: item.score,
+        keepState: item.state,
+        message: 'Naranjo 8번(+1) 근거와 평가자 답변(감량 후 호전 없음) 상충 — 감량 근거만이면 0점으로 정정, 증량 악화 근거가 있으면 유지',
+      });
+    } else if (kind === 'kor' && slot === 2 && overrides.dechallenge === 'clear' && red === 'yes' && disc === 'no') {
+      conflicts.push({
+        kind,
+        slot,
+        answerSummary: '감량 후 호전 있음 · 중단 후 호전 없음',
+        correctionScore: -2,
+        correctionState: 'no',
+        correctionNote: '평가자 답변 반영 (중단 후 호전 없음)',
+        keepScore: 3,
+        keepState: 'ok',
+        keepNote: '평가자 답변 반영 (감량 후 호전 · 중단 후 호전 없음)',
+        message: '한국형 2번(+3) 근거와 평가자 답변(감량 후 호전 · 중단 후 호전 없음) 상충 — 평가창에서 사유·점수 확인 필요',
+      });
+    }
+  }
+  return conflicts;
+}
+
 /**
  * 명시적 평가자 확인 질문 답변을 사실 객체에 적용하는 단일 경로.
  * 결론이 나지 않은 질문(`clear`)은 등급을 올릴 근거를 없애도, 이미 기록된 낮출 근거는 없애지 않는다.
@@ -46,14 +187,20 @@ export const UNKNOWN_FACT_SOURCES: ClinicalFactSources = {
 export function applyFactAnswerOverrides<
   T extends {
     dechallengeImproved?: boolean | null;
+    discontinuationImproved?: boolean | null;
+    doseDependent?: boolean | null;
     rechallengeRecurred?: boolean | null;
     nonDrugExplain?: boolean | null;
     concomCanExplain?: boolean | null;
   },
 >(facts: T, overrides: FactAnswerOverrides): T {
+  const disc = effectiveDiscontinuationOverride(overrides);
+  const red = overrides.doseReduction ?? 'none';
   if (
     !overrides.continued
     && overrides.dechallenge === 'none'
+    && disc === 'none'
+    && red === 'none'
     && overrides.rechallenge === 'none'
     && overrides.alternativeCause === 'none'
   ) {
@@ -62,10 +209,27 @@ export function applyFactAnswerOverrides<
   const next = { ...facts };
   if (overrides.continued) {
     next.dechallengeImproved = null;
-  } else if (overrides.dechallenge === 'clear') {
-    next.dechallengeImproved = next.dechallengeImproved === false ? false : null;
-  } else if (overrides.dechallenge !== 'none') {
-    next.dechallengeImproved = overrides.dechallenge === 'yes';
+    if ('discontinuationImproved' in next) next.discontinuationImproved = null;
+  } else {
+    if (overrides.dechallenge === 'clear') {
+      next.dechallengeImproved = next.dechallengeImproved === false ? false : null;
+    } else if (overrides.dechallenge !== 'none') {
+      next.dechallengeImproved = overrides.dechallenge === 'yes';
+    }
+    if ('discontinuationImproved' in next) {
+      if (disc === 'clear') {
+        next.discontinuationImproved = next.discontinuationImproved === false ? false : null;
+      } else if (disc !== 'none') {
+        next.discontinuationImproved = disc === 'yes';
+      }
+    }
+    if ('doseDependent' in next) {
+      if (red === 'clear') {
+        next.doseDependent = next.doseDependent === false ? false : null;
+      } else if (red !== 'none') {
+        next.doseDependent = red === 'yes';
+      }
+    }
   }
   if (overrides.rechallenge === 'clear') {
     next.rechallengeRecurred = next.rechallengeRecurred === false ? false : null;
@@ -132,6 +296,8 @@ export function buildFactBundle(params: {
       temporalOk: tableTemporal.temporalOk,
       temporalState: tableTemporal.temporalState,
       dechallengeImproved: null,
+      discontinuationImproved: null,
+      doseDependent: null,
       concomCanExplain: null,
       nonDrugExplain: null,
     },

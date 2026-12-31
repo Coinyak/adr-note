@@ -20,7 +20,10 @@ import {
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
+import { resolveChecklistAnswerConflicts, type ChecklistAnswerConflict } from '../../domain/clinicalFactAuthority';
 import { resolveEffectiveScaleSummary } from '../../domain/scaleTotal';
+import { resolveScopedAnswerOverrides } from '../../workspace/clarificationApply';
+import { listedPairEvals, resolveRepresentativeRows } from '../../workspace/pairEvaluation';
 import { CtcaeGuidelinePanel } from '../CtcaeGuidelinePanel';
 import { WrittenTableFacts } from './WrittenTableFacts';
 
@@ -115,6 +118,40 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
             onUpdateEvalSummary?.({ korItems: list }, true);
           } else {
             onUpdateEvalSummary?.({ naranjoItems: list }, true);
+          }
+        };
+
+        const resolveAnswerConflict = (
+          kind: 'kor' | 'naranjo',
+          kindItems: typeof korItems,
+          slot: number,
+          mode: 'apply_answer' | 'keep_independent',
+          conflict: ChecklistAnswerConflict,
+        ) => {
+          const list = kindItems.map((item) => {
+            if (Number.parseInt(item.label, 10) !== slot) return { ...item };
+            const { unanswered: _dropUnanswered, ...rest } = item;
+            if (mode === 'apply_answer') {
+              return {
+                ...rest,
+                state: conflict.correctionState,
+                score: conflict.correctionScore,
+                note: conflict.correctionNote,
+                locked: true,
+              };
+            }
+            return {
+              ...rest,
+              state: conflict.keepState ?? rest.state,
+              score: conflict.keepScore ?? rest.score,
+              note: conflict.keepNote ?? rest.note,
+              locked: true,
+            };
+          });
+          if (kind === 'kor') {
+            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) });
+          } else {
+            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) });
           }
         };
 
@@ -327,6 +364,15 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 const guide = isKor
                   ? '한국형 v2.0 기준: 확실함 ≥12 · 상당히 확실함 6~11 · 가능함 2~5'
                   : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';
+                const repRows = resolveRepresentativeRows(curCase, listedPairEvals(curCase));
+                const answerOverrides = repRows?.suspect
+                  ? resolveScopedAnswerOverrides(curCase, repRows.suspect.drug, repRows.adr.term)
+                  : null;
+                const conflictBySlot = new Map<number, ChecklistAnswerConflict>(
+                  answerOverrides
+                    ? resolveChecklistAnswerConflicts(evalTab, items, answerOverrides).map((entry) => [entry.slot, entry])
+                    : [],
+                );
                 return (
                   <>
                     <div className="card" style={{ background: 'var(--accent-soft)', padding: '9px 12px', marginBottom: 10 }}>
@@ -342,7 +388,10 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                         </tr>
                       </thead>
                       <tbody>
-                        {items.map((item, idx) => (
+                        {items.map((item, idx) => {
+                          const slot = Number.parseInt(item.label, 10);
+                          const conflict = conflictBySlot.get(slot);
+                          return (
                           <tr key={item.label}>
                             <td style={{ textAlign: 'center' }}>
                               {renderBadge(
@@ -363,9 +412,50 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                                 placeholder="임상 근거 입력…"
                                 onChange={(e) => updateScoreNote(evalTab, idx, e.target.value)}
                               />
+                              {conflict && onUpdateEvalSummary && (
+                                <div className="pair-who-note" style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                                  <span>{conflict.message}</span>
+                                  {isKor ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="btn-xs"
+                                        onClick={() => resolveAnswerConflict(evalTab, items, slot, 'keep_independent', conflict)}
+                                      >
+                                        감량 근거 반영 (+3)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn-xs"
+                                        onClick={() => resolveAnswerConflict(evalTab, items, slot, 'apply_answer', conflict)}
+                                      >
+                                        호전 없음 정정 (-2)
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="btn-xs"
+                                        onClick={() => resolveAnswerConflict(evalTab, items, slot, 'apply_answer', conflict)}
+                                      >
+                                        답변 반영 (0점)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn-xs"
+                                        onClick={() => resolveAnswerConflict(evalTab, items, slot, 'keep_independent', conflict)}
+                                      >
+                                        독립 근거 유지 (+1)
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </>

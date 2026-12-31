@@ -1,9 +1,41 @@
-import type { AdrCase, EvalSummary, PairEval } from '../types/adr';
-import { representativePair } from '../domain/gradeStatus';
+import type { AdrCase, CausalityChecklistItem, EvalSummary, PairEval } from '../types/adr';
+import { isOffTablePair, representativePair, uniqueRepresentativePair } from '../domain/gradeStatus';
 import { pairKey } from './pairEvaluation';
 
 /** 어떤 쌍들에 대해 고른 대표 등급인지 나타낸다. */
 const pairSetKey = (pairs: readonly PairEval[] = []) => pairs.map((pair) => pairKey(pair.term, pair.drug)).sort().join('|');
+
+const stripChecklistLocks = (items?: CausalityChecklistItem[]) => (
+  items?.some((item) => item.locked)
+    ? items.map(({ locked: _locked, ...rest }) => rest)
+    : items
+);
+
+function syncRepresentativeChecklist(pairEvals: PairEval[], patch: Partial<EvalSummary>): PairEval[] {
+  const hasKor = 'korItems' in patch;
+  const hasNar = 'naranjoItems' in patch;
+  if (!hasKor && !hasNar) return pairEvals;
+  const candidate = pairEvals.length === 1 && !isOffTablePair(pairEvals[0])
+    ? pairEvals[0]
+    : uniqueRepresentativePair(pairEvals);
+  if (!candidate || isOffTablePair(candidate)) return pairEvals;
+  return pairEvals.map((pair) => {
+    if (pair.id !== candidate.id) return pair;
+    return {
+      ...pair,
+      ...(hasKor
+        ? patch.korItems !== undefined
+          ? { korItems: patch.korItems, ...(patch.kor !== undefined ? { kor: patch.kor } : {}) }
+          : { korItems: stripChecklistLocks(pair.korItems) }
+        : {}),
+      ...(hasNar
+        ? patch.naranjoItems !== undefined
+          ? { naranjoItems: patch.naranjoItems, ...(patch.naranjo !== undefined ? { naranjo: patch.naranjo } : {}) }
+          : { naranjoItems: stripChecklistLocks(pair.naranjoItems) }
+        : {}),
+    };
+  });
+}
 
 /** choosePairWho에서 특정 쌍이 아니라 평가 창에서 고른 대표 등급을 가리킨다. */
 export const CASE_GRADE = 'case';
@@ -49,10 +81,20 @@ export function applyEvalSummaryPatch(c: AdrCase, patch: Partial<EvalSummary>): 
   const next = { ...c, evalSummary: { ...c.evalSummary, ...patch } };
   const pairs = c.evalSummary.pairEvals ?? [];
   if ('whoLockedFor' in patch && pairs.length > 0) {
-    const pairEvals = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : pair));
+    const resetPairs = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : pair));
+    const pairEvals = syncRepresentativeChecklist(resetPairs, patch);
     return { ...next, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, false), ...patch } };
   }
-  if (!patch.who || pairs.length === 0) return next;
-  const pairEvals = pairs.length === 1 ? [{ ...pairs[0], who: patch.who, whoLocked: true }] : pairs;
-  return { ...next, evalSummary: { ...next.evalSummary, pairEvals, whoLockedFor: pairSetKey(pairs) } };
+  if (pairs.length === 0) return next;
+  const whoSynced = patch.who && pairs.length === 1 ? [{ ...pairs[0], who: patch.who, whoLocked: true }] : pairs;
+  const pairEvals = syncRepresentativeChecklist(whoSynced, patch);
+  if (!patch.who && pairEvals === pairs) return next;
+  return {
+    ...next,
+    evalSummary: {
+      ...next.evalSummary,
+      pairEvals,
+      ...(patch.who ? { whoLockedFor: pairSetKey(pairs) } : {}),
+    },
+  };
 }

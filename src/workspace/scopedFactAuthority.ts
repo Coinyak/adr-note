@@ -21,6 +21,7 @@ export const EMPTY_AUTHORITATIVE_FACTS: ClinicalFactsPayload = {
   temporalOk: null,
   temporalState: 'missing_supplementable',
   dechallengeImproved: null,
+  discontinuationImproved: null,
   priorExposureAdr: null,
   concomCanExplain: null,
   nonDrugExplain: null,

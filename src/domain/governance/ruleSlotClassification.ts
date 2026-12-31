@@ -9,9 +9,10 @@ const TONE_ANY_RE = /(?:존댓말|정중|높임|습니다체|합니다체|해요
 const LAYOUT_PROSE_RE = /(?:줄글|문단형?|문단(?:식|으로|로)?|서술형|산문|prose)/i;
 const LAYOUT_LIST_RE = /(?:개조식|불릿|목록|글머리|줄\s*바꿈|줄바꿈|리스트|timeline|시간순)/i;
 const LAYOUT_ANY_RE = /(?:줄글|문단형?|문단(?:식|으로|로)?|서술형|산문|prose|개조식|불릿|목록|글머리|줄\s*바꿈|줄바꿈|리스트|timeline|시간순)/i;
-const TARGET_RE = /(?:검토\s*의견|의견|상세\s*내용|본문|초안|detail|opinion)/gi;
+export const TARGET_RE = /(?:검토\s*의견|의견|상세\s*내용|본문|초안|detail|opinion)/gi;
 const TARGET_DETAIL_RE = /(?:상세|본문|초안|detail)/i;
-const CLAUSE_SPLIT_RE = /(?:[.;\n]+|,\s*|\s+(?:그리고|및|또는)\s+|(?:하고|쓰고|이며|이고|하되|이되|하며)\s+)/;
+export const RULE_CLAUSE_SPLIT_RE = /(?:[.;\n]+|,\s*|\s+(?:그리고|및|또는)\s+|(?:하고|쓰고|이며|이고|하되|이되|하며)\s+)/;
+const CLAUSE_SPLIT_RE = RULE_CLAUSE_SPLIT_RE;
 
 const ENGLISH_LANGUAGE_RE = /(?:영어로|영문으로|in\s+english)/gi;
 const KOREAN_LANGUAGE_RE = /(?:한국어로|국문으로|한글로|in\s+korean)/gi;

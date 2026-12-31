@@ -71,3 +71,20 @@ PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴�
 - **사후 검증 오프셋 보정**: `opinionSyncVerify.ts`의 `mapEditRange`가 길이 증가·감소·동일·복수 편집 및 정렬된 `edits` 배열에서 편집 후 정확한 `[start, end)`를 계산해 독립 재파싱·바이트 보존·멱등성을 검증한다. 실패 시 원문을 유지한다.
 - **불필요 코드 정리**: 자연어 블랙리스트·임의 명사구 허용 규칙·중복 재수출·비등급 괄호 점수 교체 분기·미사용 필드(`scoreStart`·`scoreEnd`·`gradeStart`·`gradeEnd`·`rawStart`·`rawEnd`·`isGradeLabel` 등)·미사용 래퍼를 제거했다.
 - **유지한 경계 및 향후 재검토**: 기본 AI 프롬프트·사용자 기본값·저장 형식·평가기 전용 코드는 변경하지 않았다. 모델 구성과 평가 방법은 향후 사용자 결정과 실측 근거(예: AI가 구조화된 결론 위치를 직접 반환하는 설계)에 따라 재검토한다.
+
+### 0.1.46 최종 제품 안정화 (PR #252 · 답변 상충 노출/정정 · K2/N3/N8 3채널 분리)
+
+- **기준 PR**: `#252` (`feat/adr-0146-review-integrity`, base `main`, 이전 HEAD `3b459f86`)
+- **확정한 동작과 확인할 코드**:
+  1. K2/N3/N8 3채널 분리(`src/domain/dechallengeFacts.ts`, `src/domain/temporalFacts.ts`, `src/services/tauri/clinical.ts`, `src-tauri/src/clinical/causality.rs` `Option<Option<bool>>`), `outcome` 단독 호전 추정 제거, `S4` 제거 및 `S3` 비중단 특이 길항제 오탐 방지(`src/domain/gradeRecheckSignals.ts`).
+  2. N3/N8 독립 근거 보존 + 평가자 답변 상충 노출·1클릭 정정(`src/domain/clinicalFactAuthority.ts` `resolveChecklistAnswerConflicts`, `src/workspace/pairScale.ts`, `src/workspace/pairEvaluation.ts`, `src/components/rightpanel/VerificationSummaryCard.tsx`, `src/components/PairEvalListItem.tsx`, `src/components/PairEvalDetail.tsx`, `src/components/modals/EvaluationModal.tsx`).
+  3. 평가창 대표 쌍 체크리스트 동기화(`src/workspace/whoChoice.ts`) 및 인과성 영향 답변·평가창 수정 시 즉시 결정론적 재계산(`src/workspace/useClarificationAnswerActions.ts`, `src/App.tsx`).
+  4. 모호한 답변 강제 귀속 차단(`src/workspace/clarificationApply.ts`, `src/workspace/reviewSnapshot.ts`), 장문 Step A 자유 지시 원문 전달·확정 답변 Step C 전달·`pathBCases` 리뷰 격리(`src/domain/governance/presentationScope.ts`, `src/workspace/ai/longEmrPipeline.ts`, `src/workspace/ai/decomposedReviewExecution.ts`, `src/utils/chatPrompt.ts`), `canAutoReplaceDetail()`/`decideDetailDistillAction()` 상세내용 보호(`src/utils/detailDistill.ts`, `src/workspace/reviewResult.ts`, `src/workspace/ai/useReviewWorkflow.ts`).
+  5. 정리한 미사용 export: `src/domain/governance/ruleConflicts.ts` `PREFERENCE_CONTEXT_RE`, `src/domain/governance/ruleShadowing.ts` `hasExtraInstruction`.
+- **실행한 검증과 결과**:
+  - `npm run verify -- quick review` (49/49, 940/940), `quick writing` (4/4, 55/55), `frontend` (277/277, 3,858/3,858 + ESLint/tsc/file-size/Knip/quality/Vite build), `node --test scripts/quality-check.mjs` (49/49), `node scripts/check-docs.mjs` PASS.
+  - `npm run verify -- ui`: 43/44 병렬 + `chatRuleCommands.spec.ts:162` 단독(`--workers=1`, 24.5s) PASS.
+  - `npm run verify -- rust`: 단위 222/222(2 ignored), 통합 `causality_state_space` 5/5, Clippy `-D warnings` PASS.
+  - JetBrains MCP `get_file_problems`: 수정 제품 파일 11개 ERROR 0건.
+  - 개발용 Tauri WebView2 + 격리 SQLite: UI 실제 클릭·상충 노출·정정·K3 수정·재계산·저장·재시작·재열기 5개 대조군 및 PHI 확인 모달(`confirmPhiBeforeSend: true`) 검증 통과. 클라우드 3모델(`gemma4:31b-cloud` 단문, `gpt-oss:20b-cloud` 단문, `deepseek-v4.1-flash:1214-cloud` 장문 분해 `map`/`extract`/`opinion`) 각 1회 첫 시도 성공·`phiMasked: true`·`pathBCases` 격리·SQLite 재열기 일치 확인(단, 모델 자체의 감량/중단 N3=1 오답은 N3 문구 실험 C 미포함 범위로 기록).
+- **미검증 항목**: `origin/gh-pages:index.html`은 `v0.1.45` 기준이며 병합·릴리스 전까지 게시 보류(K2/N3/N8 분리·상충 1클릭 정정·Step A 자유 지시 보존·상세내용 보호 반영 예정). 수동 서명 Windows 설치본 업그레이드 검증은 별도 릴리스 단계에서 확인(CI 설치본 결과는 PR #252 체크에서 확인).

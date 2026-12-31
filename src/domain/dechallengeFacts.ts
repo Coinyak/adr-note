@@ -1,10 +1,11 @@
+import { drugMentionedInClause } from '../utils/drugNameMatch';
 import { isKeptValue } from '../utils/kaersValues';
 import { CLAUSE_SPLIT_RE } from './evalContext';
 import { clauseMentionsTerm } from './severityInference';
 
 export const CONTRAST_SPLIT_RE = /(?:,\s*|으나|지만|는데|반면|\b(?:while|but|although|however)\b)/i;
 
-const DECHALLENGE_STOP_RE = /(?:중단|중지|감량)\s*후(?:에도)?/;
+const DECHALLENGE_STOP_RE = /(중단|중지|감량)\s*후(?:에도)?/;
 const DECHALLENGE_POS_RE = /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)/;
 const DECHALLENGE_NEG_RE =
   /(?:미호전|호전\s*(?:없|되지\s*않|안\s*됨|안됨)|회복\s*(?:없|되지\s*않)|변화\s*없|개선\s*(?:없|근거\s*없)|지속|악화|심화)/;
@@ -31,10 +32,6 @@ const DECHALLENGE_POS_NEGATED_RE =
 const DECHALLENGE_HEDGED_RE =
   /(?:추정|추측|가능성|사료|생각|의심|여겨|불확실|불분명|미상|불명|모름|미확인|확인되지|기록\s*없|언급\s*없|여부)/;
 const DECHALLENGE_TRANSIENT_RE = /일시(?:적)?/;
-const DECHALLENGE_NO_RECORD_RE =
-  /(?:호전|회복)\s*(?:여부\s*(?:미상|불명|모름|미확인)|기록\s*없|언급\s*없|정보\s*없)|경과\s*(?:미상|불명|모름|기록\s*없)/;
-const PRE_STOP_RESOLUTION_RE =
-  /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)[^.\n]{0,20}(?:다음\s*날|이튿날|\d+\s*(?:분|시간|일|주)\s*(?:후|뒤)|직후|이후|후에?|전(?:에)?)[^.\n]{0,20}(?:약제|약물|투약|투여)?\s*(?:중단|중지|감량)|(?:중단|중지|감량)\s*전[^.\n]{0,20}(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)/;
 const PREDICATE_ANCHOR_RE =
   /(?<!미|비|불)(?:호전|회복|소실|완화|정상화|감소)|미호전|미회복|변화\s*없|개선|지속|악화|심화|경과|여부/;
 const DURATION_PREFIX_RE =
@@ -58,6 +55,56 @@ function classifySubject(
   return clauseMentionsTerm(clean, targetTerm) ? 'match' : 'other';
 }
 
+/** 복수 약물 사례에서 중단/감량 절의 주체를 현재 대상 약물과 타 약물로 구분하기 위한 범위. */
+export interface DechallengeDrugScope {
+  targetDrug?: string;
+  otherDrugs?: readonly string[];
+  allowGenericDrug?: boolean;
+}
+
+export function buildDechallengeDrugScope(
+  suspectRows: readonly { drug: string; action: string }[],
+  concomRows: readonly { drug: string }[],
+  detail: string,
+  targetDrug: string | undefined,
+  isPlaceholder: (value: string) => boolean,
+  hasStoppedFor: (action: string | undefined, text: string) => boolean,
+): DechallengeDrugScope {
+  const realSuspects = suspectRows.filter((row) => !isPlaceholder(row.drug));
+  const stoppedCount = new Set(
+    realSuspects
+      .filter((row) => hasStoppedFor(row.action, detail))
+      .map((row) => row.drug.trim().toLowerCase()),
+  ).size;
+  const targetKey = (targetDrug || '').trim().toLowerCase();
+  const otherDrugs = Array.from(
+    new Set(
+      [...realSuspects.map((r) => r.drug), ...concomRows.map((r) => r.drug)]
+        .map((d) => d.trim())
+        .filter((d) => d && !isPlaceholder(d) && (!targetKey || d.toLowerCase() !== targetKey)),
+    ),
+  );
+  return { targetDrug, otherDrugs, allowGenericDrug: stoppedCount <= 1 };
+}
+
+export function aggregateDechallengeStates(states: readonly (boolean | null)[]): boolean | null {
+  if (states.some((state) => state === true)) return true;
+  if (states.length > 0 && states.every((state) => state === false)) return false;
+  return null;
+}
+
+function classifyDrugClause(
+  beforeStop: string,
+  drugScope?: DechallengeDrugScope,
+): 'match' | 'other' | 'ambiguous' {
+  if (!drugScope) return 'match';
+  const allowGeneric = drugScope.allowGenericDrug !== false;
+  const hit = drugMentionedInClause(beforeStop, drugScope.targetDrug, drugScope.otherDrugs);
+  if (hit === 'match') return 'match';
+  if (hit === 'other') return 'other';
+  return allowGeneric ? 'match' : 'ambiguous';
+}
+
 /** 이상반응 표의 결과 문자열을 호전/회복(true), 미회복/지속/악화(false), 미상/빈값(null)으로 해석한다. */
 export function parseOutcomeState(outcome?: string): boolean | null {
   const o = (outcome || '').trim();
@@ -70,33 +117,111 @@ export function parseOutcomeState(outcome?: string): boolean | null {
 }
 
 /**
- * 중단/감량 여부와 완전 회복 결과·본문 경과를 분리해
- * 임상적 호전 확인(true), 호전 없음 확인(false), 미상/추정/해당 없음(null) 3상태로 도출한다.
- * `targetTerm`이 주어지면 다른 증상이 주어로 명시된 절은 제외하고,
- * 복수 ADR(`allowGenericSubject=false`)의 일반·생략 주어 절은 명시 개별 근거가 없으면 `null`로 보류한다.
+ * 감량·중단 근거를 처치 유형별로 분리한 3상태 결과.
+ * - `anyDechallengeImproved`: 한국형 2번("감량 또는 중단") 및 WHO-UMC 감량/중단 근거
+ * - `discontinuationImproved`: Naranjo 3번("중단/길항제") 근거 (감량 단독 호전은 null)
+ * - `doseReductionImproved`: Naranjo 8번("용량 변화") 근거
  */
-export function deriveDechallengeImproved(
+export interface DechallengeEvidence {
+  anyDechallengeImproved: boolean | null;
+  discontinuationImproved: boolean | null;
+  doseReductionImproved: boolean | null;
+}
+
+const EMPTY_DECHALLENGE_EVIDENCE: DechallengeEvidence = {
+  anyDechallengeImproved: null,
+  discontinuationImproved: null,
+  doseReductionImproved: null,
+};
+
+interface ChannelState {
+  improved: boolean;
+  notImproved: boolean;
+  notImprovedIndex: number;
+  hedged: boolean;
+}
+
+interface DechallengeSegment {
+  text: string;
+  /** 세그먼트 바로 뒤가 빈 줄·마침표·세미콜론이 아닌 단일 개행인지 표시한다. */
+  softBreakAfter: boolean;
+}
+
+function splitDechallengeSegments(detailText: string): DechallengeSegment[] {
+  if (!detailText) return [];
+  const rawClauses: DechallengeSegment[] = [];
+  const globalClause = new RegExp(CLAUSE_SPLIT_RE.source, CLAUSE_SPLIT_RE.flags.includes('g') ? CLAUSE_SPLIT_RE.flags : `${CLAUSE_SPLIT_RE.flags}g`);
+  let cursor = 0;
+  for (const match of detailText.matchAll(globalClause)) {
+    const idx = match.index ?? 0;
+    const sep = match[0];
+    const part = detailText.slice(cursor, idx).trim();
+    const isSingleNewline = sep === '\n' || sep === '\r\n' || sep === '\r';
+    if (part) {
+      rawClauses.push({ text: part, softBreakAfter: isSingleNewline });
+    } else if (rawClauses.length > 0) {
+      // 공백만 있는 빈 줄이 지나가면 직전 세그먼트의 소프트 개행을 끊는다.
+      rawClauses[rawClauses.length - 1].softBreakAfter = false;
+    }
+    cursor = idx + sep.length;
+  }
+  const tail = detailText.slice(cursor).trim();
+  if (tail) rawClauses.push({ text: tail, softBreakAfter: false });
+
+  const out: DechallengeSegment[] = [];
+  for (const clause of rawClauses) {
+    const parts = clause.text.split(CONTRAST_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+    parts.forEach((text, i) => {
+      out.push({ text, softBreakAfter: i === parts.length - 1 ? clause.softBreakAfter : false });
+    });
+  }
+  return out;
+}
+
+function finalizeChannel(
+  ch: ChannelState,
+  segments: readonly DechallengeSegment[],
+  evaluateClause: (predicate: string, beforeStop: string) => {
+    subjectKind: 'match' | 'ambiguous_generic' | 'other';
+    hedged: boolean;
+    transient: boolean;
+    hasNeg: boolean;
+    hasPos: boolean;
+    confirmedNeg: boolean;
+  } | null,
+  outcomeState: boolean | null,
+): boolean | null {
+  if (ch.notImproved && ch.notImprovedIndex >= 0) {
+    const hasLaterConflict = segments.slice(ch.notImprovedIndex + 1).some((later) => {
+      const ev = evaluateClause(later.text, '');
+      return Boolean(ev && ev.subjectKind === 'match' && !ev.hedged && !ev.transient && ev.hasPos && !ev.hasNeg);
+    });
+    if (hasLaterConflict) return null;
+  }
+  if (ch.improved && ch.notImproved) return null;
+  if (ch.hedged) return null;
+  if (ch.improved) return true;
+  if (ch.notImproved) return outcomeState === true ? null : false;
+  return null;
+}
+
+/**
+ * 중단·감량 절을 유형별로 분리해 한국형 2번(`anyDechallengeImproved`),
+ * Naranjo 3번(`discontinuationImproved`), Naranjo 8번(`doseReductionImproved`) 근거를 독립 계산한다.
+ * 표의 최종 결과(`outcome`)만으로는 호전을 확정하지 않고 충돌 확인에만 사용한다.
+ */
+export function deriveDechallengeEvidence(
   hasStopped: boolean,
   outcome?: string,
   detail?: string,
   targetTerm?: string,
   allowGenericSubject = true,
-): boolean | null {
-  if (!hasStopped) return null;
+  drugScope?: DechallengeDrugScope,
+  action?: string,
+): DechallengeEvidence {
+  if (!hasStopped) return { ...EMPTY_DECHALLENGE_EVIDENCE };
   const detailText = (detail || '').trim();
-  const segments = detailText
-    ? detailText
-        .split(CLAUSE_SPLIT_RE)
-        .flatMap((clause) => clause.split(CONTRAST_SPLIT_RE))
-        .map((segment) => segment.trim())
-        .filter(Boolean)
-    : [];
-  let postStopImproved = false;
-  let postStopNotImproved = false;
-  let notImprovedIndex = -1;
-  let postStopHedged = false;
-  let hasAmbiguousGeneric = false;
-  let preStopResolved = false;
+  const segments = splitDechallengeSegments(detailText);
   const maskTargetTerm = (text: string): string => {
     const term = (targetTerm || '').trim();
     if (!term) return text;
@@ -104,7 +229,6 @@ export function deriveDechallengeImproved(
     return text.replace(new RegExp(escaped, 'gi'), (m) => ' '.repeat(m.length));
   };
   const evaluateClause = (predicate: string, beforeStop: string) => {
-    // 위치 보존 마스킹으로 대상 용어('혈소판 감소' 등)가 극성·anchor 위치를 왜곡하지 않게 한다.
     const maskedPredicate = maskTargetTerm(predicate);
     const anchor = PREDICATE_ANCHOR_RE.exec(maskedPredicate);
     if (!anchor) return null;
@@ -127,53 +251,90 @@ export function deriveDechallengeImproved(
     const confirmedNeg = hasNeg && !hasPos && isConfirmedNegTail(maskedPredicate.slice(anchor.index).trim());
     return { subjectKind, hedged, transient, hasNeg, hasPos, confirmedNeg };
   };
-  for (let i = 0; i < segments.length; i += 1) {
-    const segment = segments[i];
-    const stopMatch = DECHALLENGE_STOP_RE.exec(segment);
-    if (stopMatch) {
-      const ev = evaluateClause(
-        segment.slice(stopMatch.index + stopMatch[0].length).trim(),
-        segment.slice(0, stopMatch.index).trim(),
-      );
-      if (!ev || ev.subjectKind === 'other') continue;
-      if (ev.subjectKind === 'ambiguous_generic') {
-        if (ev.hedged || ev.hasPos || ev.hasNeg) hasAmbiguousGeneric = true;
-        continue;
-      }
-      if (ev.hedged) {
-        if (ev.hasPos || ev.hasNeg) postStopHedged = true;
-      } else if (ev.hasPos && !ev.hasNeg) {
-        if (!ev.transient) postStopImproved = true;
-      } else if (ev.confirmedNeg) {
-        postStopNotImproved = true;
-        notImprovedIndex = i;
-      } else if (ev.hasNeg) {
-        postStopHedged = true;
-      }
-    } else if (PRE_STOP_RESOLUTION_RE.test(segment)) {
-      const preMatch = PRE_STOP_RESOLUTION_RE.exec(segment);
-      const subjectKind = preMatch
-        ? classifySubject(segment.slice(0, preMatch.index), targetTerm, allowGenericSubject)
-        : 'match';
-      if (subjectKind === 'match') preStopResolved = true;
+  const disc: ChannelState = { improved: false, notImproved: false, notImprovedIndex: -1, hedged: false };
+  const red: ChannelState = { improved: false, notImproved: false, notImprovedIndex: -1, hedged: false };
+  const record = (ch: ChannelState, idx: number, ev: NonNullable<ReturnType<typeof evaluateClause>>) => {
+    if (ev.hedged) {
+      if (ev.hasPos || ev.hasNeg) ch.hedged = true;
+    } else if (ev.hasPos && !ev.hasNeg) {
+      if (!ev.transient) ch.improved = true;
+    } else if (ev.confirmedNeg) {
+      ch.notImproved = true;
+      ch.notImprovedIndex = idx;
+    } else if (ev.hasNeg) {
+      ch.hedged = true;
     }
-  }
-  // 지속 뒤 같은 대상의 후속 호전 단서가 있으면 true로 승격하지 않고 충돌 보류(null)만 적용한다.
-  if (postStopNotImproved && notImprovedIndex >= 0) {
-    const hasLaterConflict = segments.slice(notImprovedIndex + 1).some((later) => {
-      const ev = evaluateClause(later, '');
-      return Boolean(ev && ev.subjectKind === 'match' && !ev.hedged && !ev.transient && ev.hasPos && !ev.hasNeg);
-    });
-    if (hasLaterConflict) return null;
+  };
+  for (let i = 0; i < segments.length; i += 1) {
+    const { text: segment, softBreakAfter } = segments[i];
+    let combined = segment;
+    let combinedEnd = i;
+    let stopMatch = DECHALLENGE_STOP_RE.exec(combined);
+    // '중단\n후 발진 호전'처럼 중단과 후 사이가 단일 개행으로만 끊긴 경우 다음 1줄만 확인한다.
+    if (!stopMatch && softBreakAfter && i + 1 < segments.length) {
+      const next = segments[i + 1].text;
+      if (classifyDrugClause(next, drugScope) !== 'other') {
+        const joined = `${segment} ${next}`;
+        const joinedMatch = DECHALLENGE_STOP_RE.exec(joined);
+        if (joinedMatch && joinedMatch.index < segment.length + 1 && joinedMatch.index + joinedMatch[0].length > segment.length) {
+          combined = joined;
+          combinedEnd = i + 1;
+          stopMatch = joinedMatch;
+        }
+      }
+    }
+    if (!stopMatch) continue;
+    const beforeStop = combined.slice(0, stopMatch.index).trim();
+    if (classifyDrugClause(beforeStop, drugScope) !== 'match') continue;
+    let predicate = combined.slice(stopMatch.index + stopMatch[0].length).trim();
+    let lookahead = combinedEnd;
+    // '중단 후\n발진 호전' · '중단 후 발진\n호전'처럼 단일 개행으로 이어진 1문장 연속부만 합친다.
+    while (!PREDICATE_ANCHOR_RE.test(predicate) && segments[lookahead].softBreakAfter && lookahead + 1 < segments.length) {
+      const next = segments[lookahead + 1].text;
+      if (DECHALLENGE_STOP_RE.test(next) || classifyDrugClause(next, drugScope) === 'other') break;
+      predicate = predicate ? `${predicate} ${next}` : next;
+      lookahead += 1;
+    }
+    const ev = evaluateClause(predicate, beforeStop);
+    if (!ev || ev.subjectKind === 'other' || ev.subjectKind === 'ambiguous_generic') continue;
+    const isReduction = stopMatch[1] === '감량';
+    record(isReduction ? red : disc, lookahead, ev);
   }
   const outcomeState = parseOutcomeState(outcome);
-  if (postStopImproved && postStopNotImproved) return null;
-  if (postStopImproved) return true;
-  if (postStopHedged) return null;
-  // 본문의 무호전 단서가 같은 행의 명확한 회복 결과와 충돌하면 자동 강등·승격 모두 하지 않는다.
-  if (postStopNotImproved) return outcomeState === true ? null : false;
-  if (preStopResolved) return null;
-  if (hasAmbiguousGeneric) return null;
-  if (detailText && DECHALLENGE_NO_RECORD_RE.test(detailText)) return null;
-  return outcomeState;
+  const discState = (action || '').trim() === '용량감소'
+    ? null
+    : finalizeChannel(disc, segments, evaluateClause, outcomeState);
+  const redState = finalizeChannel(red, segments, evaluateClause, outcomeState);
+  // 완전 중단 결과가 확정되면 그 결과를 우선하되, 감량 호전과 완전 중단 미호전 충돌은 보류한다.
+  // 동일 유형 내 미상/충돌은 그 채널만 보류하고, 유효한 다른 처치 유형(예: 감량 후 호전)은 보존한다.
+  const anyState = discState === true
+    ? true
+    : discState === false
+      ? (redState === true || red.hedged ? null : false)
+      : redState === true
+        ? true
+        : redState === false
+          ? (disc.hedged ? null : false)
+          : null;
+  return {
+    anyDechallengeImproved: anyState,
+    discontinuationImproved: discState,
+    doseReductionImproved: redState === true ? true : null,
+  };
+}
+
+/**
+ * 중단/감량 후 호전 여부(한국형 2번 기준) 3상태를 반환한다.
+ * `deriveDechallengeEvidence`의 `anyDechallengeImproved`를 재사용한다.
+ */
+export function deriveDechallengeImproved(
+  hasStopped: boolean,
+  outcome?: string,
+  detail?: string,
+  targetTerm?: string,
+  allowGenericSubject = true,
+  drugScope?: DechallengeDrugScope,
+): boolean | null {
+  return deriveDechallengeEvidence(hasStopped, outcome, detail, targetTerm, allowGenericSubject, drugScope)
+    .anyDechallengeImproved;
 }

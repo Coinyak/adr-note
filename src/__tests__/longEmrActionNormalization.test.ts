@@ -83,10 +83,14 @@ describe('장문 Step A 조치 정규화 및 불필요한 재확인 방지 (Part
     expect(stages).not.toContain('recheck');
   });
 
-  test('대조군: "투여중지" 표기가 정상이어도 문항 불일치(kor2 +3, nar3 0)는 S4 재확인이 실행된다', async () => {
-    const { out, stages } = await runLongActionNormCase('투여중지', 3, 0);
-    expect(out.rows.suspectRows[0].action).toBe('투여중지');
-    expect(stages).toContain('recheck');
+  test('대조군: "투여중지" 표기가 정상일 때 정당한 척도 차이(kor2 +3, nar3 0)는 재확인하지 않고, S1(kor2 0, nar3 0)은 재확인한다', async () => {
+    const { out: diffOut, stages: diffStages } = await runLongActionNormCase('투여중지', 3, 0);
+    expect(diffOut.rows.suspectRows[0].action).toBe('투여중지');
+    expect(diffStages).not.toContain('recheck');
+
+    const { out: s1Out, stages: s1Stages } = await runLongActionNormCase('투여중지', 0, 0);
+    expect(s1Out.rows.suspectRows[0].action).toBe('투여중지');
+    expect(s1Stages).toContain('recheck');
   });
 
   test('단문과 장문의 동일 입력("중단", "감량", "유지", "외래 추시 후 결정")은 동일한 조치 값과 재확인 결과를 낸다', () => {

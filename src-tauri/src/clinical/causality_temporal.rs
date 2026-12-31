@@ -159,6 +159,7 @@ mod tests {
         ClinicalFacts {
             temporal_ok: None,
             dechallenge_improved: Some(true),
+            discontinuation_improved: None,
             prior_exposure_adr: None,
             concom_can_explain: None,
             non_drug_explain: None,

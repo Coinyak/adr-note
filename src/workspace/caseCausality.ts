@@ -229,9 +229,12 @@ export async function applyCaseCausalityFromFacts(
   }
   if (opts?.onProgress) {
     const describe = (value: boolean | null) => (value === null ? '미상' : value ? '있음' : '없음');
+    const dechLabel = facts.discontinuationImproved !== true && facts.doseDependent === true
+      ? '감량 후 호전'
+      : '감량·중단 후 호전';
     const checks = [
       `시간관계 ${describe(facts.temporalOk)}`,
-      `중단 후 호전 ${describe(facts.dechallengeImproved)}`,
+      `${dechLabel} ${describe(facts.dechallengeImproved)}`,
       `대체 원인 ${describe(facts.nonDrugExplain)}`,
     ];
     opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);

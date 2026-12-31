@@ -133,7 +133,19 @@ export async function decomposedReviewCall(
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,
       confirmedAnswers: opts.confirmedAnswers
-        .map((item) => [item.question, item.selectedOption ?? item.selectedOptions?.join(', ')].filter(Boolean).join(': '))
+        .filter((item) => (
+          (item.status === 'answered' && Boolean(item.selectedOption || item.selectedOptions?.length))
+          || item.status === 'unknown'
+          || item.status === 'not_applicable'
+        ))
+        .map((item) => {
+          const answer = item.status === 'unknown'
+            ? '모름'
+            : item.status === 'not_applicable'
+              ? item.selectedOption || '해당 없음'
+              : item.selectedOption ?? item.selectedOptions?.join(', ');
+          return [item.question, answer].filter(Boolean).join(': ');
+        })
         .join('\n') || undefined,
       reviewInstruction: opts.userPrompt,
       skipLiterature: opts.skipLiterature,

@@ -35,6 +35,9 @@ export const PairEvalListItem: React.FC<{
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
             )}
+            {pe.scaleConflict && (!gradeStatusLabel(pe) || pe.whoLocked || pe.scaleConflict !== pe.gradeConflict) && (
+              <span className="pair-grade-chip note" title={pe.scaleConflict}>척도 확인</span>
+            )}
           </span>
         </span>
         <span className="pair-eval-chevron" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>

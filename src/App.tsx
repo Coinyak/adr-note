@@ -1,6 +1,4 @@
-import { isClarificationJudgmentRequest } from './domain/chatActions';
-import { applyClarificationPreview } from './workspace/clarificationApply';
-import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
+import { normalizeClarificationQuestions } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { appliedClarificationAnswerIds } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
@@ -15,7 +13,8 @@ import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
 import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts, type ApplyCaseCausalityOptions } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
-import { applyEvalSummaryPatch, choosePairWho } from './workspace/whoChoice';
+import { choosePairWho } from './workspace/whoChoice';
+import { useClarificationAnswerActions } from './workspace/useClarificationAnswerActions';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -48,8 +47,6 @@ import type {
   AdrCase,
   ChatFieldJump,
   ChatScope,
-  EditQuestionItem,
-  EditQuestionOption,
   EvalTab,
   LiteratureItem,
   PolicyMode,
@@ -572,62 +569,6 @@ export const App: React.FC = () => {
     curCase, curStep, activeThreadId, curCaseIdRef, lastAppliedChange,
   });
 
-  const handleAnswerEditQuestion = (
-    questionId: string,
-    rawAnswer: string,
-    option?: EditQuestionOption,
-    source: EditQuestionItem['answerSource'] = 'user',
-    quote?: string,
-    selectedOptions?: string[]
-  ) => {
-    const answerValue = rawAnswer;
-    if (!answerValue.trim()) return;
-    if (!option && source === 'user' && isClarificationJudgmentRequest(answerValue)) {
-      const current = getCaseById(curCase.id) || curCase;
-      const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
-        .find(item => item.id === questionId);
-      if (!question) return;
-      setChatOpen(true); setChatScope('ask');
-      void handleSendChat(
-        `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
-        [], [], [], { choiceId: 'summary', clarificationJudgment: true },
-      );
-      return;
-    }
-    if (option?.focusTargetAriaLabel) {
-      handleJumpToField({ label: option.label, targetAriaLabel: option.focusTargetAriaLabel });
-      return;
-    }
-    updateCurCase((p) => {
-      const baseItems = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
-      const answered = option?.resolution === 'unknown'
-        ? markClarificationUnknown(baseItems, questionId, option.label)
-        : option?.resolution === 'not_applicable'
-          ? markClarificationNotApplicable(baseItems, questionId, option.label)
-          : setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
-      return { ...p, editQuestionItems: answered.map(item => item.id === questionId
-        ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
-        : item) };
-    }, true);
-    showToast('확인한 답변을 저장했습니다.');
-  };
-
-  const handleApplyAnswer = (id: string) => {
-    const current = getCaseById(curCase.id) || curCase;
-    const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions).find(item => item.id === id);
-    const selected = question?.options.filter(item => item.value === question.selectedOption) || [];
-    const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
-    const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
-    if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return false; }
-    createCheckpoint(current.id, 'ai_detail_apply', '확인 질문 변경 적용 전');
-    updateCurCase(p => {
-    const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
-    const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
-    return q?.status === 'answered' && matching.length === 1 && JSON.stringify(matching[0]) === JSON.stringify(option) ? applyClarificationPreview(p, preview) : p;
-    }, true, id);
-    return true;
-  };
-
   const handleRerunEditWithAnswers = () => {
     const snap = getCaseById(curCase.id) || curCase;
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
@@ -727,6 +668,26 @@ export const App: React.FC = () => {
       target.focus();
     }
   };
+
+  const {
+    handleAnswerEditQuestion,
+    handleApplyAnswer,
+    handleUpdateEvalSummary,
+  } = useClarificationAnswerActions({
+    curCase,
+    policy,
+    evaluationWorkSeq,
+    getCaseById,
+    updateCaseById,
+    updateCurCase,
+    createCheckpoint,
+    applyCaseCausalityFromFacts,
+    setChatOpen,
+    setChatScope,
+    handleSendChat,
+    handleJumpToField,
+    showToast,
+  });
 
   const handleApplyFix = (id: string) => {
     const curFx = curCase.fixes.find((x) => x.id === id);
@@ -1289,10 +1250,7 @@ export const App: React.FC = () => {
           navigator.clipboard?.writeText(txt).catch(() => {});
           showToast(msg);
         }}
-        onUpdateEvalSummary={(patch, silent) => {
-          updateCurCase((p) => applyEvalSummaryPatch(p, patch), !silent);
-          if (!silent) showToast('인과성 · 중증도 판정을 반영했습니다.');
-        }}
+        onUpdateEvalSummary={handleUpdateEvalSummary}
         onToast={showToast}
         onOpenPhiPreview={() => setPhiPreviewOpen(true)}
         uiSettings={uiSettings}

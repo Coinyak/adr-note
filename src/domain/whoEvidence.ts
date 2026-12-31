@@ -94,7 +94,8 @@ function sourceKorItemsBySlot(curCase: AdrCase): Map<number, CausalityChecklistI
     if (!rep || !pairMatchesCurrentTable(curCase, rep)) return bySlot;
     if (rep.aiKorItems?.length) {
       applyAiItems(bySlot, rep.aiKorItems);
-    } else if (rep.source === 'ai' && rep.korItems?.length) {
+    }
+    if (rep.source === 'ai' && rep.korItems?.length) {
       applyAiItems(bySlot, rep.korItems);
     }
     applyLockedItems(bySlot, rep.korItems);

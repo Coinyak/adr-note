@@ -21,7 +21,14 @@ import {
 } from './temporalCompare';
 import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
-import { CONTRAST_SPLIT_RE, deriveDechallengeImproved } from './dechallengeFacts';
+import {
+  aggregateDechallengeStates,
+  buildDechallengeDrugScope as buildScopeFromRows,
+  CONTRAST_SPLIT_RE,
+  deriveDechallengeEvidence,
+  type DechallengeDrugScope,
+} from './dechallengeFacts';
+import { drugMentionedInClause } from '../utils/drugNameMatch';
 import { isKeptValue, saeKind, seriousText } from '../utils/kaersValues';
 
 export { deriveDechallengeImproved } from './dechallengeFacts';
@@ -99,6 +106,8 @@ export function cleanDateValue(value?: string): string {
   return !trimmed || isDatePlaceholderValue(trimmed) ? '' : trimmed;
 }
 
+export const STOP_ACTION_TOKEN_RE = /(중단|중지|감량)/g;
+
 const STOP_NEGATED_TAIL_RE =
   /^\s*(?:(?:이나|나|또는|및|,)\s*(?:중단|중지|감량)\s*)*(?:[을를은는이가도]\s*)?(?:(?:아직|더\s*이상|따로|별도로|임의로)\s*)?(?:(?:필요|불필요)(?:하지\s*않|치\s*않|없|함|하다)?|(?:시행|진행|고려|결정|계획)(?:하지\s*않|하지\s*못|안\s*(?:함|했|됨)|되지\s*않|않|없|예정|보류|취소)|하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했)|불가|하지\s*마)/;
 
@@ -108,7 +117,7 @@ function detailIndicatesStop(detail: string): boolean {
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) =>
-      [...clause.matchAll(/(?:중단|중지|감량)/g)]
+      [...clause.matchAll(STOP_ACTION_TOKEN_RE)]
         .some((match) => !STOP_NEGATED_TAIL_RE.test(clause.slice((match.index ?? 0) + match[0].length))),
     );
 }
@@ -268,18 +277,6 @@ const NON_DRUG_IMPLY_RE =
 const NON_PERFORMED_EXAM_RE =
   /(?:미시행|시행\s*(?:안|하지\s*않|전|예정|계획|고려|필요|권고|보류|취소|거부)|검사\s*(?:예정|계획|고려|필요|권고|보류|취소|거부|없|미시행|생략)|촬영\s*(?:예정|계획|고려|필요|안|미시행|생략)|측정\s*(?:안|하지\s*않|예정|필요|미시행)|(?:예정|계획|생략|불필요|거부|취소)(?:\s*(?:임|이다|됨|함))?$|not\s+(?:performed|done|obtained|checked)|(?:planned|scheduled)\b)/i;
 
-function extractDistinctiveTokens(label?: string): string[] {
-  return (label || '')
-    .split(/[\s,;/·()[\]+-]+/)
-    .map((token) => token.trim().toLowerCase())
-    .filter(
-      (token) =>
-        token.length >= 2 &&
-        !/^\d+(?:\.\d+)?(?:mg|g|mcg|ug|ml|l|u|iu|t|정|주|cap|tab)?$/i.test(token) &&
-        !/^(?:iv|po|sc|im|prn|qd|bid|tid|qid|증상|이상반응|의심약)$/i.test(token),
-    );
-}
-
 export function selectPairScopedDetail(
   c: AdrCase,
   adrTerm?: string,
@@ -287,34 +284,44 @@ export function selectPairScopedDetail(
 ): string {
   const detail = (c.detail || '').trim();
   if (!detail || !adrTerm) return detail;
-  const currentTokens = Array.from(
-    new Set([...extractDistinctiveTokens(adrTerm), ...extractDistinctiveTokens(suspectDrug)]),
-  );
   const activeAdrs = c.adrRows.filter((row) => !isPlaceholderText(row.term));
   const activeSuspects = c.suspectRows.filter((row) => !isPlaceholderText(row.drug));
   if (activeAdrs.length <= 1 && activeSuspects.length <= 1) return detail;
 
-  const otherTokens = Array.from(
-    new Set([
-      ...activeAdrs
-        .filter((row) => row.term.trim() !== adrTerm.trim())
-        .flatMap((row) => extractDistinctiveTokens(row.term)),
-      ...activeSuspects
-        .filter((row) => row.drug.trim() !== (suspectDrug || '').trim())
-        .flatMap((row) => extractDistinctiveTokens(row.drug)),
-    ]),
-  ).filter((token) => !currentTokens.includes(token));
+  const otherAdrTerms = activeAdrs.filter((row) => row.term.trim() !== adrTerm.trim()).map((row) => row.term);
+  const otherDrugs = [...activeSuspects, ...c.concomRows]
+    .filter((row) => !isPlaceholderText(row.drug) && row.drug.trim() !== (suspectDrug || '').trim())
+    .map((row) => row.drug);
+  if (otherAdrTerms.length === 0 && otherDrugs.length === 0) return detail;
 
-  if (otherTokens.length === 0) return detail;
-
-  const clauses = detail.split(CLAUSE_SPLIT_RE).map((clause) => clause.trim()).filter(Boolean);
-  const scoped = clauses.filter((clause) => {
-    const lower = clause.toLowerCase();
-    const mentionsCurrent = currentTokens.some((token) => lower.includes(token));
-    const mentionsOther = otherTokens.some((token) => lower.includes(token));
-    return mentionsCurrent || !mentionsOther;
-  });
-  return scoped.join('. ');
+  const gClause = new RegExp(CLAUSE_SPLIT_RE.source, CLAUSE_SPLIT_RE.flags.includes('g') ? CLAUSE_SPLIT_RE.flags : `${CLAUSE_SPLIT_RE.flags}g`);
+  const kept: string[] = [];
+  let droppedSinceLast = false;
+  let cursor = 0;
+  const pushKept = (part: string, sep: string) => {
+    const trimmed = part.trim();
+    if (!trimmed) return;
+    const mentionsCurrentAdr = clauseMentionsTerm(trimmed, adrTerm);
+    const mentionsOtherAdr = otherAdrTerms.some((term) => clauseMentionsTerm(trimmed, term));
+    const drugHit = drugMentionedInClause(trimmed, suspectDrug, otherDrugs);
+    const keep = mentionsCurrentAdr || drugHit === 'match' || (!mentionsOtherAdr && drugHit !== 'other');
+    if (!keep) {
+      droppedSinceLast = true;
+      return;
+    }
+    if (droppedSinceLast && kept.length > 0 && !kept[kept.length - 1].endsWith('\n\n')) {
+      // 삭제된 행 너머의 앞뒤 줄이 단일 개행으로 이어지지 않도록 하드 단락 경계를 둔다.
+      kept[kept.length - 1] = kept[kept.length - 1].trimEnd() + '\n\n';
+    }
+    droppedSinceLast = false;
+    kept.push(trimmed + (sep === '.' ? '. ' : sep));
+  };
+  for (const m of detail.matchAll(gClause)) {
+    pushKept(detail.slice(cursor, m.index ?? 0), m[0]);
+    cursor = (m.index ?? 0) + m[0].length;
+  }
+  pushKept(detail.slice(cursor), '');
+  return kept.join('').trim();
 }
 
 function matchTriStateCause(detail: string, excludeRe: RegExp, implyRe: RegExp): boolean | null {
@@ -435,6 +442,14 @@ function hasDelayedAfterStop(detail: string): boolean {
   });
 }
 
+export function buildDechallengeDrugScope(
+  c: AdrCase,
+  targetDrug?: string,
+  detail?: string,
+): DechallengeDrugScope {
+  return buildScopeFromRows(c.suspectRows, c.concomRows, detail ?? c.detail, targetDrug, isPlaceholderText, deriveHasStopped);
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -445,17 +460,15 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const firstSuspect = realSuspects[0] || c.suspectRows[0];
   const hasStopped = deriveHasStopped(firstSuspect?.action, c.detail);
   const allowGenericSubject = new Set(realAdrs.map((a) => a.term.trim().toLowerCase())).size <= 1;
-  const dechallengeStates = realAdrs.map((a) =>
-    deriveDechallengeImproved(hasStopped, a.outcome, c.detail, a.term, allowGenericSubject),
-  );
-  const dechallengeImproved =
-    realAdrs.length === 0
-      ? deriveDechallengeImproved(hasStopped, '', c.detail)
-      : dechallengeStates.some((state) => state === true)
-        ? true
-        : dechallengeStates.every((state) => state === false)
-          ? false
-          : null;
+  const drugScope = buildDechallengeDrugScope(c, firstSuspect?.drug, c.detail);
+  const dechallengeResults = realAdrs.length === 0
+    ? [deriveDechallengeEvidence(hasStopped, '', c.detail, undefined, true, drugScope, firstSuspect?.action)]
+    : realAdrs.map((a) =>
+        deriveDechallengeEvidence(hasStopped, a.outcome, c.detail, a.term, allowGenericSubject, drugScope, firstSuspect?.action),
+      );
+  const dechallengeImproved = aggregateDechallengeStates(dechallengeResults.map((r) => r.anyDechallengeImproved));
+  const discontinuationImproved = aggregateDechallengeStates(dechallengeResults.map((r) => r.discontinuationImproved));
+  const doseDependent = dechallengeResults.some((r) => r.doseReductionImproved === true) ? true : null;
   const rechallengeRecurred = deriveRechallengeRecurred(firstSuspect?.rechallenge);
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
   const saeHosp = saeFlags.some((s) => /입원/.test(seriousText(s)));
@@ -482,6 +495,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
     dechallengeImproved,
+    discontinuationImproved,
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
     nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
@@ -490,7 +504,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
-    doseDependent: null,
+    doseDependent,
     objectiveEvidence: hasObjectiveClinicalEvidence(c, hearsayOnly),
     delayedAfterStop: hasDelayedAfterStop(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
@@ -518,7 +532,19 @@ export function deriveClinicalFactsForPair(
     c.adrRows.filter((row) => !isPlaceholderText(row.term)).map((row) => row.term.trim().toLowerCase()),
   ).size <= 1;
   const hasStopped = deriveHasStopped(suspect?.action, pairDetail);
-  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail, adr.term, allowGenericSubject);
+  const drugScope = buildDechallengeDrugScope(c, suspect?.drug, pairDetail);
+  const dechallengeEv = deriveDechallengeEvidence(
+    hasStopped,
+    adr.outcome,
+    pairDetail,
+    adr.term,
+    allowGenericSubject,
+    drugScope,
+    suspect?.action,
+  );
+  const dechallengeImproved = dechallengeEv.anyDechallengeImproved;
+  const discontinuationImproved = dechallengeEv.discontinuationImproved;
+  const doseDependent = dechallengeEv.doseReductionImproved === true ? true : null;
   const rechallengeRecurred = deriveRechallengeRecurred(suspect?.rechallenge);
   const startS = combineDateAndClock(cleanDateValue(suspect?.startDate), suspect?.startTime, 'admin');
   const startA = combineDateAndClock(cleanDateValue(adr.startDate), adr.startTime || adr.timeNote, 'onset');
@@ -546,6 +572,7 @@ export function deriveClinicalFactsForPair(
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
     dechallengeImproved,
+    discontinuationImproved,
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
     nonDrugExplain: deriveNonDrugExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
@@ -554,7 +581,7 @@ export function deriveClinicalFactsForPair(
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
-    doseDependent: null,
+    doseDependent,
     objectiveEvidence,
     delayedAfterStop: hasDelayedAfterStop(pairDetail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${pairDetail}`),

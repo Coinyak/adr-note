@@ -1,4 +1,5 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { applyProtectedDetail } from '../utils/detailDistill';
 import { saeKind, seriousText } from '../utils/kaersValues';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
@@ -750,15 +751,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   let next: AdrCase = { ...prev };
   if (isNumericTableHoldAck(proposal)) return acknowledgeNumericHoldProposal(prev, proposal);
   if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
-    const nextDetail = proposal.payload.revisedDetail;
-    next.originalDetail = prev.originalDetail ?? prev.detail;
-    next.detail = nextDetail;
-    next.customDetailEdited = true;
-    next.isBlank = false;
-    next.fixes = prev.fixes.filter((fx) => {
-      if (fx.applied || fx.dictAdded) return true;
-      return Boolean(fx.orig && nextDetail.includes(fx.orig));
-    });
+    next = applyProtectedDetail(next, prev, proposal.payload.revisedDetail);
   } else if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
     next.isBlank = false;

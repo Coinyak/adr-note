@@ -178,10 +178,16 @@ export function buildDefaultKorItems(
       : temporalOk === false
         ? make(0, 'no', -3, '투약 전 발현 등 선후관계 모순 (-3)')
         : make(0, 'na', 0, '선후관계 정보 없음 (0)');
+  const isDoseReductionOnly = facts.discontinuationImproved !== true && facts.doseDependent === true;
+  const dechActionLabel = isDoseReductionOnly
+    ? '용량감소'
+    : facts.discontinuationImproved === true || facts.discontinuationImproved === undefined
+      ? (ctx.firstAction || '투여중지')
+      : '감량·중단';
   const d = ctx.noDechallenge
     ? make(1, 'na', 0, `${ctx.noDechallenge} (0)`)
     : facts.dechallengeImproved === true
-      ? make(1, 'ok', 3, `${ctx.firstAction || '감량·중단'} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
+      ? make(1, 'ok', 3, `${dechActionLabel} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
       : facts.dechallengeImproved === false
         ? make(1, 'no', -2, '감량/중단과 무관한 경과 (-2)')
         : make(1, 'na', 0, `${ctx.firstAction || '감량·중단'} 미시행 또는 중단 후 경과 불명확 (0)`);
@@ -273,8 +279,11 @@ export function buildDefaultNaranjoItems(
     : temporalOk === false
       ? make(1, 'no', -1, '투여 전 발생 (-1)')
       : make(1, 'na', 0, '모름 (0)');
-  const q3 = !ctx.noDechallenge && facts.dechallengeImproved === true
-    ? make(2, 'ok', 1, `${ctx.firstAction || '중단'} 후 호전 (+1)`)
+  const naranjoDechallenge = facts.discontinuationImproved !== undefined
+    ? facts.discontinuationImproved
+    : facts.dechallengeImproved;
+  const q3 = !ctx.noDechallenge && naranjoDechallenge === true
+    ? make(2, 'ok', 1, `${ctx.firstAction === '용량감소' ? '중단/길항제' : ctx.firstAction || '중단'} 후 호전 (+1)`)
     : make(2, 'na', 0, `${ctx.noDechallenge || '중단/길항제 투여 후 호전 미확인'} (0)`);
   const q4 =
     facts.rechallengeRecurred === true

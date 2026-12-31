@@ -1,4 +1,5 @@
-import { drugNameMatches } from '../utils/drugNameMatch';
+import { drugNameMatches, strengthsCompatible, stripParentheticalModifiers } from '../utils/drugNameMatch';
+export { drugNameMatches, strengthsCompatible, stripParentheticalModifiers } from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
 import { derivePairFactsWithSources } from './scopedFactAuthority';
 import { parseOutcomeState } from '../domain/dechallengeFacts';
@@ -14,7 +15,7 @@ import { summaryConflict } from '../domain/summaryValidity';
 import { resolvePairScale, resolveRemoteCausalityScale } from './pairScale';
 import { offTablePairEval, retainsTableNames, splitOffTablePairs, tableNamesOf } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
-import { NO_ANSWER_OVERRIDES } from '../domain/clinicalFactAuthority';
+import { NO_ANSWER_OVERRIDES, resolveChecklistAnswerConflicts } from '../domain/clinicalFactAuthority';
 import {
   hasLockedKorSpecificTestPositive,
   isAnsweredItem,
@@ -35,29 +36,6 @@ import {
 /** 표·AI 응답·기존 쌍 평가가 같은 (이상반응, 의심약) 쌍을 가리키도록 하나의 키로 정규화한다. */
 export function normalizePairPart(value: string): string {
   return normalizeModelText(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-export function stripParentheticalModifiers(value: string): string {
-  return (value || '')
-    .normalize('NFKC')
-    .replace(/[\(（][^)）]*[\)）]/g, ' ')
-    .replace(/\*/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-function extractStrengthSet(value: string): string[] {
-  const normalized = (value || '').normalize('NFKC').toLowerCase();
-  const matches = normalized.match(/\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|%)\b/g);
-  return matches ? Array.from(new Set(matches.map((m) => m.replace(/\s+/g, '')))) : [];
-}
-
-export function strengthsCompatible(a: string, b: string): boolean {
-  const sA = extractStrengthSet(a);
-  const sB = extractStrengthSet(b);
-  if (sA.length === 0 || sB.length === 0) return true;
-  return sA.some((item) => sB.includes(item));
 }
 
 function matchDrugForPair<T extends { drug: string }>(drugs: T[], pairDrug: string): T | undefined {
@@ -156,8 +134,6 @@ export function replaceAiPairEvals(
   });
   return dedupePairEvals(pairs);
 }
-
-export { drugNameMatches } from '../utils/drugNameMatch';
 
 function hasPairSpecificTestPositive(
   c: AdrCase,
@@ -373,11 +349,18 @@ export async function buildPairEvalsForCase(
       }
       const impossible = summaryConflict(kor.items ? '' : kor.summary, naranjo.items ? '' : naranjo.summary);
       if (impossible) pairConflicts.push(impossible);
-      // 쌍마다 한 줄만 알린다. 등급 안내가 있으면 문항 안내보다 먼저다.
+      const answerConflicts = suspect
+        ? [
+            ...resolveChecklistAnswerConflicts('kor', kor.items, overrides),
+            ...resolveChecklistAnswerConflicts('naranjo', naranjo.items, overrides),
+          ]
+        : [];
+      const answerConflictText = answerConflicts.map((item) => item.message).join(' / ');
+      // 쌍마다 한 줄만 알린다. 등급 안내가 있으면 문항 안내보다 먼저되, 평가자 답변 상충은 scaleConflict에 유지한다.
       const gradeNotice = suspect && rawAiWho
         ? whoGradeNotice({ aiWho: rawAiWho, facts: authoritativeFacts, overrides, continued, hasRecoveryEvidence, notRecovered: outcomeState === false })
         : '';
-      const scaleConflict = gradeNotice ? '' : pairConflicts[0] ?? '';
+      const scaleConflict = answerConflictText || (gradeNotice ? '' : pairConflicts[0] ?? '');
       const gradeConflict = gradeNotice || scaleConflict;
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       const savedAiKor = hasAiPairResponse

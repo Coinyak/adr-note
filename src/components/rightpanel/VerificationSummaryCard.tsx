@@ -223,7 +223,12 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
         )}
         {pairConflicts.map((pair) => (
           <li key={`pc_${pair.id}`}>
-            {[pair.drug, pair.term].filter(Boolean).join(' — ')}: {pair.whoLocked && pair.scaleConflict ? pair.scaleConflict : pair.gradeConflict}
+            {[pair.drug, pair.term].filter(Boolean).join(' — ')}:{' '}
+            {pair.whoLocked && pair.scaleConflict
+              ? pair.scaleConflict
+              : pair.gradeConflict && pair.scaleConflict && pair.gradeConflict !== pair.scaleConflict
+                ? `${pair.gradeConflict} · ${pair.scaleConflict}`
+                : pair.gradeConflict || pair.scaleConflict}
           </li>
         ))}
         {causalityConflicts.length > 0 && (

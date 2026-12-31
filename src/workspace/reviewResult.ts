@@ -30,7 +30,7 @@ import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { pairKey, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
-import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
+import { decideDetailDistillAction, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 interface IncomingPairLike {
   term?: string;
@@ -237,6 +237,8 @@ export function applyParsedReview(args: {
   parsed: Extract<ParseAdrUpdateResult, { ok: true }>;
   sourceDetail: string;
   sourceRawEmr: string;
+  /** 상세내용 자동 교체/제안 권한을 판정할 리뷰 시작 시점 문서 스냅샷. */
+  detailSourceCase?: AdrCase;
   reportProgress: (message: string) => void;
   preserveOpinion?: boolean;
 }) {
@@ -269,15 +271,17 @@ export function applyParsedReview(args: {
   };
   const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
-  const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
+  const detailDecision = args.preserveOpinion
+    ? { mode: 'preserve' as const, detail: '' as const }
+    : decideDetailDistillAction(args.detailSourceCase ?? working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
-  if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
+  if (detailDecision.mode === 'propose_only') {
     confirmProposals.push({
       id: `sp_detail_${Date.now()}`,
       kind: 'detail',
       label: '본문 정리 제안 (EMR → ADR 보고서)',
-      summary: detailCandidate,
-      payload: { revisedDetail: detailCandidate },
+      summary: detailDecision.detail,
+      payload: { revisedDetail: detailDecision.detail },
       applied: false,
     });
   }
@@ -321,6 +325,7 @@ export function applyParsedReview(args: {
     hasIncomingOpinion: review.hasIncomingOpinion,
     aiCaseWho: review.aiCaseWho,
     detailCandidate,
+    detailDecision,
     recheckEvents: recheckEventsOf(args.parsed) ?? [],
   };
 }

@@ -5,6 +5,7 @@ import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { ALL_EVAL_TOOLS } from '../utils/evalToolSelection';
+import { hasGradeChoice } from '../domain/gradeStatus';
 import { PairWhoChoice } from './PairWhoChoice';
 
 /** 쌍(의심약-이상반응)의 선택된 평가 척도 + 중대성 + 결과를 나란히 보여 준다. */
@@ -22,6 +23,9 @@ export const PairEvalGrid: React.FC<{
     <div className="pair-eval-cell"><span className="pair-eval-lbl">중대성</span><b>{pe.sae || '미입력'}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">결과</span><b>{pe.outcome || '미입력'}</b></div>
     {tools.who && pe.aiFirstWho && <div className="pair-eval-cell"><span className="pair-eval-lbl">AI의 처음 답</span><span>{shortWhoLabel(pe.aiFirstWho)}</span></div>}
+    {pe.scaleConflict && (pe.whoLocked || pe.scaleConflict !== pe.gradeConflict || !hasGradeChoice(pe)) && (
+      <p className="pair-who-note">{pe.scaleConflict}</p>
+    )}
   </div>
 );
 

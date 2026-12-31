@@ -15,7 +15,10 @@ export interface ClinicalFactsPayload {
   temporalOk: boolean | null;
   /** Optional for backward compatibility; resolves from temporalOk when omitted. */
   temporalState?: TemporalEvidenceState;
+  /** 감량 또는 중단 후 호전(한국형 2번). */
   dechallengeImproved: boolean | null;
+  /** 완전 중단 후 호전(Naranjo 3번). 생략된 구버전 요청은 `dechallengeImproved`를 따른다. */
+  discontinuationImproved?: boolean | null;
   priorExposureAdr: boolean | null;
   concomCanExplain: boolean | null;
   nonDrugExplain: boolean | null;

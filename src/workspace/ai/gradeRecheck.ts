@@ -131,6 +131,7 @@ export function gradeRecheckTargets(input: {
       lockedNaranjoItems: locked('naranjoItems'),
       answered: {
         dechallenge: answered(overrides.dechallenge),
+        doseReductionOnly: overrides.discontinuation === 'none' && answered(overrides.doseReduction ?? 'none'),
         rechallenge: answered(overrides.rechallenge),
         alternativeCause: typeof overrides.alternativeCause === 'object',
       },

@@ -193,7 +193,7 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
       undefined,
       { recomputePairs: true },
     );
-    expect(recomputed.evalSummary.who).toBe('Probable (상당히 확실함)');
+    expect(recomputed.evalSummary.who).toBe('Possible (가능함)');
   });
 
   test('실제 AI 쌍·표 밖 쌍·수동 고정(사례 잠금/쌍 잠금)이 기존대로 우선한다', async () => {
@@ -341,7 +341,7 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
       const pair = final.evalSummary.pairEvals?.[0];
       expect(pair).toBeDefined();
       expect(pair?.aiWho).toBeUndefined();
-      expect(pair?.ruleWho).toBe('Probable (상당히 확실함)');
+      expect(pair?.ruleWho).toBe('Possible (가능함)');
       if ('ctcae' in pairPatch) expect(pair?.ctcae).toContain('G2');
       if ('kor' in pairPatch) expect(pair?.kor).toBe('3점 (Possible)');
       if ('naranjo' in pairPatch) expect(pair?.naranjo).toBe('4점 (Possible)');
