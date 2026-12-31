@@ -268,6 +268,45 @@ describe('1. 열린 평가창 편집 권한과 보고서 대표 선정 분리', 
 });
 
 describe('2. 메모만으로 미완성 문서에 낡은 총점이 살아나지 않음', () => {
+  for (const scale of ['kor', 'naranjo'] as const) {
+    test.each(['pair', 'case'] as const)(`${scale} %s: 마지막 미잠금 문항에 근거를 써도 미응답은 미완성으로 남는다`, async (scope) => {
+      const itemsKey = itemsKeyOf(scale);
+      const old = scale === 'kor' ? '12점 (Certain)' : '9점 (Definite)';
+      const count = labelsOf(scale).length;
+      const incomplete = `미완성 (0/${count}문항)`;
+      const target = scope === 'case' ? { kind: 'case' as const } : { kind: 'pair' as const, pairKey: pairKey(RASH, DRUG_B) };
+      const owner = (c: AdrCase) => scope === 'case' ? c.evalSummary : pairByDrug(c, DRUG_B);
+      for (const size of [1, count]) {
+        const doc = makeCase([DRUG_B]);
+        const b = pairByDrug(doc, DRUG_B);
+        b[aiKeyOf(scale)] = old;
+        delete b[aiItemsKeyOf(scale)];
+        if (scope === 'case') doc.evalSummary.pairEvals = [];
+        doc.evalSummary[scale] = old;
+        owner(doc)[scale] = old;
+        owner(doc)[itemsKey] = buildUnansweredChecklistItems(scale).slice(0, size).map((item, i) =>
+          i === 0 ? item : { ...item, locked: true, note: '기존 근거' });
+        expect(resolveChecklistPresentation(doc, scale, target).summary).toBe(incomplete);
+        const { next } = applyEvalSummaryPatchWithStatus(doc, {}, {
+          caseId: doc.id, target, action: { kind: 'note', scale, slot: 1, note: '근거' },
+        });
+        expect(owner(next)[scale]).toBe(incomplete);
+        expect(owner(next)[itemsKey]).toHaveLength(size);
+        expect(owner(next)[itemsKey]?.[0]).toMatchObject({ note: '근거', locked: true, unanswered: true });
+        const [saved] = parseSavedCases([JSON.stringify(next)], DEFAULT_REPORT_CONFIG);
+        expect(resolveChecklistPresentation(saved, scale, target).summary).toBe(incomplete);
+        expect(kaersEvalLine(saved)).not.toContain(old);
+        if (scope === 'pair') {
+          const rc = await applyCaseCausalityFromFacts(saved, 'clinical', DEFAULT_REPORT_CONFIG);
+          expect(pairByDrug(rc, DRUG_B)[aiKeyOf(scale)]).toBe(old);
+          expect(kaersEvalLine(rc)).toContain(incomplete);
+          const reset = applyEvalSummaryPatchWithStatus(rc, {}, { caseId: rc.id, target, action: { kind: 'reset', scale } });
+          expect(owner(reset.next)[scale]).toBe(incomplete);
+        }
+      }
+    });
+  }
+
   test.each(['kor', 'naranjo'] as const)(
     '%s: 문항 없음 vs 명시적 미응답 8/10개는 메모 입력·삭제·재열기·재계산·복원·KAERS 내내 구별됨',
     async (scale) => {
@@ -297,6 +336,66 @@ describe('2. 메모만으로 미완성 문서에 낡은 총점이 살아나지 �
       const target = { kind: 'pair' as const, pairKey: pairKey(RASH, DRUG_B) };
       const docNoRows = makeDoc(false);
       const docUnanswered = makeDoc(true);
+
+      // 구형 쌍에는 별도 AI 요약도 없을 수 있다. 재계산 전 바로 복원해도 문항 없는 원상태여야 한다.
+      const legacy = makeDoc(false);
+      delete pairByDrug(legacy, DRUG_B)[aiKey];
+      const edited = applyEvalSummaryPatchWithStatus(legacy, {}, {
+        caseId: legacy.id, target, action: { kind: 'note', scale, slot: 1, note: '임시 메모' },
+      }).next;
+      const restored = applyEvalSummaryPatchWithStatus(edited, {}, {
+        caseId: edited.id, target, action: { kind: 'reset', scale },
+      }).next;
+      expect(pairByDrug(restored, DRUG_B)[scale]).toBe(legacySummary);
+      expect(pairByDrug(restored, DRUG_B)[itemsKey]).toBeUndefined();
+      expect(pairByDrug(restored, DRUG_B)[aiKey]).toBeUndefined();
+
+      // 재계산 후 복원도 재계산 전 복원과 동일해야 하며, 없던 aiKor/aiNaranjo를 임의로 만들면 안 된다.
+      for (const order of ['forward', 'reverse'] as const) {
+        const seqSlots = order === 'forward'
+          ? Array.from({ length: count }, (_, idx) => idx + 1)
+          : Array.from({ length: count }, (_, idx) => count - idx);
+        let cur = makeDoc(false);
+        delete pairByDrug(cur, DRUG_B)[aiKey];
+        for (let idx = 0; idx < seqSlots.length; idx += 1) {
+          const slot = seqSlots[idx];
+          cur = applyEvalSummaryPatchWithStatus(cur, {}, {
+            caseId: cur.id, target, action: { kind: 'note', scale, slot, note: `${order} 메모 ${slot}` },
+          }).next;
+          expect(pairByDrug(cur, DRUG_B)[scale]).toBe(legacySummary);
+          expect(pairByDrug(cur, DRUG_B)[itemsKey]).toHaveLength(idx + 1);
+          expect(resolveChecklistPresentation(cur, scale, target).items).toHaveLength(count);
+        }
+        const resetBeforeRecalc = applyEvalSummaryPatchWithStatus(cur, {}, {
+          caseId: cur.id, target, action: { kind: 'reset', scale },
+        }).next;
+        const recalcAfterMemo = await applyCaseCausalityFromFacts(cur, 'clinical', DEFAULT_REPORT_CONFIG);
+        expect(pairByDrug(recalcAfterMemo, DRUG_B)[scale]).toBe(legacySummary);
+        expect(pairByDrug(recalcAfterMemo, DRUG_B)[aiKey]).toBeUndefined();
+        const resetAfterRecalc = applyEvalSummaryPatchWithStatus(recalcAfterMemo, {}, {
+          caseId: recalcAfterMemo.id, target, action: { kind: 'reset', scale },
+        }).next;
+        expect(pairByDrug(resetAfterRecalc, DRUG_B)[scale]).toBe(pairByDrug(resetBeforeRecalc, DRUG_B)[scale]);
+        expect(pairByDrug(resetAfterRecalc, DRUG_B)[itemsKey]).toBeUndefined();
+        expect(pairByDrug(resetAfterRecalc, DRUG_B)[aiKey]).toBeUndefined();
+      }
+
+      // 메모 입력 -> 수정 -> 삭제 (단일 미응답 행 + 낡은 총점, 나머지 전부 잠긴 경우도 포함)
+      for (const size of [1, count]) {
+        let singleDoc = makeDoc(true);
+        singleDoc.evalSummary[scale] = legacySummary;
+        pairByDrug(singleDoc, DRUG_B)[itemsKey] = buildUnansweredChecklistItems(scale).slice(0, size).map((item, i) =>
+          i === 0 ? item : { ...item, locked: true, note: '잠긴 근거' });
+        const expectedIncomplete = `${SCALE_TOTAL_INCOMPLETE} (0/${count}문항)`;
+        for (const note of ['초기 메모', '수정된 메모', '']) {
+          singleDoc = applyEvalSummaryPatchWithStatus(singleDoc, {}, {
+            caseId: singleDoc.id, target, action: { kind: 'note', scale, slot: 1, note },
+          }).next;
+          expect(pairByDrug(singleDoc, DRUG_B)[scale]).toBe(expectedIncomplete);
+          expect(resolveChecklistPresentation(singleDoc, scale, target).summary).toBe(expectedIncomplete);
+          expect(kaersEvalLine(singleDoc)).not.toContain(legacySummary);
+        }
+      }
 
       // 한 글자 입력 -> 전체 메모 -> 메모 삭제
       for (const note of ['가', '근거만 작성', '']) {
@@ -430,5 +529,76 @@ describe('3. 문항 식별 통합 및 비파괴 편집', () => {
     expect(after.find((i) => i.label === KOR_CHECKLIST_LABELS[0])).toMatchObject({ note: '1번 수정', locked: true });
     // 표시/총점 계산에서도 잠긴 2번이 우선됨
     expect(resolveChecklistPresentation(res.next, 'kor', target).items[1]).toMatchObject({ note: '잠긴 2번', score: 3, locked: true });
+  });
+
+  test('한 약의 두 증상·같은 증상의 두 약 격리, 메모→배지→복원, 무관한 본문 변경 불변', async () => {
+    const base = makeCase([DRUG_A, DRUG_B]);
+    const twoSymptoms: AdrCase = {
+      ...base,
+      adrRows: [
+        { term: '발진', meddra: '', startDate: '2026-08-04', endDate: '', timeNote: '', outcome: '알 수 없음', sae: '비중대', action: '' },
+        { term: '구토', meddra: '', startDate: '2026-08-05', endDate: '', timeNote: '', outcome: '알 수 없음', sae: '비중대', action: '' },
+      ],
+      evalSummary: {
+        ...base.evalSummary,
+        pairEvals: [
+          ...base.evalSummary.pairEvals!,
+          {
+            ...clone(pairByDrug(base, DRUG_A)),
+            id: 'synth_ep_a_vomit',
+            term: '구토',
+            korItems: makeItems(KOR_CHECKLIST_LABELS, [3, 0, 1], `${DRUG_A}_구토`),
+            aiKorItems: makeItems(KOR_CHECKLIST_LABELS, [3, 0, 1], `${DRUG_A}_구토`),
+          },
+        ],
+      },
+    };
+    const keyARash = pairKey('발진', DRUG_A);
+    const keyAVomit = pairKey('구토', DRUG_A);
+    const keyBRash = pairKey('발진', DRUG_B);
+    const snapAVomit = clone(twoSymptoms.evalSummary.pairEvals!.find((p) => p.id === 'synth_ep_a_vomit')!);
+    const snapBRash = clone(twoSymptoms.evalSummary.pairEvals!.find((p) => pairKey(p.term, p.drug) === keyBRash)!);
+
+    // A-발진: 메모 -> 배지 -> 복원
+    let cur = applyEvalSummaryPatchWithStatus(twoSymptoms, {}, {
+      caseId: twoSymptoms.id,
+      target: { kind: 'pair', pairKey: keyARash },
+      action: { kind: 'note', scale: 'kor', slot: 1, note: 'A발진 메모' },
+    }).next;
+    cur = applyEvalSummaryPatchWithStatus(cur, {}, {
+      caseId: cur.id,
+      target: { kind: 'pair', pairKey: keyARash },
+      action: { kind: 'badge', scale: 'kor', slot: 2, state: 'no', score: -2 },
+    }).next;
+    expect(cur.evalSummary.pairEvals!.find((p) => p.id === 'synth_ep_a_vomit')).toEqual(snapAVomit);
+    expect(cur.evalSummary.pairEvals!.find((p) => pairKey(p.term, p.drug) === keyBRash)).toEqual(snapBRash);
+
+    // 무관한 본문 변경 후 재계산해도 A-발진 편집/잠금 및 다른 쌍 보존
+    const alteredDetail = await applyCaseCausalityFromFacts(
+      { ...cur, detail: `${cur.detail} 무관한 안내 문구 추가.` },
+      'clinical',
+      DEFAULT_REPORT_CONFIG,
+    );
+    const aRashAfter = alteredDetail.evalSummary.pairEvals!.find((p) => pairKey(p.term, p.drug) === keyARash)!;
+    expect(aRashAfter.korItems?.[0]).toMatchObject({ note: 'A발진 메모', locked: true });
+    expect(aRashAfter.korItems?.[1]).toMatchObject({ score: -2, state: 'no', locked: true });
+    const itemProjection = (items?: CausalityChecklistItem[]) =>
+      items?.map(({ label, state, score, note, locked, unanswered }) => ({ label, state, score, note, locked: Boolean(locked), unanswered: Boolean(unanswered) }));
+    expect(itemProjection(alteredDetail.evalSummary.pairEvals!.find((p) => pairKey(p.term, p.drug) === keyAVomit)?.korItems)).toEqual(itemProjection(snapAVomit.korItems));
+    expect(itemProjection(alteredDetail.evalSummary.pairEvals!.find((p) => pairKey(p.term, p.drug) === keyBRash)?.korItems)).toEqual(itemProjection(snapBRash.korItems));
+
+    // 복원 -> 재복원 (2회차 무변화)
+    const r1 = applyEvalSummaryPatchWithStatus(alteredDetail, {}, {
+      caseId: alteredDetail.id,
+      target: { kind: 'pair', pairKey: keyARash },
+      action: { kind: 'reset', scale: 'kor' },
+    });
+    expect(r1.status).toBe('applied');
+    const r2 = applyEvalSummaryPatchWithStatus(r1.next, {}, {
+      caseId: r1.next.id,
+      target: { kind: 'pair', pairKey: keyARash },
+      action: { kind: 'reset', scale: 'kor' },
+    });
+    expect(r2.status).toBe('unchanged');
   });
 });

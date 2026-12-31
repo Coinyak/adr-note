@@ -13,6 +13,7 @@ import {
 import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
 import {
   hasLegacySummaryText,
+  isLegacySummaryNoteOnlyOverlay,
   KOR_SCORE_SPEC,
   NARANJO_SCORE_SPEC,
   parseValidSummaryScore,
@@ -333,6 +334,10 @@ export function restoredPairScale(target: PairEval, scale: ChecklistScale): { it
       return { items: resetItems, summary: format(resetItems) };
     }
     return { items: undefined, summary: rawAiSummary };
+  }
+  // 별도 AI 원답이 없는 구형 기록은 메모를 빼면 총점만 남는다.
+  if (isLegacySummaryNoteOnlyOverlay(target[summaryKey], own, scale, aiItems)) {
+    return { summary: target[summaryKey] };
   }
   const restored = aiItems?.length ? stripChecklistLocks(aiItems) : stripChecklistLocks(own);
   const fallbackSummary = restored?.length ? format(restored) : target[summaryKey];

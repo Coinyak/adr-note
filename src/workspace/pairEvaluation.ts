@@ -355,10 +355,10 @@ export async function buildPairEvalsForCase(
       const scaleConflict = answerConflictText || (gradeNotice ? '' : pairConflicts[0] ?? '');
       const gradeConflict = gradeNotice || scaleConflict;
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
-      const savedAiKor = hasAiPairResponse
+      const savedAiKor = hasAiPairResponse && hasKorRaw
         ? (inputKorSummary && inputKorSummary !== '미평가' ? inputKorSummary : (!savedAiKorItems ? '미평가' : undefined))
         : undefined;
-      const savedAiNaranjo = hasAiPairResponse
+      const savedAiNaranjo = hasAiPairResponse && hasNaranjoRaw
         ? (inputNaranjoSummary && inputNaranjoSummary !== '미평가' ? inputNaranjoSummary : (!savedAiNaranjoItems ? '미평가' : undefined))
         : undefined;
       out.push({

@@ -180,30 +180,28 @@ function applyChecklistSlotAction(
     return { ...rest, state: action.state, score: action.score, note: action.note, locked: true };
   };
 
-  if (resolvedTarget.kind === 'case') {
-    const baseItems = caseItems?.length
-      ? caseItems
-      : (scale === 'kor' ? getCaseKorItems(c) : getCaseNaranjoItems(c));
-    const updatedItems = updateOwnSlot(baseItems, scale, action.slot, mutate);
-    if (valuesEqual(updatedItems, caseItems)) {
-      return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
-    }
-    summaryPatch[itemsKey] = updatedItems;
-    if (action.kind !== 'note' || !summary[summaryKey] || summary[summaryKey] === '미평가') {
-      summaryPatch[summaryKey] = format(updatedItems);
-    }
-    return { pairEvals: pairs, summaryPatch, touchedPairs: false, touchedChecklist: true };
-  }
-
-  const currentTarget = pairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair;
-  const ownItems = currentTarget[itemsKey];
-  const updatedItems = updateOwnSlot(ownItems ?? [], scale, action.slot, mutate);
+  const currentTarget = resolvedTarget.kind === 'pair'
+    ? pairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair
+    : undefined;
+  const owner = currentTarget ?? summary;
+  const ownItems = owner[itemsKey];
+  const baseItems = currentTarget || ownItems?.length
+    ? ownItems ?? []
+    : (scale === 'kor' ? getCaseKorItems(c) : getCaseNaranjoItems(c));
+  const updatedItems = updateOwnSlot(baseItems, scale, action.slot, mutate);
   if (valuesEqual(updatedItems, ownItems)) {
     return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
   }
-  const updatedSummary = action.kind === 'note'
-    ? resolveEffectiveScaleSummary(currentTarget[summaryKey], updatedItems, scale, currentTarget[aiItemsKey])
+  // 마지막 미응답을 잠그면 구형 총점에 메모만 붙인 행과 구별할 수 없다. 잠그기 전의 실효 요약을 보존한다.
+  const stored = owner[summaryKey];
+  const updatedSummary = action.kind === 'note' && stored && stored !== '미평가'
+    ? resolveEffectiveScaleSummary(stored, ownItems, scale, currentTarget?.[aiItemsKey])
     : format(updatedItems);
+  if (!currentTarget) {
+    summaryPatch[itemsKey] = updatedItems;
+    summaryPatch[summaryKey] = updatedSummary;
+    return { pairEvals: pairs, summaryPatch, touchedPairs: false, touchedChecklist: true };
+  }
   const nextPairs = pairs.map((pair) => (
     pair.id === currentTarget.id
       ? { ...pair, [itemsKey]: updatedItems, [summaryKey]: updatedSummary }
