@@ -67,12 +67,12 @@ export function useClarificationAnswerActions({
   handleJumpToField,
   showToast,
 }: UseClarificationAnswerActionsOptions) {
-  const recomputeCaseCausality = async (targetCase: AdrCase) => {
+  const recomputeCaseCausality = async (targetCase: AdrCase, opts?: ApplyCaseCausalityOptions) => {
     const targetId = targetCase.id;
     const workId = ++evaluationWorkSeq.current;
     const snapshot = evaluationSnapshot(targetCase);
     const questionsJson = JSON.stringify(targetCase.editQuestionItems ?? []);
-    const recomputed = await applyCaseCausalityFromFacts(targetCase, policy);
+    const recomputed = await applyCaseCausalityFromFacts(targetCase, policy, undefined, opts);
     if (workId !== evaluationWorkSeq.current) return;
     if (JSON.stringify(recomputed.evalSummary) === snapshot.evalSummary) return;
     const latest = getCaseById(targetId);
@@ -194,8 +194,8 @@ export function useClarificationAnswerActions({
     updateCaseById(base.id, (p) => applyEvalSummaryPatch(p, patch, meta), !silent);
     if (!silent) {
       showToast(meta?.toastMessage ?? '인과성 · 중증도 판정을 반영했습니다.');
-      if ('korItems' in patch || 'naranjoItems' in patch || 'whoLockedFor' in patch) {
-        void recomputeCaseCausality(nextForCalc);
+      if ('korItems' in patch || 'naranjoItems' in patch || 'whoLockedFor' in patch || Boolean(meta?.action)) {
+        void recomputeCaseCausality(nextForCalc, { preserveCtcaeSae: true });
       }
     }
   };

@@ -1,32 +1,32 @@
 import type { AdrCase, CausalityChecklistItem, EvalSummary, PairEval } from '../types/adr';
+import { getCaseKorItems, getCaseNaranjoItems } from '../domain/evalChecklist';
 import { isOffTablePair, representativePair, uniqueRepresentativePair } from '../domain/gradeStatus';
+import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import {
-  caseOwnedChecklistLocks,
+  canonicalChecklistLabel,
   checklistSlot,
   editableChecklistTargetPair,
-  onTablePairsOf,
+  hasLockedItems,
+  lockedItemsOf,
   pairSetKey,
-  projectSummaryChecklistItems,
   SCALE_FIELDS,
   SCALES,
   stripChecklistLocks,
-  unshadowedCaseLocks,
   type ChecklistEditTarget,
   type ChecklistItemEditMeta,
+  type ChecklistScale,
+  type ChecklistSlotAction,
   type EvalSummaryPatchResult,
 } from './checklistOwnership';
 import { pairKey } from './pairEvaluation';
 
 export {
-  caseOwnedChecklistLocks,
   checklistSlot,
   editableChecklistTargetPair,
-  projectSummaryChecklistItems,
+  resolveChecklistPresentation,
   resolveDisplayedScaleSummary,
   resolveEffectiveSinglePairKorItems,
   resolveModalChecklistItems,
-  shouldOverlayCaseLocksOnPair,
-  unshadowedCaseLocks,
   type ChecklistEditTarget,
   type ChecklistItemEditMeta,
   type ChecklistScale,
@@ -40,8 +40,11 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-const samePair = (a?: PairEval | null, b?: PairEval | null) =>
-  Boolean(a && b && pairKey(a.term, a.drug) === pairKey(b.term, b.drug) && a.id === b.id);
+const samePair = (a?: PairEval | null, b?: PairEval | null) => {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return pairKey(a.term, a.drug) === pairKey(b.term, b.drug) && a.id === b.id;
+};
 
 function itemChanged(prev: CausalityChecklistItem | undefined, next: CausalityChecklistItem): boolean {
   if (!prev) return Boolean(next.locked);
@@ -106,6 +109,33 @@ function patchChecklistItems(
   return next;
 }
 
+/** 대상 자신의 최신 문항 배열에서 지정 슬롯 하나만 갱신한다. 다른 대상에서 점수를 빌려오지 않는다. */
+function updateOwnSlot(
+  ownItems: readonly CausalityChecklistItem[],
+  scale: ChecklistScale,
+  slot: number,
+  mutate: (item: CausalityChecklistItem) => CausalityChecklistItem,
+): CausalityChecklistItem[] {
+  let found = false;
+  const next = ownItems.map((item) => {
+    if (checklistSlot(item.label) === slot) {
+      found = true;
+      return mutate(item);
+    }
+    return item;
+  });
+  if (!found) {
+    next.push(mutate({
+      label: canonicalChecklistLabel(scale, slot),
+      state: 'na',
+      score: 0,
+      note: '',
+      unanswered: true,
+    }));
+  }
+  return next;
+}
+
 /** choosePairWho에서 특정 쌍이 아니라 평가 창에서 고른 대표 등급을 가리킨다. */
 export const CASE_GRADE = 'case';
 
@@ -118,29 +148,27 @@ export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Part
     : { whoLockedFor: undefined };
 }
 
-/** 쌍별 등급이 바뀐 뒤 상단 요약을 대표 쌍에 맞춘다. 이전 쌍의 잠긴 문항을 사례 소유 잠금으로 복사하지 않는다. */
+/** 쌍별 등급이 바뀐 뒤 상단 요약을 대표 쌍에 맞춘다. 사례 잠금과 쌍 잠금은 서로 침범하지 않는다. */
 function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho: boolean): EvalSummary {
   const prev = representativePair(summary.pairEvals);
   const next = representativePair(pairEvals);
-  const uniqueNext = uniqueRepresentativePair(pairEvals);
-  const moved = Boolean(next) && !samePair(prev, next);
+  const prevUnique = uniqueRepresentativePair(summary.pairEvals);
+  const nextUnique = uniqueRepresentativePair(pairEvals);
+  const moved = !samePair(prev, next) || !samePair(prevUnique, nextUnique);
   const scalePatch: Partial<EvalSummary> = {};
   if (next && moved) {
     for (const kind of SCALES) {
-      const { summaryKey, itemsKey, format } = SCALE_FIELDS[kind];
-      const caseLocks = caseOwnedChecklistLocks(summary[itemsKey], summary.pairEvals, kind);
-      if (uniqueNext && !isOffTablePair(uniqueNext)) {
-        const nextOwn = uniqueNext[itemsKey];
-        if (!nextOwn?.length && caseLocks.length > 0) continue;
-        const projected = projectSummaryChecklistItems(nextOwn, caseLocks);
-        scalePatch[itemsKey] = projected;
-        const hasUnshadowed = unshadowedCaseLocks(nextOwn, caseLocks).length > 0;
-        scalePatch[summaryKey] = hasUnshadowed && onTablePairsOf(pairEvals).length === 1 && projected?.length
-          ? format(projected)
-          : uniqueNext[summaryKey];
-      } else if (caseLocks.length === 0) {
-        scalePatch[summaryKey] = next[summaryKey];
-        scalePatch[itemsKey] = projectSummaryChecklistItems(next[itemsKey], []);
+      const { summaryKey, itemsKey } = SCALE_FIELDS[kind];
+      const caseItems = summary[itemsKey];
+      const caseLocks = lockedItemsOf(caseItems);
+      const displaySource = nextUnique && !isOffTablePair(nextUnique) ? nextUnique : next;
+      if (caseLocks.length > 0) {
+        const showCase = !nextUnique || isOffTablePair(nextUnique) || !hasLockedItems(nextUnique[itemsKey]);
+        if (showCase) continue;
+        scalePatch[summaryKey] = resolveEffectiveScaleSummary(displaySource[summaryKey], displaySource[itemsKey], kind);
+      } else {
+        scalePatch[itemsKey] = stripChecklistLocks(displaySource[itemsKey]);
+        scalePatch[summaryKey] = resolveEffectiveScaleSummary(displaySource[summaryKey], displaySource[itemsKey], kind);
       }
     }
   }
@@ -182,6 +210,114 @@ function resolveEditTarget(pairs: readonly PairEval[], meta?: ChecklistItemEditM
   return auto ? { kind: 'pair', pair: auto } : { kind: 'case' };
 }
 
+function restoredPairScale(target: PairEval, scale: ChecklistScale): { items?: CausalityChecklistItem[]; summary: string } {
+  const { summaryKey, itemsKey, aiItemsKey, aiSummaryKey, format } = SCALE_FIELDS[scale];
+  const aiItems = target[aiItemsKey];
+  const restored = aiItems?.length ? stripChecklistLocks(aiItems) : stripChecklistLocks(target[itemsKey]);
+  const rawAiSummary = target[aiSummaryKey];
+  const fallbackSummary = restored?.length ? format(restored) : target[summaryKey];
+  const rawSummary = aiItems?.length && rawAiSummary && rawAiSummary !== '미평가' ? rawAiSummary : fallbackSummary;
+  const summary = resolveEffectiveScaleSummary(rawSummary, restored?.length ? restored : undefined, scale);
+  return { items: restored, summary };
+}
+
+function applyChecklistSlotAction(
+  c: AdrCase,
+  summary: EvalSummary,
+  pairs: PairEval[],
+  action: ChecklistSlotAction,
+  resolvedTarget: Exclude<ResolvedChecklistTarget, { kind: 'rejected' }>,
+): { pairEvals: PairEval[]; summaryPatch: Partial<EvalSummary>; touchedPairs: boolean; touchedChecklist: boolean } {
+  const scale = action.scale;
+  const { summaryKey, itemsKey, format } = SCALE_FIELDS[scale];
+  const caseItems = summary[itemsKey];
+  const caseLocks = lockedItemsOf(caseItems);
+  const summaryPatch: Partial<EvalSummary> = {};
+
+  if (action.kind === 'reset') {
+    if (resolvedTarget.kind === 'pair') {
+      const target = pairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair;
+      if (!hasLockedItems(target[itemsKey])) {
+        return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
+      }
+      const { items: restored, summary: restoredSummary } = restoredPairScale(target, scale);
+      const nextPairs = pairs.map((pair) => (
+        pair.id === target.id ? { ...pair, [itemsKey]: restored, [summaryKey]: restoredSummary } : pair
+      ));
+      const uniqueRep = uniqueRepresentativePair(nextPairs);
+      if (uniqueRep && pairKey(uniqueRep.term, uniqueRep.drug) === pairKey(target.term, target.drug)) {
+        if (caseLocks.length === 0) {
+          summaryPatch[itemsKey] = stripChecklistLocks(restored);
+          summaryPatch[summaryKey] = restoredSummary;
+        } else {
+          summaryPatch[summaryKey] = resolveEffectiveScaleSummary(summary[summaryKey], caseItems, scale);
+        }
+      }
+      return { pairEvals: nextPairs, summaryPatch, touchedPairs: true, touchedChecklist: true };
+    }
+    if (!hasLockedItems(caseItems)) {
+      return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
+    }
+    summaryPatch[itemsKey] = undefined;
+    if (pairs.length > 0) {
+      const rep = representativePair(pairs);
+      if (rep) summaryPatch[summaryKey] = resolveEffectiveScaleSummary(rep[summaryKey], rep[itemsKey], scale);
+    }
+    return { pairEvals: pairs, summaryPatch, touchedPairs: false, touchedChecklist: true };
+  }
+
+  const mutate = (item: CausalityChecklistItem): CausalityChecklistItem => {
+    if (action.kind === 'note') {
+      return { ...item, note: action.note, locked: true };
+    }
+    const { unanswered: _dropUnanswered, ...rest } = item;
+    if (action.kind === 'badge') {
+      return { ...rest, state: action.state, score: action.score, locked: true };
+    }
+    return { ...rest, state: action.state, score: action.score, note: action.note, locked: true };
+  };
+
+  if (resolvedTarget.kind === 'case') {
+    const baseItems = caseItems?.length
+      ? caseItems
+      : (scale === 'kor' ? getCaseKorItems(c) : getCaseNaranjoItems(c));
+    const updatedItems = updateOwnSlot(baseItems, scale, action.slot, mutate);
+    if (valuesEqual(updatedItems, caseItems)) {
+      return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
+    }
+    summaryPatch[itemsKey] = updatedItems;
+    if (action.kind !== 'note' || !summary[summaryKey] || summary[summaryKey] === '미평가') {
+      summaryPatch[summaryKey] = format(updatedItems);
+    }
+    return { pairEvals: pairs, summaryPatch, touchedPairs: false, touchedChecklist: true };
+  }
+
+  const currentTarget = pairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair;
+  const ownItems = currentTarget[itemsKey];
+  const updatedItems = updateOwnSlot(ownItems?.length ? ownItems : [], scale, action.slot, mutate);
+  if (valuesEqual(updatedItems, ownItems)) {
+    return { pairEvals: pairs, summaryPatch: {}, touchedPairs: false, touchedChecklist: false };
+  }
+  const updatedSummary = action.kind === 'note'
+    ? currentTarget[summaryKey]
+    : format(updatedItems);
+  const nextPairs = pairs.map((pair) => (
+    pair.id === currentTarget.id
+      ? { ...pair, [itemsKey]: updatedItems, ...(action.kind !== 'note' ? { [summaryKey]: updatedSummary } : {}) }
+      : pair
+  ));
+  const uniqueRep = uniqueRepresentativePair(nextPairs);
+  if (uniqueRep && pairKey(uniqueRep.term, uniqueRep.drug) === pairKey(currentTarget.term, currentTarget.drug)) {
+    if (caseLocks.length === 0) {
+      summaryPatch[itemsKey] = stripChecklistLocks(updatedItems);
+    }
+    if (action.kind !== 'note') {
+      summaryPatch[summaryKey] = updatedSummary;
+    }
+  }
+  return { pairEvals: nextPairs, summaryPatch, touchedPairs: true, touchedChecklist: true };
+}
+
 function applyChecklistPatch(
   summary: EvalSummary,
   pairs: PairEval[],
@@ -197,27 +333,19 @@ function applyChecklistPatch(
   let touchedPairs = false;
   let touchedChecklist = false;
   const summaryPatch: Partial<EvalSummary> = {};
-  const onTableCount = onTablePairsOf(pairs).length;
 
   for (const kind of SCALES) {
-    const { summaryKey, itemsKey, aiItemsKey, aiSummaryKey, format } = SCALE_FIELDS[kind];
+    const { summaryKey, itemsKey, format } = SCALE_FIELDS[kind];
     if (!(itemsKey in patch)) continue;
     const incoming = patch[itemsKey];
-    const caseLocks = caseOwnedChecklistLocks(summary[itemsKey], pairs, kind);
+    const caseItems = summary[itemsKey];
+    const caseLocks = lockedItemsOf(caseItems);
 
     if (incoming === undefined) {
       if (resolvedTarget.kind === 'pair') {
         const target = nextPairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair;
-        const hasPairLocks = Boolean(target[itemsKey]?.some((item) => item.locked));
-        if (hasPairLocks) {
-          const restored = target[aiItemsKey]?.length
-            ? stripChecklistLocks(target[aiItemsKey])
-            : stripChecklistLocks(target[itemsKey]);
-          const restoredSummary = target[aiItemsKey]?.length
-            ? (target[aiSummaryKey] && target[aiSummaryKey] !== '미평가'
-              ? target[aiSummaryKey]
-              : (restored?.length ? format(restored) : target[summaryKey]))
-            : (restored?.length ? format(restored) : target[summaryKey]);
+        if (hasLockedItems(target[itemsKey])) {
+          const { items: restored, summary: restoredSummary } = restoredPairScale(target, kind);
           nextPairs = nextPairs.map((pair) => (
             pair.id === target.id ? { ...pair, [itemsKey]: restored, [summaryKey]: restoredSummary } : pair
           ));
@@ -225,35 +353,30 @@ function applyChecklistPatch(
           touchedChecklist = true;
           const uniqueRep = uniqueRepresentativePair(nextPairs);
           if (uniqueRep && pairKey(uniqueRep.term, uniqueRep.drug) === pairKey(target.term, target.drug)) {
-            summaryPatch[itemsKey] = projectSummaryChecklistItems(restored, caseLocks);
-            summaryPatch[summaryKey] = restoredSummary;
+            if (caseLocks.length === 0) {
+              summaryPatch[itemsKey] = stripChecklistLocks(restored);
+              summaryPatch[summaryKey] = restoredSummary;
+            } else {
+              summaryPatch[summaryKey] = resolveEffectiveScaleSummary(summary[summaryKey], caseItems, kind);
+            }
           }
-        } else if (onTableCount === 1 && caseLocks.length > 0) {
-          summaryPatch[itemsKey] = undefined;
-          summaryPatch[summaryKey] = target[summaryKey];
-          touchedChecklist = true;
         }
-      } else {
-        const hasResettable = pairs.length > 0
-          ? caseLocks.length > 0
-          : Boolean(summary[itemsKey]?.some((item) => item.locked));
-        if (hasResettable) {
-          summaryPatch[itemsKey] = undefined;
-          if (pairs.length > 0) {
-            const rep = representativePair(nextPairs);
-            if (rep) summaryPatch[summaryKey] = rep[summaryKey];
-          }
-          touchedChecklist = true;
+      } else if (hasLockedItems(caseItems)) {
+        summaryPatch[itemsKey] = undefined;
+        if (pairs.length > 0) {
+          const rep = representativePair(nextPairs);
+          if (rep) summaryPatch[summaryKey] = resolveEffectiveScaleSummary(rep[summaryKey], rep[itemsKey], kind);
         }
+        touchedChecklist = true;
       }
       continue;
     }
 
     if (resolvedTarget.kind === 'case') {
-      const editedSlots = detectEditedSlots(summary[itemsKey], incoming, meta?.editedSlots);
+      const editedSlots = detectEditedSlots(caseItems, incoming, meta?.editedSlots);
       if (editedSlots.size === 0) continue;
-      const updatedItems = patchChecklistItems(summary[itemsKey], incoming, editedSlots, true);
-      if (valuesEqual(updatedItems, summary[itemsKey])) continue;
+      const updatedItems = patchChecklistItems(caseItems, incoming, editedSlots, true);
+      if (valuesEqual(updatedItems, caseItems)) continue;
       summaryPatch[itemsKey] = updatedItems;
       if (summaryKey in patch) summaryPatch[summaryKey] = format(updatedItems);
       touchedChecklist = true;
@@ -261,8 +384,7 @@ function applyChecklistPatch(
     }
 
     const currentTarget = nextPairs.find((pair) => pair.id === resolvedTarget.pair.id) ?? resolvedTarget.pair;
-    const baseForDiff = currentTarget[itemsKey]?.length ? currentTarget[itemsKey] : summary[itemsKey];
-    const editedSlots = detectEditedSlots(baseForDiff, incoming, meta?.editedSlots);
+    const editedSlots = detectEditedSlots(currentTarget[itemsKey], incoming, meta?.editedSlots);
     if (editedSlots.size === 0) continue;
 
     const hadFullOwn = Boolean(currentTarget[itemsKey]?.length);
@@ -282,7 +404,9 @@ function applyChecklistPatch(
 
     const uniqueRep = uniqueRepresentativePair(nextPairs);
     if (uniqueRep && pairKey(uniqueRep.term, uniqueRep.drug) === pairKey(currentTarget.term, currentTarget.drug)) {
-      summaryPatch[itemsKey] = projectSummaryChecklistItems(updatedItems, caseLocks);
+      if (caseLocks.length === 0) {
+        summaryPatch[itemsKey] = stripChecklistLocks(updatedItems);
+      }
       if (updatedSummary !== undefined) summaryPatch[summaryKey] = updatedSummary;
     }
   }
@@ -300,8 +424,8 @@ export function applyEvalSummaryPatchWithStatus(
     return { next: c, status: 'rejected' };
   }
   const pairs = c.evalSummary.pairEvals ?? [];
-  const hasAnyChecklistKey = SCALES.some((kind) => SCALE_FIELDS[kind].itemsKey in patch);
-  const resolvedTarget = hasAnyChecklistKey
+  const hasChecklistOp = Boolean(meta?.action) || SCALES.some((kind) => SCALE_FIELDS[kind].itemsKey in patch);
+  const resolvedTarget = hasChecklistOp
     ? resolveEditTarget(pairs, meta)
     : { kind: 'case' as const };
   if (resolvedTarget.kind === 'rejected') {
@@ -318,7 +442,9 @@ export function applyEvalSummaryPatchWithStatus(
       || ('whoChecks' in patch && c.evalSummary.whoChecks !== undefined)
       || pairs.some((pair) => pair.whoLocked);
     const resetPairs = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : pair));
-    const { pairEvals, summaryPatch, touchedChecklist } = applyChecklistPatch(c.evalSummary, resetPairs, patch, resolvedTarget, meta);
+    const { pairEvals, summaryPatch, touchedChecklist } = meta?.action
+      ? applyChecklistSlotAction(c, c.evalSummary, resetPairs, meta.action, resolvedTarget)
+      : applyChecklistPatch(c.evalSummary, resetPairs, patch, resolvedTarget, meta);
     const hasNonWhoChange = Object.entries(preserveNonChecklist).some(
       ([k, v]) => k !== 'whoLockedFor' && !valuesEqual(c.evalSummary[k as keyof EvalSummary], v),
     );
@@ -338,13 +464,9 @@ export function applyEvalSummaryPatchWithStatus(
   const whoSynced = patch.who && pairs.length === 1
     ? [{ ...pairs[0], who: patch.who, whoLocked: true }]
     : pairs;
-  const { pairEvals, summaryPatch, touchedPairs, touchedChecklist } = applyChecklistPatch(
-    c.evalSummary,
-    whoSynced,
-    patch,
-    resolvedTarget,
-    meta,
-  );
+  const { pairEvals, summaryPatch, touchedPairs, touchedChecklist } = meta?.action
+    ? applyChecklistSlotAction(c, c.evalSummary, whoSynced, meta.action, resolvedTarget)
+    : applyChecklistPatch(c.evalSummary, whoSynced, patch, resolvedTarget, meta);
   const hasNonChecklistChange = Object.entries(preserveNonChecklist).some(
     ([k, v]) => !valuesEqual(c.evalSummary[k as keyof EvalSummary], v),
   );

@@ -7,8 +7,6 @@ import {
   buildDefaultWhoChecks,
   cycleCheckState,
   extractWhoKey,
-  formatKorSummary,
-  formatNaranjoSummary,
   formatWhoLabelFromKey,
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
@@ -18,7 +16,7 @@ import { pairKey } from '../../workspace/pairEvaluation';
 import {
   checklistSlot,
   editableChecklistTargetPair,
-  resolveModalChecklistItems,
+  resolveChecklistPresentation,
   type ChecklistEditTarget,
   type ChecklistItemEditMeta,
   type ChecklistScale,
@@ -39,21 +37,28 @@ interface EvaluationModalProps {
 export const EvaluationModal: React.FC<EvaluationModalProps> = ({
   curCase, evalTab, setEvalTab, onUpdateEvalSummary, onClose,
 }) => {
-const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
-        const targetPair = editableChecklistTargetPair(curCase.evalSummary.pairEvals);
-        const editTarget: ChecklistEditTarget = targetPair
-          ? { kind: 'pair', pairKey: pairKey(targetPair.term, targetPair.drug) }
-          : { kind: 'case' };
-        const targetScopeKey = editTarget.kind === 'pair'
-          ? `${curCase.id}:pair:${editTarget.pairKey}`
-          : `${curCase.id}:case`;
-        const targetLabel = targetPair
-          ? [targetPair.drug, targetPair.term].filter(Boolean).join(' — ')
-          : (curCase.evalSummary.pairEvals?.length ?? 0) > 0
-            ? '사례 (동점 · 대표 쌍 미확정)'
-            : '사례';
-        const korItems = resolveModalChecklistItems(curCase, 'kor', targetPair);
-        const naranjoItems = resolveModalChecklistItems(curCase, 'naranjo', targetPair);
+const [targetOverrides, setTargetOverrides] = React.useState<
+          Partial<Record<ChecklistScale, { caseId: string; repPairKey: string | null; target: ChecklistEditTarget }>>
+        >({});
+        const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
+        const repPair = editableChecklistTargetPair(curCase.evalSummary.pairEvals);
+        const repPairKey = repPair ? pairKey(repPair.term, repPair.drug) : null;
+        const activeOverride = (scale: ChecklistScale): ChecklistEditTarget | undefined => {
+          const saved = targetOverrides[scale];
+          if (!saved || saved.caseId !== curCase.id || saved.repPairKey !== repPairKey) return undefined;
+          return saved.target;
+        };
+        const pinTarget = (scale: ChecklistScale, target: ChecklistEditTarget) => {
+          setTargetOverrides((prev) => ({
+            ...prev,
+            [scale]: { caseId: curCase.id, repPairKey, target },
+          }));
+        };
+        const korPresentation = resolveChecklistPresentation(curCase, 'kor', activeOverride('kor'));
+        const naranjoPresentation = resolveChecklistPresentation(curCase, 'naranjo', activeOverride('naranjo'));
+        const targetScopeKeyOf = (target: ChecklistEditTarget) => (
+          target.kind === 'pair' ? `${curCase.id}:pair:${target.pairKey}` : `${curCase.id}:case`
+        );
         const ctcaeGrades = curCase.evalSummary.ctcaeGrades || buildDefaultCtcaeGrades(curCase);
         const saeItems = curCase.evalSummary.saeItems || buildDefaultSaeItems(curCase);
         const matchedWhoKey = extractWhoKey(curCase.evalSummary.who);
@@ -102,19 +107,11 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           onUpdateEvalSummary?.({ whoChecks: cloned }, true);
         };
 
-        const slotMeta = (label: string): ChecklistItemEditMeta => {
-          const slot = checklistSlot(label);
-          return {
-            caseId: curCase.id,
-            target: editTarget,
-            editedSlots: slot !== null ? [slot] : undefined,
-          };
-        };
-
         const toggleScoreItem = (kind: ChecklistScale, idx: number) => {
-          const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
-          const target = list[idx];
-          if (!target) return;
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const target = presentation.items[idx];
+          const slot = target ? checklistSlot(target.label) : null;
+          if (!target || slot === null) return;
           const nextState = cycleCheckState(target.state);
           const nextScore =
             nextState === 'ok'
@@ -122,53 +119,50 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
               : nextState === 'no'
                 ? (target.noScore ?? 0)
                 : 0;
-          const { unanswered: _dropUnanswered, ...targetRest } = target;
-          list[idx] = { ...targetRest, state: nextState, score: nextScore, locked: true };
-          const meta = slotMeta(target.label);
-          if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) }, false, meta);
-          } else {
-            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) }, false, meta);
-          }
+          onUpdateEvalSummary?.({}, false, {
+            caseId: curCase.id,
+            target: presentation.target,
+            editedSlots: [slot],
+            action: { kind: 'badge', scale: kind, slot, state: nextState, score: nextScore },
+          });
         };
 
         const updateScoreNote = (kind: ChecklistScale, idx: number, note: string) => {
-          const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
-          if (!list[idx]) return;
-          list[idx] = { ...list[idx], note, locked: true };
-          const meta = slotMeta(list[idx].label);
-          if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list }, true, meta);
-          } else {
-            onUpdateEvalSummary?.({ naranjoItems: list }, true, meta);
-          }
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const target = presentation.items[idx];
+          const slot = target ? checklistSlot(target.label) : null;
+          if (!target || slot === null) return;
+          onUpdateEvalSummary?.({}, true, {
+            caseId: curCase.id,
+            target: presentation.target,
+            editedSlots: [slot],
+            action: { kind: 'note', scale: kind, slot, note },
+          });
         };
 
         const resolveAnswerConflict = (
-          kind: 'kor' | 'naranjo',
-          kindItems: typeof korItems,
+          kind: ChecklistScale,
           slot: number,
           mode: 'apply_answer' | 'keep_independent',
           conflict: ChecklistAnswerConflict,
         ) => {
-          const list = kindItems.map((item) => {
-            if (checklistSlot(item.label) !== slot) return { ...item };
-            const { unanswered: _dropUnanswered, ...rest } = item;
-            if (mode === 'apply_answer') {
-              return { ...rest, state: conflict.correctionState, score: conflict.correctionScore, note: conflict.correctionNote, locked: true };
-            }
-            return { ...rest, state: conflict.keepState ?? rest.state, score: conflict.keepScore ?? rest.score, note: conflict.keepNote ?? rest.note, locked: true };
-          });
-          const meta: ChecklistItemEditMeta = {
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const currentItem = presentation.items.find((item) => checklistSlot(item.label) === slot);
+          const state = mode === 'apply_answer'
+            ? conflict.correctionState
+            : (conflict.keepState ?? currentItem?.state ?? 'na');
+          const score = mode === 'apply_answer'
+            ? conflict.correctionScore
+            : (conflict.keepScore ?? currentItem?.score ?? 0);
+          const note = mode === 'apply_answer'
+            ? conflict.correctionNote
+            : (conflict.keepNote ?? currentItem?.note ?? '');
+          onUpdateEvalSummary?.({}, false, {
             caseId: curCase.id,
-            target: editTarget,
+            target: presentation.target,
             editedSlots: [slot],
-          };
-          if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) }, false, meta);
-          } else {
-            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) }, false, meta);
-          }
+            action: { kind: 'answer_conflict', scale: kind, slot, state, score, note },
+          });
         };
 
         return (
@@ -233,21 +227,39 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                       ? {
                         label: '↺ 한국형 복원',
                         ariaLabel: '한국형 초기 판정 복원',
-                        onClick: () => onUpdateEvalSummary?.(
-                          { korItems: undefined },
-                          false,
-                          { caseId: curCase.id, target: editTarget, resetScale: 'kor', toastMessage: `${targetLabel} 한국형 v2.0 판정을 복원했습니다.` },
-                        ),
+                        onClick: () => {
+                          pinTarget('kor', korPresentation.target);
+                          onUpdateEvalSummary?.(
+                            {},
+                            false,
+                            {
+                              caseId: curCase.id,
+                              target: korPresentation.target,
+                              resetScale: 'kor',
+                              action: { kind: 'reset', scale: 'kor' },
+                              toastMessage: `${korPresentation.targetLabel} 한국형 v2.0 판정을 복원했습니다.`,
+                            },
+                          );
+                        },
                       }
                       : evalTab === 'naranjo'
                         ? {
                           label: '↺ 나란조 복원',
                           ariaLabel: '나란조 초기 판정 복원',
-                          onClick: () => onUpdateEvalSummary?.(
-                            { naranjoItems: undefined },
-                            false,
-                            { caseId: curCase.id, target: editTarget, resetScale: 'naranjo', toastMessage: `${targetLabel} 나란조 판정을 복원했습니다.` },
-                          ),
+                          onClick: () => {
+                            pinTarget('naranjo', naranjoPresentation.target);
+                            onUpdateEvalSummary?.(
+                              {},
+                              false,
+                              {
+                                caseId: curCase.id,
+                                target: naranjoPresentation.target,
+                                resetScale: 'naranjo',
+                                action: { kind: 'reset', scale: 'naranjo' },
+                                toastMessage: `${naranjoPresentation.targetLabel} 나란조 판정을 복원했습니다.`,
+                              },
+                            );
+                          },
                         }
                         : {
                           label: '↺ CTCAE · SAE 복원',
@@ -374,21 +386,29 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 </>
               )}
 
-              {(evalTab === 'kor' || evalTab === 'naranjo') && (
-                <EvaluationChecklistTab
-                  curCase={curCase}
-                  evalTab={evalTab}
-                  items={evalTab === 'kor' ? korItems : naranjoItems}
-                  targetPair={targetPair}
-                  targetScopeKey={targetScopeKey}
-                  targetLabel={targetLabel}
-                  canEdit={Boolean(onUpdateEvalSummary)}
-                  renderBadge={renderBadge}
-                  onToggleScoreItem={toggleScoreItem}
-                  onUpdateScoreNote={updateScoreNote}
-                  onResolveAnswerConflict={resolveAnswerConflict}
-                />
-              )}
+              {(evalTab === 'kor' || evalTab === 'naranjo') && (() => {
+                const presentation = evalTab === 'kor' ? korPresentation : naranjoPresentation;
+                return (
+                  <EvaluationChecklistTab
+                    curCase={curCase}
+                    evalTab={evalTab}
+                    items={presentation.items}
+                    summary={presentation.summary}
+                    target={presentation.target}
+                    targetPair={presentation.targetPair}
+                    targetScopeKey={targetScopeKeyOf(presentation.target)}
+                    targetLabel={presentation.targetLabel}
+                    canSwitchScope={presentation.canSwitchScope}
+                    switchPair={presentation.switchPair}
+                    onSelectTarget={(nextTarget) => pinTarget(evalTab, nextTarget)}
+                    canEdit={Boolean(onUpdateEvalSummary)}
+                    renderBadge={renderBadge}
+                    onToggleScoreItem={toggleScoreItem}
+                    onUpdateScoreNote={updateScoreNote}
+                    onResolveAnswerConflict={resolveAnswerConflict}
+                  />
+                );
+              })()}
 
               {evalTab === 'ctcae' && (
                 <EvaluationCtcaeTab

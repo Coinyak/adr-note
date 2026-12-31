@@ -97,9 +97,24 @@ export function scaleTotalOf(items: readonly CausalityChecklistItem[], kind: 'ko
   return describeScaleTotal(items, kind).total;
 }
 
+/** 한국형 v2.0 총점의 공식 등급 문자열을 반환한다. */
+export function computeKorGrade(score: number): string {
+  return score >= 12 ? 'Certain' : score >= 6 ? 'Probable' : score >= 2 ? 'Possible' : 'Unlikely';
+}
+
+/** Naranjo 총점의 공식 등급 문자열을 반환한다. */
+export function computeNaranjoGrade(score: number): string {
+  return score >= 9 ? 'Definite' : score >= 5 ? 'Probable' : score >= 1 ? 'Possible' : 'Doubtful';
+}
+
+/** 완결된 척도 총점을 공식 등급과 함께 표준 요약 문자열로 포맷한다. */
+export function formatCompleteScaleTotal(total: number, kind: 'kor' | 'naranjo'): string {
+  return `${total}점 (${kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total)})`;
+}
+
 /**
  * 저장된 요약 문자열을 문항 완결성 기준에 맞춰 표시한다(저장 형식 무변경).
- * 문항 자체가 없는 구형 요약, 미평가·평가불가, 완성(유효 0점 포함) 상태는 저장값을 그대로 유지한다.
+ * 문항 자체가 없는 구형 요약과 평가불가는 유지하고, 완결 문항은 합계·등급을 항상 재계산해 일치시킨다.
  */
 export function resolveEffectiveScaleSummary(
   storedSummary: string,
@@ -107,7 +122,10 @@ export function resolveEffectiveScaleSummary(
   kind: 'kor' | 'naranjo',
 ): string {
   const summary = (storedSummary || '').trim();
-  if (!items?.length || !summary || summary === '미평가' || summary.includes('평가불가')) {
+  if (!items?.length || summary.includes('평가불가')) {
+    return storedSummary;
+  }
+  if ((!summary || summary === '미평가') && !items.some((item) => item.locked)) {
     return storedSummary;
   }
   const assessment = describeScaleTotal(items, kind);
@@ -115,5 +133,5 @@ export function resolveEffectiveScaleSummary(
   if (assessment.status === 'incomplete') {
     return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
   }
-  return storedSummary;
+  return formatCompleteScaleTotal(assessment.total ?? 0, kind);
 }

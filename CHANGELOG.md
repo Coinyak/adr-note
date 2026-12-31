@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+- 수정(평가 문항 단일 소유 표시·메모/복원/CTCAE·SAE 격리):
+  - **문항 단위 동작 및 값 기반 잠금 추정 제거**: `EvaluationModal`의 메모·배지·상충 정정·복원이 표시 배열 전체 대신 클릭 당시 `caseId`·명시 대상·문항 단위 `action`만 전달해 적용 시점 대상 자신의 최신 원본만 바꿉니다. 메모 수정은 해당 문항의 점수·상태·미응답·AI 원답·타 문항을 유지하며, 값·메모 일치나 행 순서로 소유자를 추정하던 분기(`caseOwnedChecklistLocks`·`sameChecklistItemValue`·`shouldOverlayCaseLocksOnPair`·`unshadowedCaseLocks`·`mergeUnshadowedCaseLocks`·`projectSummaryChecklistItems`)를 제거해 동점·대표 전환·재열기·재계산 시 사례와 각 쌍의 독립 잠금을 모두 보존합니다.
+  - **단일 대상 표시·합계 일치 및 인라인 전환**: `resolveChecklistPresentation` 단일 경로로 우측 패널·평가창·내보내기에서 한 번에 한 대상의 문항·총점·등급을 함께 계산하며, 완결 문항은 저장된 요약 문자열을 그대로 신뢰하지 않고 합계·등급을 재계산합니다(미완성·미산정·평가불가·구형 요약·유효 0점 유지). 대표 쌍에 잠금이 없고 사례 잠금만 있으면 기존 사례를 기본 표시하고 대상 옆 작은 버튼(`보기`)으로 사례↔쌍을 전환할 수 있습니다.
+  - **연속 복원 안전화 및 CTCAE·SAE 근거 보존**: 쌍에 잠금이 없을 때 사례 잠금을 대신 해제하던 분기를 제거하고 복원 후에도 편집 대상을 고정합니다. 무관한 타 척도 편집·복원 및 중대성 근거 변화 없는 재계산에서 CTCAE·SAE 값과 수동 근거 메모(`ctcaeGrades`·`saeItems`·`ctcaeReason`)를 보존하며, 실제 근거 변화·명시적 CTCAE·SAE 복원·새 AI 리뷰는 기존대로 갱신합니다.
 - 수정(평가 문항 편집 대상 명시·소유/표시 분리·대상·척도별 복원 격리):
   - **편집 대상 명시 및 동점 사례 편집 보존**: 인과성 평가창(`EvaluationModal`·`EvaluationChecklistTab`)이 현재 `편집 대상`(`약물 — 이상반응`, `사례 (동점 · 대표 쌍 미확정)`, 또는 `사례`)을 배지로 표시하고, 모든 한국형·Naranjo 편집과 복원에 클릭 당시 `caseId`·명시적 대상 범위(`{ kind: 'case' }` 또는 `{ kind: 'pair', pairKey }`)를 전달합니다. 동점 상태에서는 A·B 쌍을 건드리지 않고 사례 수준에만 저장되며, 쌍 전용 확인 답변 상충 버튼은 노출하지 않습니다. 대상 쌍이 이미 삭제·중복·표 밖이거나 사례가 바뀐 늦은 편집은 사례 문항으로 대체 기록하지 않고 거절하며 성공 안내·불필요한 재계산을 막습니다. 대상 전환 시 입력 요소 `key`를 분리해 한글 IME 조합이 섞이지 않도록 했습니다.
   - **소유 원본과 표시 복사본 분리(`checklistOwnership.ts`)**: 사례 소유 잠금 판별(`caseOwnedChecklistLocks`)을 문항 번호 단독 비교에서 값(상태·점수·메모·미응답) 비교로 바꿔, 같은 번호에 서로 다른 사례 수동값(M1)과 쌍 수동값(M2)이 공존해도 저장·재열기·재계산 뒤 모두 유지합니다. `projectSummaryChecklistItems`가 쌍 소유 잠금 플래그를 상단 요약 표시 복사본에 저장하지 않으므로 삭제된 쌍의 복사본이 사례 잠금으로 되살아나지 않습니다. 단일 비-표밖 쌍과 `source: 'rule'` 다중 쌍에서는 덮이지 않은 사례 소유 잠금을 계속 표시하고, 우측 패널·평가창·단일 쌍 리뷰가 같은 선택기(`resolveModalChecklistItems`·`resolveDisplayedScaleSummary`·`resolveEffectiveSinglePairKorItems`)를 사용합니다.

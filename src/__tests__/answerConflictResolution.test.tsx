@@ -289,8 +289,9 @@ describe('N3·N8·K2 평가자 답변 상충 노출 및 평가창 대표 쌍 동
     );
 
     fireEvent.click(screen.getByRole('button', { name: '답변 반영 (0점)' }));
-    const applyPatch = onUpdate.mock.calls[0][0];
-    expect(applyPatch.naranjoItems[2]).toMatchObject({
+    const [applyPatch, , applyMeta] = onUpdate.mock.calls[0];
+    const appliedState = applyEvalSummaryPatch(applied, applyPatch, applyMeta);
+    expect(appliedState.evalSummary.pairEvals?.[0].naranjoItems?.[2]).toMatchObject({
       score: 0,
       state: 'no',
       note: '평가자 답변 반영 (중단 후 호전 없음)',
@@ -298,8 +299,9 @@ describe('N3·N8·K2 평가자 답변 상충 노출 및 평가창 대표 쌍 동
     });
 
     fireEvent.click(screen.getByRole('button', { name: '독립 근거 유지 (+1)' }));
-    const keepPatch = onUpdate.mock.calls[1][0];
-    expect(keepPatch.naranjoItems[2]).toMatchObject({
+    const [keepPatch, , keepMeta] = onUpdate.mock.calls[1];
+    const keptState = applyEvalSummaryPatch(applied, keepPatch, keepMeta);
+    expect(keptState.evalSummary.pairEvals?.[0].naranjoItems?.[2]).toMatchObject({
       score: 1,
       state: 'ok',
       note: '특이 길항제 투여 후 호전',

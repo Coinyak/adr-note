@@ -1,10 +1,14 @@
-import type { AdrCase, CausalityChecklistItem, PairEval } from '../types/adr';
+import type { AdrCase, CausalityChecklistItem, EvalCheckState, PairEval } from '../types/adr';
 import { formatKorSummary, formatNaranjoSummary } from '../domain/causalityRules';
 import {
+  buildDefaultKorItems,
+  buildDefaultNaranjoItems,
+  deriveClinicalFacts,
   enrichChecklistItems,
   getCaseKorItems,
   getCaseNaranjoItems,
-  mergeLockedChecklistItems,
+  KOR_SCORE_SPEC,
+  NARANJO_SCORE_SPEC,
 } from '../domain/evalChecklist';
 import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
 import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
@@ -17,6 +21,13 @@ export type ChecklistEditTarget =
   | { kind: 'case' }
   | { kind: 'pair'; pairKey: string };
 
+/** 표시 배열 전체 대신 변경 의도만 전달하는 문항 단위 동작. */
+export type ChecklistSlotAction =
+  | { kind: 'note'; scale: ChecklistScale; slot: number; note: string }
+  | { kind: 'badge'; scale: ChecklistScale; slot: number; state: EvalCheckState; score: number }
+  | { kind: 'answer_conflict'; scale: ChecklistScale; slot: number; state: EvalCheckState; score: number; note: string }
+  | { kind: 'reset'; scale: ChecklistScale };
+
 /** 체크리스트 문항 편집/복원의 대상 사례, 소유 범위, 수정 문항 번호 및 알림 문구. */
 export interface ChecklistItemEditMeta {
   caseId?: string;
@@ -25,12 +36,23 @@ export interface ChecklistItemEditMeta {
   targetPairKey?: string;
   editedSlots?: readonly number[];
   resetScale?: ChecklistScale;
+  action?: ChecklistSlotAction;
   toastMessage?: string;
 }
 
 export interface EvalSummaryPatchResult {
   next: AdrCase;
   status: 'applied' | 'unchanged' | 'rejected';
+}
+
+export interface ChecklistPresentation {
+  target: ChecklistEditTarget;
+  targetPair: PairEval | null;
+  targetLabel: string;
+  items: CausalityChecklistItem[];
+  summary: string;
+  switchPair: PairEval | null;
+  canSwitchScope: boolean;
 }
 
 export const SCALE_FIELDS: Record<ChecklistScale, {
@@ -52,20 +74,24 @@ export function checklistSlot(label: string): number | null {
   return Number.isInteger(slot) && slot > 0 ? slot : null;
 }
 
+export function canonicalChecklistLabel(scale: ChecklistScale, slot: number): string {
+  const spec = scale === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  return spec[slot - 1]?.label ?? `${slot}.`;
+}
+
 export const onTablePairsOf = (pairs: readonly PairEval[] = []) => pairs.filter((pair) => !isOffTablePair(pair));
+
+export const lockedItemsOf = (items?: readonly CausalityChecklistItem[]): CausalityChecklistItem[] =>
+  items?.filter((item) => item.locked) ?? [];
+
+export const hasLockedItems = (items?: readonly CausalityChecklistItem[]): boolean =>
+  Boolean(items?.some((item) => item.locked));
 
 export const stripChecklistLocks = (items?: readonly CausalityChecklistItem[]): CausalityChecklistItem[] | undefined => (
   items?.some((item) => item.locked)
     ? items.map(({ locked: _locked, ...rest }) => rest)
     : items ? [...items] : items
 );
-
-export function sameChecklistItemValue(a: CausalityChecklistItem, b: CausalityChecklistItem): boolean {
-  return a.state === b.state
-    && a.score === b.score
-    && (a.note ?? '') === (b.note ?? '')
-    && Boolean(a.unanswered) === Boolean(b.unanswered);
-}
 
 /** 체크리스트 편집이 유일하게 귀속되는 비-표밖 대표 쌍. 동점·모호·표밖이면 null이다. */
 export function editableChecklistTargetPair(pairEvals: readonly PairEval[] = []): PairEval | null {
@@ -76,129 +102,105 @@ export function editableChecklistTargetPair(pairEvals: readonly PairEval[] = [])
   return candidate && !isOffTablePair(candidate) ? candidate : null;
 }
 
+function defaultUnlockedRuleItems(curCase: AdrCase, kind: ChecklistScale): CausalityChecklistItem[] {
+  const facts = deriveClinicalFacts(curCase);
+  const built = kind === 'kor' ? buildDefaultKorItems(facts, curCase) : buildDefaultNaranjoItems(facts, curCase);
+  return enrichChecklistItems(stripChecklistLocks(built) ?? [], kind);
+}
+
 /**
- * 사례 요약에 저장된 잠금 중 어떤 쌍의 잠금 값과도 정확히 일치하지 않는 사례 소유 잠금만 추려낸다.
- * 같은 문항 번호라도 메모·점수·상태·미응답 여부가 다르면 별개의 사례 잠금으로 보존한다.
+ * 한 번에 한 소유 대상(사례 또는 유일한 비-표밖 대표 쌍)만 골라
+ * 편집 대상·문항·총점·등급·전환 가능 여부를 함께 산출한다.
+ * 다른 대상의 문항이나 잠금을 섞어 합계를 만들지 않는다.
  */
-export function caseOwnedChecklistLocks(
-  summaryItems: readonly CausalityChecklistItem[] | undefined,
-  pairs: readonly PairEval[] | undefined,
+export function resolveChecklistPresentation(
+  curCase: AdrCase,
   kind: ChecklistScale,
-): CausalityChecklistItem[] {
-  const locked = summaryItems?.filter((item) => item.locked) ?? [];
-  if (locked.length === 0) return [];
-  if (!pairs?.length) return locked;
-  const { itemsKey } = SCALE_FIELDS[kind];
-  return locked.filter((item) => {
-    const slot = checklistSlot(item.label);
-    if (slot === null) return true;
-    return !pairs.some((pair) => (pair[itemsKey] ?? []).some((pItem) => (
-      Boolean(pItem.locked)
-      && checklistSlot(pItem.label) === slot
-      && sameChecklistItemValue(item, pItem)
-    )));
-  });
-}
+  explicitTarget?: ChecklistEditTarget,
+): ChecklistPresentation {
+  const { summaryKey, itemsKey } = SCALE_FIELDS[kind];
+  const pairs = curCase.evalSummary.pairEvals ?? [];
+  const repPair = editableChecklistTargetPair(pairs);
+  const caseItems = curCase.evalSummary[itemsKey];
+  const hasCaseLocks = hasLockedItems(caseItems);
+  const hasRepPairLocks = Boolean(repPair && hasLockedItems(repPair[itemsKey]));
+  const canSwitchScope = Boolean(repPair && hasCaseLocks);
+  const switchPair = canSwitchScope ? repPair : null;
 
-export function lockedSlotSet(items: readonly CausalityChecklistItem[] | undefined): Set<number> {
-  const slots = new Set<number>();
-  for (const item of items ?? []) {
-    if (!item.locked) continue;
-    const slot = checklistSlot(item.label);
-    if (slot !== null) slots.add(slot);
+  let targetPair: PairEval | null;
+  if (explicitTarget?.kind === 'case' && (canSwitchScope || !repPair)) {
+    targetPair = null;
+  } else if (explicitTarget?.kind === 'pair' && repPair && pairKey(repPair.term, repPair.drug) === explicitTarget.pairKey) {
+    targetPair = repPair;
+  } else if (!repPair || (hasCaseLocks && !hasRepPairLocks)) {
+    targetPair = null;
+  } else {
+    targetPair = repPair;
   }
-  return slots;
+
+  const target: ChecklistEditTarget = targetPair
+    ? { kind: 'pair', pairKey: pairKey(targetPair.term, targetPair.drug) }
+    : { kind: 'case' };
+  const targetLabel = targetPair
+    ? [targetPair.drug, targetPair.term].filter(Boolean).join(' — ')
+    : !repPair && pairs.length > 0
+      ? '사례 (동점 · 대표 쌍 미확정)'
+      : '사례';
+
+  if (targetPair) {
+    const own = targetPair[itemsKey];
+    const items = own?.length
+      ? enrichChecklistItems(own, kind)
+      : defaultUnlockedRuleItems(curCase, kind);
+    const summary = resolveEffectiveScaleSummary(
+      targetPair[summaryKey],
+      own?.length ? items : undefined,
+      kind,
+    );
+    return { target, targetPair, targetLabel, items, summary, switchPair, canSwitchScope };
+  }
+
+  const items = caseItems?.length
+    ? enrichChecklistItems(caseItems, kind)
+    : (kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase));
+  const summary = resolveEffectiveScaleSummary(
+    curCase.evalSummary[summaryKey],
+    caseItems?.length ? items : undefined,
+    kind,
+  );
+  return { target, targetPair: null, targetLabel, items, summary, switchPair, canSwitchScope };
 }
 
-export function unshadowedCaseLocks(
-  own: readonly CausalityChecklistItem[] | undefined,
-  caseLocks: readonly CausalityChecklistItem[],
-): CausalityChecklistItem[] {
-  if (!caseLocks.length) return [];
-  const ownLockedSlots = lockedSlotSet(own);
-  return caseLocks.filter((item) => {
-    const slot = checklistSlot(item.label);
-    return slot === null || !ownLockedSlots.has(slot);
-  });
-}
-
-export function mergeUnshadowedCaseLocks(
-  own: readonly CausalityChecklistItem[],
-  caseLocks: readonly CausalityChecklistItem[],
-): CausalityChecklistItem[] {
-  const unshadowed = unshadowedCaseLocks(own, caseLocks);
-  return unshadowed.length ? mergeLockedChecklistItems([...own], unshadowed) : [...own];
-}
-
-/**
- * 쌍 문항을 상단 사례 요약에 투영할 때 쌍 소유의 locked 플래그를 벗기고,
- * 사례 소유 잠금만 locked 상태로 유지해 삭제된 쌍의 복사본이 사례 잠금으로 되살아나지 않게 한다.
- */
-export function projectSummaryChecklistItems(
-  displayItems: readonly CausalityChecklistItem[] | undefined,
-  caseLocks: readonly CausalityChecklistItem[],
-): CausalityChecklistItem[] | undefined {
-  const unlocked = stripChecklistLocks(displayItems);
-  if (!caseLocks.length) return unlocked;
-  if (!unlocked?.length) return [...caseLocks];
-  return mergeLockedChecklistItems(unlocked, [...caseLocks]);
-}
-
-/** 이 쌍의 표시·요약에서 사례 소유 잠금(미덮임 슬롯)을 함께 반영할지 여부. AI 다중 쌍은 순수 쌍 값을 유지한다. */
-export function shouldOverlayCaseLocksOnPair(
-  pairs: readonly PairEval[],
-  targetPair: PairEval,
-): boolean {
-  return onTablePairsOf(pairs).length === 1 || targetPair.source !== 'ai';
-}
-
-/** 평가 창과 단일 쌍 리뷰에서 표시할 문항. 다중 AI 쌍에서는 쌍 자체 문항을 순수하게 보여 준다. */
+/** 지정 대상의 문항만 반환한다. 사례 잠금과 쌍 문항을 섞지 않는다. */
 export function resolveModalChecklistItems(
   curCase: AdrCase,
   kind: ChecklistScale,
   targetPair: PairEval | null,
 ): CausalityChecklistItem[] {
   const { itemsKey } = SCALE_FIELDS[kind];
-  const own = targetPair?.[itemsKey];
-  if (own?.length && targetPair) {
-    const pairs = curCase.evalSummary.pairEvals ?? [];
-    if (shouldOverlayCaseLocksOnPair(pairs, targetPair)) {
-      const caseLocks = caseOwnedChecklistLocks(curCase.evalSummary[itemsKey], pairs, kind);
-      return enrichChecklistItems(mergeUnshadowedCaseLocks(own, caseLocks), kind);
-    }
-    return enrichChecklistItems(own, kind);
-  }
-  return kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase);
-}
-
-/** 우측 패널과 평가 창이 동일한 대상·소유권 규칙으로 척도 요약을 표시하도록 하는 단일 경로. */
-export function resolveDisplayedScaleSummary(curCase: AdrCase, kind: ChecklistScale): string {
-  const { summaryKey, itemsKey, format } = SCALE_FIELDS[kind];
-  const targetPair = editableChecklistTargetPair(curCase.evalSummary.pairEvals);
   if (targetPair) {
-    const resolvedItems = resolveModalChecklistItems(curCase, kind, targetPair);
-    const pairs = curCase.evalSummary.pairEvals ?? [];
-    if (shouldOverlayCaseLocksOnPair(pairs, targetPair) && targetPair[itemsKey]?.length) {
-      const caseLocks = caseOwnedChecklistLocks(curCase.evalSummary[itemsKey], pairs, kind);
-      if (unshadowedCaseLocks(targetPair[itemsKey], caseLocks).length > 0) {
-        return resolveEffectiveScaleSummary(format(resolvedItems), resolvedItems, kind);
-      }
-    }
-    return resolveEffectiveScaleSummary(
-      targetPair[summaryKey],
-      targetPair[itemsKey]?.length ? resolvedItems : undefined,
-      kind,
-    );
+    const own = targetPair[itemsKey];
+    return own?.length
+      ? enrichChecklistItems(own, kind)
+      : defaultUnlockedRuleItems(curCase, kind);
   }
-  return resolveEffectiveScaleSummary(curCase.evalSummary[summaryKey], curCase.evalSummary[itemsKey], kind);
+  const caseItems = curCase.evalSummary[itemsKey];
+  return caseItems?.length
+    ? enrichChecklistItems(caseItems, kind)
+    : (kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase));
 }
 
-/** 단일 비-표밖 쌍 리뷰 경로에서 쌍 소유 한국형 잠금을 누락하지 않도록 유효 문항을 반환한다. */
+/** 우측 패널·평가 창·내보내기가 동일한 단일 대상 규칙으로 척도 요약을 표시하도록 하는 공용 경로. */
+export function resolveDisplayedScaleSummary(curCase: AdrCase, kind: ChecklistScale): string {
+  return resolveChecklistPresentation(curCase, kind).summary;
+}
+
+/** 단일 비-표밖 쌍 리뷰 경로에서 현재 표시 대상 소유 한국형 문항을 섞지 않고 반환한다. */
 export function resolveEffectiveSinglePairKorItems(curCase: AdrCase): CausalityChecklistItem[] | undefined {
   const pairs = curCase.evalSummary.pairEvals ?? [];
   if (onTablePairsOf(pairs).length === 1) {
-    const target = editableChecklistTargetPair(pairs);
-    if (target?.korItems?.length) return resolveModalChecklistItems(curCase, 'kor', target);
+    const presentation = resolveChecklistPresentation(curCase, 'kor');
+    return presentation.target.kind === 'pair' ? presentation.targetPair?.korItems : curCase.evalSummary.korItems;
   }
   return curCase.evalSummary.korItems;
 }

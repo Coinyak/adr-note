@@ -1,25 +1,28 @@
 import React from 'react';
 import type { AdrCase, CausalityChecklistItem, EvalCheckState, PairEval } from '../../types/adr';
 import { resolveChecklistAnswerConflicts, type ChecklistAnswerConflict } from '../../domain/clinicalFactAuthority';
-import { resolveEffectiveScaleSummary } from '../../domain/scaleTotal';
 import { resolveScopedAnswerOverrides } from '../../workspace/clarificationApply';
 import { listedPairEvals, pairKey, resolveRepresentativeRows } from '../../workspace/pairEvaluation';
-import { checklistSlot, type ChecklistScale } from '../../workspace/whoChoice';
+import { checklistSlot, type ChecklistEditTarget, type ChecklistScale } from '../../workspace/whoChoice';
 
 interface EvaluationChecklistTabProps {
   curCase: AdrCase;
   evalTab: ChecklistScale;
   items: CausalityChecklistItem[];
+  summary: string;
+  target: ChecklistEditTarget;
   targetPair: PairEval | null;
   targetScopeKey: string;
   targetLabel: string;
+  canSwitchScope: boolean;
+  switchPair: PairEval | null;
+  onSelectTarget: (target: ChecklistEditTarget) => void;
   canEdit: boolean;
   renderBadge: (state: EvalCheckState, onClick: () => void, ariaLabel: string) => React.ReactNode;
   onToggleScoreItem: (kind: ChecklistScale, idx: number) => void;
   onUpdateScoreNote: (kind: ChecklistScale, idx: number, note: string) => void;
   onResolveAnswerConflict: (
     kind: ChecklistScale,
-    items: CausalityChecklistItem[],
     slot: number,
     mode: 'apply_answer' | 'keep_independent',
     conflict: ChecklistAnswerConflict,
@@ -30,9 +33,14 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
   curCase,
   evalTab,
   items,
+  summary,
+  target,
   targetPair,
   targetScopeKey,
   targetLabel,
+  canSwitchScope,
+  switchPair,
+  onSelectTarget,
   canEdit,
   renderBadge,
   onToggleScoreItem,
@@ -40,9 +48,6 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
   onResolveAnswerConflict,
 }) => {
   const isKor = evalTab === 'kor';
-  const summary = isKor
-    ? resolveEffectiveScaleSummary(targetPair ? targetPair.kor : curCase.evalSummary.kor, items, 'kor')
-    : resolveEffectiveScaleSummary(targetPair ? targetPair.naranjo : curCase.evalSummary.naranjo, items, 'naranjo');
   const guide = isKor
     ? '한국형 v2.0 기준: 확실함 ≥12 · 상당히 확실함 6~11 · 가능함 2~5'
     : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';
@@ -74,9 +79,32 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
               ? `${summary} — 투약 시점·중단 경과를 보완한 뒤 [자동 판정] 또는 [다시 리뷰]를 실행하세요`
               : `${summary} (${guide})`}
           </strong>
-          <span className="lit-role-tag" data-testid="eval-edit-target">
-            편집 대상: {targetLabel}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span className="lit-role-tag" data-testid="eval-edit-target">
+              편집 대상: {targetLabel}
+            </span>
+            {canSwitchScope && switchPair && (
+              target.kind === 'case' ? (
+                <button
+                  type="button"
+                  className="btn-xs"
+                  data-testid="eval-edit-pair"
+                  onClick={() => onSelectTarget({ kind: 'pair', pairKey: pairKey(switchPair.term, switchPair.drug) })}
+                >
+                  {[switchPair.drug, switchPair.term].filter(Boolean).join(' — ')} 보기
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-xs"
+                  data-testid="eval-edit-case"
+                  onClick={() => onSelectTarget({ kind: 'case' })}
+                >
+                  사례 보기
+                </button>
+              )
+            )}
+          </div>
         </div>
       </div>
       <table className="wide-tbl">
@@ -123,14 +151,14 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
                           <button
                             type="button"
                             className="btn-xs"
-                            onClick={() => onResolveAnswerConflict(evalTab, items, slot, 'keep_independent', conflict)}
+                            onClick={() => onResolveAnswerConflict(evalTab, slot, 'keep_independent', conflict)}
                           >
                             감량 근거 반영 (+3)
                           </button>
                           <button
                             type="button"
                             className="btn-xs"
-                            onClick={() => onResolveAnswerConflict(evalTab, items, slot, 'apply_answer', conflict)}
+                            onClick={() => onResolveAnswerConflict(evalTab, slot, 'apply_answer', conflict)}
                           >
                             호전 없음 정정 (-2)
                           </button>
@@ -140,14 +168,14 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
                           <button
                             type="button"
                             className="btn-xs"
-                            onClick={() => onResolveAnswerConflict(evalTab, items, slot, 'apply_answer', conflict)}
+                            onClick={() => onResolveAnswerConflict(evalTab, slot, 'apply_answer', conflict)}
                           >
                             답변 반영 (0점)
                           </button>
                           <button
                             type="button"
                             className="btn-xs"
-                            onClick={() => onResolveAnswerConflict(evalTab, items, slot, 'keep_independent', conflict)}
+                            onClick={() => onResolveAnswerConflict(evalTab, slot, 'keep_independent', conflict)}
                           >
                             독립 근거 유지 (+1)
                           </button>
