@@ -1,7 +1,7 @@
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import type { CausalityChecklistItem } from '../../types/adr';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
-import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
+import { classifyDrugMatch, compareDrugStrengths, drugNameMatches, normalizePairPart, resolveUniqueDrugMatch, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
 import type { GradeRecheckEvent } from './gradeRecheck';
@@ -58,28 +58,46 @@ function findAiPair(
   aiPairs: readonly StepCAiPair[],
   basePairs: readonly ReviewPair[],
 ): StepCAiPair | undefined {
-  const key = reviewPairKey(base.term, base.drug);
-  const exact = aiPairs.find((pair) => reviewPairKey(pair.term, pair.drug) === key);
-  if (exact) return exact;
   const termKey = normalizePairPart(base.term);
-  // 표 단계는 '합성약 A', 의견 단계는 '합성약 A 50mg (성분)'처럼 적을 때가 있다. 의심약이 여럿이어도 이름으로 짝을 찾는다.
-  const sameDrug = aiPairs.filter((pair) => normalizePairPart(pair.term) === termKey
-    && strengthsCompatible(base.drug, pair.drug)
-    && (drugNameMatches(pair.drug, base.drug) || drugNameMatches(base.drug, pair.drug)));
-  if (sameDrug.length !== 1) return undefined;
-  const candidate = sameDrug[0];
-  const matchingBase = basePairs.filter((pair) =>
-    normalizePairPart(pair.term) === termKey
-    && (drugNameMatches(pair.drug, candidate.drug) || drugNameMatches(candidate.drug, pair.drug)));
-  if (matchingBase.length !== 1) return undefined;
-  if (reviewPairKey(matchingBase[0].term, matchingBase[0].drug) !== key) return undefined;
+  const sameTermAi = aiPairs.filter((pair) => normalizePairPart(pair.term) === termKey);
+  const sameTermBase = basePairs.filter((pair) => normalizePairPart(pair.term) === termKey);
+  const exactAi = sameTermAi.filter((pair) => classifyDrugMatch(base.drug, pair.drug) === 'exact');
+  if (exactAi.length === 1) {
+    const candidate = exactAi[0];
+    const exactBase = sameTermBase.filter((pair) => classifyDrugMatch(pair.drug, candidate.drug) === 'exact');
+    if (exactBase.length === 1 && exactBase[0] === base) return candidate;
+    return undefined;
+  }
+  if (exactAi.length > 1) return undefined;
+  // 표 연결은 '합성약 A', 의견 단계는 '합성약 A 50mg (성분)'처럼 적을 때가 있다. 충돌 없는 양방향 유일 호환만 묶는다.
+  const compatibleAi = sameTermAi.filter((pair) => classifyDrugMatch(base.drug, pair.drug) === 'compatible');
+  if (compatibleAi.length !== 1) return undefined;
+  const candidate = compatibleAi[0];
+  const candidateBase = sameTermBase.filter((pair) => {
+    const kind = classifyDrugMatch(pair.drug, candidate.drug);
+    return kind === 'exact' || kind === 'compatible';
+  });
+  if (candidateBase.length !== 1 || candidateBase[0] !== base) return undefined;
   return candidate;
 }
 
-function mergeAiCausality(base: ReviewPair, ai: StepCAiPair | undefined): ReviewPair {
+function resolveMergedDrugName(baseDrug: string, aiDrug: string, tableDrugs: readonly string[]): string {
+  const pickTableDrug = (target: string) => {
+    const matched = resolveUniqueDrugMatch(tableDrugs, target, (drug) => drug);
+    const exact = matched.filter((drug) => classifyDrugMatch(drug, target) === 'exact');
+    return exact.length === 1 ? exact[0] : '';
+  };
+  const rel = compareDrugStrengths(baseDrug, aiDrug);
+  if (rel === 'only_b') return pickTableDrug(aiDrug) || aiDrug;
+  if (rel === 'only_a' || rel === 'exact') return pickTableDrug(baseDrug) || baseDrug;
+  return baseDrug;
+}
+
+function mergeAiCausality(base: ReviewPair, ai: StepCAiPair | undefined, tableDrugs: readonly string[] = []): ReviewPair {
   if (!ai) return base;
   return {
     ...base,
+    drug: resolveMergedDrugName(base.drug, ai.drug, tableDrugs),
     ...(ai.who ? { who: ai.who } : {}),
     ...(ai.kor ? { kor: ai.kor } : {}),
     ...(ai.naranjo ? { naranjo: ai.naranjo } : {}),
@@ -123,12 +141,26 @@ function buildReviewPairs(
     }
   }
   const aiPairs = output.aiPairs ?? [];
+  const tableDrugs = [...rows.suspectRows, ...rows.concomRows].map((row) => String(row.drug ?? '').trim()).filter(Boolean);
   const usedAi = new Set<StepCAiPair>();
-  const merged = basePairs.map((pair) => {
+  const merged: ReviewPair[] = [];
+  for (const pair of basePairs) {
     const ai = findAiPair(pair, aiPairs, basePairs);
-    if (ai) usedAi.add(ai);
-    return mergeAiCausality(pair, ai);
-  });
+    if (ai) {
+      usedAi.add(ai);
+      merged.push(mergeAiCausality(pair, ai, tableDrugs));
+      continue;
+    }
+    const isEmptyUnspecifiedShell =
+      !pair.who && !pair.kor && !pair.naranjo && !pair.ctcae
+      && !pair.korItems?.length && !pair.naranjoItems?.length
+      && compareDrugStrengths(pair.drug, '') === 'both_unspecified';
+    const splitByStrengthInAi = isEmptyUnspecifiedShell && aiPairs.filter((candidate) =>
+      normalizePairPart(candidate.term) === normalizePairPart(pair.term)
+      && classifyDrugMatch(pair.drug, candidate.drug) === 'compatible'
+      && compareDrugStrengths(candidate.drug, '') === 'only_a').length >= 2;
+    if (!splitByStrengthInAi) merged.push(pair);
+  }
   // 표와 이름이 맞지 않는 AI 쌍도 버리지 않는다. 행에 붙일지 따로 보일지는 쌍 평가(offTablePairs)가 정한다.
   const seen = new Set(merged.map((pair) => reviewPairKey(pair.term, pair.drug)));
   for (const ai of aiPairs) {
@@ -138,7 +170,7 @@ function buildReviewPairs(
     const key = reviewPairKey(term, drug);
     if (seen.has(key)) continue;
     seen.add(key);
-    merged.push(mergeAiCausality({ term, drug }, ai));
+    merged.push(mergeAiCausality({ term, drug }, ai, tableDrugs));
   }
   return merged;
 }
@@ -185,7 +217,9 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   if (!parsed.ok) return null;
   // 파서는 AI 답에 적힌 처음 등급을 읽지 않으므로 앱이 남긴 값을 여기서 옮긴다.
   for (const pair of parsed.data.causality?.pairs ?? []) {
-    const first = pairs.find((item) => reviewPairKey(item.term, item.drug) === reviewPairKey(pair.term, pair.drug))?.aiFirstWho;
+    const first = pairs.find((item) =>
+      normalizePairPart(item.term) === normalizePairPart(pair.term)
+      && classifyDrugMatch(item.drug, pair.drug) === 'exact')?.aiFirstWho;
     if (first) pair.aiFirstWho = first;
   }
   attachEvidenceSpans(parsed.data.adrRows, rows.adrRows);

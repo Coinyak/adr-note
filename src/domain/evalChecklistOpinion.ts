@@ -1,4 +1,5 @@
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
+import { extractStrengthSet } from '../utils/drugNameMatch';
 import {
   canSafelySyncWhoMention,
   sentenceAround,
@@ -133,18 +134,23 @@ function nameTokens(name: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
-/** 문장이 가리키는 쌍. 약과 이상반응 이름으로 하나를 고를 수 없으면 null이다. */
+/** 문장이 가리키는 쌍. 약과 이상반응 이름으로 하나를 고를 수 없거나 함량이 충돌하면 null이다. */
 export function matchPairForSentence<T extends { drug: string; term: string }>(sentence: string, pairs: readonly T[]): T | null {
   const sentenceNorm = normalizeName(sentence);
+  const sentenceStrengths = extractStrengthSet(sentence);
   const matches = pairs.map((pair) => {
     const termMatch = nameTokens(pair.term).some((token) => sentenceNorm.includes(token));
-    const drugMatch = nameTokens(pair.drug).some((token) => sentenceNorm.includes(token));
-    return { pair, termMatch, drugMatch };
+    const pairStrengths = extractStrengthSet(pair.drug);
+    const drugConflict = sentenceStrengths.length > 0
+      && pairStrengths.length > 0
+      && !pairStrengths.some((strength) => sentenceStrengths.includes(strength));
+    const drugMatch = !drugConflict && nameTokens(pair.drug).some((token) => sentenceNorm.includes(token));
+    return { pair, termMatch, drugMatch, drugConflict };
   });
   const both = matches.filter((item) => item.termMatch && item.drugMatch);
   if (both.length === 1) return both[0].pair;
   if (both.length > 1) return null;
-  const partial = matches.filter((item) => item.termMatch || item.drugMatch);
+  const partial = matches.filter((item) => !item.drugConflict && (item.termMatch || item.drugMatch));
   return partial.length === 1 ? partial[0].pair : null;
 }
 

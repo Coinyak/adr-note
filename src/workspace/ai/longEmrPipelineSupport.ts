@@ -7,7 +7,7 @@ import {
   isSinglePairCase,
 } from '../../domain/causalityScoring';
 import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
-import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
+import { classifyDrugMatch, compareDrugStrengths, normalizePairPart, resolveRepresentativePairFacts } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
@@ -334,41 +334,33 @@ export function stripInternalSpanMarkers(text: string): string {
     .trim();
 }
 
-function stepCPairKey(pair: Pick<StepCAiPair, 'term' | 'drug'>): string {
-  return `${normalizePairPart(pair.term)}::${normalizePairPart(pair.drug)}`;
-}
-
-/** 부분 수리 응답도 정규화된 (term, drug) 키로 기존 쌍·생략 필드를 보존하며 병합한다. */
+/** 부분 수리 응답도 공용 약물 함량·이름 매칭으로 기존 쌍·생략 필드를 보존하며 병합한다. */
 function mergeStepCPairs(
   previousPairs: readonly StepCAiPair[],
   aiPairs: readonly StepCAiPair[],
 ): StepCAiPair[] {
   if (aiPairs.length === 0) return [...previousPairs];
-  const merged = new Map<string, StepCAiPair>();
-  for (const pair of previousPairs) merged.set(stepCPairKey(pair), { ...pair });
+  const merged: StepCAiPair[] = previousPairs.map((pair) => ({ ...pair }));
   for (const pair of aiPairs) {
-    const key = stepCPairKey(pair);
-    const previous = merged.get(key);
-    if (previous) {
-      merged.set(key, { ...previous, ...pair });
+    const termKey = normalizePairPart(pair.term);
+    const sameTermIndexes = merged
+      .map((prev, index) => (normalizePairPart(prev.term) === termKey ? index : -1))
+      .filter((index) => index >= 0);
+    const exact = sameTermIndexes.filter((index) => classifyDrugMatch(merged[index].drug, pair.drug) === 'exact');
+    const matches = exact.length > 0
+      ? exact
+      : sameTermIndexes.filter((index) => classifyDrugMatch(merged[index].drug, pair.drug) === 'compatible');
+    if (matches.length === 1) {
+      const idx = matches[0];
+      const existing = merged[idx];
+      const exactKey = normalizePairPart(existing.drug) === normalizePairPart(pair.drug);
+      const drug = exactKey || compareDrugStrengths(existing.drug, pair.drug) === 'only_b' ? pair.drug : existing.drug;
+      merged[idx] = { ...existing, ...pair, term: existing.term, drug };
       continue;
     }
-    const termKey = normalizePairPart(pair.term);
-    const matches = previousPairs.filter((prev) =>
-      normalizePairPart(prev.term) === termKey
-      && strengthsCompatible(prev.drug, pair.drug)
-      && (drugNameMatches(prev.drug, pair.drug) || drugNameMatches(pair.drug, prev.drug)));
-    if (matches.length === 1) {
-      const targetKey = stepCPairKey(matches[0]);
-      const existing = merged.get(targetKey);
-      if (existing) {
-        merged.set(targetKey, { ...existing, ...pair, term: existing.term, drug: existing.drug });
-        continue;
-      }
-    }
-    merged.set(key, { ...pair });
+    merged.push({ ...pair });
   }
-  return Array.from(merged.values());
+  return merged;
 }
 
 /** Step C 응답에서 검토의견·상세내용·AI WHO/CTCAE 등급·쌍별 체크리스트를 파싱한다. 생략 시 이전 값을 유지한다. */

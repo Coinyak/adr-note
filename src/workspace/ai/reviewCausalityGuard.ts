@@ -5,7 +5,7 @@ import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion
 import type { GradeRecheckEvent } from './gradeRecheck';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { validAiWhoGrade } from '../caseCausality';
-import { drugNameMatches, pairKey } from '../pairEvaluation';
+import { classifyDrugMatch, normalizePairPart, pairKey } from '../pairEvaluation';
 
 type PairEval = NonNullable<AdrCase['evalSummary']['pairEvals']>[number];
 
@@ -101,13 +101,20 @@ export function applyReviewCausalityGuardrails(
       severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       const pairEvals = working.evalSummary.pairEvals || [];
       for (const pair of pairEvals) {
-        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
-        const candidates = aiPairsBeforeRules.filter(
-          (item) =>
-            item.term === pair.term &&
-            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
-        );
-        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
+        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 충돌 없이 유일할 때만 같은 쌍으로 본다.
+        const termKey = normalizePairPart(pair.term);
+        const sameTermAi = aiPairsBeforeRules.filter((item) => normalizePairPart(item.term) === termKey);
+        const exact = sameTermAi.filter((item) => classifyDrugMatch(pair.drug, item.drug) === 'exact');
+        const candidates = exact.length > 0
+          ? exact
+          : sameTermAi.filter((item) => classifyDrugMatch(pair.drug, item.drug) === 'compatible');
+        const uniqueBack = candidates.length === 1
+          && pairEvals.filter((p) => {
+            if (normalizePairPart(p.term) !== termKey) return false;
+            const kind = classifyDrugMatch(p.drug, candidates[0].drug);
+            return kind === 'exact' || kind === 'compatible';
+          }).length === 1;
+        const aiPair = exact.length === 1 || uniqueBack ? candidates[0] : undefined;
         if (aiPair?.who && validAiWhoGrade(aiPair.who) && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
           guardrailWarnings.add(
             `${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`,

@@ -27,7 +27,8 @@ import { clearedCellLabels, keepTableValues } from '../domain/verification/previ
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
-import { pairKey, replaceAiPairEvals } from './pairEvaluation';
+import { isLockedPair } from './offTablePairs';
+import { classifyDrugMatch, normalizePairPart, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { decideDetailDistillAction, sanitizeClinicalDetail } from '../utils/detailDistill';
@@ -94,12 +95,12 @@ export function applyReviewResponse(
   const hasNewAiPairWho = incomingPairs.some(hasPairWhoGrade);
   const links = incomingPairs.filter((pair) => pair.term?.trim() && pair.drug?.trim());
   const previous = source.evalSummary.pairEvals ?? [];
-  const protectedLinks = source.evalSummary.whoLockedFor || previous.some((pair) =>
-    pair.whoLocked || pair.korItems?.some((item) => item.locked) || pair.naranjoItems?.some((item) => item.locked),
-  );
+  const protectedLinks = source.evalSummary.whoLockedFor || previous.some(isLockedPair);
   const shouldReplacePairs = hasNewAiPairs || (links.length > 0 && !protectedLinks);
   const linkNotices = shouldReplacePairs ? [] : links
-    .filter((link) => !previous.some((old) => pairKey(old.term, old.drug) === pairKey(link.term, link.drug)))
+    .filter((link) => !previous.some((old) =>
+      normalizePairPart(old.term) === normalizePairPart(link.term)
+      && classifyDrugMatch(old.drug, link.drug) === 'exact'))
     .map((link) => link.drug + ' — ' + link.term + ' 연결을 AI가 제안했습니다. 직접 선택한 평가를 유지했으니 연결을 확인하세요.');
   const aiCaseWho = !hasNewAiPairWho && !isCaseWhoFromRule(parsed)
     ? validAiWhoGrade(causality?.who)

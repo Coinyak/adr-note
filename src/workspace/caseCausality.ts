@@ -330,6 +330,7 @@ export async function applyCaseCausalityFromFacts(
           naranjoItems: pair.naranjoItems?.filter((item) => item.locked),
         }))
       : merged.evalSummary.pairEvals,
+    { preserveUnmatchedLocked: Boolean(opts?.newAiReview) },
   );
   const ctcaeSummary: ResolvedCtcaeSummary = opts?.preserveCtcaeSae
     ? {

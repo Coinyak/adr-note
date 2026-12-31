@@ -45,10 +45,81 @@ export function stripParentheticalModifiers(value: string): string {
 
 const STRENGTH_TOKEN_RE = /\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|%)\b/g;
 
-function extractStrengthSet(value: string): string[] {
+export function extractStrengthSet(value: string): string[] {
   const normalized = (value || '').normalize('NFKC').toLowerCase();
   const matches = normalized.match(STRENGTH_TOKEN_RE);
   return matches ? Array.from(new Set(matches.map((m) => m.replace(/\s+/g, '')))) : [];
+}
+
+export type DrugStrengthRelation = 'exact' | 'only_a' | 'only_b' | 'both_unspecified' | 'conflict';
+export type DrugMatchKind = 'exact' | 'compatible' | 'conflict' | 'none';
+
+/** 두 약물 표기의 명시 함량 집합 관계를 판별한다. 일부 겹침이나 서로 다른 함량은 conflict다. */
+export function compareDrugStrengths(a: string, b: string): DrugStrengthRelation {
+  const sA = extractStrengthSet(a);
+  const sB = extractStrengthSet(b);
+  if (sA.length === 0 && sB.length === 0) return 'both_unspecified';
+  if (sA.length === 0) return 'only_b';
+  if (sB.length === 0) return 'only_a';
+  if (sA.length === sB.length && sA.every((item) => sB.includes(item))) return 'exact';
+  return 'conflict';
+}
+
+/** 함량 토큰 내부 공백(`8 mg` → `8mg`)만 통일한 정규 약물명 키. */
+export function canonicalDrugText(value: string): string {
+  return (value || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(STRENGTH_TOKEN_RE, (token) => token.replace(/\s+/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripBaseDrugName(value: string): string {
+  return stripParentheticalModifiers(value || '')
+    .replace(STRENGTH_TOKEN_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 동일성(exact), 한쪽 함량/수식 생략 호환(compatible), 함량 충돌(conflict), 무관(none)을 구분한다. */
+export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
+  const rel = compareDrugStrengths(a, b);
+  if (rel === 'conflict') return 'conflict';
+  const canonA = canonicalDrugText(a);
+  const canonB = canonicalDrugText(b);
+  if (!canonA || !canonB) return 'none';
+  if (canonA === canonB) return 'exact';
+  const baseA = stripBaseDrugName(a);
+  const baseB = stripBaseDrugName(b);
+  const nameHit =
+    drugNameMatches(canonA, canonB)
+    || drugNameMatches(canonB, canonA)
+    || (Boolean(baseA) && drugNameMatches(canonB, baseA))
+    || (Boolean(baseB) && drugNameMatches(canonA, baseB))
+    || (Boolean(baseA) && Boolean(baseB) && (
+      baseA === baseB
+      || drugNameMatches(baseA, baseB)
+      || drugNameMatches(baseB, baseA)
+    ));
+  if (!nameHit) return 'none';
+  if (rel === 'exact') return 'exact';
+  return 'compatible';
+}
+
+/** exact 일치를 우선 반환하고, 없을 때만 compatible 후보의 정규 약물명이 유일한 경우 반환한다. */
+export function resolveUniqueDrugMatch<T>(
+  items: readonly T[],
+  targetDrug: string,
+  getDrug: (item: T) => string,
+): T[] {
+  if (!targetDrug?.trim()) return [];
+  const exact = items.filter((item) => classifyDrugMatch(getDrug(item), targetDrug) === 'exact');
+  if (exact.length > 0) return exact;
+  const compatible = items.filter((item) => classifyDrugMatch(getDrug(item), targetDrug) === 'compatible');
+  if (compatible.length === 0) return [];
+  const distinctDrugs = new Set(compatible.map((item) => canonicalDrugText(getDrug(item))));
+  return distinctDrugs.size === 1 ? compatible : [];
 }
 
 export function strengthsCompatible(a: string, b: string): boolean {

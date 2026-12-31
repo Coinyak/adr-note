@@ -14,7 +14,7 @@ import { reasoningEffortNote } from '../../utils/chatPrompt';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveScopedAnswerOverrides } from '../clarificationApply';
-import { drugNameMatches, normalizePairPart } from '../pairEvaluation';
+import { classifyDrugMatch, normalizePairPart, resolveUniqueDrugMatch } from '../pairEvaluation';
 import type { PreparedChatSession } from '../usePhiGate';
 import { buildOpinionFixPrompt, correctOpinionWithReport, namesOldGrade, type ChangedGrade } from './gradeRecheckOpinion';
 import { resolveSinglePairAiWho } from './stepCVerification';
@@ -82,8 +82,6 @@ export interface RecheckTarget {
 const RANK: Record<string, number> = { Certain: 4, Probable: 3, Possible: 2, Conditional: 2, Unlikely: 1, Unassessable: 1 };
 const rankOf = (grade: string | null | undefined) => (grade ? RANK[grade] ?? 0 : 0);
 const higherOf = (a: string | null, b: string | null) => (rankOf(a) >= rankOf(b) ? a : b);
-const sameDrug = (a: string, b: string) =>
-  normalizePairPart(a) === normalizePairPart(b) || drugNameMatches(a, b) || drugNameMatches(b, a);
 
 const realRows = (rows: Rows) => ({
   adrs: rows.adrRows.filter((row) => !isPlaceholderText(row.term)),
@@ -107,11 +105,13 @@ export function gradeRecheckTargets(input: {
   return pairs.flatMap((pair, index) => {
     const grade = higherOf(extractWhoKey(pair.who ?? ''), caseGrade);
     if (!grade) return [];
-    const matched = suspects.filter((row) => sameDrug(row.drug, pair.drug));
+    const matched = resolveUniqueDrugMatch(suspects, pair.drug, (row) => row.drug);
     const owned = matched.length ? matched : single && suspects.length === 1 ? suspects : [];
     const adr = adrs.find((row) => normalizePairPart(row.term) === normalizePairPart(pair.term));
-    const previous = evaluator.evalSummary.pairEvals?.find((old) =>
-      normalizePairPart(old.term) === normalizePairPart(pair.term) && sameDrug(old.drug, pair.drug));
+    const prevCandidates = (evaluator.evalSummary.pairEvals ?? []).filter((old) =>
+      normalizePairPart(old.term) === normalizePairPart(pair.term));
+    const matchedPrev = resolveUniqueDrugMatch(prevCandidates, pair.drug, (old) => old.drug);
+    const previous = matchedPrev.length === 1 ? matchedPrev[0] : undefined;
     const overrides = resolveScopedAnswerOverrides(
       { ...evaluator, ...rows },
       owned[0]?.drug ?? pair.drug,
@@ -218,8 +218,8 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
     const term = normalizePairPart(text(record.reaction ?? record.term));
     const drug = text(record.drug);
     const sameTerm = targets.filter((target) => normalizePairPart(target.pair.term) === term);
-    const exact = sameTerm.filter((target) => normalizePairPart(target.pair.drug) === normalizePairPart(drug));
-    const matched = exact.length ? exact : sameTerm.filter((target) => drug && sameDrug(target.pair.drug, drug));
+    const exact = sameTerm.filter((target) => classifyDrugMatch(target.pair.drug, drug) === 'exact');
+    const matched = exact.length ? exact : resolveUniqueDrugMatch(sameTerm, drug, (target) => target.pair.drug);
     const grade = readGrade(record.who);
     if (!grade || matched.length !== 1) continue;
     const { index } = matched[0];

@@ -73,6 +73,46 @@ export function derivePairFactsWithSources(
 }
 
 /**
+ * 동일 약물명의 다중 투여 회차 행이 있을 때 회차 속성이 일치하는 사실만 유지하고,
+ * 회차 간 충돌하는 사실은 첫 행 값으로 단정하지 않고 미확정(null)으로 보류한다.
+ */
+export function derivePairFactsForRows(
+  c: AdrCase,
+  adr: { term: string; startDate: string; startTime?: string; timeNote?: string; sae: string; outcome: string },
+  matchedSuspects: ReadonlyArray<Pick<SuspectRow, 'drug' | 'startDate' | 'startTime' | 'action' | 'rechallenge'>>,
+  lockedSpecificTestPositive = false,
+): DerivedFactBundle {
+  if (matchedSuspects.length <= 1) {
+    return derivePairFactsWithSources(c, adr, matchedSuspects[0] ?? null, lockedSpecificTestPositive);
+  }
+  const bundles = matchedSuspects.map((row) => derivePairFactsWithSources(c, adr, row, lockedSpecificTestPositive));
+  const first = bundles[0];
+  const shared = <K extends keyof ClinicalFactsPayload>(key: K, list: readonly ClinicalFactsPayload[]) => (
+    list.every((item) => item[key] === list[0][key]) ? list[0][key] : null
+  );
+  const allFacts = bundles.map((item) => item.facts);
+  const allAuth = bundles.map((item) => item.authoritativeFacts);
+  const sharedTemporal = (list: readonly ClinicalFactsPayload[]) => (
+    list.every((item) => item.temporalOk === list[0].temporalOk && item.temporalState === list[0].temporalState)
+      ? { temporalOk: list[0].temporalOk, temporalState: list[0].temporalState }
+      : { temporalOk: null, temporalState: 'missing_supplementable' as const }
+  );
+  const merge = (list: readonly ClinicalFactsPayload[]): ClinicalFactsPayload => ({
+    ...list[0],
+    ...sharedTemporal(list),
+    dechallengeImproved: shared('dechallengeImproved', list),
+    discontinuationImproved: shared('discontinuationImproved', list),
+    doseDependent: shared('doseDependent', list),
+    rechallengeRecurred: shared('rechallengeRecurred', list),
+  });
+  return {
+    facts: merge(allFacts),
+    authoritativeFacts: merge(allAuth),
+    sources: first.sources,
+  };
+}
+
+/**
  * 사례 단위(단문/장문 V5 등)에서 규칙용 전체 사실과 AI 보호용 사실을 함께 도출한다.
  * 단일 쌍 사례는 쌍별 평가·KAERS와 같은 경로(`derivePairFactsWithSources`)를 탄다.
  * 소유 쌍이 특정되지 않은 다중 약물·이상반응 사례는 날짜 교차곱이나 첫 의심약으로 자동 차단하지 않고,

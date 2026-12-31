@@ -1,7 +1,18 @@
-import { drugNameMatches, strengthsCompatible, stripParentheticalModifiers } from '../utils/drugNameMatch';
-export { drugNameMatches, strengthsCompatible, stripParentheticalModifiers } from '../utils/drugNameMatch';
+import {
+  canonicalDrugText,
+  classifyDrugMatch,
+  resolveUniqueDrugMatch,
+} from '../utils/drugNameMatch';
+export {
+  classifyDrugMatch,
+  compareDrugStrengths,
+  drugNameMatches,
+  resolveUniqueDrugMatch,
+  strengthsCompatible,
+  stripParentheticalModifiers,
+} from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
-import { derivePairFactsWithSources } from './scopedFactAuthority';
+import { derivePairFactsForRows, derivePairFactsWithSources } from './scopedFactAuthority';
 import { parseOutcomeState } from '../domain/dechallengeFacts';
 import { hasExplicitRecoveryEvidence, selectPairScopedDetail } from '../domain/temporalFacts';
 
@@ -14,7 +25,7 @@ import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
 import { summaryConflict } from '../domain/summaryValidity';
 import { resolvePairScale, resolveRemoteCausalityScale } from './pairScale';
-import { offTablePairEval, retainsTableNames, splitOffTablePairs, tableNamesOf } from './offTablePairs';
+import { isLockedPair, offTablePairEval, retainsOffTablePair, splitOffTablePairs, tableNamesOf } from './offTablePairs';
 import { resolveScopedAnswerOverrides } from './clarificationApply';
 import { NO_ANSWER_OVERRIDES, resolveChecklistAnswerConflicts } from '../domain/clinicalFactAuthority';
 import {
@@ -39,28 +50,9 @@ export function normalizePairPart(value: string): string {
   return normalizeModelText(value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-function matchDrugForPair<T extends { drug: string }>(drugs: T[], pairDrug: string): T | undefined {
-  if (!pairDrug) return undefined;
-  const exact = drugs.filter((s) => normalizePairPart(s.drug) === pairDrug);
-  // 같은 이름의 행이 여럿이면(투여 회차별 행) 같은 약이므로 첫 행을 쓴다.
-  if (exact.length > 0) return exact[0];
-  const byName = drugs.filter((s) => drugNameMatches(s.drug, pairDrug));
-  if (byName.length > 0) return byName.length === 1 ? byName[0] : undefined;
-  const strippedPair = stripParentheticalModifiers(pairDrug);
-  const byFallback = drugs.filter((s) => {
-    if (!strengthsCompatible(s.drug, pairDrug)) return false;
-    const strippedDrug = stripParentheticalModifiers(s.drug);
-    return (
-      drugNameMatches(pairDrug, s.drug) ||
-      (Boolean(strippedPair) && drugNameMatches(s.drug, strippedPair)) ||
-      (Boolean(strippedDrug) && drugNameMatches(pairDrug, strippedDrug)) ||
-      (Boolean(strippedDrug) && Boolean(strippedPair) && (
-        drugNameMatches(strippedDrug, strippedPair) ||
-        drugNameMatches(strippedPair, strippedDrug)
-      ))
-    );
-  });
-  return byFallback.length === 1 ? byFallback[0] : undefined;
+function matchDrugRowsForPair<T extends { drug: string }>(drugs: readonly T[], pairDrug: string): T[] {
+  if (!pairDrug) return [];
+  return resolveUniqueDrugMatch(drugs, pairDrug, (row) => row.drug);
 }
 
 export function pairKey(term: string, drug: string): string {
@@ -71,19 +63,41 @@ export function pairKey(term: string, drug: string): string {
  * 같은 (의심약, 이상반응) 쌍이 교차곱이나 중복 AI 응답으로 여러 번 생기면
  * 표·검토의견이 같은 사건을 여러 건으로 오인하므로 하나만 남긴다.
  */
-/** 평가자가 잠근 쌍, AI가 평가한 쌍, 빈 쌍 순서다. */
+/** 평가자가 잠근 쌍, AI가 평가한 쌍, 규칙 등급 쌍, 빈 쌍 순서다. */
 function evaluationWeight(pair: PairEval): number {
-  if (pair.whoLocked || [...(pair.korItems ?? []), ...(pair.naranjoItems ?? [])].some((item) => item.locked)) return 2;
-  return pair.source === 'ai' || Boolean(pair.aiWho && pair.aiWho !== '미평가') ? 1 : 0;
+  if (isLockedPair(pair)) return 3;
+  const hasAi = Boolean(
+    (pair.aiWho && pair.aiWho !== '미평가')
+    || pair.aiKorItems?.length
+    || pair.aiNaranjoItems?.length
+    || (pair.aiKor && pair.aiKor !== '미평가')
+    || (pair.aiNaranjo && pair.aiNaranjo !== '미평가'),
+  );
+  if (hasAi || pair.source === 'ai') return 2;
+  if (pair.who && pair.who !== '미평가') return 1;
+  return 0;
 }
 
-/** 같은 이상반응과 표의 같은 약을 가리키는 쌍은 하나만 남긴다. 빈 쌍이 먼저 와도 평가가 있는 쌍을 남긴다. */
+function detailWeight(pair: PairEval): number {
+  return (pair.korItems?.length ?? 0) + (pair.naranjoItems?.length ?? 0)
+    + (pair.aiKorItems?.length ?? 0) + (pair.aiNaranjoItems?.length ?? 0);
+}
+
+/** 같은 이상반응과 표의 같은 약(함량 공백 변형 포함)을 가리키는 쌍은 하나만 남긴다. 빈 쌍이 먼저 와도 평가가 있는 쌍을 남긴다. */
 export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
   const kept = new Map<string, PairEval>();
   for (const pair of pairs) {
-    const key = pairKey(pair.term, pair.drug);
+    const key = `${normalizePairPart(pair.term)}::${canonicalDrugText(pair.drug)}`;
     const previous = kept.get(key);
-    if (!previous || evaluationWeight(pair) > evaluationWeight(previous)) kept.set(key, pair);
+    if (!previous) {
+      kept.set(key, pair);
+      continue;
+    }
+    const nextWeight = evaluationWeight(pair);
+    const prevWeight = evaluationWeight(previous);
+    if (nextWeight > prevWeight || (nextWeight === prevWeight && detailWeight(pair) > detailWeight(previous))) {
+      kept.set(key, pair);
+    }
   }
   return [...kept.values()];
 }
@@ -103,9 +117,22 @@ export function replaceAiPairEvals(
   incomingPairs: Omit<PairEval, 'id'>[],
   previousPairs?: PairEval[],
 ): PairEval[] {
-  const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
-  const pairs = incomingPairs.map((pair, index) => {
-    const old = previous.get(pairKey(pair.term, pair.drug));
+  const prevList = previousPairs ?? [];
+  const matchedOld = new Set<PairEval>();
+  const findPrevious = (pair: Omit<PairEval, 'id'>): PairEval | undefined => {
+    const key = pairKey(pair.term, pair.drug);
+    const exactKey = prevList.find((old) => !matchedOld.has(old) && pairKey(old.term, old.drug) === key);
+    if (exactKey) return exactKey;
+    const termKey = normalizePairPart(pair.term);
+    const exactDrug = prevList.filter((old) =>
+      !matchedOld.has(old)
+      && normalizePairPart(old.term) === termKey
+      && classifyDrugMatch(old.drug, pair.drug) === 'exact');
+    return exactDrug.length === 1 ? exactDrug[0] : undefined;
+  };
+  const pairs = incomingPairs.map((pair, index): PairEval => {
+    const old = findPrevious(pair);
+    if (old) matchedOld.add(old);
     const aiKorItems = snapshotRawAiItems(pair.korItems, 'kor');
     const aiNaranjoItems = snapshotRawAiItems(pair.naranjoItems, 'naranjo');
     const aiKor = pair.kor && pair.kor !== '미평가' ? pair.kor : (!aiKorItems?.length ? '미평가' : undefined);
@@ -123,6 +150,10 @@ export function replaceAiPairEvals(
       naranjoItems: mergeIncomingChecklist('naranjo', pair.naranjoItems, old?.naranjoItems),
     };
   });
+  // AI가 새 응답에서 누락한 기존 잠금 쌍은 없던 AI 원답을 만들지 않고 그대로 보존한다.
+  for (const old of prevList) {
+    if (!matchedOld.has(old) && isLockedPair(old)) pairs.push(old);
+  }
   return dedupePairEvals(pairs);
 }
 
@@ -145,15 +176,26 @@ export function listedPairEvals(c: AdrCase): PairEval[] {
   const { terms, drugs } = tableNames;
   const hasSuspect = c.suspectRows.some((row) => !isPlaceholderText(row.drug));
   return (c.evalSummary.pairEvals ?? []).filter((pair) => {
-    if (isOffTablePair(pair)) return retainsTableNames(pair.tableNames, tableNames);
+    if (isOffTablePair(pair)) return retainsOffTablePair(pair, tableNames, normalizePairPart);
     const drug = normalizePairPart(pair.drug || '');
-    return terms.includes(normalizePairPart(pair.term || '')) && (drug ? drugs.includes(drug) : !hasSuspect);
+    return terms.includes(normalizePairPart(pair.term || ''))
+      && (drug ? drugs.some((name) => classifyDrugMatch(name, drug) === 'exact') : !hasSuspect);
   });
+}
+
+function sameEpisodeFacts(rows: ReadonlyArray<{ startDate: string; endDate: string; action: string; rechallenge?: string; dose?: string }>): boolean {
+  const first = rows[0];
+  return rows.every((row) =>
+    row.startDate === first.startDate
+    && row.endDate === first.endDate
+    && row.action === first.action
+    && (row.rechallenge ?? '') === (first.rechallenge ?? '')
+    && (row.dose ?? '') === (first.dose ?? ''));
 }
 
 /**
  * 대표 쌍의 이상반응 행과 약물 행. 쌍 평가가 없으면 이상반응 1건·의심약 1건 이하일 때만 특정한다.
- * 소유 쌍이나 약물을 명확히 식별할 수 없으면 첫 의심약으로 대체하지 않고 null을 반환한다.
+ * 소유 쌍이나 약물을 명확히 식별할 수 없거나 동일 약 다중 회차 속성이 다르면 null을 반환한다.
  */
 export function resolveRepresentativeRows(c: AdrCase, activePairs: readonly PairEval[]) {
   const realAdrs = c.adrRows.filter((r) => !isPlaceholderText(r.term));
@@ -170,10 +212,11 @@ export function resolveRepresentativeRows(c: AdrCase, activePairs: readonly Pair
   if (matchedAdrs.length !== 1) return null;
   const pairDrug = repPair.drug ? normalizePairPart(repPair.drug) : '';
   const drugs = [...realSuspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-  const matchedSuspect = matchDrugForPair(drugs, pairDrug);
-  if (pairDrug && !matchedSuspect) return null;
+  const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
+  if (pairDrug && matchedRows.length === 0) return null;
+  if (matchedRows.length > 1 && !sameEpisodeFacts(matchedRows)) return null;
   if (!pairDrug && realSuspects.length > 1) return null;
-  const suspect = matchedSuspect ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
+  const suspect = matchedRows[0] ?? (!pairDrug && realSuspects.length === 1 ? realSuspects[0] : null);
   return { pair: repPair, adr: matchedAdrs[0], suspect };
 }
 
@@ -208,20 +251,45 @@ export function resolveRepresentativePairFacts(
 export async function buildPairEvalsForCase(
   c: AdrCase,
   policy: PolicyMode,
-  prevPairs?: PairEval[]
+  prevPairs?: PairEval[],
+  opts?: { preserveUnmatchedLocked?: boolean },
 ): Promise<PairEval[]> {
   const rows = c.adrRows.filter((r) => !isPlaceholderText(r.term));
   const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
   const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-  const { rowPairs: prevList, offTable, tableNames } = splitOffTablePairs(c, prevPairs || [], normalizePairPart, (drug) => matchDrugForPair(drugs, drug));
+  const { rowPairs: prevList, offTable, tableNames } = splitOffTablePairs(
+    c,
+    prevPairs || [],
+    normalizePairPart,
+    (drug) => (matchDrugRowsForPair(drugs, drug).length > 0 ? true : undefined),
+    opts,
+  );
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
     const adrKey = normalizePairPart(adr.term);
-    const termPairs = prevList.filter((p) => normalizePairPart(p.term) === adrKey);
+    const rawTermPairs = prevList.filter((p) => normalizePairPart(p.term) === adrKey);
+    const exactMatchedDrugs = new Set<string>();
+    for (const pair of rawTermPairs) {
+      const pairDrug = pair.drug ? normalizePairPart(pair.drug) : '';
+      const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
+      if (matchedRows.length > 0 && classifyDrugMatch(matchedRows[0].drug, pairDrug) === 'exact') {
+        exactMatchedDrugs.add(canonicalDrugText(matchedRows[0].drug));
+      }
+    }
+    // 같은 표 약 행에 exact 쌍이 있으면 잠금 없는 느슨한(compatible) 쌍으로 덮지 않는다.
+    const termPairs = rawTermPairs.filter((pair) => {
+      if (isLockedPair(pair)) return true;
+      const pairDrug = pair.drug ? normalizePairPart(pair.drug) : '';
+      const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
+      if (matchedRows.length === 0) return true;
+      if (classifyDrugMatch(matchedRows[0].drug, pairDrug) === 'exact') return true;
+      return !exactMatchedDrugs.has(canonicalDrugText(matchedRows[0].drug));
+    });
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
-      const matchedSuspect = matchDrugForPair(drugs, pairDrug);
+      const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
+      const matchedSuspect = matchedRows.length > 0 ? matchedRows[0] : undefined;
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
       // 기존 규칙 전용 쌍(source === 'rule'이고 저장된 AI 원답 없음)은 AI 응답으로 취급하지 않고 잠금만 유지한다.
       // 척도별로 저장된 원답(aiKor/aiKorItems, aiNaranjo/aiNaranjoItems)을 독립 판별해 한 척도만 있어도 보호한다.
@@ -233,9 +301,11 @@ export async function buildPairEvalsForCase(
       const inputNaranjoItems = hasNaranjoRaw ? aiPair?.aiNaranjoItems : aiPair?.naranjoItems;
       const inputKorSummary = hasKorRaw ? aiPair?.aiKor : aiPair?.kor;
       const inputNaranjoSummary = hasNaranjoRaw ? aiPair?.aiNaranjo : aiPair?.naranjo;
-      const bundle = derivePairFactsWithSources(c, adr, suspect);
+      const bundle = derivePairFactsForRows(c, adr, matchedRows.length > 0 ? matchedRows : (suspect ? [suspect] : []));
       const { facts, authoritativeFacts, sources } = bundle;
-      const continued = suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued;
+      const continued = matchedRows.length > 0
+        ? matchedRows.every((row) => row.action === '용량변경없음' || continuedActionState(c, row.drug || '', adr.term).continued)
+        : (suspect?.action === '용량변경없음' || continuedActionState(c, suspect?.drug || '', adr.term).continued);
       // 평가자가 확인 질문에 직접 답한 값만 AI보다 우선한다.
       const overrides = suspect ? resolveScopedAnswerOverrides(c, suspect.drug, adr.term) : NO_ANSWER_OVERRIDES;
       const evaluatorDechallengeAnswered = sources.dechallenge === 'user_answer' && authoritativeFacts.dechallengeImproved !== null;
