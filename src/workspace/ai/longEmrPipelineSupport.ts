@@ -7,7 +7,13 @@ import {
   isSinglePairCase,
 } from '../../domain/causalityScoring';
 import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
-import { classifyDrugMatch, compareDrugStrengths, normalizePairPart, resolveRepresentativePairFacts } from '../pairEvaluation';
+import {
+  classifyDrugMatch,
+  compareDrugStrengths,
+  matchDrugPairs,
+  preferMoreSpecificDrug,
+} from '../../utils/drugNameMatch';
+import { normalizePairPart, resolveRepresentativePairFacts } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
@@ -334,32 +340,45 @@ export function stripInternalSpanMarkers(text: string): string {
     .trim();
 }
 
-/** 부분 수리 응답도 공용 약물 함량·이름 매칭으로 기존 쌍·생략 필드를 보존하며 병합한다. */
+/**
+ * 한 응답 안에서는 완전 동일(exact) 중복만 합치고, 앞 응답에 대한 부분 보완은
+ * 보완 직전의 전체 후보 집합을 기준으로 유일 대응만 병합한다.
+ */
 function mergeStepCPairs(
   previousPairs: readonly StepCAiPair[],
   aiPairs: readonly StepCAiPair[],
 ): StepCAiPair[] {
   if (aiPairs.length === 0) return [...previousPairs];
-  const merged: StepCAiPair[] = previousPairs.map((pair) => ({ ...pair }));
+  // 같은 응답 안에 함께 온 별개 평가(compatible 포함)는 서로 덮어쓰지 않고 exact 중복만 접는다.
+  const incoming: StepCAiPair[] = [];
   for (const pair of aiPairs) {
     const termKey = normalizePairPart(pair.term);
-    const sameTermIndexes = merged
-      .map((prev, index) => (normalizePairPart(prev.term) === termKey ? index : -1))
-      .filter((index) => index >= 0);
-    const exact = sameTermIndexes.filter((index) => classifyDrugMatch(merged[index].drug, pair.drug) === 'exact');
-    const matches = exact.length > 0
-      ? exact
-      : sameTermIndexes.filter((index) => classifyDrugMatch(merged[index].drug, pair.drug) === 'compatible');
-    if (matches.length === 1) {
-      const idx = matches[0];
-      const existing = merged[idx];
-      const exactKey = normalizePairPart(existing.drug) === normalizePairPart(pair.drug);
-      const drug = exactKey || compareDrugStrengths(existing.drug, pair.drug) === 'only_b' ? pair.drug : existing.drug;
-      merged[idx] = { ...existing, ...pair, term: existing.term, drug };
-      continue;
+    const dupIdx = incoming.findIndex((existing) =>
+      normalizePairPart(existing.term) === termKey
+      && classifyDrugMatch(existing.drug, pair.drug) === 'exact');
+    if (dupIdx >= 0) {
+      incoming[dupIdx] = { ...incoming[dupIdx], ...pair, term: incoming[dupIdx].term, drug: incoming[dupIdx].drug };
+    } else {
+      incoming.push({ ...pair });
     }
-    merged.push({ ...pair });
   }
+  if (previousPairs.length === 0) return incoming;
+  const merged: StepCAiPair[] = previousPairs.map((pair) => ({ ...pair }));
+  const matches = matchDrugPairs(incoming, previousPairs, normalizePairPart);
+  incoming.forEach((pair, incIdx) => {
+    const prevIdx = matches.get(incIdx);
+    if (prevIdx === undefined) {
+      merged.push({ ...pair });
+      return;
+    }
+    const existing = merged[prevIdx];
+    const drug = classifyDrugMatch(existing.drug, pair.drug) === 'exact'
+      ? pair.drug
+      : compareDrugStrengths(existing.drug, pair.drug) === 'only_b'
+        ? pair.drug
+        : preferMoreSpecificDrug(existing.drug, pair.drug);
+    merged[prevIdx] = { ...existing, ...pair, term: existing.term, drug };
+  });
   return merged;
 }
 

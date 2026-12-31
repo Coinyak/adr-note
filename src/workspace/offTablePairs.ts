@@ -53,7 +53,7 @@ export function retainsOffTablePair(
       Boolean(target) && list.some((name) => classifyDrugMatch(name, target) === 'exact');
     const drugNow = hasExactDrug(current.drugs, pairDrug);
     const drugWasInPrev = hasExactDrug(prevDrugs, pairDrug);
-    const drugRetained = drugNow || (!drugWasInPrev && (prevDrugs.length === 0 || prevDrugs.some((name) => current.drugs.includes(name))));
+    const drugRetained = drugNow || (!drugWasInPrev && (prevDrugs.length === 0 || prevDrugs.some((name) => hasExactDrug(current.drugs, name))));
     return termRetained && drugRetained;
   } catch {
     return false;

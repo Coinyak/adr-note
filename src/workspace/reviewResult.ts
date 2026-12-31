@@ -27,6 +27,7 @@ import { clearedCellLabels, keepTableValues } from '../domain/verification/previ
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
+import { isPlaceholderText } from '../utils/casePlaceholder';
 import { isLockedPair } from './offTablePairs';
 import { classifyDrugMatch, normalizePairPart, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
@@ -127,11 +128,14 @@ export function applyReviewResponse(
     };
   }
   if (shouldReplacePairs && incomingPairs.length > 0) {
+    const tableDrugs = [...working.suspectRows, ...working.concomRows]
+      .map((row) => row.drug)
+      .filter((drug) => !isPlaceholderText(drug));
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals),
+        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals, tableDrugs),
       },
     };
   }

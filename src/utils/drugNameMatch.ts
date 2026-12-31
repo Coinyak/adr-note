@@ -33,10 +33,12 @@ export function drugNameMatchesExactOrParticle(rowDrug: string, extractedTarget:
   return Boolean(rest) && KOREAN_PARTICLE_PREFIX_RE.test(rest);
 }
 
+const PAREN_BLOCK_RE = /[\(（]([^)）]*)[\)）]/g;
+
 export function stripParentheticalModifiers(value: string): string {
   return (value || '')
     .normalize('NFKC')
-    .replace(/[\(（][^)）]*[\)）]/g, ' ')
+    .replace(PAREN_BLOCK_RE, ' ')
     .replace(/\*/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -51,18 +53,40 @@ export function extractStrengthSet(value: string): string[] {
   return matches ? Array.from(new Set(matches.map((m) => m.replace(/\s+/g, '')))) : [];
 }
 
+/** 괄호 안에 명시된 비함량 설명(성분·제형 부기 등)을 정규화·정렬해 추출한다. */
+function extractParentheticalText(value: string): string[] {
+  const normalized = (value || '').normalize('NFKC').toLowerCase();
+  const out = new Set<string>();
+  for (const match of normalized.matchAll(PAREN_BLOCK_RE)) {
+    const cleaned = (match[1] || '')
+      .replace(STRENGTH_TOKEN_RE, ' ')
+      .replace(/\*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned) out.add(cleaned);
+  }
+  return [...out].sort();
+}
+
 export type DrugStrengthRelation = 'exact' | 'only_a' | 'only_b' | 'both_unspecified' | 'conflict';
 export type DrugMatchKind = 'exact' | 'compatible' | 'conflict' | 'none';
 
-/** 두 약물 표기의 명시 함량 집합 관계를 판별한다. 일부 겹침이나 서로 다른 함량은 conflict다. */
-export function compareDrugStrengths(a: string, b: string): DrugStrengthRelation {
-  const sA = extractStrengthSet(a);
-  const sB = extractStrengthSet(b);
+function compareStringSets(sA: readonly string[], sB: readonly string[]): DrugStrengthRelation {
   if (sA.length === 0 && sB.length === 0) return 'both_unspecified';
   if (sA.length === 0) return 'only_b';
   if (sB.length === 0) return 'only_a';
   if (sA.length === sB.length && sA.every((item) => sB.includes(item))) return 'exact';
   return 'conflict';
+}
+
+/** 두 약물 표기의 명시 함량 집합 관계를 판별한다. 일부 겹침이나 서로 다른 함량은 conflict다. */
+export function compareDrugStrengths(a: string, b: string): DrugStrengthRelation {
+  return compareStringSets(extractStrengthSet(a), extractStrengthSet(b));
+}
+
+/** 두 약물 표기의 괄호 내 명시 정보 집합 관계를 판별한다. */
+export function compareParentheticals(a: string, b: string): DrugStrengthRelation {
+  return compareStringSets(extractParentheticalText(a), extractParentheticalText(b));
 }
 
 /** 함량 토큰 내부 공백(`8 mg` → `8mg`)만 통일한 정규 약물명 키. */
@@ -82,32 +106,150 @@ function stripBaseDrugName(value: string): string {
     .trim();
 }
 
-/** 동일성(exact), 한쪽 함량/수식 생략 호환(compatible), 함량 충돌(conflict), 무관(none)을 구분한다. */
+/** 공백 변형과 동일 괄호 위치 차이만 흡수하는 구조적 동일성 키. */
+export function drugIdentityKey(value: string): string {
+  const base = stripBaseDrugName(value);
+  if (!base) return canonicalDrugText(value);
+  return JSON.stringify([base, extractStrengthSet(value).sort(), extractParentheticalText(value)]);
+}
+
+/** 동일성(exact), 한쪽 정보 생략 호환(compatible), 명시 정보 충돌(conflict), 무관(none)을 구분한다. */
 export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
-  const rel = compareDrugStrengths(a, b);
-  if (rel === 'conflict') return 'conflict';
+  const strengthRel = compareDrugStrengths(a, b);
+  if (strengthRel === 'conflict') return 'conflict';
   const canonA = canonicalDrugText(a);
   const canonB = canonicalDrugText(b);
   if (!canonA || !canonB) return 'none';
   if (canonA === canonB) return 'exact';
+  const parenRel = compareParentheticals(a, b);
+  if (parenRel === 'conflict') return 'conflict';
   const baseA = stripBaseDrugName(a);
   const baseB = stripBaseDrugName(b);
-  const nameHit =
-    drugNameMatches(canonA, canonB)
-    || drugNameMatches(canonB, canonA)
-    || (Boolean(baseA) && drugNameMatches(canonB, baseA))
-    || (Boolean(baseB) && drugNameMatches(canonA, baseB))
-    || (Boolean(baseA) && Boolean(baseB) && (
-      baseA === baseB
-      || drugNameMatches(baseA, baseB)
-      || drugNameMatches(baseB, baseA)
-    ));
-  if (!nameHit) return 'none';
-  if (rel === 'exact') return 'exact';
+  if (baseA && baseB && baseA === baseB) {
+    const sameStrength = strengthRel === 'exact' || strengthRel === 'both_unspecified';
+    const sameParen = parenRel === 'exact' || parenRel === 'both_unspecified';
+    return sameStrength && sameParen ? 'exact' : 'compatible';
+  }
+  const aInB = Boolean(baseA && baseB) && drugNameMatches(baseB, baseA);
+  const bInA = Boolean(baseA && baseB) && drugNameMatches(baseA, baseB);
+  if (!aInB && !bInA) return 'none';
+  // 양쪽 모두 함량을 명시했는데 기본 명칭이 다르면(예: 8mg vs 서방 8mg) 서로 다른 제품이다.
+  if (strengthRel === 'exact') return 'conflict';
+  // 한쪽에만 함량을 명시했는데 다른 쪽에 추가 기본 명칭이 있으면(예: 8mg vs 서방) 순수 축약이 아니므로 충돌로 본다.
+  // 단, 괄호 설명(성분 부기 등)만 한쪽에 있는 경우는 기존 단일 제품 매칭(`합성약B (genericB)` ↔ `합성약B 10mg tab`)을 허용한다.
+  if ((aInB && strengthRel === 'only_a') || (bInA && strengthRel === 'only_b')) {
+    return 'conflict';
+  }
   return 'compatible';
 }
 
-/** exact 일치를 우선 반환하고, 없을 때만 compatible 후보의 정규 약물명이 유일한 경우 반환한다. */
+/** 문자열 길이 대신 구조적 명시 정보(함량·괄호·포함 관계)로 더 구체적인 표기를 선택한다. */
+export function preferMoreSpecificDrug(a: string, b: string): string {
+  const strengthRel = compareDrugStrengths(a, b);
+  if (strengthRel === 'only_a') return a;
+  if (strengthRel === 'only_b') return b;
+  const parenRel = compareParentheticals(a, b);
+  if (parenRel === 'only_a') return a;
+  if (parenRel === 'only_b') return b;
+  const baseA = stripBaseDrugName(a);
+  const baseB = stripBaseDrugName(b);
+  if (baseA && baseB && baseA !== baseB) {
+    if (drugNameMatches(baseA, baseB) && !drugNameMatches(baseB, baseA)) return a;
+    if (drugNameMatches(baseB, baseA) && !drugNameMatches(baseA, baseB)) return b;
+  }
+  return a;
+}
+
+export interface MatchDrugPairsOptions {
+  /** 축약(compatible) 매칭 시 평가 측 약명을 표 전체 후보와 대조해 모호한 연결과 충돌 이전을 막는다. */
+  disambiguate?: {
+    side: 'left' | 'right';
+    tableDrugs: readonly string[];
+  };
+}
+
+function passesTableDisambiguation(
+  evaluatedDrug: string,
+  otherDrug: string,
+  tableDrugs: readonly string[],
+): boolean {
+  if (tableDrugs.length === 0) return true;
+  if (tableDrugs.some((drug) => classifyDrugMatch(drug, evaluatedDrug) === 'exact')) return true;
+  const compatible = tableDrugs.filter((drug) => classifyDrugMatch(drug, evaluatedDrug) === 'compatible');
+  const distinctKeys = new Set(compatible.map((drug) => drugIdentityKey(drug)));
+  if (distinctKeys.size >= 2) return false;
+  if (distinctKeys.size === 1) return classifyDrugMatch(compatible[0], otherDrug) !== 'conflict';
+  return true;
+}
+
+/**
+ * 전체 집합 기준·순서 독립적 2단계(exact → compatible) 쌍 매칭.
+ * 2단계에서도 이미 짝지어진 항목을 후보 검사에서 제외하지 않아 행 순서에 따라 소유자가 바뀌지 않는다.
+ */
+export function matchDrugPairs<
+  L extends { term: string; drug: string },
+  R extends { term: string; drug: string },
+>(
+  left: readonly L[],
+  right: readonly R[],
+  normalizeTerm: (term: string) => string,
+  opts?: MatchDrugPairsOptions,
+): Map<number, number> {
+  const result = new Map<number, number>();
+  const matchedLeft = new Set<number>();
+  const matchedRight = new Set<number>();
+  const groupByTerm = (items: ReadonlyArray<{ term: string }>) => {
+    const groups = new Map<string, number[]>();
+    items.forEach((item, index) => {
+      const key = normalizeTerm(item.term);
+      const list = groups.get(key);
+      if (list) list.push(index);
+      else groups.set(key, [index]);
+    });
+    return groups;
+  };
+  const leftGroups = groupByTerm(left);
+  const rightGroups = groupByTerm(right);
+  const isCompat = (a: string, b: string) => {
+    const kind = classifyDrugMatch(a, b);
+    return kind === 'exact' || kind === 'compatible';
+  };
+
+  for (const [termKey, lIdxs] of leftGroups) {
+    const rIdxs = rightGroups.get(termKey);
+    if (!rIdxs?.length) continue;
+    for (const li of lIdxs) {
+      const exactR = rIdxs.filter((ri) => classifyDrugMatch(left[li].drug, right[ri].drug) === 'exact');
+      if (exactR.length !== 1) continue;
+      const ri = exactR[0];
+      const exactL = lIdxs.filter((cand) => classifyDrugMatch(left[cand].drug, right[ri].drug) === 'exact');
+      if (exactL.length !== 1 || exactL[0] !== li || matchedRight.has(ri)) continue;
+      result.set(li, ri);
+      matchedLeft.add(li);
+      matchedRight.add(ri);
+    }
+    for (const li of lIdxs) {
+      if (matchedLeft.has(li)) continue;
+      const candR = rIdxs.filter((ri) => isCompat(left[li].drug, right[ri].drug));
+      if (candR.length !== 1) continue;
+      const ri = candR[0];
+      if (matchedRight.has(ri)) continue;
+      const candL = lIdxs.filter((cand) => isCompat(left[cand].drug, right[ri].drug));
+      if (candL.length !== 1 || candL[0] !== li) continue;
+      if (opts?.disambiguate) {
+        const evaluatedDrug = opts.disambiguate.side === 'left' ? left[li].drug : right[ri].drug;
+        const otherDrug = opts.disambiguate.side === 'left' ? right[ri].drug : left[li].drug;
+        if (!passesTableDisambiguation(evaluatedDrug, otherDrug, opts.disambiguate.tableDrugs)) continue;
+      }
+      result.set(li, ri);
+      matchedLeft.add(li);
+      matchedRight.add(ri);
+    }
+  }
+  return result;
+}
+
+/** exact 일치를 우선 반환하고, 없을 때만 compatible 후보의 동일성 키가 유일한 경우 반환한다. */
 export function resolveUniqueDrugMatch<T>(
   items: readonly T[],
   targetDrug: string,
@@ -118,7 +260,7 @@ export function resolveUniqueDrugMatch<T>(
   if (exact.length > 0) return exact;
   const compatible = items.filter((item) => classifyDrugMatch(getDrug(item), targetDrug) === 'compatible');
   if (compatible.length === 0) return [];
-  const distinctDrugs = new Set(compatible.map((item) => canonicalDrugText(getDrug(item))));
+  const distinctDrugs = new Set(compatible.map((item) => drugIdentityKey(getDrug(item))));
   return distinctDrugs.size === 1 ? compatible : [];
 }
 

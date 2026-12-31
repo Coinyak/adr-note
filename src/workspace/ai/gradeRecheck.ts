@@ -14,7 +14,7 @@ import { reasoningEffortNote } from '../../utils/chatPrompt';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveScopedAnswerOverrides } from '../clarificationApply';
-import { classifyDrugMatch, normalizePairPart, resolveUniqueDrugMatch } from '../pairEvaluation';
+import { normalizePairPart, resolveUniqueDrugMatch } from '../pairEvaluation';
 import type { PreparedChatSession } from '../usePhiGate';
 import { buildOpinionFixPrompt, correctOpinionWithReport, namesOldGrade, type ChangedGrade } from './gradeRecheckOpinion';
 import { resolveSinglePairAiWho } from './stepCVerification';
@@ -218,8 +218,7 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
     const term = normalizePairPart(text(record.reaction ?? record.term));
     const drug = text(record.drug);
     const sameTerm = targets.filter((target) => normalizePairPart(target.pair.term) === term);
-    const exact = sameTerm.filter((target) => classifyDrugMatch(target.pair.drug, drug) === 'exact');
-    const matched = exact.length ? exact : resolveUniqueDrugMatch(sameTerm, drug, (target) => target.pair.drug);
+    const matched = resolveUniqueDrugMatch(sameTerm, drug, (target) => target.pair.drug);
     const grade = readGrade(record.who);
     if (!grade || matched.length !== 1) continue;
     const { index } = matched[0];

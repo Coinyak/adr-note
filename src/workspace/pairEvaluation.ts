@@ -1,15 +1,15 @@
 import {
-  canonicalDrugText,
   classifyDrugMatch,
+  drugIdentityKey,
+  matchDrugPairs,
+  preferMoreSpecificDrug,
   resolveUniqueDrugMatch,
 } from '../utils/drugNameMatch';
 export {
   classifyDrugMatch,
-  compareDrugStrengths,
   drugNameMatches,
   resolveUniqueDrugMatch,
   strengthsCompatible,
-  stripParentheticalModifiers,
 } from '../utils/drugNameMatch';
 import { normalizeModelText } from '../utils/modelText';
 import { derivePairFactsForRows, derivePairFactsWithSources } from './scopedFactAuthority';
@@ -83,11 +83,11 @@ function detailWeight(pair: PairEval): number {
     + (pair.aiKorItems?.length ?? 0) + (pair.aiNaranjoItems?.length ?? 0);
 }
 
-/** 같은 이상반응과 표의 같은 약(함량 공백 변형 포함)을 가리키는 쌍은 하나만 남긴다. 빈 쌍이 먼저 와도 평가가 있는 쌍을 남긴다. */
+/** 같은 이상반응과 표의 같은 약(함량 공백·괄호 위치 변형 포함)을 가리키는 쌍은 하나만 남긴다. 빈 쌍이 먼저 와도 평가가 있는 쌍을 남긴다. */
 export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
   const kept = new Map<string, PairEval>();
   for (const pair of pairs) {
-    const key = `${normalizePairPart(pair.term)}::${canonicalDrugText(pair.drug)}`;
+    const key = `${normalizePairPart(pair.term)}::${drugIdentityKey(pair.drug)}`;
     const previous = kept.get(key);
     if (!previous) {
       kept.set(key, pair);
@@ -116,29 +116,30 @@ function mergeIncomingChecklist(
 export function replaceAiPairEvals(
   incomingPairs: Omit<PairEval, 'id'>[],
   previousPairs?: PairEval[],
+  tableDrugs?: readonly string[],
 ): PairEval[] {
   const prevList = previousPairs ?? [];
+  const matched = matchDrugPairs(
+    incomingPairs,
+    prevList,
+    normalizePairPart,
+    tableDrugs?.length ? { disambiguate: { side: 'left', tableDrugs } } : undefined,
+  );
   const matchedOld = new Set<PairEval>();
-  const findPrevious = (pair: Omit<PairEval, 'id'>): PairEval | undefined => {
-    const key = pairKey(pair.term, pair.drug);
-    const exactKey = prevList.find((old) => !matchedOld.has(old) && pairKey(old.term, old.drug) === key);
-    if (exactKey) return exactKey;
-    const termKey = normalizePairPart(pair.term);
-    const exactDrug = prevList.filter((old) =>
-      !matchedOld.has(old)
-      && normalizePairPart(old.term) === termKey
-      && classifyDrugMatch(old.drug, pair.drug) === 'exact');
-    return exactDrug.length === 1 ? exactDrug[0] : undefined;
-  };
   const pairs = incomingPairs.map((pair, index): PairEval => {
-    const old = findPrevious(pair);
+    const prevIdx = matched.get(index);
+    const old = prevIdx !== undefined ? prevList[prevIdx] : undefined;
     if (old) matchedOld.add(old);
+    const drug = !old || classifyDrugMatch(old.drug, pair.drug) === 'exact'
+      ? pair.drug
+      : preferMoreSpecificDrug(pair.drug, old.drug);
     const aiKorItems = snapshotRawAiItems(pair.korItems, 'kor');
     const aiNaranjoItems = snapshotRawAiItems(pair.naranjoItems, 'naranjo');
     const aiKor = pair.kor && pair.kor !== '미평가' ? pair.kor : (!aiKorItems?.length ? '미평가' : undefined);
     const aiNaranjo = pair.naranjo && pair.naranjo !== '미평가' ? pair.naranjo : (!aiNaranjoItems?.length ? '미평가' : undefined);
     return {
       ...pair,
+      drug,
       id: `ai_pair_${index}_${pair.term}`,
       aiWho: pair.who,
       ...(aiKor ? { aiKor } : {}),
@@ -265,6 +266,7 @@ export async function buildPairEvalsForCase(
     opts,
   );
   const out: PairEval[] = [];
+  const extraOffTable: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
     const adrKey = normalizePairPart(adr.term);
@@ -274,17 +276,20 @@ export async function buildPairEvalsForCase(
       const pairDrug = pair.drug ? normalizePairPart(pair.drug) : '';
       const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
       if (matchedRows.length > 0 && classifyDrugMatch(matchedRows[0].drug, pairDrug) === 'exact') {
-        exactMatchedDrugs.add(canonicalDrugText(matchedRows[0].drug));
+        exactMatchedDrugs.add(drugIdentityKey(matchedRows[0].drug));
       }
     }
-    // 같은 표 약 행에 exact 쌍이 있으면 잠금 없는 느슨한(compatible) 쌍으로 덮지 않는다.
+    // 같은 표 약 행에 exact 쌍이 있으면 느슨한(compatible) 쌍으로 덮지 않는다.
+    // 새 AI 원답이 있는 모호한 쌍은 버리지 않고 표 밖으로 분리 보존한다.
     const termPairs = rawTermPairs.filter((pair) => {
       if (isLockedPair(pair)) return true;
       const pairDrug = pair.drug ? normalizePairPart(pair.drug) : '';
       const matchedRows = matchDrugRowsForPair(drugs, pairDrug);
       if (matchedRows.length === 0) return true;
       if (classifyDrugMatch(matchedRows[0].drug, pairDrug) === 'exact') return true;
-      return !exactMatchedDrugs.has(canonicalDrugText(matchedRows[0].drug));
+      if (!exactMatchedDrugs.has(drugIdentityKey(matchedRows[0].drug))) return true;
+      if (pair.id.startsWith('ai_pair_')) extraOffTable.push(pair);
+      return false;
     });
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
@@ -457,5 +462,5 @@ export async function buildPairEvalsForCase(
       });
     }
   }
-  return dedupePairEvals([...out, ...offTable.map((pair, index) => offTablePairEval(pair, index, tableNames))]);
+  return dedupePairEvals([...out, ...[...offTable, ...extraOffTable].map((pair, index) => offTablePairEval(pair, index, tableNames))]);
 }
