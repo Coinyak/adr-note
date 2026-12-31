@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+- 수정(사례 선행 연속 복원 고정 · 유효 점수 기반 대표 선정 · 구형 요약 전용 메모 보존 · 검증 체계 보강):
+  - **사례 선행 연속 복원 대상 고정**: `resolveChecklistPresentation`이 마지막 사례 잠금 해제 뒤에도 명시된 `case` 대상을 유지하고 전환 버튼(`eval-edit-pair`)을 남겨, 사례 보기를 두 번 연속 복원해도 B의 수동 메모·잠금·AI 원답이 삭제되지 않으며 2회차는 저장·토스트·재계산 0회로 유지됩니다. `editableChecklistTargetPair`에 중복 `pairKey` 유일성 검사를 맞췄습니다.
+  - **대표 선정 공용 유효 점수화**: `gradeStatus.ts`의 요약 첫 숫자 추출(`/-?\d+/`)을 제거하고 `scaleTotal.ts`의 `resolveEffectiveScaleScore`·`parseValidSummaryScore`·`isImpossibleSummary` 단일 경로로 통합했습니다. `representativePair`·`representativeNote`·우측 패널·평가창·KAERS 내보내기가 같은 근거를 사용해 미완성 진행 문항 수(`5/8`·`7/8`, `2/10`·`9/10`)나 낡은 요약 점수가 유효 0점·음수·완결 점수를 빼앗지 않습니다.
+  - **쌍 구형 요약 전용 문서 보존**: 문항이 없는 쌍의 구형 요약(`12점 (Certain)` / `9점 (Definite)`) 아래 자동 규칙 점수를 섞어 보이지 않고 공식 8/10개 `미응답` 행을 표시하며, 메모만 수정·저장·재열기·재계산해도 원요약·AI 요약과 전체 행을 보존합니다(`ensureAllChecklistSlots`·`isLegacySummaryNoteOnlyOverlay`). 복원 시에는 구형 요약 전용 상태로 돌아가고, 새 미완성·전부 미응답·부분 응답·명시적 0점·배지 첫 클릭 대조군은 과거 요약을 되살리지 않습니다.
+  - **미사용 코드 제거 및 회귀 방지**: 제품 호출이 없던 `resolveModalChecklistItems`를 제거해 테스트가 실제 경로(`resolveChecklistPresentation`)를 검증하게 했고, `evalOwnershipIntegrityMatrix.test.tsx`(48조합 연속 복원·양방향 UI·대표 비교·구형 요약/5종 대조군)를 추가했습니다. `scripts/areas.mjs`에서 `평가 문항 잠금` 행을 `review`에서도 조회하고 핵심 소유권·복원·구형 자료 테스트(`.ts`/`.tsx`)를 `review`·`clinical` 빠른 검사에 연결했으며 `scripts/quality-check.mjs`에 누락 방지 검사를 추가했습니다.
 - 수정(평가 문항 단일 소유 표시·메모/복원/CTCAE·SAE 격리):
   - **문항 단위 동작 및 값 기반 잠금 추정 제거**: `EvaluationModal`의 메모·배지·상충 정정·복원이 표시 배열 전체 대신 클릭 당시 `caseId`·명시 대상·문항 단위 `action`만 전달해 적용 시점 대상 자신의 최신 원본만 바꿉니다. 메모 수정은 해당 문항의 점수·상태·미응답·AI 원답·타 문항을 유지하며, 값·메모 일치나 행 순서로 소유자를 추정하던 분기(`caseOwnedChecklistLocks`·`sameChecklistItemValue`·`shouldOverlayCaseLocksOnPair`·`unshadowedCaseLocks`·`mergeUnshadowedCaseLocks`·`projectSummaryChecklistItems`)를 제거해 동점·대표 전환·재열기·재계산 시 사례와 각 쌍의 독립 잠금을 모두 보존합니다.
   - **단일 대상 표시·합계 일치 및 인라인 전환**: `resolveChecklistPresentation` 단일 경로로 우측 패널·평가창·내보내기에서 한 번에 한 대상의 문항·총점·등급을 함께 계산하며, 완결 문항은 저장된 요약 문자열을 그대로 신뢰하지 않고 합계·등급을 재계산합니다(미완성·미산정·평가불가·구형 요약·유효 0점 유지). 대표 쌍에 잠금이 없고 사례 잠금만 있으면 기존 사례를 기본 표시하고 대상 옆 작은 버튼(`보기`)으로 사례↔쌍을 전환할 수 있습니다.

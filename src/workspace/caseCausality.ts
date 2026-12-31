@@ -176,7 +176,7 @@ export function selectRepresentativeCausalitySummary(params: {
       const showCase = !uniqueRep || isOffTablePair(uniqueRep) || !hasLockedItems(uniqueRep[itemsKey]);
       const summary = showCase
         ? resolveEffectiveScaleSummary(format(items ?? []), items, kind)
-        : resolveEffectiveScaleSummary(uniqueRep[kind], uniqueRep[itemsKey], kind);
+        : resolveEffectiveScaleSummary(uniqueRep[kind], uniqueRep[itemsKey], kind, uniqueRep[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems']);
       return { summary, items };
     }
 
@@ -185,7 +185,12 @@ export function selectRepresentativeCausalitySummary(params: {
       ? displaySource[itemsKey]
       : (displaySource.source !== 'ai' ? computed[itemsKey] : undefined);
     const items = stripChecklistLocks(rawItems);
-    const summary = resolveEffectiveScaleSummary(displaySource[kind], displaySource[itemsKey], kind);
+    const summary = resolveEffectiveScaleSummary(
+      displaySource[kind],
+      displaySource[itemsKey],
+      kind,
+      displaySource[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems'],
+    );
     return { summary, items };
   };
   const kor = scale('kor');

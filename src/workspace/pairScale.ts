@@ -6,9 +6,11 @@ import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
   enrichChecklistItems,
+  ensureAllChecklistSlots,
   formatCausalityScaleSummary,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
+import { isLegacySummaryNoteOnlyOverlay } from '../domain/scaleTotal';
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
 
@@ -77,7 +79,15 @@ export function resolvePairScale(params: {
   }
   const written = aiSummary && aiSummary !== '미평가' ? aiSummary : '';
   if (hasAiPairResponse) {
-    if (locked?.some((item) => item.locked)) return { ...buildScaleOmittedFallback(kind, locked), fromAi: false };
+    if (locked?.some((item) => item.locked)) {
+      if (written) {
+        const fullLocked = ensureAllChecklistSlots(locked, kind);
+        if (isLegacySummaryNoteOnlyOverlay(written, fullLocked, kind)) {
+          return { summary: written, items: fullLocked, fromAi: true };
+        }
+      }
+      return { ...buildScaleOmittedFallback(kind, locked), fromAi: false };
+    }
     return written ? { summary: written, fromAi: true } : { summary: '미평가', fromAi: false };
   }
   const base = rule.items ? mergeLockedChecklistItems(rule.items, locked) : undefined;

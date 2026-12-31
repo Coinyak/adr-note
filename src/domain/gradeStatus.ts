@@ -1,6 +1,6 @@
 import type { PairEval } from '../types/adr';
 import { extractWhoKey, WHO_GRADE_ORDER } from './evalChecklistOpinion';
-import { isImpossibleSummary } from './summaryValidity';
+import { resolveEffectiveScaleScore, resolveEffectiveScaleSummary } from './scaleTotal';
 
 const differs = (pe: PairEval) => Boolean(pe.aiWho && pe.ruleWho) && extractWhoKey(pe.aiWho!) !== extractWhoKey(pe.ruleWho!);
 
@@ -30,13 +30,19 @@ export function gradeStatusLabel(pe: PairEval): string {
 /** AI 등급과 규칙 등급이 다르거나 평가자가 등급을 골랐으면 비교해서 보여 줄 내용이 있다. */
 export const hasGradeChoice = (pe: PairEval) => Boolean(pe.whoLocked || pe.gradeConflict) || differs(pe);
 
-// 척도에 있을 수 없는 AI 총점은 대표 쌍을 고를 때 세지 않는다.
-const scoreOf = (summary: string, kind: 'kor' | 'naranjo') =>
-  Number((isImpossibleSummary(summary, kind) ? null : /-?\d+/.exec(summary)?.[0]) ?? -99);
+const scaleScoreOf = (pe: PairEval, kind: 'kor' | 'naranjo'): number | null => resolveEffectiveScaleScore(
+  pe[kind],
+  kind === 'kor' ? pe.korItems : pe.naranjoItems,
+  kind,
+  kind === 'kor' ? pe.aiKorItems : pe.aiNaranjoItems,
+);
+const compareScaleScore = (a: number | null, b: number | null): number =>
+  a === b ? 0 : a === null ? -1 : b === null ? 1 : a - b;
 const whoIndex = (who: string) => WHO_GRADE_ORDER.indexOf(extractWhoKey(who) as (typeof WHO_GRADE_ORDER)[number]);
 const isHigher = (a: PairEval, b: PairEval) =>
   (whoIndex(a.who) - whoIndex(b.who)
-    || scoreOf(a.kor, 'kor') - scoreOf(b.kor, 'kor') || scoreOf(a.naranjo, 'naranjo') - scoreOf(b.naranjo, 'naranjo')) > 0;
+    || compareScaleScore(scaleScoreOf(a, 'kor'), scaleScoreOf(b, 'kor'))
+    || compareScaleScore(scaleScoreOf(a, 'naranjo'), scaleScoreOf(b, 'naranjo'))) > 0;
 
 /** 앱이 규칙 계산 등급을 보여 주고 있는 쌍. */
 const ruleGraded = (pe: PairEval) => !pe.whoLocked && !pe.aiWho && pe.ruleWho !== undefined
@@ -73,7 +79,8 @@ export function uniqueRepresentativePair(pairs: readonly PairEval[] = []): PairE
 
 /** 쌍마다 등급이 다를 때, 대표 등급이 어느 쌍의 것인지 알린다. */
 export function representativeNote(pairs: readonly PairEval[] = []): string {
-  if (new Set(pairs.map((pe) => `${pe.who}|${pe.kor}|${pe.naranjo}`)).size < 2) return '';
+  const effectiveKey = (pe: PairEval) => `${pe.who}|${resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}|${resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}`;
+  if (new Set(pairs.map(effectiveKey)).size < 2) return '';
   const source = representativePair(pairs);
   if (!source) return '';
   const label = isOffTablePair(source) ? 'AI가 적은 쌍'

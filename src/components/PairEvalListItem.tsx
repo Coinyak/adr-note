@@ -29,8 +29,8 @@ export const PairEvalListItem: React.FC<{
           <span className="pair-eval-title">{pe.term?.trim() || '이상반응'}</span>
           <span className="pair-eval-grades">
             {tools.who && <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>}
-            {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo'))}</span>}
-            {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor'))}</span>}
+            {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems))}</span>}
+            {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems))}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{pe.sae?.trim() || '-'}</span>
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>

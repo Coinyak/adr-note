@@ -14,8 +14,8 @@ import {
   applyEvalSummaryPatchWithStatus,
   choosePairWho,
   editableChecklistTargetPair,
+  resolveChecklistPresentation,
   resolveDisplayedScaleSummary,
-  resolveModalChecklistItems,
   type ChecklistItemEditMeta,
 } from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
@@ -437,7 +437,7 @@ describe('PR #252 반례 3: 같은 번호의 서로 다른 수동값(M1/M2) 공�
 
     const rep = editableChecklistTargetPair(c2.evalSummary.pairEvals);
     expect(rep?.drug).toBe(DRUG_B);
-    expect(resolveModalChecklistItems(c2, 'kor', rep)[0]).toMatchObject({ ...pairItem, locked: true });
+    expect(resolveChecklistPresentation(c2, 'kor').items[0]).toMatchObject({ ...pairItem, locked: true });
     expect(resolveDisplayedScaleSummary(c2, 'kor')).toBe(pairByDrug(c2, DRUG_B).kor);
   });
 });
@@ -499,7 +499,8 @@ describe('PR #252 반례 4: 삭제·불일치 대상의 늦은 편집 차단 및
     const base = makeBaseTwoPairCase({
       pairAOverrides: {
         who: POSSIBLE,
-        kor: '1점 (Doubtful)',
+        kor: '0점 (Unlikely)',
+        korItems: makeChecklist(KOR_CHECKLIST_LABELS, {}),
         naranjoItems: makeChecklist(NARANJO_CHECKLIST_LABELS, { 2: 2 }, { unanswered: [5] }),
       },
       pairBOverrides: {
@@ -550,7 +551,7 @@ describe('PR #252 반례 4: 삭제·불일치 대상의 늦은 편집 차단 및
 
   test('한글 입력 요소는 대상 쌍 전환 시 key가 바뀌어 조합 상태가 섞이지 않고, 늦은 비동기 재계산은 최신 편집을 덮지 않는다', async () => {
     const c = makeBaseTwoPairCase({
-      pairAOverrides: { who: POSSIBLE, kor: '1점 (Doubtful)' },
+      pairAOverrides: { who: POSSIBLE, kor: '0점 (Unlikely)', korItems: makeChecklist(KOR_CHECKLIST_LABELS, {}) },
       pairBOverrides: { who: POSSIBLE, kor: '6점 (Probable)' },
     });
     const { rerender } = render(

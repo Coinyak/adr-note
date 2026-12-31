@@ -11,8 +11,7 @@ import { pairKey } from '../workspace/pairEvaluation';
 import {
   applyEvalSummaryPatch,
   choosePairWho,
-  editableChecklistTargetPair,
-  resolveModalChecklistItems,
+  resolveChecklistPresentation,
   type ChecklistItemEditMeta,
 } from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
@@ -309,11 +308,7 @@ describe('대표 쌍 전환 시 쌍별 문항 점수·사유·잠금 격리', ()
       locked: true,
       note: A_N3_FIXED_REASON,
     });
-    expect(resolveModalChecklistItems(
-      returnedToA,
-      'naranjo',
-      editableChecklistTargetPair(returnedToA.evalSummary.pairEvals),
-    )[2]).toMatchObject({
+    expect(resolveChecklistPresentation(returnedToA, 'naranjo').items[2]).toMatchObject({
       score: 0,
       locked: true,
       note: A_N3_FIXED_REASON,
@@ -382,6 +377,7 @@ describe('대표 쌍 전환 시 쌍별 문항 점수·사유·잠금 격리', ()
       who: POSSIBLE,
       aiWho: POSSIBLE,
       kor: '3점 (Possible)',
+      korItems: makeChecklist(KOR_CHECKLIST_LABELS, { 1: 3 }),
       naranjo: '3점 (Possible)',
     }));
     const tied: AdrCase = {

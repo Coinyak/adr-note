@@ -3,15 +3,17 @@ import { formatKorSummary, formatNaranjoSummary } from '../domain/causalityRules
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
+  buildUnansweredChecklistItems,
   deriveClinicalFacts,
   enrichChecklistItems,
+  ensureAllChecklistSlots,
   getCaseKorItems,
   getCaseNaranjoItems,
   KOR_SCORE_SPEC,
   NARANJO_SCORE_SPEC,
 } from '../domain/evalChecklist';
 import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
-import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
+import { hasLegacySummaryText, resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import { pairKey } from './pairEvaluation';
 
 export type ChecklistScale = 'kor' | 'naranjo';
@@ -93,13 +95,16 @@ export const stripChecklistLocks = (items?: readonly CausalityChecklistItem[]): 
     : items ? [...items] : items
 );
 
-/** 체크리스트 편집이 유일하게 귀속되는 비-표밖 대표 쌍. 동점·모호·표밖이면 null이다. */
+/** 체크리스트 편집이 유일하게 귀속되는 비-표밖 대표 쌍. 동점·모호·표밖·중복이면 null이다. */
 export function editableChecklistTargetPair(pairEvals: readonly PairEval[] = []): PairEval | null {
   if (pairEvals.length === 0) return null;
   const candidate = pairEvals.length === 1 && !isOffTablePair(pairEvals[0])
     ? pairEvals[0]
     : uniqueRepresentativePair(pairEvals);
-  return candidate && !isOffTablePair(candidate) ? candidate : null;
+  if (!candidate || isOffTablePair(candidate)) return null;
+  const key = pairKey(candidate.term, candidate.drug);
+  const matches = pairEvals.filter((pair) => !isOffTablePair(pair) && pairKey(pair.term, pair.drug) === key);
+  return matches.length === 1 ? candidate : null;
 }
 
 function defaultUnlockedRuleItems(curCase: AdrCase, kind: ChecklistScale): CausalityChecklistItem[] {
@@ -118,17 +123,15 @@ export function resolveChecklistPresentation(
   kind: ChecklistScale,
   explicitTarget?: ChecklistEditTarget,
 ): ChecklistPresentation {
-  const { summaryKey, itemsKey } = SCALE_FIELDS[kind];
+  const { summaryKey, itemsKey, aiItemsKey } = SCALE_FIELDS[kind];
   const pairs = curCase.evalSummary.pairEvals ?? [];
   const repPair = editableChecklistTargetPair(pairs);
   const caseItems = curCase.evalSummary[itemsKey];
   const hasCaseLocks = hasLockedItems(caseItems);
   const hasRepPairLocks = Boolean(repPair && hasLockedItems(repPair[itemsKey]));
-  const canSwitchScope = Boolean(repPair && hasCaseLocks);
-  const switchPair = canSwitchScope ? repPair : null;
 
   let targetPair: PairEval | null;
-  if (explicitTarget?.kind === 'case' && (canSwitchScope || !repPair)) {
+  if (explicitTarget?.kind === 'case') {
     targetPair = null;
   } else if (explicitTarget?.kind === 'pair' && repPair && pairKey(repPair.term, repPair.drug) === explicitTarget.pairKey) {
     targetPair = repPair;
@@ -137,6 +140,9 @@ export function resolveChecklistPresentation(
   } else {
     targetPair = repPair;
   }
+
+  const canSwitchScope = Boolean(repPair && (hasCaseLocks || !targetPair));
+  const switchPair = canSwitchScope ? repPair : null;
 
   const target: ChecklistEditTarget = targetPair
     ? { kind: 'pair', pairKey: pairKey(targetPair.term, targetPair.drug) }
@@ -149,45 +155,32 @@ export function resolveChecklistPresentation(
 
   if (targetPair) {
     const own = targetPair[itemsKey];
+    const aiOwn = targetPair[aiItemsKey];
+    const rawSummary = targetPair[summaryKey];
     const items = own?.length
-      ? enrichChecklistItems(own, kind)
-      : defaultUnlockedRuleItems(curCase, kind);
+      ? enrichChecklistItems(ensureAllChecklistSlots(own, kind), kind)
+      : hasLegacySummaryText(rawSummary, kind)
+        ? buildUnansweredChecklistItems(kind)
+        : defaultUnlockedRuleItems(curCase, kind);
     const summary = resolveEffectiveScaleSummary(
-      targetPair[summaryKey],
+      rawSummary,
       own?.length ? items : undefined,
       kind,
+      aiOwn,
     );
     return { target, targetPair, targetLabel, items, summary, switchPair, canSwitchScope };
   }
 
+  const rawSummary = curCase.evalSummary[summaryKey];
   const items = caseItems?.length
-    ? enrichChecklistItems(caseItems, kind)
+    ? enrichChecklistItems(ensureAllChecklistSlots(caseItems, kind), kind)
     : (kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase));
   const summary = resolveEffectiveScaleSummary(
-    curCase.evalSummary[summaryKey],
+    rawSummary,
     caseItems?.length ? items : undefined,
     kind,
   );
   return { target, targetPair: null, targetLabel, items, summary, switchPair, canSwitchScope };
-}
-
-/** 지정 대상의 문항만 반환한다. 사례 잠금과 쌍 문항을 섞지 않는다. */
-export function resolveModalChecklistItems(
-  curCase: AdrCase,
-  kind: ChecklistScale,
-  targetPair: PairEval | null,
-): CausalityChecklistItem[] {
-  const { itemsKey } = SCALE_FIELDS[kind];
-  if (targetPair) {
-    const own = targetPair[itemsKey];
-    return own?.length
-      ? enrichChecklistItems(own, kind)
-      : defaultUnlockedRuleItems(curCase, kind);
-  }
-  const caseItems = curCase.evalSummary[itemsKey];
-  return caseItems?.length
-    ? enrichChecklistItems(caseItems, kind)
-    : (kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase));
 }
 
 /** 우측 패널·평가 창·내보내기가 동일한 단일 대상 규칙으로 척도 요약을 표시하도록 하는 공용 경로. */

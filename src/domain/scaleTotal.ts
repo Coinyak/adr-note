@@ -112,14 +112,93 @@ export function formatCompleteScaleTotal(total: number, kind: 'kor' | 'naranjo')
   return `${total}점 (${kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total)})`;
 }
 
+const GRADE_NAMES: Record<string, string> = {
+  certain: 'top', definite: 'top', probable: 'Probable', possible: 'Possible', unlikely: 'Unlikely', doubtful: 'Doubtful',
+  '확실': 'top', '확실함': 'top', '상당히 확실': 'Probable', '상당히 확실함': 'Probable', '가능': 'Possible', '가능함': 'Possible',
+  '가능성 적음': 'bottom', '가능성 낮음': 'bottom', '의심': 'bottom', '의심스러움': 'bottom',
+};
+
+interface ParsedSummaryParts {
+  total: number;
+  hasGradeText: boolean;
+  gradeRecognized: boolean;
+  impossible: boolean;
+}
+
+function parseSummaryParts(summary: string, kind: 'kor' | 'naranjo'): ParsedSummaryParts | null {
+  const match = /^\s*(-?\d+)\s*점(?:\s*\((.*)\))?\s*$/.exec(summary);
+  if (!match) return null;
+  const total = Number(match[1]);
+  const allowed = Object.values(kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES);
+  const min = allowed.reduce((sum, scores) => sum + Math.min(...scores), 0);
+  const max = allowed.reduce((sum, scores) => sum + Math.max(...scores), 0);
+  const gradeText = match[2]?.trim().toLowerCase() ?? '';
+  const hasGradeText = gradeText.length > 0;
+  const name = GRADE_NAMES[gradeText];
+  const gradeRecognized = Boolean(name);
+  let impossible = total < min || total > max;
+  if (!impossible && name) {
+    const expected = kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total);
+    const [top, bottom] = kind === 'kor' ? ['Certain', 'Unlikely'] : ['Definite', 'Doubtful'];
+    impossible = (name === 'top' ? top : name === 'bottom' ? bottom : name) !== expected;
+  }
+  return { total, hasGradeText, gradeRecognized, impossible };
+}
+
+/** 문항 없이 온 'N점 (등급)' 요약이 척도에 있을 수 없는 값인지. 글은 고치지 않는다. 읽을 수 없는 형식은 판단하지 않는다. */
+export function isImpossibleSummary(summary: string, kind: 'kor' | 'naranjo'): boolean {
+  return parseSummaryParts(summary, kind)?.impossible ?? false;
+}
+
+/**
+ * 문항 없는 요약에서 검증된 공식 정수 점수만 추출한다.
+ * 미완성·미산정·미평가·평가불가·범위 밖·등급 불일치·알 수 없는 괄호 문구는 null이다.
+ */
+export function parseValidSummaryScore(summary: string, kind: 'kor' | 'naranjo'): number | null {
+  const parsed = parseSummaryParts(summary, kind);
+  if (!parsed || parsed.impossible || (parsed.hasGradeText && !parsed.gradeRecognized)) return null;
+  return parsed.total;
+}
+
+/** 문항 없이 저장된 구형 총점 요약 문자열이 있는지 여부(유효·모순 포함). */
+export function hasLegacySummaryText(storedSummary: string | undefined, kind: 'kor' | 'naranjo'): boolean {
+  return Boolean(storedSummary && (parseValidSummaryScore(storedSummary, kind) !== null || isImpossibleSummary(storedSummary, kind)));
+}
+
+/**
+ * 구형 요약만 있던 문서에 사용자가 메모만 잠가 둔 오버레이 상태인지 판별한다.
+ * AI 원문항이 있거나, 하나라도 응답된 문항이 있거나, 잠그지 않은 메모(예: 'AI 미응답')가 있거나,
+ * 유효한 구형 요약 점수가 없으면 false를 반환해 새 미완성 문서나 미응답 문서의 요약을 되살리지 않는다.
+ */
+export function isLegacySummaryNoteOnlyOverlay(
+  storedSummary: string,
+  items: readonly CausalityChecklistItem[] | undefined,
+  kind: 'kor' | 'naranjo',
+  aiItems?: readonly CausalityChecklistItem[],
+): boolean {
+  if (!items?.length || aiItems?.length) return false;
+  if (parseValidSummaryScore(storedSummary, kind) === null) return false;
+  let hasLocked = false;
+  for (const item of items) {
+    if (!item.unanswered) return false;
+    if (item.locked) {
+      hasLocked = true;
+    } else if ((item.note ?? '').trim()) {
+      return false;
+    }
+  }
+  return hasLocked;
+}
+
 /**
  * 저장된 요약 문자열을 문항 완결성 기준에 맞춰 표시한다(저장 형식 무변경).
- * 문항 자체가 없는 구형 요약과 평가불가는 유지하고, 완결 문항은 합계·등급을 항상 재계산해 일치시킨다.
+ * 문항 자체가 없는 구형 요약·구형 메모 전용 오버레이·평가불가는 유지하고, 완결 문항은 합계·등급을 항상 재계산해 일치시킨다.
  */
 export function resolveEffectiveScaleSummary(
   storedSummary: string,
   items: readonly CausalityChecklistItem[] | undefined,
   kind: 'kor' | 'naranjo',
+  aiItems?: readonly CausalityChecklistItem[],
 ): string {
   const summary = (storedSummary || '').trim();
   if (!items?.length || summary.includes('평가불가')) {
@@ -131,7 +210,32 @@ export function resolveEffectiveScaleSummary(
   const assessment = describeScaleTotal(items, kind);
   if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
   if (assessment.status === 'incomplete') {
+    if (isLegacySummaryNoteOnlyOverlay(storedSummary, items, kind, aiItems)) return storedSummary;
     return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
   }
   return formatCompleteScaleTotal(assessment.total ?? 0, kind);
+}
+
+/**
+ * 대표 쌍 비교에 쓰는 유효 점수. 표시 문자열의 숫자를 추출하지 않고 문항 합산 결과를 우선 사용하며,
+ * 문항이 없는 구형 요약과 구형 메모 전용 오버레이에서만 검증된 요약 점수를 반환한다.
+ */
+export function resolveEffectiveScaleScore(
+  storedSummary: string,
+  items: readonly CausalityChecklistItem[] | undefined,
+  kind: 'kor' | 'naranjo',
+  aiItems?: readonly CausalityChecklistItem[],
+): number | null {
+  const summary = (storedSummary || '').trim();
+  if (summary.includes('평가불가')) return null;
+  if (items?.length) {
+    if ((!summary || summary === '미평가') && !items.some((item) => item.locked)) return null;
+    const assessment = describeScaleTotal(items, kind);
+    if (assessment.status === 'complete') return assessment.total;
+    if (isLegacySummaryNoteOnlyOverlay(storedSummary, items, kind, aiItems)) {
+      return parseValidSummaryScore(storedSummary, kind);
+    }
+    return null;
+  }
+  return parseValidSummaryScore(storedSummary, kind);
 }

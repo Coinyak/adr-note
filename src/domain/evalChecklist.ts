@@ -92,6 +92,48 @@ export function cycleCheckState(state: EvalCheckState): EvalCheckState {
   return 'ok';
 }
 
+/** 공식 8/10 문항을 모두 미응답·빈 메모 상태로 생성한다. */
+export function buildUnansweredChecklistItems(kind: 'kor' | 'naranjo'): CausalityChecklistItem[] {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  return specs.map((sp) => ({
+    label: sp.label,
+    state: 'na',
+    score: 0,
+    note: '',
+    locked: false,
+    unanswered: true,
+    okScore: sp.okScore,
+    noScore: sp.noScore,
+  }));
+}
+
+/** 저장된 부분 문항 배열을 공식 8/10 문항 순서로 채워 빈 슬롯을 미응답 행으로 보전한다. */
+export function ensureAllChecklistSlots(
+  items: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+): CausalityChecklistItem[] {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  const bySlot = new Map<number, CausalityChecklistItem>();
+  for (const item of items) {
+    const slot = Number.parseInt(item.label, 10);
+    if (Number.isInteger(slot) && slot >= 1 && slot <= specs.length && !bySlot.has(slot)) {
+      bySlot.set(slot, item);
+    }
+  }
+  return specs.map((sp, idx) => (
+    bySlot.get(idx + 1) ?? {
+      label: sp.label,
+      state: 'na',
+      score: 0,
+      note: '',
+      locked: false,
+      unanswered: true,
+      okScore: sp.okScore,
+      noScore: sp.noScore,
+    }
+  ));
+}
+
 function normalizeState(raw?: string): EvalCheckState {
   if (raw === 'ok' || raw === 'no' || raw === 'na') return raw;
   return 'na';

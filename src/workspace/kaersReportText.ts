@@ -65,8 +65,8 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
       const grades = [
         evalTools.who ? `WHO-UMC ${pe.who}` : '',
-        evalTools.kor ? `한국형 ${resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor')}` : '',
-        evalTools.naranjo ? `Naranjo ${resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo')}` : '',
+        evalTools.kor ? `한국형 ${resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}` : '',
+        evalTools.naranjo ? `Naranjo ${resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}` : '',
       ].filter(Boolean).join(' / ');
       return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}`;
     })

@@ -17,8 +17,8 @@ export const PairEvalGrid: React.FC<{
   <div className="pair-eval-grid">
     {tools.who && <PairWhoChoice pe={pe} onSelectWho={onSelectWho} />}
     {tools.who && <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>}
-    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor')}</b></div>}
-    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo')}</b></div>}
+    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}</b></div>}
+    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}</b></div>}
     {tools.ctcae && <div className="pair-eval-cell"><span className="pair-eval-lbl">CTCAE</span><b>{pe.ctcae}</b></div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">중대성</span><b>{pe.sae || '미입력'}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">결과</span><b>{pe.outcome || '미입력'}</b></div>
