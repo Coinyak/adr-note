@@ -8,7 +8,13 @@ import * as tauriClinical from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, EditQuestionItem, PairEval } from '../types/adr';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
 import { pairKey } from '../workspace/pairEvaluation';
-import { applyEvalSummaryPatch, choosePairWho, type ChecklistItemEditMeta } from '../workspace/whoChoice';
+import {
+  applyEvalSummaryPatch,
+  choosePairWho,
+  editableChecklistTargetPair,
+  resolveModalChecklistItems,
+  type ChecklistItemEditMeta,
+} from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 
 afterEach(() => {
@@ -298,11 +304,25 @@ describe('대표 쌍 전환 시 쌍별 문항 점수·사유·잠금 격리', ()
 
     const returnedToA = choosePairWho(recomputed, pairByDrug(recomputed, DRUG_A).id, null);
     expect(representativePair(returnedToA.evalSummary.pairEvals)?.drug).toBe(DRUG_A);
-    expect(returnedToA.evalSummary.naranjoItems?.[2]).toMatchObject({
+    expect(pairByDrug(returnedToA, DRUG_A).naranjoItems?.[2]).toMatchObject({
       score: 0,
       locked: true,
       note: A_N3_FIXED_REASON,
     });
+    expect(resolveModalChecklistItems(
+      returnedToA,
+      'naranjo',
+      editableChecklistTargetPair(returnedToA.evalSummary.pairEvals),
+    )[2]).toMatchObject({
+      score: 0,
+      locked: true,
+      note: A_N3_FIXED_REASON,
+    });
+    expect(returnedToA.evalSummary.naranjoItems?.[2]).toMatchObject({
+      score: 0,
+      note: A_N3_FIXED_REASON,
+    });
+    expect(returnedToA.evalSummary.naranjoItems?.[2].locked).toBeFalsy();
     const afterReturnRecompute = await applyCaseCausalityFromFacts(returnedToA, 'clinical', DEFAULT_REPORT_CONFIG);
     expect(pairByDrug(afterReturnRecompute, DRUG_A).naranjoItems?.[2]).toMatchObject({
       score: 0,
@@ -378,6 +398,10 @@ describe('대표 쌍 전환 시 쌍별 문항 점수·사유·잠금 격리', ()
     expect(afterTieEdit.evalSummary.pairEvals?.every((p) => !p.naranjoItems?.some((i) => i.locked))).toBe(true);
     expect(pairByDrug(afterTieEdit, DRUG_A).naranjoItems?.[2].note).toBe(A_N3_AI_REASON);
     expect(pairByDrug(afterTieEdit, DRUG_B).naranjoItems?.[2].note).toBe(B_N3_REASON);
+    expect(afterTieEdit.evalSummary.naranjoItems?.[0]).toMatchObject({
+      note: '동점 상태 메모',
+      locked: true,
+    });
 
     // 지연된 A 대상 편집이 B가 대표가 된 뒤 도착해도 B와 상단 요약을 덮어쓰지 않는다.
     const switchedToB = choosePairWho(base, pairByDrug(base, DRUG_A).id, POSSIBLE);
@@ -403,6 +427,7 @@ describe('대표 쌍 전환 시 쌍별 문항 점수·사유·잠금 격리', ()
       score: 1,
       note: B_N3_REASON,
     });
+    expect(afterStale.evalSummary.naranjoItems?.[2].locked).toBeFalsy();
   });
 
   test('한 약·두 증상: 대표 증상을 전환하고 다른 문항을 수정해도 서로의 3번 점수·사유·잠금이 섞이지 않는다', async () => {

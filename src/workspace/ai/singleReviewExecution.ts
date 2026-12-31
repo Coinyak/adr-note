@@ -1,4 +1,5 @@
 import { pairKey } from '../pairEvaluation';
+import { resolveEffectiveSinglePairKorItems } from '../whoChoice';
 import type { AdrCase } from '../../types/adr';
 import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
@@ -75,15 +76,16 @@ export async function evaluateRowsForReview(
   };
   const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy, opts.working.editQuestionItems);
   const bundle = deriveCaseFactsWithSources(provisional);
-  const facts = applySinglePairSpecificTestLock(bundle?.facts ?? fallback.facts, opts.working.evalSummary.korItems, rows);
+  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working);
+  const facts = applySinglePairSpecificTestLock(bundle?.facts ?? fallback.facts, effectiveKorItems, rows);
   const authoritativeFacts = applySinglePairSpecificTestLock(
     bundle?.authoritativeFacts ?? fallback.authoritativeFacts,
-    opts.working.evalSummary.korItems,
+    effectiveKorItems,
     rows,
   );
   const sources = bundle?.sources ?? fallback.sources;
   const existingLocked = {
-    korItems: opts.working.evalSummary.korItems,
+    korItems: effectiveKorItems,
     naranjoItems: opts.working.evalSummary.naranjoItems,
   };
   const remote = allowRemote
@@ -215,6 +217,7 @@ async function verifySingleReview(
   const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: aiPairs });
   const singlePairAiKorItems = singlePair && aiPairs?.length === 1 ? aiPairs[0].korItems : undefined;
   const alternativeCauseAnswered = sources.concom === 'user_answer' || sources.nonDrug === 'user_answer';
+  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working);
   const pairAuthFacts = resolvePipelineAuthoritativeFacts({
     caseLike: {
       ...opts.working,
@@ -225,7 +228,7 @@ async function verifySingleReview(
       concomRows: rows.concomRows,
     },
     pairs: aiPairs,
-    lockedKorItems: opts.working.evalSummary.korItems,
+    lockedKorItems: effectiveKorItems,
     fallbackAuthoritativeFacts: authoritativeFacts,
   });
   const verification = runCrossVerification({
@@ -244,7 +247,7 @@ async function verifySingleReview(
     aiKorItems: singlePairAiKorItems,
     aiPairs,
     pairKey: singlePair && aiPairs?.length === 1 ? pairKey(aiPairs[0].term, aiPairs[0].drug) : undefined,
-    lockedKorItems: singlePair ? opts.working.evalSummary.korItems : undefined,
+    lockedKorItems: singlePair ? effectiveKorItems : undefined,
     alternativeCauseAnswered,
     ruleEval: { who: ruleEval.who },
     aiEval: effectiveAiWho ? { who: effectiveAiWho } : undefined,

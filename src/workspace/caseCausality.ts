@@ -14,7 +14,13 @@ import {
   reconcileAdrSeverity,
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
-import { keptWho, unownedLegacyCaseLocks } from './whoChoice';
+import {
+  caseOwnedChecklistLocks,
+  keptWho,
+  projectSummaryChecklistItems,
+  shouldOverlayCaseLocksOnPair,
+  unshadowedCaseLocks,
+} from './whoChoice';
 import { resolveConditionsForDisplay } from '../domain/conditionDisplay';
 import type {
   AdrCase,
@@ -25,7 +31,7 @@ import type {
   ReportConfig,
 } from '../types/adr';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
-import { representativePair } from '../domain/gradeStatus';
+import { isOffTablePair, representativePair, uniqueRepresentativePair } from '../domain/gradeStatus';
 import { buildPairEvalsForCase } from './pairEvaluation';
 import { resolveRemoteCausalityScale } from './pairScale';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
@@ -154,25 +160,40 @@ export function selectRepresentativeCausalitySummary(params: {
     };
   }
 
-  // 쌍이 소유한 잠금은 각 쌍에만 남기고, 소유 불명 구버전 사례 잠금만 대표 쌍 표시에 덮는다.
+  // 쌍이 소유한 잠금은 각 쌍에만 남기고, 사례 소유 잠금은 별도로 보존한다.
   const allKnownPairs = [...(previousPairEvals ?? []), ...nextPairEvals];
+  const uniqueRep = uniqueRepresentativePair(nextPairEvals);
   const scale = (kind: 'kor' | 'naranjo') => {
-    const own = kind === 'kor' ? representative.korItems : representative.naranjoItems;
-    const locked = unownedLegacyCaseLocks(
-      kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems,
-      allKnownPairs,
-      kind,
-    );
-    if (locked?.length) {
-      const base = own?.length ? own : (representative.source !== 'ai' ? (computed[kind === 'kor' ? 'korItems' : 'naranjoItems'] ?? locked) : locked);
-      const items = mergeLockedChecklistItems(base, locked);
-      return { summary: kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items), items };
+    const itemsKey = kind === 'kor' ? 'korItems' : 'naranjoItems';
+    const format = kind === 'kor' ? formatKorSummary : formatNaranjoSummary;
+    const caseLocks = caseOwnedChecklistLocks(existingLocked[itemsKey], allKnownPairs, kind);
+    const computedItems = computed[itemsKey];
+
+    if (uniqueRep && !isOffTablePair(uniqueRep)) {
+      const own = uniqueRep[itemsKey];
+      const baseOwn = own?.length ? own : (uniqueRep.source !== 'ai' ? computedItems : undefined);
+      const items = projectSummaryChecklistItems(baseOwn, caseLocks);
+      const unshadowed = unshadowedCaseLocks(own, caseLocks);
+      if (unshadowed.length > 0 && shouldOverlayCaseLocksOnPair(nextPairEvals, uniqueRep) && items?.length) {
+        return { summary: format(items), items };
+      }
+      if (!own?.length && unshadowed.length > 0) {
+        const merged = mergeLockedChecklistItems(computedItems ?? unshadowed, unshadowed);
+        return { summary: format(merged), items: projectSummaryChecklistItems(computedItems, caseLocks) ?? caseLocks };
+      }
+      return { summary: uniqueRep[kind], items };
     }
-    // AI 요약만 있는 쌍 아래에는 규칙 문항을 만들어 붙이지 않는다.
-    const computedItems = kind === 'kor' ? computed.korItems : computed.naranjoItems;
+
+    if (caseLocks.length > 0) {
+      const items = computedItems ?? caseLocks;
+      return { summary: format(items), items };
+    }
+    const rawItems = representative[itemsKey]?.length
+      ? representative[itemsKey]
+      : (representative.source !== 'ai' ? computedItems : undefined);
     return {
       summary: representative[kind],
-      items: own?.length ? own : representative.source !== 'ai' ? computedItems : undefined,
+      items: projectSummaryChecklistItems(rawItems, []),
     };
   };
   const kor = scale('kor');
@@ -246,8 +267,8 @@ export async function applyCaseCausalityFromFacts(
     opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
   }
   const existingLocked: ExistingLockedItems = {
-    korItems: unownedLegacyCaseLocks(merged.evalSummary.korItems, merged.evalSummary.pairEvals, 'kor'),
-    naranjoItems: unownedLegacyCaseLocks(merged.evalSummary.naranjoItems, merged.evalSummary.pairEvals, 'naranjo'),
+    korItems: caseOwnedChecklistLocks(merged.evalSummary.korItems, merged.evalSummary.pairEvals, 'kor'),
+    naranjoItems: caseOwnedChecklistLocks(merged.evalSummary.naranjoItems, merged.evalSummary.pairEvals, 'naranjo'),
   };
   const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
   const remoteKor = remoteEval

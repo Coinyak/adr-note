@@ -10,7 +10,7 @@ import {
 } from './clarification';
 import { applyClarificationPreview } from './clarificationApply';
 import { evaluationSnapshot, evaluationSnapshotMatches } from './evaluationHistory';
-import { applyEvalSummaryPatch, type ChecklistItemEditMeta } from './whoChoice';
+import { applyEvalSummaryPatch, applyEvalSummaryPatchWithStatus, type ChecklistItemEditMeta } from './whoChoice';
 
 interface UseClarificationAnswerActionsOptions {
   curCase: AdrCase;
@@ -183,11 +183,18 @@ export function useClarificationAnswerActions({
 
   const handleUpdateEvalSummary = (patch: Partial<EvalSummary>, silent?: boolean, meta?: ChecklistItemEditMeta) => {
     const base = getCaseById(curCase.id) || curCase;
-    const nextForCalc = applyEvalSummaryPatch(base, patch, meta);
-    updateCurCase((p) => applyEvalSummaryPatch(p, patch, meta), !silent);
+    const { next: nextForCalc, status } = applyEvalSummaryPatchWithStatus(base, patch, meta);
+    if (status === 'rejected') {
+      showToast('편집 대상이 변경되었거나 삭제되어 반영하지 않았습니다. 현재 대상을 다시 확인해 주세요.');
+      return;
+    }
+    if (status === 'unchanged') {
+      return;
+    }
+    updateCaseById(base.id, (p) => applyEvalSummaryPatch(p, patch, meta), !silent);
     if (!silent) {
-      showToast('인과성 · 중증도 판정을 반영했습니다.');
-      if ('korItems' in patch || 'naranjoItems' in patch) {
+      showToast(meta?.toastMessage ?? '인과성 · 중증도 판정을 반영했습니다.');
+      if ('korItems' in patch || 'naranjoItems' in patch || 'whoLockedFor' in patch) {
         void recomputeCaseCausality(nextForCalc);
       }
     }

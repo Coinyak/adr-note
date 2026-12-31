@@ -10,7 +10,11 @@ import { describeScaleTotal, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED, sca
 import { buildWhoChecksFromKorItems } from '../domain/whoEvidence';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
-import { applyEvalSummaryPatch } from '../workspace/whoChoice';
+import {
+  applyEvalSummaryPatch,
+  editableChecklistTargetPair,
+  resolveModalChecklistItems,
+} from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 import { resolvePairScale } from '../workspace/pairScale';
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
@@ -393,9 +397,15 @@ describe('불완전 척도 vs 명시적 0점 vs 범위 밖 값', () => {
       const result = await applyCaseCausalityFromFacts(sourceCase, 'clinical', DEFAULT_REPORT_CONFIG);
       expect(spy).toHaveBeenCalled();
       expect(result.evalSummary.kor).toBe(`${SCALE_TOTAL_INCOMPLETE} (7/8문항)`);
-      expect(result.evalSummary.korItems?.[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
+      expect(result.evalSummary.korItems?.[1]).toMatchObject({ unanswered: true, note: '보류 메모' });
+      expect(result.evalSummary.korItems?.[1].locked).toBeFalsy();
       expect(result.evalSummary.pairEvals?.[0]?.kor).toBe(`${SCALE_TOTAL_INCOMPLETE} (7/8문항)`);
       expect(result.evalSummary.pairEvals?.[0]?.korItems?.[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
+      expect(resolveModalChecklistItems(
+        result,
+        'kor',
+        editableChecklistTargetPair(result.evalSummary.pairEvals),
+      )[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
     } finally {
       spy.mockRestore();
     }
