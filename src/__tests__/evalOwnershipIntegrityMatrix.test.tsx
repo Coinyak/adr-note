@@ -275,9 +275,10 @@ describe('A. 연속 복원 48조합 · 양방향 UI · 전환 무결성', () => 
     // 탭 전환 시 kor는 독립 선택 유지
     expect(resolveChecklistPresentation(doc, 'kor', undefined).target.kind).toBe('pair');
 
-    // 동점 복귀·삭제·중복·표밖 이동·사례 변경은 과거 pair target을 거절
+    // 동점 복귀 시에도 열린 창의 명시 target B는 유지되고 기본값만 사례로 돌아감
     const tied = choosePairWho(doc, b.id, null);
-    expect(resolveChecklistPresentation(tied, 'naranjo', { kind: 'pair', pairKey: pairKey(RASH, DRUG_B) }).target).toEqual({ kind: 'case' });
+    expect(resolveChecklistPresentation(tied, 'naranjo', { kind: 'pair', pairKey: pairKey(RASH, DRUG_B) }).target).toEqual({ kind: 'pair', pairKey: pairKey(RASH, DRUG_B) });
+    expect(resolveChecklistPresentation(tied, 'naranjo').target).toEqual({ kind: 'case' });
     const deleted: AdrCase = { ...doc, evalSummary: { ...doc.evalSummary, pairEvals: [] } };
     expect(applyEvalSummaryPatchWithStatus(deleted, {}, { caseId: doc.id, target: { kind: 'pair', pairKey: pairKey(RASH, DRUG_B) }, action: { kind: 'reset', scale: 'naranjo' } }).status).toBe('rejected');
     const dup: AdrCase = { ...doc, evalSummary: { ...doc.evalSummary, pairEvals: [b, { ...b, id: 'dup_b' }] } };
@@ -393,7 +394,7 @@ describe('C. 구형 요약 전용 문서 메모 보존 및 5종 대조군', () =
       fireEvent.change(within(modal()).getByLabelText(`${firstLabel} 근거`), { target: { value: '근거만 변경' } });
       const afterNote = readHarnessSummary();
       const bAfterNote = afterNote.pairEvals!.find((p) => p.drug === DRUG_B)!;
-      expect(bAfterNote[itemsKey]).toHaveLength(expectedRows);
+      expect(bAfterNote[itemsKey]).toHaveLength(1);
       expect(bAfterNote[itemsKey]![0]).toMatchObject({ note: '근거만 변경', locked: true, unanswered: true });
       expect(isLegacySummaryNoteOnlyOverlay(summaryText, bAfterNote[itemsKey], scale, bAfterNote[aiItemsKey])).toBe(true);
       expect(bAfterNote[scale]).toBe(summaryText);
@@ -404,7 +405,7 @@ describe('C. 구형 요약 전용 문서 메모 보존 및 5종 대조군', () =
       const [reopened] = parseSavedCases([JSON.stringify({ ...doc, evalSummary: afterNote })], DEFAULT_REPORT_CONFIG);
       const recalculated = await applyCaseCausalityFromFacts(reopened, 'clinical', DEFAULT_REPORT_CONFIG);
       const bRecalc = findDrug(recalculated, DRUG_B);
-      expect(bRecalc[itemsKey]).toHaveLength(expectedRows);
+      expect(bRecalc[itemsKey]).toHaveLength(1);
       expect(bRecalc[itemsKey]![0]).toMatchObject({ note: '근거만 변경', locked: true, unanswered: true });
       expect(bRecalc[scale]).toBe(summaryText);
       expect(bRecalc[aiKey]).toBe(summaryText);
@@ -457,8 +458,9 @@ describe('C. 구형 요약 전용 문서 메모 보존 및 5종 대조군', () =
       action: { kind: 'badge', scale: 'kor', slot: 1, state: 'ok', score: 3 },
     });
     expect(afterBadge.status).toBe('applied');
-    expect(findDrug(afterBadge.next, DRUG_B).korItems).toHaveLength(8);
+    expect(findDrug(afterBadge.next, DRUG_B).korItems).toHaveLength(1);
     expect(findDrug(afterBadge.next, DRUG_B).kor).toBe(`${SCALE_TOTAL_INCOMPLETE} (1/8문항)`);
     expect(resolveChecklistPresentation(afterBadge.next, 'kor').summary).toBe(`${SCALE_TOTAL_INCOMPLETE} (1/8문항)`);
+    expect(resolveChecklistPresentation(afterBadge.next, 'kor').items).toHaveLength(8);
   });
 });

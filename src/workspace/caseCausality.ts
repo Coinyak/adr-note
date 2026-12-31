@@ -4,7 +4,7 @@ import {
   formatCtcaeSummary,
 } from '../constants/ctcaeGuideline';
 import { formatKorSummary, formatNaranjoSummary, isAutoEmrLabelAdvice } from '../domain/causalityRules';
-import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
+import { isLegacySummaryNoteOnlyOverlay, resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import {
   buildDynamicConditions,
   deriveClinicalFacts,
@@ -184,13 +184,19 @@ export function selectRepresentativeCausalitySummary(params: {
     const rawItems = displaySource[itemsKey]?.length
       ? displaySource[itemsKey]
       : (displaySource.source !== 'ai' ? computed[itemsKey] : undefined);
-    const items = stripChecklistLocks(rawItems);
     const summary = resolveEffectiveScaleSummary(
       displaySource[kind],
       displaySource[itemsKey],
       kind,
       displaySource[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems'],
     );
+    const isLegacyOverlay = isLegacySummaryNoteOnlyOverlay(
+      summary,
+      rawItems,
+      kind,
+      displaySource[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems'],
+    );
+    const items = isLegacyOverlay ? undefined : stripChecklistLocks(rawItems);
     return { summary, items };
   };
   const kor = scale('kor');

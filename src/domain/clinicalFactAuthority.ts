@@ -1,6 +1,7 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { CausalityChecklistItem, EvalCheckState } from '../types/adr';
 import { hasPriorExposureOrAggravationOrConflict, type SameDayPairContext } from './temporalCompare';
+import { resolveChecklistSlot } from './scaleTotal';
 import { evaluateTableDates, type TemporalEvidenceResult } from './temporalFacts';
 
 export interface ChecklistAnswerConflict {
@@ -137,7 +138,7 @@ export function resolveChecklistAnswerConflicts(
   const conflicts: ChecklistAnswerConflict[] = [];
   for (const item of items) {
     if (item.locked || item.unanswered || item.score <= 0) continue;
-    const slot = Number.parseInt(item.label, 10);
+    const slot = resolveChecklistSlot(item.label, kind);
     if (kind === 'naranjo' && slot === 3 && disc === 'no') {
       conflicts.push({
         kind,

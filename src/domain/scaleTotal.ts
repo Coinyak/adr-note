@@ -27,6 +27,36 @@ export const NARANJO_ALLOWED_SCORES: Record<number, readonly number[]> = {
   10: [1, 0],
 };
 
+export interface ScoreItemSpec {
+  label: string;
+  okScore: number;
+  noScore: number;
+}
+
+export const KOR_SCORE_SPEC: ScoreItemSpec[] = [
+  { label: '1. 시간적 선후관계', okScore: 3, noScore: -3 },
+  { label: '2. 감량 또는 중단', okScore: 3, noScore: -2 },
+  { label: '3. 이상사례 과거력', okScore: 1, noScore: -1 },
+  { label: '4. 병용약물', okScore: 2, noScore: -3 },
+  { label: '5. 비약물요인', okScore: 1, noScore: -1 },
+  { label: '6. 약물에 대해 알려진 정보', okScore: 3, noScore: 0 },
+  { label: '7. 재투약', okScore: 3, noScore: -2 },
+  { label: '8. 특이적인 검사', okScore: 3, noScore: -1 },
+];
+
+export const NARANJO_SCORE_SPEC: ScoreItemSpec[] = [
+  { label: '1. 기존 보고 여부', okScore: 1, noScore: 0 },
+  { label: '2. 의심약 투여 후 발생', okScore: 2, noScore: -1 },
+  { label: '3. 중단/길항제 후 호전', okScore: 1, noScore: 0 },
+  { label: '4. 재투여 시 재발', okScore: 2, noScore: -1 },
+  { label: '5. 대체 원인 존재 여부', okScore: 2, noScore: -1 },
+  { label: '6. 위약 투여 시 재발', okScore: 1, noScore: -1 },
+  { label: '7. 혈중 독성 농도', okScore: 1, noScore: 0 },
+  { label: '8. 용량/속도 반응', okScore: 1, noScore: 0 },
+  { label: '9. 과거 유사 반응', okScore: 1, noScore: 0 },
+  { label: '10. 객관적 증거', okScore: 1, noScore: 0 },
+];
+
 export const SCALE_TOTAL_UNCOMPUTED = '미산정';
 export const SCALE_TOTAL_INCOMPLETE = '미완성';
 
@@ -44,8 +74,41 @@ function expectedSlotsOf(allowed: Record<number, readonly number[]>): number[] {
   return Object.keys(allowed).map(Number).sort((a, b) => a - b);
 }
 
-function slotNumberOf(label: string): number {
-  return Number(/^\D{0,2}(\d+)/.exec(label)?.[1]);
+/** 문항 라벨의 1-based 슬롯 번호를 공용 규칙으로 판별한다. */
+export function resolveChecklistSlot(label: string, kind?: 'kor' | 'naranjo'): number | null {
+  const text = (label || '').trim();
+  if (!text) return null;
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : kind === 'naranjo' ? NARANJO_SCORE_SPEC : null;
+  const prefix = text.match(/^(?:Q\s*)?(\d+)\s*[.)\]:-]?\s*/i);
+  if (prefix) {
+    const slot = Number(prefix[1]);
+    if (specs) return slot >= 1 && slot <= specs.length ? slot : null;
+    return Number.isInteger(slot) && slot > 0 ? slot : null;
+  }
+  if (!specs) return null;
+  const lowered = text.toLowerCase();
+  const found = specs.findIndex((spec) => {
+    const body = spec.label.replace(/^\d+\.\s*/, '').toLowerCase();
+    return lowered === spec.label.toLowerCase() || lowered === body || lowered.includes(body);
+  });
+  return found >= 0 ? found + 1 : null;
+}
+
+/** 중복 슬롯이 있으면 평가자가 잠근 문항을 미잠금 문항보다 우선해 매핑한다. */
+export function mapChecklistItemsBySlot(
+  items: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+): Map<number, CausalityChecklistItem> {
+  const bySlot = new Map<number, CausalityChecklistItem>();
+  for (const item of items) {
+    const slot = resolveChecklistSlot(item.label, kind);
+    if (slot === null) continue;
+    const prev = bySlot.get(slot);
+    if (!prev || (!prev.locked && item.locked)) {
+      bySlot.set(slot, item);
+    }
+  }
+  return bySlot;
 }
 
 /** 척도의 응답 완결성과 합산 가능 여부를 함께 계산한다. 범위 밖(invalid)이 미완성(incomplete)보다 우선한다. */
@@ -59,13 +122,7 @@ export function describeScaleTotal(
   if (items.length === 0) {
     return { status: 'empty', total: 0, answeredCount: 0, unansweredCount: 0, totalCount };
   }
-  const bySlot = new Map<number, CausalityChecklistItem>();
-  for (const item of items) {
-    const slot = slotNumberOf(item.label);
-    if (Number.isInteger(slot) && slot in allowed && !bySlot.has(slot)) {
-      bySlot.set(slot, item);
-    }
-  }
+  const bySlot = mapChecklistItemsBySlot(items, kind);
   let total = 0;
   let hasInvalid = false;
   let unansweredCount = 0;
@@ -167,8 +224,8 @@ export function hasLegacySummaryText(storedSummary: string | undefined, kind: 'k
 
 /**
  * 구형 요약만 있던 문서에 사용자가 메모만 잠가 둔 오버레이 상태인지 판별한다.
- * AI 원문항이 있거나, 하나라도 응답된 문항이 있거나, 잠그지 않은 메모(예: 'AI 미응답')가 있거나,
- * 유효한 구형 요약 점수가 없으면 false를 반환해 새 미완성 문서나 미응답 문서의 요약을 되살리지 않는다.
+ * 표시용 빈 행을 저장하지 않으므로, 모든 저장 행이 잠긴 미응답 메모일 때만 구형 메모 오버레이로 본다.
+ * 미잠금 미응답 행이 하나라도 있거나 AI 원문항·응답 문항·유효 구형 요약이 없으면 false를 반환한다.
  */
 export function isLegacySummaryNoteOnlyOverlay(
   storedSummary: string,
@@ -178,16 +235,7 @@ export function isLegacySummaryNoteOnlyOverlay(
 ): boolean {
   if (!items?.length || aiItems?.length) return false;
   if (parseValidSummaryScore(storedSummary, kind) === null) return false;
-  let hasLocked = false;
-  for (const item of items) {
-    if (!item.unanswered) return false;
-    if (item.locked) {
-      hasLocked = true;
-    } else if ((item.note ?? '').trim()) {
-      return false;
-    }
-  }
-  return hasLocked;
+  return items.every((item) => Boolean(item.locked) && Boolean(item.unanswered));
 }
 
 /**

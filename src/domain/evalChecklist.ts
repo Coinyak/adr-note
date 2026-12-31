@@ -47,35 +47,14 @@ const WHO_KEY_TO_OPTION: Record<string, string> = {
   Unassessable: 'Unassessable (평가불가)',
 };
 
-export interface ScoreItemSpec {
-  label: string;
-  okScore: number;
-  noScore: number;
-}
-
-export const KOR_SCORE_SPEC: ScoreItemSpec[] = [
-  { label: '1. 시간적 선후관계', okScore: 3, noScore: -3 },
-  { label: '2. 감량 또는 중단', okScore: 3, noScore: -2 },
-  { label: '3. 이상사례 과거력', okScore: 1, noScore: -1 },
-  { label: '4. 병용약물', okScore: 2, noScore: -3 },
-  { label: '5. 비약물요인', okScore: 1, noScore: -1 },
-  { label: '6. 약물에 대해 알려진 정보', okScore: 3, noScore: 0 },
-  { label: '7. 재투약', okScore: 3, noScore: -2 },
-  { label: '8. 특이적인 검사', okScore: 3, noScore: -1 },
-];
-
-export const NARANJO_SCORE_SPEC: ScoreItemSpec[] = [
-  { label: '1. 기존 보고 여부', okScore: 1, noScore: 0 },
-  { label: '2. 의심약 투여 후 발생', okScore: 2, noScore: -1 },
-  { label: '3. 중단/길항제 후 호전', okScore: 1, noScore: 0 },
-  { label: '4. 재투여 시 재발', okScore: 2, noScore: -1 },
-  { label: '5. 대체 원인 존재 여부', okScore: 2, noScore: -1 },
-  { label: '6. 위약 투여 시 재발', okScore: 1, noScore: -1 },
-  { label: '7. 혈중 독성 농도', okScore: 1, noScore: 0 },
-  { label: '8. 용량/속도 반응', okScore: 1, noScore: 0 },
-  { label: '9. 과거 유사 반응', okScore: 1, noScore: 0 },
-  { label: '10. 객관적 증거', okScore: 1, noScore: 0 },
-];
+import {
+  KOR_SCORE_SPEC,
+  NARANJO_SCORE_SPEC,
+  mapChecklistItemsBySlot,
+  resolveChecklistSlot,
+  type ScoreItemSpec,
+} from './scaleTotal';
+export { KOR_SCORE_SPEC, NARANJO_SCORE_SPEC, type ScoreItemSpec };
 
 export function formatWhoLabelFromKey(key: string): string {
   return WHO_KEY_TO_OPTION[key] || '미평가';
@@ -107,19 +86,13 @@ export function buildUnansweredChecklistItems(kind: 'kor' | 'naranjo'): Causalit
   }));
 }
 
-/** 저장된 부분 문항 배열을 공식 8/10 문항 순서로 채워 빈 슬롯을 미응답 행으로 보전한다. */
+/** 저장된 부분 문항 배열을 공식 8/10 문항 순서로 채워 빈 슬롯을 미응답 행으로 보전한다(표시 전용). */
 export function ensureAllChecklistSlots(
   items: readonly CausalityChecklistItem[],
   kind: 'kor' | 'naranjo',
 ): CausalityChecklistItem[] {
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
-  const bySlot = new Map<number, CausalityChecklistItem>();
-  for (const item of items) {
-    const slot = Number.parseInt(item.label, 10);
-    if (Number.isInteger(slot) && slot >= 1 && slot <= specs.length && !bySlot.has(slot)) {
-      bySlot.set(slot, item);
-    }
-  }
+  const bySlot = mapChecklistItemsBySlot(items, kind);
   return specs.map((sp, idx) => (
     bySlot.get(idx + 1) ?? {
       label: sp.label,
@@ -145,10 +118,8 @@ export function enrichChecklistItems(
 ): CausalityChecklistItem[] {
   const specList = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
   return items.map((item, idx) => {
-    const prefix = item.label.split('.')[0]?.trim();
-    const matchedSpec =
-      specList.find((sp) => sp.label === item.label || (prefix && sp.label.startsWith(`${prefix}.`))) ||
-      specList[idx];
+    const slot = resolveChecklistSlot(item.label, kind);
+    const matchedSpec = (slot !== null ? specList[slot - 1] : undefined) || specList[idx];
     return {
       label: item.label || matchedSpec?.label || `항목 ${idx + 1}`,
       state: normalizeState(item.state),
@@ -162,24 +133,32 @@ export function enrichChecklistItems(
   });
 }
 
-/** 새로 계산한 문항에 이전의 잠금 문항(점수·메모·상태)을 덮어씌운다. */
+/** 새로 계산한 문항에 이전의 잠금 문항(점수·메모·상태)을 덮어씌우고, 미매칭 잠금 문항도 버리지 않는다. */
 export function mergeLockedChecklistItems(
   generated: CausalityChecklistItem[],
-  previous?: CausalityChecklistItem[]
+  previous?: CausalityChecklistItem[],
+  kind?: 'kor' | 'naranjo',
 ): CausalityChecklistItem[] {
   if (!previous?.length) return generated;
-  return generated.map((item) => {
-    const prefix = item.label.split('.')[0]?.trim();
-    const locked = previous.find(
-      (old) =>
-        old.locked &&
-        (old.label === item.label || (prefix ? old.label.startsWith(`${prefix}.`) : false)),
-    );
+  const detectedKind = kind ?? (generated.length === NARANJO_SCORE_SPEC.length ? 'naranjo' : 'kor');
+  const prevLocked = previous.filter((old) => old.locked);
+  if (!prevLocked.length) return generated;
+  const matchedLocked = new Set<CausalityChecklistItem>();
+  const merged = generated.map((item) => {
+    const itemSlot = resolveChecklistSlot(item.label, detectedKind);
+    const locked = prevLocked.find((old) => {
+      if (old.label === item.label) return true;
+      const oldSlot = resolveChecklistSlot(old.label, detectedKind);
+      return itemSlot !== null && oldSlot === itemSlot;
+    });
     if (!locked) return item;
+    matchedLocked.add(locked);
     const { unanswered: _baseUnanswered, ...baseRest } = item;
     const { unanswered: lockedUnanswered, ...lockedRest } = locked;
     return { ...baseRest, ...lockedRest, locked: true, ...(lockedUnanswered ? { unanswered: true } : {}) };
   });
+  const unmatched = prevLocked.filter((old) => !matchedLocked.has(old));
+  return unmatched.length ? [...merged, ...unmatched] : merged;
 }
 
 export function buildDefaultKorItems(

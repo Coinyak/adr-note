@@ -83,17 +83,18 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
             <span className="lit-role-tag" data-testid="eval-edit-target">
               편집 대상: {targetLabel}
             </span>
-            {canSwitchScope && switchPair && (
-              target.kind === 'case' ? (
-                <button
-                  type="button"
-                  className="btn-xs"
-                  data-testid="eval-edit-pair"
-                  onClick={() => onSelectTarget({ kind: 'pair', pairKey: pairKey(switchPair.term, switchPair.drug) })}
-                >
-                  {[switchPair.drug, switchPair.term].filter(Boolean).join(' — ')} 보기
-                </button>
-              ) : (
+            {canSwitchScope && switchPair && (target.kind === 'case' || pairKey(switchPair.term, switchPair.drug) !== target.pairKey) && (
+              <button
+                type="button"
+                className="btn-xs"
+                data-testid="eval-edit-pair"
+                onClick={() => onSelectTarget({ kind: 'pair', pairKey: pairKey(switchPair.term, switchPair.drug) })}
+              >
+                {[switchPair.drug, switchPair.term].filter(Boolean).join(' — ')} 보기
+              </button>
+            )}
+            {canSwitchScope && target.kind === 'pair' && (
+              (curCase.evalSummary[evalTab === 'kor' ? 'korItems' : 'naranjoItems']?.some((it) => it.locked) || !switchPair) && (
                 <button
                   type="button"
                   className="btn-xs"
@@ -118,9 +119,9 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
         </thead>
         <tbody>
           {items.map((item, idx) => {
-            const slot = checklistSlot(item.label);
+            const slot = checklistSlot(item.label, evalTab);
             const conflict = slot !== null ? conflictBySlot.get(slot) : undefined;
-            const rowKey = `${targetScopeKey}:${evalTab}:${item.label}`;
+            const rowKey = `${targetScopeKey}:${evalTab}:${slot ?? item.label}`;
             return (
               <tr key={rowKey}>
                 <td style={{ textAlign: 'center' }}>

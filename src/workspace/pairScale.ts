@@ -6,11 +6,10 @@ import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
   enrichChecklistItems,
-  ensureAllChecklistSlots,
   formatCausalityScaleSummary,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
-import { isLegacySummaryNoteOnlyOverlay } from '../domain/scaleTotal';
+import { isLegacySummaryNoteOnlyOverlay, resolveChecklistSlot } from '../domain/scaleTotal';
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
 
@@ -25,8 +24,8 @@ function applyEvaluatorAnswers(
   const scores = resolveAnsweredChecklistScores(kind, overrides);
   let changed = false;
   const next = items.map((item) => {
-    const slot = Number.parseInt(item.label, 10);
-    const resolved = scores.get(slot);
+    const slot = resolveChecklistSlot(item.label, kind);
+    const resolved = slot !== null ? scores.get(slot) : undefined;
     if (item.locked) return item;
     if (resolved !== undefined) {
       const sameScore = item.score === resolved.score && !item.unanswered;
@@ -63,13 +62,14 @@ export function resolvePairScale(params: {
   kind: Scale;
   aiItems?: CausalityChecklistItem[];
   aiSummary?: string;
+  currentSummary?: string;
   locked?: CausalityChecklistItem[];
   overrides: FactAnswerOverrides;
   /** AI가 이 쌍에 답했으면 빠진 척도를 규칙 값으로 만들지 않는다. */
   hasAiPairResponse: boolean;
   rule: { summary: string; items?: CausalityChecklistItem[] };
 }): PairScale {
-  const { kind, aiItems, aiSummary, locked, overrides, hasAiPairResponse, rule } = params;
+  const { kind, aiItems, aiSummary, currentSummary, locked, overrides, hasAiPairResponse, rule } = params;
   const format = kind === 'kor' ? formatKorSummary : formatNaranjoSummary;
   const answeredAi = aiItems?.some((item) => !item.locked && isAnsweredItem(item));
   if (answeredAi) {
@@ -79,21 +79,25 @@ export function resolvePairScale(params: {
   }
   const written = aiSummary && aiSummary !== '미평가' ? aiSummary : '';
   if (hasAiPairResponse) {
-    if (locked?.some((item) => item.locked)) {
-      if (written) {
-        const fullLocked = ensureAllChecklistSlots(locked, kind);
-        if (isLegacySummaryNoteOnlyOverlay(written, fullLocked, kind)) {
-          return { summary: written, items: fullLocked, fromAi: true };
-        }
+    const hasLocked = Boolean(locked?.some((item) => item.locked));
+    const hasUnansweredRows = Boolean(locked?.some((item) => item.unanswered));
+    if (hasLocked) {
+      if (written && isLegacySummaryNoteOnlyOverlay(currentSummary ?? written, locked, kind)) {
+        return { summary: written, items: locked, fromAi: true };
+      }
+      if (hasUnansweredRows && locked) {
+        return { summary: format(locked), items: locked, fromAi: false };
       }
       return { ...buildScaleOmittedFallback(kind, locked), fromAi: false };
     }
+    if (hasUnansweredRows && locked) {
+      return { summary: format(locked), items: locked, fromAi: false };
+    }
     return written ? { summary: written, fromAi: true } : { summary: '미평가', fromAi: false };
   }
-  const base = rule.items ? mergeLockedChecklistItems(rule.items, locked) : undefined;
+  const base = rule.items ? mergeLockedChecklistItems(rule.items, locked, kind) : undefined;
   const items = base && applyEvaluatorAnswers(base, kind, overrides, true);
-  const hasLocked = Boolean(locked?.some((item) => item.locked));
-  return { summary: items && (hasLocked || items !== base) ? format(items) : rule.summary, items, fromAi: false };
+  return { summary: items && (Boolean(locked?.some((item) => item.locked)) || items !== base) ? format(items) : rule.summary, items, fromAi: false };
 }
 
 /**

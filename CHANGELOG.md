@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+- 수정(평가창 편집 대상 분리 · 표시/저장 분리 · 문항 식별 통합):
+  - **열린 평가창 편집 권한과 보고서 대표 선정 분리**: `EvaluationModal`·`resolveChecklistPresentation`에서 대표 쌍 변경(`repPairKey`)에 따른 편집 대상 자동 해제를 제거해, 복원·배지 편집으로 대표 순위가 바뀌거나 동점이 되어도 유일하게 유효한 현재 쌍을 계속 유지하고 보고서·KAERS 대표 계산만 즉시 갱신합니다. 같은 대상의 2회차 복원은 저장·토스트·재계산 0회로 끝나며, 명시 전환(`보기`)과 창 재열기 시 새 대표 기본값은 유지하고 삭제·중복·표 밖·사례 변경 명령은 거절합니다.
+  - **표시용 빈 행과 저장된 문항 분리**: `whoChoice.ts`·`pairScale.ts`·`scaleTotal.ts`에서 표시용 전체 8/10행 패딩(`ensureAllChecklistSlots`)을 저장본에 채우지 않도록 바꾸고, `isLegacySummaryNoteOnlyOverlay`를 모든 저장 행이 잠긴 미응답 메모일 때만 허용하도록 엄격화했습니다. 문항 없는 구형 요약 문서는 원요약·전체 편집 행을 보존하고, 명시적 미응답 8/10행 문서는 메모 입력·삭제·재열기·재계산·복원·KAERS 내보내기에서 계속 `미완성 (0/8문항)`·`미완성 (0/10문항)`으로 유지합니다(미잠금 미응답 행이 섞인 구별 불가 기존 기록도 원자료를 살리고 점수를 확정하지 않음).
+  - **공용 문항 식별 통합 및 비파괴 편집**: `scaleTotal.ts`의 `resolveChecklistSlot`·`mapChecklistItemsBySlot`으로 표시·계산·저장·병합·재확인·감사 경로의 문항 번호 판별을 통합하고 중복 정규식(`slotNumberOf`)을 제거했습니다. `Q2.` 등 호환 표기·중복 슬롯(잠금 우선)·역순·매칭 불가 항목이 있을 때 다른 문항의 메모를 바꿔도 원래 잠금과 원답이 유지됩니다.
+  - **모듈 책임 정리 및 회귀 테스트**: `whoChoice.ts`의 문항 갱신·복원 헬퍼를 `checklistOwnership.ts`로 이동해 `whoChoice.ts`를 500줄 미만으로 줄였으며, 3개 보존 조건 회귀 테스트(`src/__tests__/evalEditPreservation.test.tsx`)를 추가해 `clinical`·`review` 빠른 검사에 연결했습니다.
+
 - 수정(사례 선행 연속 복원 고정 · 유효 점수 기반 대표 선정 · 구형 요약 전용 메모 보존 · 검증 체계 보강):
   - **사례 선행 연속 복원 대상 고정**: `resolveChecklistPresentation`이 마지막 사례 잠금 해제 뒤에도 명시된 `case` 대상을 유지하고 전환 버튼(`eval-edit-pair`)을 남겨, 사례 보기를 두 번 연속 복원해도 B의 수동 메모·잠금·AI 원답이 삭제되지 않으며 2회차는 저장·토스트·재계산 0회로 유지됩니다. `editableChecklistTargetPair`에 중복 `pairKey` 유일성 검사를 맞췄습니다.
   - **대표 선정 공용 유효 점수화**: `gradeStatus.ts`의 요약 첫 숫자 추출(`/-?\d+/`)을 제거하고 `scaleTotal.ts`의 `resolveEffectiveScaleScore`·`parseValidSummaryScore`·`isImpossibleSummary` 단일 경로로 통합했습니다. `representativePair`·`representativeNote`·우측 패널·평가창·KAERS 내보내기가 같은 근거를 사용해 미완성 진행 문항 수(`5/8`·`7/8`, `2/10`·`9/10`)나 낡은 요약 점수가 유효 0점·음수·완결 점수를 빼앗지 않습니다.

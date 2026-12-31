@@ -12,10 +12,9 @@ import {
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
 import type { ChecklistAnswerConflict } from '../../domain/clinicalFactAuthority';
-import { pairKey } from '../../workspace/pairEvaluation';
 import {
   checklistSlot,
-  editableChecklistTargetPair,
+  findUniqueEditablePair,
   resolveChecklistPresentation,
   type ChecklistEditTarget,
   type ChecklistItemEditMeta,
@@ -38,20 +37,21 @@ export const EvaluationModal: React.FC<EvaluationModalProps> = ({
   curCase, evalTab, setEvalTab, onUpdateEvalSummary, onClose,
 }) => {
 const [targetOverrides, setTargetOverrides] = React.useState<
-          Partial<Record<ChecklistScale, { caseId: string; repPairKey: string | null; target: ChecklistEditTarget }>>
+          Partial<Record<ChecklistScale, { caseId: string; target: ChecklistEditTarget }>>
         >({});
         const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
-        const repPair = editableChecklistTargetPair(curCase.evalSummary.pairEvals);
-        const repPairKey = repPair ? pairKey(repPair.term, repPair.drug) : null;
         const activeOverride = (scale: ChecklistScale): ChecklistEditTarget | undefined => {
           const saved = targetOverrides[scale];
-          if (!saved || saved.caseId !== curCase.id || saved.repPairKey !== repPairKey) return undefined;
+          if (!saved || saved.caseId !== curCase.id) return undefined;
+          if (saved.target.kind === 'pair' && !findUniqueEditablePair(curCase.evalSummary.pairEvals, saved.target.pairKey)) {
+            return undefined;
+          }
           return saved.target;
         };
         const pinTarget = (scale: ChecklistScale, target: ChecklistEditTarget) => {
           setTargetOverrides((prev) => ({
             ...prev,
-            [scale]: { caseId: curCase.id, repPairKey, target },
+            [scale]: { caseId: curCase.id, target },
           }));
         };
         const korPresentation = resolveChecklistPresentation(curCase, 'kor', activeOverride('kor'));
@@ -110,8 +110,9 @@ const [targetOverrides, setTargetOverrides] = React.useState<
         const toggleScoreItem = (kind: ChecklistScale, idx: number) => {
           const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
           const target = presentation.items[idx];
-          const slot = target ? checklistSlot(target.label) : null;
+          const slot = target ? checklistSlot(target.label, kind) : null;
           if (!target || slot === null) return;
+          pinTarget(kind, presentation.target);
           const nextState = cycleCheckState(target.state);
           const nextScore =
             nextState === 'ok'
@@ -130,8 +131,9 @@ const [targetOverrides, setTargetOverrides] = React.useState<
         const updateScoreNote = (kind: ChecklistScale, idx: number, note: string) => {
           const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
           const target = presentation.items[idx];
-          const slot = target ? checklistSlot(target.label) : null;
+          const slot = target ? checklistSlot(target.label, kind) : null;
           if (!target || slot === null) return;
+          pinTarget(kind, presentation.target);
           onUpdateEvalSummary?.({}, true, {
             caseId: curCase.id,
             target: presentation.target,
@@ -147,7 +149,8 @@ const [targetOverrides, setTargetOverrides] = React.useState<
           conflict: ChecklistAnswerConflict,
         ) => {
           const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
-          const currentItem = presentation.items.find((item) => checklistSlot(item.label) === slot);
+          const currentItem = presentation.items.find((item) => checklistSlot(item.label, kind) === slot);
+          pinTarget(kind, presentation.target);
           const state = mode === 'apply_answer'
             ? conflict.correctionState
             : (conflict.keepState ?? currentItem?.state ?? 'na');

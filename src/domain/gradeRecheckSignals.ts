@@ -5,6 +5,7 @@
 import type { CausalityChecklistItem } from '../types/adr';
 import { normalizeDrugAction } from '../utils/kaersValues';
 import { findAiRepairableSelfContradiction, isAnsweredItem, snapshotRawAiItems } from './causalityScoring';
+import { resolveChecklistSlot } from './scaleTotal';
 import { extractWhoKey } from './evalChecklistOpinion';
 
 export type GradeRecheckSignal = 'S1' | 'S3' | 'alt_cause' | 'certain_unconfirmed';
@@ -31,16 +32,16 @@ export interface GradeRecheckInput {
   whoLocked?: boolean;
 }
 
-const slotOf = (item: CausalityChecklistItem) => Number.parseInt(item.label, 10);
+const slotOf = (item: CausalityChecklistItem, kind: 'kor' | 'naranjo') => resolveChecklistSlot(item.label, kind);
 
 /** AI가 점수를 적은 문항만 읽는다. 없는 문항은 0이 아니다. */
 function scoreOf(items: readonly CausalityChecklistItem[] | undefined, kind: 'kor' | 'naranjo', slot: number): number | null {
-  const item = snapshotRawAiItems(items, kind)?.find((cand) => slotOf(cand) === slot);
+  const item = snapshotRawAiItems(items, kind)?.find((cand) => slotOf(cand, kind) === slot);
   return item && isAnsweredItem(item) ? item.score : null;
 }
 
-const hasLockedSlot = (items: readonly CausalityChecklistItem[] | undefined, slot: number) =>
-  Boolean(items?.some((item) => item.locked && slotOf(item) === slot));
+const hasLockedSlot = (items: readonly CausalityChecklistItem[] | undefined, kind: 'kor' | 'naranjo', slot: number) =>
+  Boolean(items?.some((item) => item.locked && slotOf(item, kind) === slot));
 
 export function gradeRecheckSignals(input: GradeRecheckInput): GradeRecheckSignal[] {
   const grade = extractWhoKey(input.grade ?? '');
@@ -50,8 +51,8 @@ export function gradeRecheckSignals(input: GradeRecheckInput): GradeRecheckSigna
   // S1·S3는 중단 후 경과 문항(한국형 2번·Naranjo 3번)을 본다.
   // 두 척도의 가점 부호 차이는 감량 단독(K2 +3, N3 0) 또는 특이 길항제(K2 0, N3 +1)처럼 정당하므로 모순 신호(S4)로 취급하지 않는다.
   // 감량 단독 답변이나 N3 잠금(길항제)만으로 S1·S3 전체 확인을 면제하지 않는다.
-  const lockedKor2 = hasLockedSlot(input.lockedKorItems, 2);
-  const lockedNar3 = hasLockedSlot(input.lockedNaranjoItems, 3);
+  const lockedKor2 = hasLockedSlot(input.lockedKorItems, 'kor', 2);
+  const lockedNar3 = hasLockedSlot(input.lockedNaranjoItems, 'naranjo', 3);
   const confirmedFullDechallenge = Boolean(input.answered?.dechallenge && !input.answered?.doseReductionOnly);
   const kor2 = scoreOf(input.korItems, 'kor', 2);
   const nar3 = scoreOf(input.naranjoItems, 'naranjo', 3);

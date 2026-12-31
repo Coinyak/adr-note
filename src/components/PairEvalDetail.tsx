@@ -40,8 +40,8 @@ const ChecklistItems: React.FC<{
     <details className={detailsClassName}>
       <summary>{summaryText}</summary>
       <ul className={listClassName}>
-        {items.map((it) => (
-          <li key={it.label}>
+        {items.map((it, idx) => (
+          <li key={`${it.label}-${idx}`}>
             <span className={`chk-badge ${it.state}`} aria-hidden="true">
               {it.state === 'ok' ? '✓' : it.state === 'no' ? '✕' : '–'}
             </span>

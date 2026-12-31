@@ -8,6 +8,7 @@ import { hasExplicitRecoveryEvidence, selectPairScopedDetail } from '../domain/t
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
+import { resolveChecklistSlot } from '../domain/scaleTotal';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { continuedActionState } from '../utils/continuedAction';
 import { whoGradeNotice } from '../domain/gradeNotice';
@@ -88,24 +89,14 @@ export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
 }
 
 function mergeIncomingChecklist(
+  kind: 'kor' | 'naranjo',
   incoming?: CausalityChecklistItem[],
   previous?: CausalityChecklistItem[],
 ): CausalityChecklistItem[] | undefined {
   const locked = previous?.filter((item) => item.locked) ?? [];
   if (!incoming?.length) return locked.length ? locked : incoming;
   if (!locked.length) return incoming;
-  const merged = mergeLockedChecklistItems(incoming, locked);
-  const coveredSlots = new Set(
-    merged
-      .filter((item) => item.locked)
-      .map((item) => item.label.split('.')[0]?.trim())
-      .filter(Boolean),
-  );
-  const missing = locked.filter((item) => {
-    const prefix = item.label.split('.')[0]?.trim();
-    return !prefix || !coveredSlots.has(prefix);
-  });
-  return missing.length ? [...merged, ...missing] : merged;
+  return mergeLockedChecklistItems(incoming, locked, kind);
 }
 
 export function replaceAiPairEvals(
@@ -128,8 +119,8 @@ export function replaceAiPairEvals(
       ...(aiKorItems ? { aiKorItems } : {}),
       ...(aiNaranjoItems ? { aiNaranjoItems } : {}),
       ...(old?.whoLocked ? { who: old.who, whoLocked: true } : {}),
-      korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
-      naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
+      korItems: mergeIncomingChecklist('kor', pair.korItems, old?.korItems),
+      naranjoItems: mergeIncomingChecklist('naranjo', pair.naranjoItems, old?.naranjoItems),
     };
   });
   return dedupePairEvals(pairs);
@@ -308,6 +299,7 @@ export async function buildPairEvalsForCase(
             kind,
             aiItems: kind === 'kor' ? savedAiKorItems : savedAiNaranjoItems,
             aiSummary: kind === 'kor' ? inputKorSummary : inputNaranjoSummary,
+            currentSummary: candidate?.[kind],
             locked: kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems,
             overrides,
             hasAiPairResponse,
@@ -318,8 +310,8 @@ export async function buildPairEvalsForCase(
         : { summary: '미평가', items: undefined, fromAi: false });
       const kor = scaleOf('kor');
       const naranjo = scaleOf('naranjo');
-      const slotScoreOf = (items: readonly CausalityChecklistItem[] | undefined, slot: number): number | null => {
-        const found = items?.find((item) => isAnsweredItem(item) && item.label.startsWith(`${slot}.`));
+      const slotScoreOf = (items: readonly CausalityChecklistItem[] | undefined, kind: 'kor' | 'naranjo', slot: number): number | null => {
+        const found = items?.find((item) => isAnsweredItem(item) && resolveChecklistSlot(item.label, kind) === slot);
         return found ? found.score : null;
       };
       const outcomeState = parseOutcomeState(adr.outcome);
@@ -332,10 +324,10 @@ export async function buildPairEvalsForCase(
       // 표와 AI 문항이 어긋나는 곳. 점수는 그대로 두고 알리기만 한다.
       const pairConflicts: string[] = [];
       if (suspect) {
-        const aiK1 = slotScoreOf(savedAiKorItems, 1);
-        const aiK2 = slotScoreOf(savedAiKorItems, 2);
-        const aiN2 = slotScoreOf(savedAiNaranjoItems, 2);
-        const aiN3 = slotScoreOf(savedAiNaranjoItems, 3);
+        const aiK1 = slotScoreOf(savedAiKorItems, 'kor', 1);
+        const aiK2 = slotScoreOf(savedAiKorItems, 'kor', 2);
+        const aiN2 = slotScoreOf(savedAiNaranjoItems, 'naranjo', 2);
+        const aiN3 = slotScoreOf(savedAiNaranjoItems, 'naranjo', 3);
         if (!evaluatorDechallengeAnswered && ((aiK2 !== null && aiK2 > 0) || (aiN3 !== null && aiN3 > 0))) {
           if (outcomeState === false) {
             pairConflicts.push('표 결과(미회복)와 AI 호전 점수 충돌 — 확인 필요');

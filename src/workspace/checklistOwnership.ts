@@ -9,11 +9,16 @@ import {
   ensureAllChecklistSlots,
   getCaseKorItems,
   getCaseNaranjoItems,
-  KOR_SCORE_SPEC,
-  NARANJO_SCORE_SPEC,
 } from '../domain/evalChecklist';
 import { isOffTablePair, uniqueRepresentativePair } from '../domain/gradeStatus';
-import { hasLegacySummaryText, resolveEffectiveScaleSummary } from '../domain/scaleTotal';
+import {
+  hasLegacySummaryText,
+  KOR_SCORE_SPEC,
+  NARANJO_SCORE_SPEC,
+  parseValidSummaryScore,
+  resolveChecklistSlot,
+  resolveEffectiveScaleSummary,
+} from '../domain/scaleTotal';
 import { pairKey } from './pairEvaluation';
 
 export type ChecklistScale = 'kor' | 'naranjo';
@@ -70,10 +75,9 @@ export const SCALE_FIELDS: Record<ChecklistScale, {
 
 export const SCALES: readonly ChecklistScale[] = ['kor', 'naranjo'];
 
-/** 문항 라벨 앞부분의 1-based 문항 번호를 반환한다. */
-export function checklistSlot(label: string): number | null {
-  const slot = Number.parseInt(label, 10);
-  return Number.isInteger(slot) && slot > 0 ? slot : null;
+/** 문항 라벨의 1-based 문항 번호를 공용 규칙으로 반환한다. */
+export function checklistSlot(label: string, kind?: ChecklistScale): number | null {
+  return resolveChecklistSlot(label, kind);
 }
 
 export function canonicalChecklistLabel(scale: ChecklistScale, slot: number): string {
@@ -95,6 +99,12 @@ export const stripChecklistLocks = (items?: readonly CausalityChecklistItem[]): 
     : items ? [...items] : items
 );
 
+/** 표에 없는 쌍을 제외하고 pairKey가 유일하게 매칭되는 편집 가능 쌍을 반환한다. */
+export function findUniqueEditablePair(pairEvals: readonly PairEval[] = [], targetPairKey: string): PairEval | null {
+  const matches = pairEvals.filter((pair) => !isOffTablePair(pair) && pairKey(pair.term, pair.drug) === targetPairKey);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 /** 체크리스트 편집이 유일하게 귀속되는 비-표밖 대표 쌍. 동점·모호·표밖·중복이면 null이다. */
 export function editableChecklistTargetPair(pairEvals: readonly PairEval[] = []): PairEval | null {
   if (pairEvals.length === 0) return null;
@@ -102,9 +112,7 @@ export function editableChecklistTargetPair(pairEvals: readonly PairEval[] = [])
     ? pairEvals[0]
     : uniqueRepresentativePair(pairEvals);
   if (!candidate || isOffTablePair(candidate)) return null;
-  const key = pairKey(candidate.term, candidate.drug);
-  const matches = pairEvals.filter((pair) => !isOffTablePair(pair) && pairKey(pair.term, pair.drug) === key);
-  return matches.length === 1 ? candidate : null;
+  return findUniqueEditablePair(pairEvals, pairKey(candidate.term, candidate.drug));
 }
 
 function defaultUnlockedRuleItems(curCase: AdrCase, kind: ChecklistScale): CausalityChecklistItem[] {
@@ -133,16 +141,21 @@ export function resolveChecklistPresentation(
   let targetPair: PairEval | null;
   if (explicitTarget?.kind === 'case') {
     targetPair = null;
-  } else if (explicitTarget?.kind === 'pair' && repPair && pairKey(repPair.term, repPair.drug) === explicitTarget.pairKey) {
-    targetPair = repPair;
+  } else if (explicitTarget?.kind === 'pair') {
+    // 열린 창의 명시 편집 대상은 보고서 대표 순위가 바뀌거나 동점이 되어도 유일하게 존재하면 유지한다.
+    const explicitPair = findUniqueEditablePair(pairs, explicitTarget.pairKey);
+    targetPair = explicitPair ?? (!repPair || (hasCaseLocks && !hasRepPairLocks) ? null : repPair);
   } else if (!repPair || (hasCaseLocks && !hasRepPairLocks)) {
     targetPair = null;
   } else {
     targetPair = repPair;
   }
 
-  const canSwitchScope = Boolean(repPair && (hasCaseLocks || !targetPair));
-  const switchPair = canSwitchScope ? repPair : null;
+  const isTargetCurrentRep = Boolean(
+    targetPair && repPair && pairKey(targetPair.term, targetPair.drug) === pairKey(repPair.term, repPair.drug),
+  );
+  const switchPair = repPair && (!targetPair || !isTargetCurrentRep || hasCaseLocks) ? repPair : null;
+  const canSwitchScope = Boolean((!targetPair && repPair) || (targetPair && (!isTargetCurrentRep || hasCaseLocks)));
 
   const target: ChecklistEditTarget = targetPair
     ? { kind: 'pair', pairKey: pairKey(targetPair.term, targetPair.drug) }
@@ -164,7 +177,7 @@ export function resolveChecklistPresentation(
         : defaultUnlockedRuleItems(curCase, kind);
     const summary = resolveEffectiveScaleSummary(
       rawSummary,
-      own?.length ? items : undefined,
+      own?.length ? own : undefined,
       kind,
       aiOwn,
     );
@@ -177,7 +190,7 @@ export function resolveChecklistPresentation(
     : (kind === 'kor' ? getCaseKorItems(curCase) : getCaseNaranjoItems(curCase));
   const summary = resolveEffectiveScaleSummary(
     rawSummary,
-    caseItems?.length ? items : undefined,
+    caseItems?.length ? caseItems : undefined,
     kind,
   );
   return { target, targetPair: null, targetLabel, items, summary, switchPair, canSwitchScope };
@@ -201,3 +214,129 @@ export function resolveEffectiveSinglePairKorItems(curCase: AdrCase): CausalityC
 export const pairSetKey = (pairs: readonly PairEval[] = []) => (
   pairs.map((pair) => pairKey(pair.term, pair.drug)).sort().join('|')
 );
+
+function itemChanged(prev: CausalityChecklistItem | undefined, next: CausalityChecklistItem): boolean {
+  if (!prev) return Boolean(next.locked);
+  return prev.state !== next.state
+    || prev.score !== next.score
+    || (prev.note ?? '') !== (next.note ?? '')
+    || Boolean(prev.locked) !== Boolean(next.locked)
+    || Boolean(prev.unanswered) !== Boolean(next.unanswered);
+}
+
+/** 변경된 슬롯 번호 집합을 판별한다(명시 슬롯이 있으면 우선). */
+export function detectEditedSlots(
+  prevItems: readonly CausalityChecklistItem[] | undefined,
+  nextItems: readonly CausalityChecklistItem[],
+  scale: ChecklistScale,
+  explicitSlots?: readonly number[],
+): Set<number> {
+  if (explicitSlots?.length) return new Set(explicitSlots);
+  const prevBySlot = new Map<number, CausalityChecklistItem>();
+  for (const item of prevItems ?? []) {
+    const slot = checklistSlot(item.label, scale);
+    if (slot !== null) prevBySlot.set(slot, item);
+  }
+  const changed = new Set<number>();
+  for (const item of nextItems) {
+    const slot = checklistSlot(item.label, scale);
+    if (slot !== null && itemChanged(prevBySlot.get(slot), item)) changed.add(slot);
+  }
+  return changed;
+}
+
+/** 지정된 변경 슬롯만 기존 대상 배열에 비파괴적으로 반영한다. */
+export function patchChecklistItems(
+  targetOwn: readonly CausalityChecklistItem[] | undefined,
+  patchedItems: readonly CausalityChecklistItem[],
+  editedSlots: ReadonlySet<number>,
+  scale: ChecklistScale,
+  keepFullBaseUnlocked = false,
+): CausalityChecklistItem[] {
+  const patchedBySlot = new Map<number, CausalityChecklistItem>();
+  for (const item of patchedItems) {
+    const slot = checklistSlot(item.label, scale);
+    if (slot !== null && editedSlots.has(slot)) patchedBySlot.set(slot, item);
+  }
+  if (!targetOwn?.length) {
+    if (!keepFullBaseUnlocked) return [...patchedBySlot.values()];
+    return patchedItems.map((item) => {
+      const slot = checklistSlot(item.label, scale);
+      if (slot !== null && patchedBySlot.has(slot)) return patchedBySlot.get(slot)!;
+      const { locked: _locked, ...rest } = item;
+      return rest;
+    });
+  }
+  const seen = new Set<number>();
+  const next = targetOwn.map((item) => {
+    const slot = checklistSlot(item.label, scale);
+    if (slot !== null && patchedBySlot.has(slot)) {
+      seen.add(slot);
+      return patchedBySlot.get(slot)!;
+    }
+    return item;
+  });
+  for (const [slot, item] of patchedBySlot) {
+    if (!seen.has(slot)) next.push(item);
+  }
+  return next;
+}
+
+/** 대상 자신의 최신 문항 배열에서 지정 슬롯 하나만 비파괴적으로 갱신한다(중복 시 잠금 우선). */
+export function updateOwnSlot(
+  ownItems: readonly CausalityChecklistItem[],
+  scale: ChecklistScale,
+  slot: number,
+  mutate: (item: CausalityChecklistItem) => CausalityChecklistItem,
+): CausalityChecklistItem[] {
+  let targetIdx = -1;
+  for (let i = 0; i < ownItems.length; i += 1) {
+    if (checklistSlot(ownItems[i].label, scale) !== slot) continue;
+    if (targetIdx === -1 || (!ownItems[targetIdx].locked && ownItems[i].locked)) {
+      targetIdx = i;
+    }
+  }
+  if (targetIdx >= 0) {
+    return ownItems.map((item, i) => (i === targetIdx ? mutate(item) : item));
+  }
+  const spec = (scale === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC)[slot - 1];
+  return [
+    ...ownItems,
+    mutate({
+      label: canonicalChecklistLabel(scale, slot),
+      state: 'na',
+      score: 0,
+      note: '',
+      unanswered: true,
+      ...(spec ? { okScore: spec.okScore, noScore: spec.noScore } : {}),
+    }),
+  ];
+}
+
+/** 쌍의 잠금을 해제하고 AI 원답 또는 명시 미응답 상태로 복원한다. */
+export function restoredPairScale(target: PairEval, scale: ChecklistScale): { items?: CausalityChecklistItem[]; summary: string } {
+  const { summaryKey, itemsKey, aiItemsKey, aiSummaryKey, format } = SCALE_FIELDS[scale];
+  const aiItems = target[aiItemsKey];
+  const rawAiSummary = target[aiSummaryKey];
+  const own = target[itemsKey];
+  if (!aiItems?.length && rawAiSummary && rawAiSummary !== '미평가') {
+    const hadExplicitRows = Boolean(
+      own?.length && (
+        own.some((item) => !item.locked)
+        || (parseValidSummaryScore(target[summaryKey], scale) === null && own.every((item) => item.unanswered))
+      ),
+    );
+    if (hadExplicitRows && own) {
+      const resetItems = own.map((item) => (
+        item.locked ? { ...item, locked: false, note: '', state: 'na' as const, score: 0, unanswered: true } : item
+      ));
+      return { items: resetItems, summary: format(resetItems) };
+    }
+    return { items: undefined, summary: rawAiSummary };
+  }
+  const restored = aiItems?.length ? stripChecklistLocks(aiItems) : stripChecklistLocks(own);
+  const fallbackSummary = restored?.length ? format(restored) : target[summaryKey];
+  const rawSummary = aiItems?.length && rawAiSummary && rawAiSummary !== '미평가' ? rawAiSummary : fallbackSummary;
+  const summary = resolveEffectiveScaleSummary(rawSummary, restored?.length ? restored : undefined, scale, aiItems);
+  return { items: restored, summary };
+}

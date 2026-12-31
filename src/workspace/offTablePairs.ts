@@ -81,7 +81,7 @@ export function offTablePairEval(pair: PairEval, index: number, tableNames: stri
     const raw = snapshotRawAiItems((kind === 'kor' ? pair.aiKorItems : pair.aiNaranjoItems) ?? items, kind);
     const summary = (kind === 'kor' ? pair.aiKor ?? pair.kor : pair.aiNaranjo ?? pair.naranjo) || '미평가';
     const shown = resolvePairScale({
-      kind, aiItems: raw, aiSummary: summary, locked: items?.filter((item) => item.locked),
+      kind, aiItems: raw, aiSummary: summary, currentSummary: kind === 'kor' ? pair.kor : pair.naranjo, locked: items,
       overrides: NO_ANSWER_OVERRIDES, hasAiPairResponse: true, rule: { summary: '미평가' },
     });
     return { raw, summary, shown };
