@@ -22,9 +22,18 @@ test('synthetic review keeps an explicit strength and its locked note in either 
     windowsHide: true, encoding: 'utf8',
   });
   const observations = JSON.parse(text);
+  const hasTargetRow = row => row.복사문.split('\n\n', 1)[0].split('\n')
+    .some(line => line.startsWith(`- ${row.C[0]} — 발진: `));
+  const wrongCopy = '- 가상제제 모래 4mg — 발진: 평가\n\n가상제제 모래 8mg의 발진은 미확인';
+  assert.equal(hasTargetRow({ ...observations.명시, 복사문: wrongCopy }), false);
+  assert.equal(hasTargetRow({ ...observations.명시, 복사문: wrongCopy + '\n- 가상제제 모래 8mg — 발진: 의견' }), false);
   for (const row of [observations.명시, observations.명시역순]) {
-    assert.deepEqual(row.확인, { 대상쌍유일: true, 대상에만근거연결: true, 잠금메모유지: true, 재열기동일: true });
-    assert.ok(row.복사문.includes(row.C[0]));
+    assert.deepEqual(row.C, ['가상제제 모래 8mg']);
+    assert.equal(row.적용직후[0].잠금.length, 1);
+    assert.deepEqual(row.확인, {
+      표내연결: true, 대상쌍유일: true, 대상에만근거연결: true, 잠금메모유지: true, 재열기동일: true,
+    });
+    assert.ok(hasTargetRow(row));
   }
 });
 

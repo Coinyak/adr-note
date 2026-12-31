@@ -109,18 +109,32 @@ function snapshot(c) {
   };
 }
 
-async function trace(link, drugs) {
-  const { output } = await replay(link, drugs);
+function apply(working, output) {
   const parsed = buildParsedReview(output);
   assert.ok(parsed?.ok);
+  const result = applyParsedReview({
+    working, parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress() {},
+  });
+  return { parsed, result };
+}
+
+async function makePriorCase() {
+  const { output } = await replay(target, [target, other]);
+  const { result } = apply(structuredClone(working), output);
   const previous = structuredClone(working);
+  previous.suspectRows = result.working.suspectRows;
+  previous.adrRows = result.working.adrRows;
   previous.evalSummary.pairEvals = [{
     id: 'previous', drug: target, term, who: 'Possible (가능함)', source: 'ai',
     korItems: [{ label: KOR_CHECKLIST_LABELS[0], state: 'ok', score: 3, locked: true, note: memo }],
   }];
-  const result = applyParsedReview({
-    working: previous, parsed, sourceDetail: previous.detail, sourceRawEmr: previous.rawEmr, reportProgress() {},
-  });
+  return previous;
+}
+
+async function trace(previous, link, drugs) {
+  const { output } = await replay(link, drugs);
+  const { parsed, result } = apply(structuredClone(previous), output);
+  const applied = snapshot(result.working).pairs;
   const beforeRules = result.working.evalSummary.pairEvals;
   const calculated = await applyCaseCausalityFromFacts(result.working, options.policy, reportConfig, undefined, {
     recomputePairs: !result.hasNewAiPairs, newAiReview: true, aiCaseWho: result.aiCaseWho,
@@ -131,12 +145,13 @@ async function trace(link, drugs) {
   const [loaded] = parseSavedCases([JSON.stringify(final)], reportConfig);
   const after = snapshot(loaded);
   const linked = after.pairs.filter(p => p.근거 === marker);
-  const onTarget = p => p.약 === target && p.증상 === term && !p.표밖;
+  const onTarget = p => p.약 === target && p.증상 === term;
   return {
     표: output.rows.suspectRows.map(d => d.drug), A: output.rows.pairEvals.map(p => p.drug),
     C: output.aiPairs.map(p => p.drug), 병합: parsed.data.causality.pairs.map(p => p.drug),
-    적용직후: beforeRules.map(p => p.drug), 반영단계안내: [...warnings], ...after,
+    적용직후: applied, 반영단계안내: [...warnings], ...after,
     확인: {
+      표내연결: after.pairs.some(p => onTarget(p) && !p.표밖),
       대상쌍유일: after.pairs.filter(onTarget).length === 1,
       대상에만근거연결: linked.length === 1 && onTarget(linked[0]),
       잠금메모유지: after.pairs.some(p => onTarget(p) && p.잠금.some(([label, score, note]) =>
@@ -148,10 +163,14 @@ async function trace(link, drugs) {
 
 export async function inspect(choice) {
   if (choice === 'pairs') {
-    const cases = { 명시: [target, [target, other]], 명시역순: [target, [other, target]], 축약: [base, [target, other]],
-      역순: [base, [other, target]], 함량충돌: [base, [other]] };
+    const previous = await makePriorCase();
+    const cases = {
+      명시: [target, [target, other]], 명시역순: [target, [other, target]],
+      축약: [base, [target, other]], 역순: [base, [other, target]],
+      함량충돌: [base, [other]], 함량충돌명시: [target, [other]],
+    };
     const observed = {};
-    for (const [key, args] of Object.entries(cases)) observed[key] = await trace(...args);
+    for (const [key, args] of Object.entries(cases)) observed[key] = await trace(previous, ...args);
     return JSON.stringify(observed, null, 2);
   }
   const short = makeCase(content);
