@@ -1,5 +1,5 @@
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
-import { canonicalDrugText, compareParentheticals, drugNameMatches, extractStrengthSet } from '../utils/drugNameMatch';
+import { matchDrugInSentence } from '../utils/drugNameMatch';
 import {
   canSafelySyncWhoMention,
   sentenceAround,
@@ -134,26 +134,15 @@ function nameTokens(name: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
-/** 문장이 가리키는 쌍. 약과 이상반응 이름으로 하나를 고를 수 없거나 명시 함량·괄호 정보가 충돌하면 null이다. */
+/** 문장이 가리키는 쌍. 약물 언급 범위만 대조하며, 명시된 약이 충돌하면 증상만 같은 다른 약으로 넘기지 않는다. */
 export function matchPairForSentence<T extends { drug: string; term: string }>(sentence: string, pairs: readonly T[]): T | null {
   const sentenceNorm = normalizeName(sentence);
-  const sentenceCanon = canonicalDrugText(sentence);
-  const sentenceStrengths = extractStrengthSet(sentence);
   const matches = pairs.map((pair) => {
     const termMatch = nameTokens(pair.term).some((token) => sentenceNorm.includes(token));
-    const pairStrengths = extractStrengthSet(pair.drug);
-    const strengthConflict = sentenceStrengths.length > 0
-      && pairStrengths.length > 0
-      && !pairStrengths.some((strength) => sentenceStrengths.includes(strength));
-    const parenConflict = compareParentheticals(sentence, pair.drug) === 'conflict';
-    const drugConflict = strengthConflict || parenConflict;
-    const pairCanon = canonicalDrugText(pair.drug);
-    const exactDrug = !drugConflict && Boolean(pairCanon) && (
-      drugNameMatches(sentenceCanon, pairCanon)
-      || (normalizeName(pair.drug).length >= 2 && sentenceNorm.includes(normalizeName(pair.drug)))
-    );
-    const baseDrug = !drugConflict && nameTokens(pair.drug).some((token) => sentenceNorm.includes(token));
-    const drugMatch = exactDrug || baseDrug;
+    const kind = matchDrugInSentence(sentence, pair.drug, pair.term);
+    const exactDrug = kind === 'exact';
+    const drugMatch = kind === 'exact' || kind === 'compatible';
+    const drugConflict = kind === 'conflict';
     return { pair, termMatch, exactDrug, drugMatch, drugConflict };
   });
   const exactBoth = matches.filter((item) => item.termMatch && item.exactDrug);
@@ -164,8 +153,12 @@ export function matchPairForSentence<T extends { drug: string; term: string }>(s
   if (both.length > 1) return null;
   const exactOnly = matches.filter((item) => item.exactDrug);
   if (exactOnly.length === 1) return exactOnly[0].pair;
-  const partial = matches.filter((item) => !item.drugConflict && (item.termMatch || item.drugMatch));
-  return partial.length === 1 ? partial[0].pair : null;
+  const drugOnly = matches.filter((item) => item.drugMatch);
+  if (drugOnly.length === 1) return drugOnly[0].pair;
+  if (drugOnly.length > 1) return null;
+  if (matches.some((item) => item.drugConflict)) return null;
+  const termOnly = matches.filter((item) => item.termMatch);
+  return termOnly.length === 1 ? termOnly[0].pair : null;
 }
 
 export function splitSentencesKeepingSeparators(text: string): Array<{ sentence: string; separator: string }> {
