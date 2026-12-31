@@ -14,7 +14,7 @@ import {
   reconcileAdrSeverity,
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
-import { keptWho } from './whoChoice';
+import { keptWho, unownedLegacyCaseLocks } from './whoChoice';
 import { resolveConditionsForDisplay } from '../domain/conditionDisplay';
 import type {
   AdrCase,
@@ -131,9 +131,10 @@ export function selectRepresentativeCausalitySummary(params: {
   computed: ComputedCaseCausality;
   existingLocked: ExistingLockedItems;
   nextPairEvals: PairEval[];
+  previousPairEvals?: PairEval[];
   ctcaeSummary: ResolvedCtcaeSummary;
 }): CasePanelCausalitySummary {
-  const { computed, existingLocked, nextPairEvals, ctcaeSummary } = params;
+  const { computed, existingLocked, nextPairEvals, previousPairEvals, ctcaeSummary } = params;
   // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. AI 쌍은 본문 전언 기반 평가불가로 덮지 않는다.
   const computedWhoKey = extractWhoKey(computed.who);
   const rawRepresentative = computedWhoKey !== null ? representativePair(nextPairEvals) : null;
@@ -153,10 +154,15 @@ export function selectRepresentativeCausalitySummary(params: {
     };
   }
 
-  // 사례 요약에서 잠근 문항은 그 문항만 대표 쌍 문항에 덮는다. 나머지는 쌍의 값을 유지한다.
+  // 쌍이 소유한 잠금은 각 쌍에만 남기고, 소유 불명 구버전 사례 잠금만 대표 쌍 표시에 덮는다.
+  const allKnownPairs = [...(previousPairEvals ?? []), ...nextPairEvals];
   const scale = (kind: 'kor' | 'naranjo') => {
     const own = kind === 'kor' ? representative.korItems : representative.naranjoItems;
-    const locked = (kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems)?.filter((item) => item.locked);
+    const locked = unownedLegacyCaseLocks(
+      kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems,
+      allKnownPairs,
+      kind,
+    );
     if (locked?.length) {
       const base = own?.length ? own : (representative.source !== 'ai' ? (computed[kind === 'kor' ? 'korItems' : 'naranjoItems'] ?? locked) : locked);
       const items = mergeLockedChecklistItems(base, locked);
@@ -240,8 +246,8 @@ export async function applyCaseCausalityFromFacts(
     opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
   }
   const existingLocked: ExistingLockedItems = {
-    korItems: merged.evalSummary.korItems,
-    naranjoItems: merged.evalSummary.naranjoItems,
+    korItems: unownedLegacyCaseLocks(merged.evalSummary.korItems, merged.evalSummary.pairEvals, 'kor'),
+    naranjoItems: unownedLegacyCaseLocks(merged.evalSummary.naranjoItems, merged.evalSummary.pairEvals, 'naranjo'),
   };
   const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
   const remoteKor = remoteEval
@@ -276,7 +282,7 @@ export async function applyCaseCausalityFromFacts(
         korItems: remoteKor!.items,
         naranjoItems: remoteNar!.items,
       }
-    : evaluateFactsLocalFallback(facts, targetPolicy, merged);
+    : evaluateFactsLocalFallback(facts, targetPolicy, merged, existingLocked);
   const nextPairEvals = await buildPairEvalsForCase(
     merged,
     targetPolicy,
@@ -310,6 +316,7 @@ export async function applyCaseCausalityFromFacts(
     computed,
     existingLocked,
     nextPairEvals,
+    previousPairEvals: merged.evalSummary.pairEvals,
     ctcaeSummary,
   });
   const lockedCaseWho = keptWho(merged.evalSummary, nextPairEvals);

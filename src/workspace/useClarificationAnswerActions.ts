@@ -10,7 +10,7 @@ import {
 } from './clarification';
 import { applyClarificationPreview } from './clarificationApply';
 import { evaluationSnapshot, evaluationSnapshotMatches } from './evaluationHistory';
-import { applyEvalSummaryPatch } from './whoChoice';
+import { applyEvalSummaryPatch, type ChecklistItemEditMeta } from './whoChoice';
 
 interface UseClarificationAnswerActionsOptions {
   curCase: AdrCase;
@@ -181,10 +181,10 @@ export function useClarificationAnswerActions({
     return true;
   };
 
-  const handleUpdateEvalSummary = (patch: Partial<EvalSummary>, silent?: boolean) => {
+  const handleUpdateEvalSummary = (patch: Partial<EvalSummary>, silent?: boolean, meta?: ChecklistItemEditMeta) => {
     const base = getCaseById(curCase.id) || curCase;
-    const nextForCalc = applyEvalSummaryPatch(base, patch);
-    updateCurCase((p) => applyEvalSummaryPatch(p, patch), !silent);
+    const nextForCalc = applyEvalSummaryPatch(base, patch, meta);
+    updateCurCase((p) => applyEvalSummaryPatch(p, patch, meta), !silent);
     if (!silent) {
       showToast('인과성 · 중증도 판정을 반영했습니다.');
       if ('korItems' in patch || 'naranjoItems' in patch) {

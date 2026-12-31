@@ -15,15 +15,14 @@ import {
   formatKorSummary,
   formatNaranjoSummary,
   formatWhoLabelFromKey,
-  getCaseKorItems,
-  getCaseNaranjoItems,
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
 import { resolveChecklistAnswerConflicts, type ChecklistAnswerConflict } from '../../domain/clinicalFactAuthority';
 import { resolveEffectiveScaleSummary } from '../../domain/scaleTotal';
 import { resolveScopedAnswerOverrides } from '../../workspace/clarificationApply';
-import { listedPairEvals, resolveRepresentativeRows } from '../../workspace/pairEvaluation';
+import { listedPairEvals, pairKey, resolveRepresentativeRows } from '../../workspace/pairEvaluation';
+import { checklistSlot, editableChecklistTargetPair, resolveModalChecklistItems, type ChecklistItemEditMeta } from '../../workspace/whoChoice';
 import { CtcaeGuidelinePanel } from '../CtcaeGuidelinePanel';
 import { WrittenTableFacts } from './WrittenTableFacts';
 
@@ -31,7 +30,7 @@ interface EvaluationModalProps {
   curCase: AdrCase;
   evalTab: EvalTab;
   setEvalTab: (tab: EvalTab) => void;
-  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
+  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean, meta?: ChecklistItemEditMeta) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
 }
@@ -40,8 +39,10 @@ export const EvaluationModal: React.FC<EvaluationModalProps> = ({
   curCase, evalTab, setEvalTab, onUpdateEvalSummary, onToast, onClose,
 }) => {
 const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
-        const korItems = getCaseKorItems(curCase);
-        const naranjoItems = getCaseNaranjoItems(curCase);
+        const targetPair = editableChecklistTargetPair(curCase.evalSummary.pairEvals);
+        const targetPairKey = targetPair ? pairKey(targetPair.term, targetPair.drug) : undefined;
+        const korItems = resolveModalChecklistItems(curCase, 'kor', targetPair);
+        const naranjoItems = resolveModalChecklistItems(curCase, 'naranjo', targetPair);
         const ctcaeGrades = curCase.evalSummary.ctcaeGrades || buildDefaultCtcaeGrades(curCase);
         const saeItems = curCase.evalSummary.saeItems || buildDefaultSaeItems(curCase);
         const matchedWhoKey = extractWhoKey(curCase.evalSummary.who);
@@ -90,6 +91,11 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           onUpdateEvalSummary?.({ whoChecks: cloned }, true);
         };
 
+        const slotMeta = (label: string): ChecklistItemEditMeta => {
+          const slot = checklistSlot(label);
+          return { targetPairKey, editedSlots: slot !== null ? [slot] : undefined };
+        };
+
         const toggleScoreItem = (kind: 'kor' | 'naranjo', idx: number) => {
           const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
           const target = list[idx];
@@ -103,10 +109,11 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 : 0;
           const { unanswered: _dropUnanswered, ...targetRest } = target;
           list[idx] = { ...targetRest, state: nextState, score: nextScore, locked: true };
+          const meta = slotMeta(target.label);
           if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) });
+            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) }, false, meta);
           } else {
-            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) });
+            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) }, false, meta);
           }
         };
 
@@ -114,10 +121,11 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
           if (!list[idx]) return;
           list[idx] = { ...list[idx], note, locked: true };
+          const meta = slotMeta(list[idx].label);
           if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list }, true);
+            onUpdateEvalSummary?.({ korItems: list }, true, meta);
           } else {
-            onUpdateEvalSummary?.({ naranjoItems: list }, true);
+            onUpdateEvalSummary?.({ naranjoItems: list }, true, meta);
           }
         };
 
@@ -129,29 +137,18 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           conflict: ChecklistAnswerConflict,
         ) => {
           const list = kindItems.map((item) => {
-            if (Number.parseInt(item.label, 10) !== slot) return { ...item };
+            if (checklistSlot(item.label) !== slot) return { ...item };
             const { unanswered: _dropUnanswered, ...rest } = item;
             if (mode === 'apply_answer') {
-              return {
-                ...rest,
-                state: conflict.correctionState,
-                score: conflict.correctionScore,
-                note: conflict.correctionNote,
-                locked: true,
-              };
+              return { ...rest, state: conflict.correctionState, score: conflict.correctionScore, note: conflict.correctionNote, locked: true };
             }
-            return {
-              ...rest,
-              state: conflict.keepState ?? rest.state,
-              score: conflict.keepScore ?? rest.score,
-              note: conflict.keepNote ?? rest.note,
-              locked: true,
-            };
+            return { ...rest, state: conflict.keepState ?? rest.state, score: conflict.keepScore ?? rest.score, note: conflict.keepNote ?? rest.note, locked: true };
           });
+          const meta: ChecklistItemEditMeta = { targetPairKey, editedSlots: [slot] };
           if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) });
+            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) }, false, meta);
           } else {
-            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) });
+            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) }, false, meta);
           }
         };
 
@@ -359,8 +356,8 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 const isKor = evalTab === 'kor';
                 const items = isKor ? korItems : naranjoItems;
                 const summary = isKor
-                  ? resolveEffectiveScaleSummary(curCase.evalSummary.kor, curCase.evalSummary.korItems, 'kor')
-                  : resolveEffectiveScaleSummary(curCase.evalSummary.naranjo, curCase.evalSummary.naranjoItems, 'naranjo');
+                  ? resolveEffectiveScaleSummary(targetPair ? targetPair.kor : curCase.evalSummary.kor, items, 'kor')
+                  : resolveEffectiveScaleSummary(targetPair ? targetPair.naranjo : curCase.evalSummary.naranjo, items, 'naranjo');
                 const guide = isKor
                   ? '한국형 v2.0 기준: 확실함 ≥12 · 상당히 확실함 6~11 · 가능함 2~5'
                   : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';
@@ -389,8 +386,8 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                       </thead>
                       <tbody>
                         {items.map((item, idx) => {
-                          const slot = Number.parseInt(item.label, 10);
-                          const conflict = conflictBySlot.get(slot);
+                          const slot = checklistSlot(item.label);
+                          const conflict = slot !== null ? conflictBySlot.get(slot) : undefined;
                           return (
                           <tr key={item.label}>
                             <td style={{ textAlign: 'center' }}>
@@ -412,7 +409,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                                 placeholder="임상 근거 입력…"
                                 onChange={(e) => updateScoreNote(evalTab, idx, e.target.value)}
                               />
-                              {conflict && onUpdateEvalSummary && (
+                              {conflict && slot !== null && onUpdateEvalSummary && (
                                 <div className="pair-who-note" style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                                   <span>{conflict.message}</span>
                                   {isKor ? (
