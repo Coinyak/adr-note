@@ -2,6 +2,21 @@
 
 이 페이지는 UI를 수정할 때 지켜야 할 사용자 결정과 관련 코드의 위치를 모아 둔다. 화면 배치는 [작업과 인수인계](handoff.md), 운영체제별 확인은 [설치본 검증](desktop-verification.md)을 따른다. 지난 버전의 결과는 [변경과 검증 기록](verification-history.md)에서 찾을 수 있다. 이 페이지 전체를 읽는 대신 `npm run verify -- context <영역>`으로 바꿀 기능의 행과 테스트만 볼 수 있다. 행을 추가하면 [영역 목록](../../scripts/areas.mjs)에도 연결한다.
 
+## 리뷰 알고리즘
+
+어긋난 **값**부터 찾는다. `npm run verify -- context algorithm`은 아래 표와 관련 테스트를 읽는다. [합성 입력과 판독 한계](algorithm.md)에서 재현 방법을 확인한다.
+
+| 영역 | 유지할 동작 | 코드와 확인 진입점 |
+| --- | --- | --- |
+| 요청 범위와 작성 규칙 | 채팅 질문, A4 쓰기, 첨삭, 리뷰의 입력과 반영 범위를 구별한다. 이번 보고서 규칙·평가 방식·쓰기 설정을 합친 뒤, 조립된 요청과 실제 적용 함수를 모두 확인한다. | [chatPromptAssembly](../../src/workspace/ai/chatPromptAssembly.ts) → [ruleCompiler](../../src/domain/governance/ruleCompiler.ts) · [chatPrompt](../../src/utils/chatPrompt.ts) → [adrUpdate](../../src/domain/adrUpdate.ts) |
+| 원문과 전송 경계 | 원문·상세내용·제외한 문단을 구별한다. 가명은 전송 직전과 응답 복원 직후, 최종 의견과 KAERS 복사문에서 각각 본다. 승인한 수신처가 바뀌는 재시도도 확인한다. | [reviewAiCall](../../src/workspace/ai/reviewAiCall.ts) → [usePhiGate](../../src/workspace/usePhiGate.ts) → [Rust 요청](../../src-tauri/src/llm/request/mod.rs) · [가명 세션](../../src-tauri/src/clinical/phi_session.rs) |
+| 단문과 장문 분기 | 원문 8,000자까지는 통합 요청, 8,001자부터는 사건표 → A 표 → B 문헌 → C 평가·의견 순이다. B는 별도 모델 호출이 없다. 짧은 요청으로 돌아간 경우 첫 실패 단계와 실제 응답 경로를 구분한다. | [choosePipelineMode](../../src/utils/promptStages.ts) → [singleReviewExecution](../../src/workspace/ai/singleReviewExecution.ts) 또는 [longEmrPipeline](../../src/workspace/ai/longEmrPipeline.ts) |
+| 사건 시각과 인용 | Map의 time·event·quote와 A의 날짜·evidenceSpans를 대조한다. 인용 일치만으로 부정·계획·약물 귀속을 판정할 수 없다. C에 원문 전체가 들어갔는지, 관련 문단만 재조회했는지 확인한다. | [eventTimeline](../../src/workspace/ai/eventTimeline.ts) → [promptStages](../../src/utils/promptStages.ts) · [wholeSourceLimit](../../src/workspace/ai/wholeSourceLimit.ts) |
+| 약물 함량과 쌍 연결 | 단문 causality.pairs, 장문 A의 drugRows·pairEvals와 C의 pairs를 대조한다. 병합 전후 약명·함량·증상·투여 회차와 문항 근거를 따라간다. 표 밖으로 분리된 평가와 같은 이름의 다른 행을 구분한다. | [drugTableRules](../../src/constants/drugTableRules.ts) → [reviewReplySpans.ts](../../src/workspace/ai/reviewReplySpans.ts) → [pairEvaluation.ts](../../src/workspace/pairEvaluation.ts) · [offTablePairs](../../src/workspace/offTablePairs.ts) |
+| 척도 문항과 WHO 등급 | 한국형 8문항과 Naranjo 10문항의 원답·근거·잠금, 앱 계산값, WHO 첫 등급과 재확인 답을 분리한다. 재확인에는 개별 문항 점수와 근거가 전달된다. 총점으로 WHO를 결정하지 말라는 지시와 구분한다. | [causalityScoring](../../src/domain/causalityScoring.ts) → [재확인 조건](../../src/domain/gradeRecheckSignals.ts) → [gradeRecheck](../../src/workspace/ai/gradeRecheck.ts) · [caseCausality](../../src/workspace/caseCausality.ts) |
+| 의견과 확인 답변 | 확인 답변의 대상 약·증상과 실제 전달 범위를 본다. 장문 C의 빈 의견 재요청, 등급 변경 뒤 의견 수정, V4·V6 일부 오류의 국소 수리는 서로 다르다. 각 요청의 원답·거절·유지된 의견을 비교한다. | [decomposedReviewExecution](../../src/workspace/ai/decomposedReviewExecution.ts) · [stepCOpinionRecovery](../../src/workspace/ai/stepCOpinionRecovery.ts) · [gradeRecheckOpinion](../../src/workspace/ai/gradeRecheckOpinion.ts) · [targetedRepair](../../src/workspace/ai/targetedRepair.ts) |
+| 표시와 저장 및 복사 | pairEvals의 원답·수동 메모·잠금·대표 쌍을 편집 직후, 재계산, 저장 후 재열기, KAERS 탭 6~8에서 비교한다. 같은 복사문이 반복돼도 함량·증상·귀속이 맞는지 별도로 대조한다. | [reviewResult](../../src/workspace/reviewResult.ts) → [pairEvaluation.ts](../../src/workspace/pairEvaluation.ts) → [저장](../../src/workspace/useCaseWorkspace.ts) → [재열기](../../src/workspace/workspaceBootstrap.ts) → [kaersReportText](../../src/workspace/kaersReportText.ts) |
+
 ## 쓰기와 첨삭
 
 | 영역 | 유지할 동작 | 코드와 확인 진입점 |

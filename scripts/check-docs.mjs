@@ -7,7 +7,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const root = process.cwd();
-const docs = ['README.md', 'README.en.md', 'CHANGELOG.md', 'CONTRIBUTING.md'];
+const docs = [
+  'README.md', 'README.en.md', 'CHANGELOG.md', 'CONTRIBUTING.md',
+  'docs/development-wiki/index.md', 'docs/development-wiki/algorithm.md', 'docs/development-wiki/workspace.md',
+];
 const failures = [];
 
 const version = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version;

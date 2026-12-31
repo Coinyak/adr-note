@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,24 @@ import { checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaud
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 import './file-size-guard-checks.mjs';
 import './tauri-commands-checks.mjs';
+
+test('algorithm context finds both ends of a pair and its tests', () => {
+  const { tests } = validateArea('algorithm');
+  const result = areaContext('algorithm', ['pairEvals']).split('# 키워드')[0];
+  assert.ok(result.includes('reviewReplySpans.ts') && result.includes('pairEvaluation.ts'));
+  assert.ok(tests.includes(testPathFor('pairEval')));
+});
+
+test('synthetic review keeps an explicit strength and its locked note in either row order', () => {
+  const text = execFileSync(process.execPath, ['scripts/inspect-prompts.mjs', 'pairs'], {
+    windowsHide: true, encoding: 'utf8',
+  });
+  const observations = JSON.parse(text);
+  for (const row of [observations.명시, observations.명시역순]) {
+    assert.deepEqual(row.확인, { 대상쌍유일: true, 대상에만근거연결: true, 잠금메모유지: true, 재열기동일: true });
+    assert.ok(row.복사문.includes(row.C[0]));
+  }
+});
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
