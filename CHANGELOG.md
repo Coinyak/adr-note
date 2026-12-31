@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+- 수정(약물 함량 일치·표 밖 분리·수동 잠금 보존):
+  - **공용 함량·약물 동일성 판별(`drugNameMatch.ts`)**: `compareDrugStrengths`·`canonicalDrugText`·`classifyDrugMatch`·`resolveUniqueDrugMatch`로 동일(`exact`), 한쪽 함량·수식 생략 호환(`compatible`), 함량 충돌(`conflict`), 무관(`none`)을 구분합니다. 함량 내부 공백 차이(`8mg` ↔ `8 mg`)는 같은 대상으로 연결·중복 제거하고, 명시 함량 충돌이나 복수 후보는 배열 순서·단일 남은 행으로 오귀속하지 않습니다.
+  - **병합·재리뷰·표 밖 보존 일관성(`reviewReplySpans.ts`, `longEmrPipelineSupport.ts`, `pairEvaluation.ts`, `offTablePairs.ts`, `caseCausality.ts`, `reviewResult.ts`)**: 표 연결이 함량을 생략해도 의견 단계(C)의 명시 함량을 버리지 않고, 표에 없는 함량(예: 표 4mg만 / C 8mg)은 기존 표 밖 경로로 분리 보존합니다. 반영 직후(재계산 전)와 저장·재열기·KAERS 탭 6~8에서 대상 쌍의 근거와 줄바꿈 잠금 메모가 유지되며, AI 재리뷰가 누락한 잠금 쌍은 없던 AI 원답을 만들지 않고 표 밖으로 보존했다가 해당 약 행 복귀 시 1회 정확 재연결합니다. 무관한 제3약 삭제·개명·동일 약 2행 중 1행 삭제·함량 보정 시 표 밖 쌍을 유지하고, 대상 행을 직접 삭제·개명한 경우의 기존 정리 동작은 유지합니다.
+  - **다중 투여 회차 및 하류 매칭 보호(`scopedFactAuthority.ts`, `gradeRecheck.ts`, `reviewCausalityGuard.ts`, `evalChecklistOpinion.ts`)**: 동일 약명의 여러 투여 회차 속성이 다르면 첫 행의 시작일·조치·재투여를 권위 사실이나 대표 표 행으로 단정하지 않습니다. 등급 재확인·가드·의견 문장 귀속도 공용 함량 판별을 사용해 8mg과 4mg이 교차 오염되지 않습니다.
+
 - 수정(평가창 편집 대상 분리 · 표시/저장 분리 · 문항 식별 통합):
   - **열린 평가창 편집 권한과 보고서 대표 선정 분리**: `EvaluationModal`·`resolveChecklistPresentation`에서 대표 쌍 변경(`repPairKey`)에 따른 편집 대상 자동 해제를 제거해, 복원·배지 편집으로 대표 순위가 바뀌거나 동점이 되어도 유일하게 유효한 현재 쌍을 계속 유지하고 보고서·KAERS 대표 계산만 즉시 갱신합니다. 같은 대상의 2회차 복원은 저장·토스트·재계산 0회로 끝나며, 명시 전환(`보기`)과 창 재열기 시 새 대표 기본값은 유지하고 삭제·중복·표 밖·사례 변경 명령은 거절합니다.
   - **표시용 빈 행과 저장된 문항 분리**: `whoChoice.ts`·`pairScale.ts`·`scaleTotal.ts`에서 표시용 전체 8/10행 패딩(`ensureAllChecklistSlots`)을 저장본에 채우지 않도록 바꾸고, `isLegacySummaryNoteOnlyOverlay`를 모든 저장 행이 잠긴 미응답 메모일 때만 허용하도록 엄격화했습니다. 총점만 저장된 구형 쌍은 별도 AI 원답이 없어도 메모 편집·재계산·복원 시 원래 총점을 유지하며 `pairEvaluation.ts`가 없던 `aiKor`/`aiNaranjo`를 임의로 생성하지 않습니다. 미응답만 저장된 평가에서는 마지막 남은 미잠금 문항에 메모를 써도 예전 총점이 다시 표시되거나 KAERS로 복사되지 않습니다. 미응답이 한 줄만 저장된 경우에도 한국형은 `미완성 (0/8문항)`, Naranjo는 `미완성 (0/10문항)`을 유지합니다.
