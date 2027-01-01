@@ -995,9 +995,9 @@ export function resolveMeddraFollowUp(
   if (isMeddraLookupRequest(normalized)) return null;
   if (!record || !isMeddraFollowupRequest(normalized)) return null;
   // A bare noun needs an immediately preceding result. A new explicit search
-  // or topic-particle question can resume a lookup across intervening turns.
+  // can resume a lookup across intervening turns, but a question alone cannot.
   const terms = extractMeddraFollowupTerms(normalized);
   const explicitOperand = terms.length === 1 && terms[0] !== normalized.replace(/[?？!.]+$/, '') && normalized.startsWith(terms[0]);
-  if (!lastAiRecord && !explicitOperand) return null;
+  if (!lastAiRecord && (!explicitOperand || normalized.endsWith('?') || normalized.endsWith('？'))) return null;
   return terms.length > 0 ? { kind: 'lookup', terms } : null;
 }

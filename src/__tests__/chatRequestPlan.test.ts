@@ -328,3 +328,11 @@ test('환자군 일반 질문과 현재 환자 참조를 구분한다', () => {
   expect(refersToReport('이 환자군에서 흔한 이상반응은?')).toBe(false);
   expect(refersToReport('이 환자의 이상반응은?')).toBe(true);
 });
+
+test('일반 답변으로 화제가 바뀐 뒤 조사형 질문은 이전 MedDRA 조회를 이어받지 않는다', () => {
+  const lookup = { id: 'm', sender: 'ai' as const, text: '', meta: '로컬 MedDRA 조회',
+    meddraLookup: { outcome: 'matched' as const, terms: ['오심'] } };
+  const answer = { id: 'a', sender: 'ai' as const, text: '약물 부작용 설명' };
+  expect(resolveMeddraFollowUp('구토는?', [lookup], { sameCase: true })).toEqual({ kind: 'lookup', terms: ['구토'] });
+  expect(resolveMeddraFollowUp('구토는?', [lookup, answer], { sameCase: true })).toBeNull();
+});
