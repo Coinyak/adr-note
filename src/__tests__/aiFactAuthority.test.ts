@@ -443,7 +443,8 @@ describe('부분호전·미회복·평가자 답변·잠금 우선', () => {
         naranjoItems: checklist(NARANJO_CHECKLIST_LABELS, { 2: 2, 3: 1 }),
       }),
     ]);
-    expect([blocked.korItems?.[1].score, blocked.naranjoItems?.[2].score]).toEqual([-2, 0]);
+    // Naranjo 3번은 특이 길항제 근거가 독립이므로 중단 후 호전 없음 답변만으로 AI +1을 지우지 않는다.
+    expect([blocked.korItems?.[1].score, blocked.naranjoItems?.[2].score]).toEqual([-2, 1]);
     expect(blocked.who).toBe('Probable (상당히 확실함)');
     expect(blocked.gradeConflict).toContain('중단 후 호전 없음');
   });

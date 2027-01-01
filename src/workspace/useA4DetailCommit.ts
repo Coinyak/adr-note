@@ -2,16 +2,12 @@ import { useEffect, useRef } from 'react';
 
 import type { AdrCase } from '../types/adr';
 import { rebaseFixesForDetailEdit } from '../domain/adrUpdate';
+import { isRawEmrLocked } from '../utils/detailDistill';
 import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import { applyEmrIndexStamp, syncRawEmrIndex } from './emrIndexSync';
 
 export const RAW_EMR_INDEX_DEBOUNCE_MS = 400;
-
-/** AI 요약·정리본이 적용된 뒤에는 rawEmr를 불변 원본으로 잠근다. */
-export function isRawEmrLocked(caseItem: Pick<AdrCase, 'rawEmr' | 'detail' | 'rawEmrLocked'>): boolean {
-  return Boolean(caseItem.rawEmrLocked)
-    || (caseItem.rawEmr.trim() !== '' && caseItem.rawEmr !== caseItem.detail);
-}
+export { isRawEmrLocked };
 
 interface PendingRawIndex {
   caseId: string;

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PairEval } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
+import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import { gradeStatusLabel, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { saeKind } from '../utils/kaersValues';
@@ -28,11 +29,14 @@ export const PairEvalListItem: React.FC<{
           <span className="pair-eval-title">{pe.term?.trim() || '이상반응'}</span>
           <span className="pair-eval-grades">
             {tools.who && <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>}
-            {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>}
-            {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
+            {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems))}</span>}
+            {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems))}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{pe.sae?.trim() || '-'}</span>
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
+            )}
+            {pe.scaleConflict && (!gradeStatusLabel(pe) || pe.whoLocked || pe.scaleConflict !== pe.gradeConflict) && (
+              <span className="pair-grade-chip note" title={pe.scaleConflict}>척도 확인</span>
             )}
           </span>
         </span>

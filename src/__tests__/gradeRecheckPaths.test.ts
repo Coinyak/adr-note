@@ -25,10 +25,10 @@ const PAIR = {
   korItems: checklist(KOR_CHECKLIST_LABELS, { 1: 3, 4: 2, 5: 1 }),
   naranjoItems: checklist(NARANJO_CHECKLIST_LABELS, { 2: 2 }),
 };
-const OPINION = '합성약 A 투여 후 설사가 발생하여 WHO-UMC Probable로 판단함.';
+const OPINION = '합성약 A 설사는 WHO-UMC Probable로 판단함.';
 const RECHECK = '앞에서 같은 기록을 평가한 답';
 const OPFIX = '바뀌었다. 다시 평가한 근거';
-const FIXED = '합성약 A 투여 후 설사가 발생하여 WHO-UMC Possible로 판단함.';
+const FIXED = '합성약 A 설사는 WHO-UMC Possible로 판단함.';
 const answer = (patch: Record<string, unknown> = {}) => ({
   adrRows: [{ term: '설사', startDate: '2026-01-07', endDate: '', outcome: '', sae: '비중대', action: '' }],
   suspectRows: [{ drug: '합성약 A', startDate: '2026-01-05', action: '투여중지' }],

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS } from '../domain/causalityScoring';
 import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
   buildDefaultCtcaeGrades,
@@ -88,7 +89,7 @@ describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
 
     const ir = deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]);
     expect(ir.temporalOk).toBe(true);
-    expect(ir.dechallengeImproved).toBe(true);
+    expect(ir.dechallengeImproved).toBeNull();
     expect(ir.ctcaeGrade).toBe(0); // SAE만으로 CTCAE 등급을 확정하지 않는다.
     expect(ir.saeMedicallyImportant).toBe(true);
     expect(ir.saeHospitalization).toBe(false);
@@ -198,11 +199,12 @@ describe('등급 표기 축약 헬퍼', () => {
 });
 
 describe('중단 후 호전(dechallengeImproved) 3상태 분리 및 로컬/백엔드 점수 일치', () => {
-  test('투여중지 후 회복됨·회복되지 않음·모름(미상)을 정확히 구분하고 알 수 없음에서는 본문 중단 문구를 추론하지 않는다', () => {
-    expect(deriveDechallengeImproved(true, '회복됨', '')).toBe(true);
-    expect(deriveDechallengeImproved(true, '회복중', '')).toBe(true);
-    expect(deriveDechallengeImproved(true, '회복되지 않음', '')).toBe(false);
+  test('표의 결과(회복됨/회복중/회복되지 않음)만으로는 중단 후 호전을 확정하지 않고 명시적 본문 경과로만 구분한다', () => {
+    expect(deriveDechallengeImproved(true, '회복됨', '')).toBeNull();
+    expect(deriveDechallengeImproved(true, '회복중', '')).toBeNull();
+    expect(deriveDechallengeImproved(true, '회복되지 않음', '')).toBeNull();
     expect(deriveDechallengeImproved(true, '모름', '')).toBeNull();
+    expect(deriveDechallengeImproved(true, '회복됨', '합성약A 중단 후 발진 호전.')).toBe(true);
     expect(deriveDechallengeImproved(true, '', '합성약A 중단. 이후 발진의 호전 여부는 미상.')).toBeNull();
     expect(deriveDechallengeImproved(true, '', '합성약A 중단 후에도 발진이 지속되어 호전 없음.')).toBe(false);
     expect(deriveDechallengeImproved(false, '회복됨', '중단 후 호전')).toBeNull();
@@ -220,8 +222,8 @@ describe('중단 후 호전(dechallengeImproved) 3상태 분리 및 로컬/백�
       adrRows: [adrRow({ term: '발진', startDate: '2026-10-02', outcome: '회복되지 않음', sae: '비중대' })],
       suspectRows: [suspectRow({ drug: '합성약A', startDate: '2026-10-01', action: '투여중지' })],
     });
-    expect(deriveClinicalFacts(notImprovedCase)?.dechallengeImproved).toBe(false);
-    expect(deriveClinicalFactsForPair(notImprovedCase, notImprovedCase.adrRows[0], notImprovedCase.suspectRows[0]).dechallengeImproved).toBe(false);
+    expect(deriveClinicalFacts(notImprovedCase)?.dechallengeImproved).toBeNull();
+    expect(deriveClinicalFactsForPair(notImprovedCase, notImprovedCase.adrRows[0], notImprovedCase.suspectRows[0]).dechallengeImproved).toBeNull();
 
     const unknownActionCase = caseWith({
       detail: '다른 약제 중단 후 회복됨.',
@@ -294,11 +296,13 @@ describe('합성 점수 경계와 조합 불변식', () => {
   };
 
   test('한국형과 Naranjo 등급은 각 경계의 양쪽에서 바뀐다', () => {
+    const withTotal = (labels: readonly string[], score: number) =>
+      labels.map((label, idx) => ({ label, state: 'na' as const, score: idx === 0 ? score : 0, note: '', locked: idx === 0 }));
     for (const [score, expected] of [[-1, 'Unlikely'], [1, 'Unlikely'], [2, 'Possible'], [5, 'Possible'], [6, 'Probable'], [11, 'Probable'], [12, 'Certain']] as const) {
-      expect(formatKorSummary([{ label: '', state: 'na', score, note: '' }]), `한국형 ${score}`).toBe(`${score}점 (${expected})`);
+      expect(formatKorSummary(withTotal(KOR_CHECKLIST_LABELS, score)), `한국형 ${score}`).toBe(`${score}점 (${expected})`);
     }
     for (const [score, expected] of [[-1, 'Doubtful'], [0, 'Doubtful'], [1, 'Possible'], [4, 'Possible'], [5, 'Probable'], [8, 'Probable'], [9, 'Definite']] as const) {
-      expect(formatNaranjoSummary([{ label: '', state: 'na', score, note: '' }]), `Naranjo ${score}`).toBe(`${score}점 (${expected})`);
+      expect(formatNaranjoSummary(withTotal(NARANJO_CHECKLIST_LABELS, score)), `Naranjo ${score}`).toBe(`${score}점 (${expected})`);
     }
   });
 

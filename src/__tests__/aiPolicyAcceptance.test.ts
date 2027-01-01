@@ -98,7 +98,8 @@ describe('합성 인수 테스트 1~10: P1·P2·표 역전·같은 날 보호', 
   test('#4~#6 평가자 답변(호전 없음·질환 원인·재투여 재발) 우선 및 V5 수리 0', async () => {
     const noCase = makeCase({ editQuestionItems: [answerQuestion('dechallenge', 'no')] });
     const [noPair] = await buildPairEvalsForCase(noCase, 'clinical', [makeAiPair()]);
-    expect([noPair.kor, noPair.naranjo, noPair.who]).toEqual(['4점 (Possible)', '4점 (Possible)', 'Probable (상당히 확실함)']);
+    // Naranjo 3번은 특이 길항제 근거가 독립이므로 중단 후 호전 없음 답변으로 AI +1을 지우지 않는다(5점 유지).
+    expect([noPair.kor, noPair.naranjo, noPair.who]).toEqual(['4점 (Possible)', '5점 (Probable)', 'Probable (상당히 확실함)']);
     expect(kaersCopyWarnings({ ...noCase, evalSummary: { ...noCase.evalSummary, who: noPair.who, pairEvals: [noPair] } })
       .some((w) => w.includes('WHO-UMC 등급을 확인할 쌍'))).toBe(true);
 
@@ -316,7 +317,7 @@ describe('합성 인수 테스트 11~17 + B1·B2·B3·KAERS·검증 카드', () 
     ]);
     const [evaluatedLock] = await buildPairEvalsForCase(makeCase(), 'clinical', omittedWithLock);
     expect(evaluatedLock.aiKor).toBe('미평가');
-    expect(evaluatedLock.kor).toBe('3점 (Possible)');
+    expect(evaluatedLock.kor).toBe('미완성 (1/8문항)');
     const reopenedLock = JSON.parse(JSON.stringify(evaluatedLock)) as PairEval;
     const [reevaluatedLock] = await buildPairEvalsForCase(makeCase(), 'clinical', [reopenedLock]);
     expect(reevaluatedLock.aiKor).toBe('미평가');

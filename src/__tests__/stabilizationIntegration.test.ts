@@ -182,6 +182,11 @@ describe('통합 회귀 검증 (#208 + #212 + #213 + #214 + #215)', () => {
     expect(kaersCopyWarnings({
       ...base,
       opinion: '본 환자는 ALT 45 U/L, 문헌에서 ALT 300 U/L로 보고됨. 선행 연구에서 SCr 3.5 mg/dL 사례가 보고됨. WHO-UMC 확실함(Possible)으로 평가함.',
+    }, userRefs)).toEqual(['검토의견의 WHO-UMC 등급이 평가표 등급과 다릅니다']);
+
+    expect(kaersCopyWarnings({
+      ...base,
+      opinion: '본 환자는 ALT 45 U/L, 문헌에서 ALT 300 U/L로 보고됨. 선행 연구에서 SCr 3.5 mg/dL 사례가 보고됨. WHO-UMC Possible로 평가함.',
     }, userRefs)).toEqual([]);
 
     expect(kaersCopyWarnings({

@@ -6,6 +6,7 @@ import { blankAdrRow } from '../../workspace/caseBlank';
 import { lltText } from '../../utils/lltNames';
 import { formatDateInputValue } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
+import { resolveEffectiveScaleSummary } from '../../domain/scaleTotal';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { PairChecklistLists, PairEvalGrid } from '../PairEvalDetail';
 import type { EvalToolSelection } from '../../utils/evalToolSelection';
@@ -15,8 +16,8 @@ import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 /** 칩에는 등급 하나만 적는다. 나머지 척도는 펼친 표와 리뷰 패널에, 중대성은 옆 칸에 있다. */
 const shownGrade = (pair: PairEval, tools: EvalToolSelection) => {
   if (tools.who) return shortWhoLabel(pair.who);
-  if (tools.kor) return `한국형 ${pair.kor}`;
-  return tools.naranjo ? `Naranjo ${shortNaranjoScore(pair.naranjo)}` : '평가 보기';
+  if (tools.kor) return `한국형 ${resolveEffectiveScaleSummary(pair.kor, pair.korItems, 'kor', pair.aiKorItems)}`;
+  return tools.naranjo ? `Naranjo ${shortNaranjoScore(resolveEffectiveScaleSummary(pair.naranjo, pair.naranjoItems, 'naranjo', pair.aiNaranjoItems))}` : '평가 보기';
 };
 
 interface A4AdrTableProps {

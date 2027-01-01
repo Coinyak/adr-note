@@ -76,7 +76,7 @@ describe('Phase 0A/1 integration guards', () => {
         },
       ],
     };
-    const opinion = '합성약 A는 WHO-UMC Certain으로 판단한다. 합성약 B는 WHO-UMC Certain으로 판단한다.';
+    const opinion = '합성약 A 발진은 WHO-UMC Certain으로 판단한다. 합성약 B 두통은 WHO-UMC Certain으로 판단한다.';
     const warnOnly = reconcileOpinionCausality(opinion, summary);
     expect(warnOnly.opinion).toBe(opinion);
     expect(warnOnly.conflicts).toHaveLength(1);
@@ -84,8 +84,8 @@ describe('Phase 0A/1 integration guards', () => {
     expect(warnOnly.warnings.join(' ')).toContain('합성약 A');
     const applied = reconcileOpinionCausality(opinion, summary, { apply: true });
     expect(applied.conflicts[0].applied).toBe(true);
-    expect(applied.opinion).toContain('합성약 A는 WHO-UMC Possible으로 판단한다');
-    expect(applied.opinion).toContain('합성약 B는 WHO-UMC Certain으로 판단한다');
+    expect(applied.opinion).toContain('합성약 A 발진은 WHO-UMC Possible으로 판단한다');
+    expect(applied.opinion).toContain('합성약 B 두통은 WHO-UMC Certain으로 판단한다');
   });
 
   test('chat assembly dynamically re-pulls folded spans from a long EMR index', async () => {

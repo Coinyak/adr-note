@@ -14,9 +14,9 @@ import { reasoningEffortNote } from '../../utils/chatPrompt';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { resolveScopedAnswerOverrides } from '../clarificationApply';
-import { drugNameMatches, normalizePairPart } from '../pairEvaluation';
+import { normalizePairPart, resolveUniqueDrugMatch } from '../pairEvaluation';
 import type { PreparedChatSession } from '../usePhiGate';
-import { buildOpinionFixPrompt, correctOpinion, namesOldGrade, type ChangedGrade } from './gradeRecheckOpinion';
+import { buildOpinionFixPrompt, correctOpinionWithReport, namesOldGrade, type ChangedGrade } from './gradeRecheckOpinion';
 import { resolveSinglePairAiWho } from './stepCVerification';
 import type { ReviewAiCallOptions } from './reviewAiCall';
 
@@ -82,8 +82,6 @@ export interface RecheckTarget {
 const RANK: Record<string, number> = { Certain: 4, Probable: 3, Possible: 2, Conditional: 2, Unlikely: 1, Unassessable: 1 };
 const rankOf = (grade: string | null | undefined) => (grade ? RANK[grade] ?? 0 : 0);
 const higherOf = (a: string | null, b: string | null) => (rankOf(a) >= rankOf(b) ? a : b);
-const sameDrug = (a: string, b: string) =>
-  normalizePairPart(a) === normalizePairPart(b) || drugNameMatches(a, b) || drugNameMatches(b, a);
 
 const realRows = (rows: Rows) => ({
   adrs: rows.adrRows.filter((row) => !isPlaceholderText(row.term)),
@@ -107,11 +105,13 @@ export function gradeRecheckTargets(input: {
   return pairs.flatMap((pair, index) => {
     const grade = higherOf(extractWhoKey(pair.who ?? ''), caseGrade);
     if (!grade) return [];
-    const matched = suspects.filter((row) => sameDrug(row.drug, pair.drug));
+    const matched = resolveUniqueDrugMatch(suspects, pair.drug, (row) => row.drug);
     const owned = matched.length ? matched : single && suspects.length === 1 ? suspects : [];
     const adr = adrs.find((row) => normalizePairPart(row.term) === normalizePairPart(pair.term));
-    const previous = evaluator.evalSummary.pairEvals?.find((old) =>
-      normalizePairPart(old.term) === normalizePairPart(pair.term) && sameDrug(old.drug, pair.drug));
+    const prevCandidates = (evaluator.evalSummary.pairEvals ?? []).filter((old) =>
+      normalizePairPart(old.term) === normalizePairPart(pair.term));
+    const matchedPrev = resolveUniqueDrugMatch(prevCandidates, pair.drug, (old) => old.drug);
+    const previous = matchedPrev.length === 1 ? matchedPrev[0] : undefined;
     const overrides = resolveScopedAnswerOverrides(
       { ...evaluator, ...rows },
       owned[0]?.drug ?? pair.drug,
@@ -131,6 +131,7 @@ export function gradeRecheckTargets(input: {
       lockedNaranjoItems: locked('naranjoItems'),
       answered: {
         dechallenge: answered(overrides.dechallenge),
+        doseReductionOnly: !answered(overrides.discontinuation ?? 'none') && answered(overrides.doseReduction ?? 'none'),
         rechallenge: answered(overrides.rechallenge),
         alternativeCause: typeof overrides.alternativeCause === 'object',
       },
@@ -217,8 +218,7 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
     const term = normalizePairPart(text(record.reaction ?? record.term));
     const drug = text(record.drug);
     const sameTerm = targets.filter((target) => normalizePairPart(target.pair.term) === term);
-    const exact = sameTerm.filter((target) => normalizePairPart(target.pair.drug) === normalizePairPart(drug));
-    const matched = exact.length ? exact : sameTerm.filter((target) => drug && sameDrug(target.pair.drug, drug));
+    const matched = resolveUniqueDrugMatch(sameTerm, drug, (target) => target.pair.drug);
     const grade = readGrade(record.who);
     if (!grade || matched.length !== 1) continue;
     const { index } = matched[0];
@@ -230,10 +230,23 @@ export function parseGradeRecheckReply(reply: string, targets: readonly RecheckT
   return grades;
 }
 
+export type GradeRecheckEventKind =
+  | 'kept_existing_opinion_on_grade_change'
+  | 'opinion_fix_incomplete'
+  | 'reason_check_after_grade_change';
+
+export interface GradeRecheckEvent {
+  kind: GradeRecheckEventKind;
+  changed: ChangedGrade[];
+  message: string;
+}
+
 export interface GradeRecheckResult<P> {
   pairs: P[];
   who?: string;
   opinion: string;
+  opinionWarnings?: string[];
+  opinionEvents?: GradeRecheckEvent[];
 }
 
 /** 신호가 있는 쌍의 등급을 한 번의 요청으로 묻고, 바뀌면 의견 문장을 한 번 고친다. 바뀐 것이 없으면 받은 값을 그대로 돌려준다. */
@@ -277,11 +290,53 @@ export async function recheckGrades<P extends RecheckPair>(input: {
     who = onlyPair ? lowered[0].to : remaining && rankOf(remaining) < rankOf(top) ? remaining : input.who;
   }
   let opinion = input.opinion;
+  const opinionEvents: GradeRecheckEvent[] = [];
+  const changedLabel = lowered.map((item) => `${item.drug} — ${item.term}: ${item.from} → ${item.to}`).join(', ');
+  const recheckOpinionPairs = pairs.map((pair) => {
+    const prevCandidates = (input.evaluator.evalSummary.pairEvals ?? []).filter((old) =>
+      normalizePairPart(old.term) === normalizePairPart(pair.term));
+    const matchedPrev = resolveUniqueDrugMatch(prevCandidates, pair.drug, (old) => old.drug);
+    const previous = matchedPrev.length === 1 ? matchedPrev[0] : undefined;
+    return previous?.whoLocked ? { ...pair, whoLocked: true } : pair;
+  });
   // 옛 등급이 적혀 있지 않으면 표와 어긋나는 것이 없으므로 요청하지 않는다.
-  if (namesOldGrade(opinion, lowered)) {
-    const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed: lowered, onlyPair, reason: reply }), 'opinion');
-    const drugs = [...input.rows.suspectRows, ...input.rows.concomRows, ...pairs].map((row) => row.drug);
-    if (fix) opinion = correctOpinion(opinion, fix, { changed: lowered, pairs, drugs });
+  if (lowered.length > 0) {
+    if (!opinion.trim()) {
+      if (input.evaluator.opinion.trim()) {
+        opinionEvents.push({
+          kind: 'kept_existing_opinion_on_grade_change',
+          changed: lowered,
+          message: `등급이 변경되었습니다(${changedLabel}). 새 AI 응답에 검토의견이 빠져 기존 검토의견을 유지했으니 결론과 이유 문장을 확인하세요.`,
+        });
+      }
+    } else if (namesOldGrade(opinion, lowered, recheckOpinionPairs)) {
+      const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed: lowered, onlyPair, reason: reply }), 'opinion');
+      const report = fix ? correctOpinionWithReport(opinion, fix, { changed: lowered, pairs: recheckOpinionPairs }) : null;
+      if (report) opinion = report.opinion;
+      if (!fix || namesOldGrade(opinion, lowered, recheckOpinionPairs) || (report?.rejectedCount ?? 0) > 0) {
+        const reasonNote = report?.skippedReasonOnly
+          ? '일부 이유 문장은 자동 치환하지 않았습니다.'
+          : '자동 수정이 완료되지 않았거나 일부 문장이 보존되었습니다.';
+        opinionEvents.push({
+          kind: 'opinion_fix_incomplete',
+          changed: lowered,
+          message: `등급이 변경되었습니다(${changedLabel}). ${reasonNote} 검토의견의 결론과 이유 문장을 확인하세요.`,
+        });
+      }
+    } else {
+      opinionEvents.push({
+        kind: 'reason_check_after_grade_change',
+        changed: lowered,
+        message: `등급이 변경되었습니다(${changedLabel}). 검토의견의 이유 문장이 새 등급과 일치하는지 확인하세요.`,
+      });
+    }
   }
-  return { pairs, who, opinion };
+  const opinionWarnings = opinionEvents.map((event) => event.message);
+  return {
+    pairs,
+    who,
+    opinion,
+    ...(opinionWarnings.length > 0 ? { opinionWarnings } : {}),
+    ...(opinionEvents.length > 0 ? { opinionEvents } : {}),
+  };
 }

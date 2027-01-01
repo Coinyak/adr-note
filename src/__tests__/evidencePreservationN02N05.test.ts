@@ -141,9 +141,10 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
     });
     expect(mismatch.conflicts[0].sentence).toContain(withBasis);
 
+    // [0.1.46 최종 범위 축소] 비등급 괄호 설명이 붙은 WHO 표기는 자동 치환하지 않고 원문을 보존한다.
     const applied = reconcileOpinionCausality(withBasis, summary({ who: 'Probable (상당히 확실함)' }), { apply: true });
-    expect(applied.opinion).toBe('WHO-UMC Probable (재투여 기록 없음)로 평가했다.');
-    expect(applied.conflicts[0].applied).toBe(true);
+    expect(applied.opinion).toBe(withBasis);
+    expect(applied.conflicts[0]).toMatchObject({ applied: false, autoFixable: false });
   });
 
   test('척도 점수 뒤 괄호 근거도 등급명으로 바꾸지 않고 보존한다', () => {
@@ -152,28 +153,34 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
     expect(matching.opinion).toBe(withBasis);
     expect(matching.conflicts).toEqual([]);
 
+    // [0.1.46 최종 범위 축소] 비등급 괄호 설명이 붙은 점수 표기는 자동 치환하지 않고 원문을 보존한다.
     const applied = reconcileOpinionCausality(
       withBasis,
       summary({ naranjo: '1점 (Possible)' }),
       { apply: true },
     );
-    expect(applied.opinion).toBe('Naranjo 1점 (재투여 기록 없음)로 평가했다.');
+    expect(applied.opinion).toBe(withBasis);
+    expect(applied.conflicts[0]).toMatchObject({ applied: false, autoFixable: false });
   });
 
-  test('실제 불일치를 적용하면 최종 결론만 바꾸고 과거 평가는 유지한다', () => {
+  test('[0.1.46 PART A 변경] 과거·현재 혼재 문장은 자동 치환하지 않고 원문을 보존하며 확인 전용으로 남긴다', () => {
+    // 이전 기대 동작: 대비 접속사로 분리해 현재 결론(Possible→Unlikely)만 자동 치환.
+    // 변경 이유: PART A 확정 범위상 과거·현재 혼재 문장은 직접 확인 대상으로 제한한다.
     const pastAndCurrent = '과거에는 WHO-UMC Probable로 평가했으나 현재는 WHO-UMC Possible로 평가했다.';
     const target = summary({ who: 'Unlikely (가능성 적음)' });
     const warnOnly = reconcileOpinionCausality(pastAndCurrent, target);
     expect(warnOnly.opinion).toBe(pastAndCurrent);
     expect(warnOnly.conflicts).toHaveLength(1);
-    expect(warnOnly.conflicts[0].found).toBe('Possible');
-    expect(warnOnly.conflicts[0].expected).toBe('Unlikely (가능성 적음)');
+    expect(warnOnly.conflicts[0]).toMatchObject({ found: 'Possible', expected: 'Unlikely (가능성 적음)', autoFixable: false, applied: false });
 
     const applied = reconcileOpinionCausality(pastAndCurrent, target, { apply: true });
-    expect(applied.opinion).toBe('과거에는 WHO-UMC Probable로 평가했으나 현재는 WHO-UMC Unlikely로 평가했다.');
+    expect(applied.opinion).toBe(pastAndCurrent);
+    expect(applied.conflicts[0]).toMatchObject({ autoFixable: false, applied: false });
   });
 
-  test('한국형·Naranjo도 최종 결론만 대조하고 선택 적용한다', () => {
+  test('[0.1.46 PART A 변경] 한국형·Naranjo 과거·현재 혼재 문장도 자동 치환하지 않고 확인 전용으로 남긴다', () => {
+    // 이전 기대 동작: 각 척도의 마지막 현재 결론만 자동 치환.
+    // 변경 이유: PART A 확정 범위상 과거·현재 혼재 및 복수 점수 문장은 직접 확인 대상으로 제한한다.
     const opinion = '한국형 6점 (Probable)로 보았으나 한국형 3점 (Possible)로 최종 평가했고, Naranjo 7점 (Probable)은 참고치였으나 Naranjo 4점 (Possible)로 평가했다.';
     const matching = reconcileOpinionCausality(opinion, summary());
     expect(matching.opinion).toBe(opinion);
@@ -183,12 +190,9 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
     const warnOnly = reconcileOpinionCausality(opinion, mismatchSummary);
     expect(warnOnly.opinion).toBe(opinion);
     expect(warnOnly.conflicts.map((item) => item.field).sort()).toEqual(['kor', 'naranjo']);
+    expect(warnOnly.conflicts.every((item) => !item.applied && item.autoFixable === false)).toBe(true);
     const applied = reconcileOpinionCausality(opinion, mismatchSummary, { apply: true });
-    expect(applied.opinion).toContain('한국형 6점 (Probable)로 보았으나');
-    expect(applied.opinion).toContain('한국형 2점 (Unlikely)로 최종 평가했고');
-    expect(applied.opinion).toContain('Naranjo 7점 (Probable)은 참고치였으나');
-    expect(applied.opinion).toContain('Naranjo 1점 (Possible)로 평가했다');
-    expect(applied.opinion.replace(/한국형 2점 \(Unlikely\)/, '')).toContain('한국형 6점 (Probable)');
+    expect(applied.opinion).toBe(opinion);
   });
 
   test('쌍별 평가표와 대조할 때도 비교·과거 등급이 아니라 최종 결론만 본다', () => {

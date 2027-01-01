@@ -2,9 +2,11 @@ import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../../t
 import { reconcileOpinionCausality, shortWhoLabel } from '../../domain/evalChecklist';
 import { severityRecordNotices } from '../../domain/severityInference';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
+import type { GradeRecheckEvent } from './gradeRecheck';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { validAiWhoGrade } from '../caseCausality';
-import { drugNameMatches } from '../pairEvaluation';
+import { matchDrugPairs } from '../../utils/drugNameMatch';
+import { normalizePairPart, pairKey } from '../pairEvaluation';
 
 type PairEval = NonNullable<AdrCase['evalSummary']['pairEvals']>[number];
 
@@ -30,12 +32,15 @@ export function applyReviewOpinionFallback(params: {
   writingSettings?: WritingSettings;
   policy: PolicyMode;
   guardrailWarnings: Set<string>;
+  /** 등급 재확인에서 이미 통합 안내를 생성한 사건 목록. */
+  recheckEvents?: readonly GradeRecheckEvent[];
 }): { working: AdrCase; changed: boolean } {
-  const { working, newAiReview, opinionMissing, aiOpinionError, guardrailWarnings } = params;
+  const { working, newAiReview, opinionMissing, aiOpinionError, guardrailWarnings, recheckEvents } = params;
   if (aiOpinionError) return { working, changed: false };
   if (newAiReview && opinionMissing) {
     if (working.opinion.trim()) {
-      guardrailWarnings.add(KEPT_EXISTING_OPINION_NOTICE);
+      const alreadyNoticed = Boolean(recheckEvents?.some((event) => event.kind === 'kept_existing_opinion_on_grade_change'));
+      if (!alreadyNoticed) guardrailWarnings.add(KEPT_EXISTING_OPINION_NOTICE);
     } else if (!working.customOpinionEdited) {
       guardrailWarnings.add(MISSING_AI_OPINION_NOTICE);
     }
@@ -70,6 +75,21 @@ export interface ReviewCausalityGuardOptions {
   preserveOpinion?: boolean;
   /** 유효 쌍별 WHO 없이 새 AI가 반환한 사례 단위 WHO 등급. */
   aiCaseWho?: string;
+  /** 등급 재확인에서 이미 같은 (약, 이상반응) 쌍의 WHO 불일치를 알렸는지 확인하는 사건 목록. */
+  recheckEvents?: readonly GradeRecheckEvent[];
+}
+
+function isCoveredByRecheckEvent(
+  conflict: OpinionCausalityConflict,
+  recheckEvents: readonly GradeRecheckEvent[] | undefined,
+): boolean {
+  if (conflict.field !== 'who' || !recheckEvents?.length) return false;
+  const targetKey = conflict.pairKey === 'case' ? null : pairKey(conflict.term, conflict.drug);
+  return recheckEvents.some((event) => {
+    if (event.kind !== 'opinion_fix_incomplete') return false;
+    if (targetKey === null) return event.changed.length > 0;
+    return event.changed.some((item) => pairKey(item.term, item.drug) === targetKey);
+  });
 }
 
 /** Adds AI-vs-final grade warnings and reconciles opinion causality against final pair grades. */
@@ -81,20 +101,17 @@ export function applyReviewCausalityGuardrails(
 ): ReviewCausalityGuardResult {
       severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       const pairEvals = working.evalSummary.pairEvals || [];
-      for (const pair of pairEvals) {
-        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
-        const candidates = aiPairsBeforeRules.filter(
-          (item) =>
-            item.term === pair.term &&
-            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
-        );
-        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
+      const matchedAi = matchDrugPairs(pairEvals, aiPairsBeforeRules, normalizePairPart);
+      pairEvals.forEach((pair, index) => {
+        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 충돌 없이 전체 집합에서 유일할 때만 같은 쌍으로 본다.
+        const aiIdx = matchedAi.get(index);
+        const aiPair = aiIdx !== undefined ? aiPairsBeforeRules[aiIdx] : undefined;
         if (aiPair?.who && validAiWhoGrade(aiPair.who) && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
           guardrailWarnings.add(
             `${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`,
           );
         }
-      }
+      });
       const validCaseWho = validAiWhoGrade(opts?.aiCaseWho);
       if (validCaseWho) {
         const hasRealAiPairWho = pairEvals.some((pair) => Boolean(validAiWhoGrade(pair.aiWho)));
@@ -115,7 +132,15 @@ export function applyReviewCausalityGuardrails(
           } else if (reconciled.opinion !== working.opinion) {
             working = { ...working, opinion: reconciled.opinion };
           }
-          reconciled.warnings.forEach((warning) => guardrailWarnings.add(warning));
+          const suppressedWarnings = new Set(
+            reconciled.conflicts
+              .filter((conflict) => isCoveredByRecheckEvent(conflict, opts?.recheckEvents))
+              .map((conflict) => conflict.warningText)
+              .filter((text): text is string => Boolean(text)),
+          );
+          reconciled.warnings.forEach((warning) => {
+            if (!suppressedWarnings.has(warning)) guardrailWarnings.add(warning);
+          });
         }
       }
   return { working, conflicts };

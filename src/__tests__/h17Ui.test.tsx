@@ -16,6 +16,23 @@ import type { ChatScope, LlmConfig } from '../types/adr';
 
 afterEach(cleanup);
 
+const canvasNoop = () => undefined;
+const gradientStub = { addColorStop: canvasNoop };
+
+function createCanvasContextStub(overrides: Record<string, unknown> = {}) {
+  const base: Record<string, unknown> = {
+    createLinearGradient: () => gradientStub,
+    createRadialGradient: () => gradientStub,
+    ...overrides,
+  };
+  return new Proxy(base, {
+    get(target, prop) {
+      if (typeof prop === 'string' && prop in target) return target[prop];
+      return canvasNoop;
+    },
+  });
+}
+
 describe('H17 Glass UI enhancements', () => {
   test('PrismIntro bounds backing-store resolution at 1.25x and 1440px CSS width', () => {
     const previousWidth = window.innerWidth;
@@ -24,18 +41,7 @@ describe('H17 Glass UI enhancements', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
       Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
     };
-    const stubCtx = new Proxy(
-      {
-        createLinearGradient: () => ({ addColorStop: vi.fn() }),
-        createRadialGradient: () => ({ addColorStop: vi.fn() }),
-      } as Record<string, unknown>,
-      {
-        get(target, prop) {
-          if (typeof prop === 'string' && prop in target) return target[prop];
-          return vi.fn();
-        },
-      },
-    );
+    const stubCtx = createCanvasContextStub();
     const ctxSpy = vi
       .spyOn(aiEffects, 'getCanvas2dContext')
       .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
@@ -248,18 +254,7 @@ describe('H17 Glass UI enhancements', () => {
   test('PrismIntro starts drawing immediately from t=0, animates late-mounted .folio, and closes cleanly on Escape', () => {
     const prevRaf = window.requestAnimationFrame;
     const prevCancel = window.cancelAnimationFrame;
-    const stubCtx = new Proxy(
-      {
-        createLinearGradient: () => ({ addColorStop: vi.fn() }),
-        createRadialGradient: () => ({ addColorStop: vi.fn() }),
-      } as Record<string, unknown>,
-      {
-        get(target, prop) {
-          if (typeof prop === 'string' && prop in target) return target[prop];
-          return vi.fn();
-        },
-      },
-    );
+    const stubCtx = createCanvasContextStub();
     let rafId = 0;
     let nextFrame: FrameRequestCallback | undefined;
     window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
@@ -313,22 +308,14 @@ describe('H17 Glass UI enhancements', () => {
   test('PrismIntro completes within ~2s without per-frame gradient allocations', () => {
     const prevRaf = window.requestAnimationFrame;
     const prevCancel = window.cancelAnimationFrame;
-    const createLinearGradient = vi.fn(() => ({ addColorStop: vi.fn() }));
-    const createRadialGradient = vi.fn(() => ({ addColorStop: vi.fn() }));
+    const createLinearGradient = vi.fn(() => gradientStub);
+    const createRadialGradient = vi.fn(() => gradientStub);
     const drawImage = vi.fn();
-    const stubCtx = new Proxy(
-      {
-        createLinearGradient,
-        createRadialGradient,
-        drawImage,
-      } as Record<string, unknown>,
-      {
-        get(target, prop) {
-          if (typeof prop === 'string' && prop in target) return target[prop];
-          return vi.fn();
-        },
-      },
-    );
+    const stubCtx = createCanvasContextStub({
+      createLinearGradient,
+      createRadialGradient,
+      drawImage,
+    });
     let nextFrame: FrameRequestCallback | undefined;
     window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
       nextFrame = cb;
@@ -366,18 +353,7 @@ describe('H17 Glass UI enhancements', () => {
     (stepMs) => {
       const prevRaf = window.requestAnimationFrame;
       const prevCancel = window.cancelAnimationFrame;
-      const stubCtx = new Proxy(
-        {
-          createLinearGradient: () => ({ addColorStop: vi.fn() }),
-          createRadialGradient: () => ({ addColorStop: vi.fn() }),
-        } as Record<string, unknown>,
-        {
-          get(target, prop) {
-            if (typeof prop === 'string' && prop in target) return target[prop];
-            return vi.fn();
-          },
-        },
-      );
+      const stubCtx = createCanvasContextStub();
       let nextFrame: FrameRequestCallback | undefined;
       window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
         nextFrame = cb;
@@ -424,18 +400,7 @@ describe('H17 Glass UI enhancements', () => {
   test('PrismIntro caps a long mid-animation pause at 0.1s per tick and useAnimationFrame keeps its 0.05s default cap', () => {
     const prevRaf = window.requestAnimationFrame;
     const prevCancel = window.cancelAnimationFrame;
-    const stubCtx = new Proxy(
-      {
-        createLinearGradient: () => ({ addColorStop: vi.fn() }),
-        createRadialGradient: () => ({ addColorStop: vi.fn() }),
-      } as Record<string, unknown>,
-      {
-        get(target, prop) {
-          if (typeof prop === 'string' && prop in target) return target[prop];
-          return vi.fn();
-        },
-      },
-    );
+    const stubCtx = createCanvasContextStub();
     let nextFrame: FrameRequestCallback | undefined;
     window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
       nextFrame = cb;
@@ -526,18 +491,7 @@ describe('H17 Glass UI enhancements', () => {
   test('PrismIntro holds playback while readyToPlay is false and starts cleanly when readyToPlay becomes true', () => {
     const prevRaf = window.requestAnimationFrame;
     const prevCancel = window.cancelAnimationFrame;
-    const stubCtx = new Proxy(
-      {
-        createLinearGradient: () => ({ addColorStop: vi.fn() }),
-        createRadialGradient: () => ({ addColorStop: vi.fn() }),
-      } as Record<string, unknown>,
-      {
-        get(target, prop) {
-          if (typeof prop === 'string' && prop in target) return target[prop];
-          return vi.fn();
-        },
-      },
-    );
+    const stubCtx = createCanvasContextStub();
     const rafSpy = vi.fn(() => 1);
     window.requestAnimationFrame = rafSpy;
     window.cancelAnimationFrame = vi.fn();

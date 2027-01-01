@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { type AppUpdateInfo } from '../services/tauri/settings';
 import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem, WritingSettings } from '../types/adr';
+import type { ChecklistItemEditMeta } from '../workspace/whoChoice';
 
 import type { LongTextRuleExtractionResult } from '../utils/ruleSuggestion';
 import type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';
@@ -54,7 +55,7 @@ export interface ModalsProps {
   onImportMeddra: (lang: 'ko' | 'en', count: number) => void;
   onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
-  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
+  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean, meta?: ChecklistItemEditMeta) => void;
   onToast: (msg: string) => void;
   onOpenPhiPreview?: () => void;
   uiSettings?: UiSettings;
