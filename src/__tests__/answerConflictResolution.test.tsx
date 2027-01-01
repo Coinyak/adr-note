@@ -277,7 +277,7 @@ describe('N3·N8·K2 평가자 답변 상충 노출 및 평가창 대표 쌍 동
     });
     const applied = await applyCaseCausalityFromFacts(base, 'clinical', DEFAULT_REPORT_CONFIG);
     const onUpdate = vi.fn();
-    render(
+    const { rerender } = render(
       <EvaluationModal
         curCase={applied}
         evalTab="naranjo"
@@ -307,5 +307,11 @@ describe('N3·N8·K2 평가자 답변 상충 노출 및 평가창 대표 쌍 동
       note: '특이 길항제 투여 후 호전',
       locked: true,
     });
+    const other = { ...aiPair, id: 'other', drug: '다른 약', who: 'Certain' };
+    const changed = { ...applied, suspectRows: [...applied.suspectRows, { ...applied.suspectRows[0], drug: other.drug }],
+      evalSummary: { ...applied.evalSummary, pairEvals: [aiPair, other] } };
+    rerender(<EvaluationModal curCase={changed} evalTab="naranjo" setEvalTab={vi.fn()} onUpdateEvalSummary={onUpdate} onClose={vi.fn()} />);
+    expect(screen.getByTestId('eval-edit-target')).toHaveTextContent(aiPair.drug);
+    expect(screen.getByRole('button', { name: '답변 반영 (0점)' })).toBeVisible();
   });
 });

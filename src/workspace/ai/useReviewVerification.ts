@@ -7,7 +7,7 @@ import {
   type OpinionCausalityConflict,
 } from '../../domain/evalChecklistOpinion';
 import { verifyOpinionSyncResult } from '../../domain/opinionSyncVerify';
-import { resolveDisplayedCausalityConflicts, type ReviewVerificationSummary } from './reviewVerification';
+import type { ReviewVerificationSummary } from './reviewVerification';
 
 function sameConflictTargets(
   left: readonly OpinionCausalityConflict[],
@@ -31,7 +31,7 @@ export function useReviewVerification(params: {
 }) {
   const [reviewVerification, setReviewVerification] = useState<ReviewVerificationSummary | null>(null);
 
-  const applyReviewCausalityFix = (caseId: string) => {
+  const applyReviewCausalityFix = (caseId: string, displayed?: readonly OpinionCausalityConflict[]) => {
     const summary = reviewVerification;
     const current = params.getCaseById(caseId);
     if (!summary || summary.caseId !== caseId || !current?.opinion.trim()) return;
@@ -40,10 +40,14 @@ export function useReviewVerification(params: {
         prev && prev.caseId === caseId ? { ...prev, causalityConflicts: conflicts } : prev
       ));
     };
-    const displayed = resolveDisplayedCausalityConflicts(summary.causalityConflicts, current);
-    const confirmedTargets = displayed.filter((c) => !c.applied && c.autoFixable !== false);
+    // 클릭 시점에 새로 생긴 충돌에는 방금 본 카드의 동기화 권한을 넘기지 않는다.
     const live = reconcileOpinionCausality(current.opinion, current.evalSummary, { apply: false });
     const liveFixable = live.conflicts.filter((c) => c.autoFixable !== false);
+
+    const currentSignatures = new Set(liveFixable.map(conflictTargetSignature));
+    const confirmedTargets = (displayed ?? summary.causalityConflicts).filter(c =>
+      c.autoFixable !== false && (!c.applied || currentSignatures.has(conflictTargetSignature(c))),
+    );
 
     if (live.conflicts.length === 0) {
       refresh([]);

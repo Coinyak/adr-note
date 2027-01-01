@@ -95,7 +95,7 @@ interface RightPanelProps {
   reportScopedRules?: readonly string[];
   writingSettings?: import('../types/adr').WritingSettings;
   reviewVerification?: ReviewVerificationSummary | null;
-  onApplyReviewCausalityFix?: (caseId: string) => void;
+  onApplyReviewCausalityFix?: (caseId: string, displayed: ReviewVerificationSummary['causalityConflicts']) => void;
   onOpenSpan?: (spanId: string) => void;
   onRestoreCheckpoint?: (checkpointId: string) => void;
   rightTab?: RightPanelTab;

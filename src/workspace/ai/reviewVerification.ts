@@ -65,9 +65,7 @@ export function resolveDisplayedCausalityConflicts(
   rawConflicts: readonly OpinionCausalityConflict[],
   curCase?: Pick<AdrCase, 'opinion' | 'evalSummary'>,
 ): OpinionCausalityConflict[] {
-  if (!curCase?.opinion.trim() || !rawConflicts.some((item) => item.applied)) {
-    return [...rawConflicts];
-  }
+  if (!curCase || !rawConflicts.length) return [...rawConflicts];
   const live = reconcileOpinionCausality(curCase.opinion, curCase.evalSummary, { apply: false }).conflicts;
   const used = new Set<number>();
   const consume = (predicate: (candidate: OpinionCausalityConflict) => boolean): OpinionCausalityConflict | undefined => {
@@ -96,17 +94,20 @@ export function resolveDisplayedCausalityConflicts(
     if (resolved[i] || rawConflicts[i].applied) continue;
     const item = rawConflicts[i];
     const match = consume((candidate) => sameSentence(candidate, item));
-    resolved[i] = match ? { ...match, applied: false } : item;
+    if (match) resolved[i] = { ...match, applied: false };
   }
   // Pass 2: Remaining applied items only reopen when an unclaimed live conflict matches the exact sentence.
   // Never steal an unrelated sentence that happens to share only pairKey and field.
   for (let i = 0; i < rawConflicts.length; i += 1) {
-    if (resolved[i]) continue;
+    if (resolved[i] || !rawConflicts[i].applied) continue;
     const item = rawConflicts[i];
     const match = consume((candidate) => sameSentence(candidate, item));
     resolved[i] = match ? { ...match, applied: false } : item;
   }
-  return resolved.map((entry, i) => entry ?? rawConflicts[i]);
+  return [
+    ...resolved.filter((entry): entry is OpinionCausalityConflict => Boolean(entry)),
+    ...live.filter((_, i) => !used.has(i)),
+  ];
 }
 
 export function withReviewCausalityConflicts(

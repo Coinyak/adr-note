@@ -105,3 +105,9 @@ describe('등급만 다시 묻는 신호', () => {
     expect(fired).toBeGreaterThan(0);
   });
 });
+
+test('점수 없는 메모 잠금은 평가자가 확정한 점수와 구별한다', () => {
+  const bad = { korItems: items({ 2: 3 }), actions: ['용량변경없음'] };
+  expect(run(bad)).toContain('S3');
+  expect(run({ ...bad, lockedKorItems: items({ 2: 0 }, { locked: true, unanswered: true }) })).toContain('S3');
+});

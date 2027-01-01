@@ -53,7 +53,7 @@ export const EvaluationChecklistTab: React.FC<EvaluationChecklistTabProps> = ({
     : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';
 
   const hasPairs = (curCase.evalSummary.pairEvals?.length ?? 0) > 0;
-  const repRows = resolveRepresentativeRows(curCase, listedPairEvals(curCase));
+  const repRows = resolveRepresentativeRows(curCase, targetPair ? [targetPair] : listedPairEvals(curCase));
   const targetMatchesRep = hasPairs
     ? Boolean(
       targetPair

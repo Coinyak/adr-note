@@ -395,3 +395,15 @@ test('완결 문항의 유효 0점으로 대조하고 여러 줄 인용은 바�
   expect(reconcileOpinionCausality('Naranjo 3점 (Possible).', summary, { apply: true }).opinion)
     .toBe('Naranjo 6점 (Probable).');
 });
+
+test('표를 다시 고치면 이전 동기화 기록과 새 충돌을 구별하고 직접 해결한 경고는 제거한다', () => {
+  const evalSummary = { ...createBlankCase().evalSummary, who: 'Possible' };
+  const original = 'WHO-UMC Probable로 판단한다.';
+  const result = reconcileOpinionCausality(original, evalSummary, { apply: true });
+  expect(result.conflicts[0]?.applied).toBe(true);
+  const changed = { opinion: result.opinion, evalSummary: { ...evalSummary, who: 'Unlikely' } };
+  const shown = resolveDisplayedCausalityConflicts(result.conflicts, changed);
+  expect.soft(shown.filter(c => !c.applied).map(c => c.expected)).toEqual(['Unlikely']);
+  const manual = reconcileOpinionCausality(original, evalSummary, { apply: false });
+  expect(resolveDisplayedCausalityConflicts(manual.conflicts, { opinion: result.opinion, evalSummary })).toEqual([]);
+});

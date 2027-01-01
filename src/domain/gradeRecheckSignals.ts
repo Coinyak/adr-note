@@ -41,7 +41,7 @@ function scoreOf(items: readonly CausalityChecklistItem[] | undefined, kind: 'ko
 }
 
 const hasLockedSlot = (items: readonly CausalityChecklistItem[] | undefined, kind: 'kor' | 'naranjo', slot: number) =>
-  Boolean(items?.some((item) => item.locked && slotOf(item, kind) === slot));
+  Boolean(items?.some((item) => item.locked && isAnsweredItem(item) && slotOf(item, kind) === slot));
 
 export function gradeRecheckSignals(input: GradeRecheckInput): GradeRecheckSignal[] {
   const grade = extractWhoKey(input.grade ?? '');
