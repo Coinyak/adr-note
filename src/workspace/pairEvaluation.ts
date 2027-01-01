@@ -134,7 +134,7 @@ export function replaceAiPairEvals(
   for (const old of prevList) {
     if (!matchedOld.has(old) && isLockedPair(old)) pairs.push(old);
   }
-  return dedupePairEvalsWithScope(pairs, scope);
+  return dedupePairEvalsWithScope(pairs, scope, tableDrugs);
 }
 
 function hasPairSpecificTestPositive(
@@ -503,5 +503,6 @@ export async function buildPairEvalsForCase(
   return dedupePairEvalsWithScope(
     [...out, ...[...offTable, ...extraOffTable].map((pair, index) => offTablePairEval(pair, index, tableNames))],
     scope,
+    drugs.map((row) => row.drug),
   );
 }

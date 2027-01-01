@@ -25,7 +25,7 @@ export interface StepCPairLike {
 }
 
 function normText(value?: string): string {
-  return collapseSpaces(normalizeModelText(value || '').normalize('NFKC')).toLowerCase();
+  return collapseSpaces(normalizeModelText(value || '')).toLowerCase();
 }
 
 function normGrade(value?: string): string {
@@ -59,7 +59,7 @@ export function detailWeight(pair: PairEval): number {
     + (pair.aiKorItems?.length ?? 0) + (pair.aiNaranjoItems?.length ?? 0);
 }
 
-/** 체크리스트 문항 배열의 순서 독립적 내용 서명. 메모·점수·잠금·미응답 차이를 보존한다. */
+/** 체크리스트 문항 배열의 순서 독립적 내용 서명. 메모·점수·잠금·미응답 원문 차이를 보존한다. */
 export function checklistSignature(
   items?: readonly CausalityChecklistItem[],
   opts?: { lockedOnly?: boolean; includeLock?: boolean },
@@ -74,7 +74,7 @@ export function checklistSignature(
         normText(item.label),
         item.state,
         item.score,
-        normText(item.note),
+        item.note ?? '',
         Boolean(item.unanswered),
         ...(includeLock ? [Boolean(item.locked)] : []),
       ])
@@ -86,6 +86,7 @@ export function checklistSignature(
 export function pairContentSignature(pair: PairEval): string {
   const locked = isLockedPair(pair);
   return JSON.stringify([
+    pair.source ?? '',
     Boolean(pair.whoLocked),
     normGrade(pair.who),
     normSummary(pair.kor),
@@ -104,6 +105,63 @@ export function pairContentSignature(pair: PairEval): string {
 
 function sameOptionalValue(a: string, b: string): boolean {
   return !a || !b || a === b;
+}
+
+function coversOptionalValue(existing: string, incoming: string): boolean {
+  return !incoming || existing === incoming;
+}
+
+/** 빈 껍데기 연결이 아닌 실제 평가 내용(등급·요약·문항)을 하나라도 갖고 있는지 판정한다. */
+export function hasStepCPairContent(pair: StepCPairLike): boolean {
+  return Boolean(
+    normGrade(pair.who)
+    || normSummary(pair.kor)
+    || normSummary(pair.naranjo)
+    || normSummary(pair.ctcae)
+    || pair.korItems?.length
+    || pair.naranjoItems?.length,
+  );
+}
+
+/** 기존 기록이 들어온 기록의 모든 비어 있지 않은 판단·문항 원문을 이미 포함하고 있는지 판정한다. */
+export function stepCPairCovers(existing: StepCPairLike, incoming: StepCPairLike): boolean {
+  return coversOptionalValue(normGrade(existing.who), normGrade(incoming.who))
+    && coversOptionalValue(normSummary(existing.kor), normSummary(incoming.kor))
+    && coversOptionalValue(normSummary(existing.naranjo), normSummary(incoming.naranjo))
+    && coversOptionalValue(normSummary(existing.ctcae), normSummary(incoming.ctcae))
+    && coversOptionalValue(
+      checklistSignature(existing.korItems, { includeLock: false }),
+      checklistSignature(incoming.korItems, { includeLock: false }),
+    )
+    && coversOptionalValue(
+      checklistSignature(existing.naranjoItems, { includeLock: false }),
+      checklistSignature(incoming.naranjoItems, { includeLock: false }),
+    );
+}
+
+/** 빈 필드만 보완하고 이미 채워진 유효 판단·문항은 절대 덮어쓰지 않는다. */
+export function mergeCompatibleStepCPair<T extends StepCPairLike>(existing: T, incoming: T): T {
+  const pickGrade = (a?: string, b?: string) => (normGrade(a) ? a : (normGrade(b) ? b : (a ?? b)));
+  const pickSummary = (a?: string, b?: string) => (normSummary(a) ? a : (normSummary(b) ? b : (a ?? b)));
+  const pickItems = (a?: CausalityChecklistItem[], b?: CausalityChecklistItem[]) => (a?.length ? a : (b?.length ? b : undefined));
+  const who = pickGrade(existing.who, incoming.who);
+  const kor = pickSummary(existing.kor, incoming.kor);
+  const naranjo = pickSummary(existing.naranjo, incoming.naranjo);
+  const ctcae = pickSummary(existing.ctcae, incoming.ctcae);
+  const korItems = pickItems(existing.korItems, incoming.korItems);
+  const naranjoItems = pickItems(existing.naranjoItems, incoming.naranjoItems);
+  return {
+    ...incoming,
+    ...existing,
+    term: existing.term,
+    drug: existing.drug,
+    ...(who !== undefined ? { who } : {}),
+    ...(kor !== undefined ? { kor } : {}),
+    ...(naranjo !== undefined ? { naranjo } : {}),
+    ...(ctcae !== undefined ? { ctcae } : {}),
+    ...(korItems !== undefined ? { korItems } : {}),
+    ...(naranjoItems !== undefined ? { naranjoItems } : {}),
+  };
 }
 
 /** 한 응답 내의 두 AI 쌍이 같은 평가의 반복/상보 조각인지 판정한다. 서로 다른 유효 판단이면 false. */
@@ -167,11 +225,29 @@ function preferExisting(candidate: PairEval, current: PairEval): boolean {
 export function dedupePairEvalsWithScope(
   pairs: PairEval[],
   scope: DrugStructureScope = createDrugStructureScope(),
+  tableDrugs?: readonly string[],
 ): PairEval[] {
+  const bucketCanonicals = new Map<string, Set<string>>();
+  if (tableDrugs?.length) {
+    for (const rawDrug of tableDrugs) {
+      const struct = scope.read(rawDrug);
+      if (!struct.canonical) continue;
+      const drugKey = scope.key(rawDrug);
+      const set = bucketCanonicals.get(drugKey);
+      if (set) set.add(struct.canonical);
+      else bucketCanonicals.set(drugKey, new Set([struct.canonical]));
+    }
+  }
   const buckets = new Map<string, PairEval[]>();
   const bucketOrder: string[] = [];
   for (const pair of pairs) {
-    const key = `${normText(pair.term)}::${scope.key(pair.drug)}`;
+    const drugKey = scope.key(pair.drug);
+    const pairCanon = scope.read(pair.drug).canonical;
+    const tableCanons = bucketCanonicals.get(drugKey);
+    const ownerSuffix = tableCanons && tableCanons.size > 1 && tableCanons.has(pairCanon)
+      ? `::owner:${pairCanon}`
+      : '';
+    const key = `${normText(pair.term)}::${drugKey}${ownerSuffix}`;
     const list = buckets.get(key);
     if (list) {
       list.push(pair);

@@ -12,7 +12,7 @@ import {
 } from '../../utils/drugNameMatch';
 import { createDrugStructureScope, type DrugStructureScope } from '../../utils/drugStructure';
 import { normalizePairPart } from '../pairEvaluation';
-import { canMergeStepCPair } from '../pairRecordIdentity';
+import { hasStepCPairContent, stepCPairCovers } from '../pairRecordIdentity';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
 import type { GradeRecheckEvent } from './gradeRecheck';
@@ -147,9 +147,7 @@ function buildReviewPairs(
       merged.push(mergeAiCausality(pair, ai, tableDrugs, scope));
       continue;
     }
-    const isEmptyShell =
-      !pair.who && !pair.kor && !pair.naranjo && !pair.ctcae
-      && !pair.korItems?.length && !pair.naranjoItems?.length;
+    const isEmptyShell = !hasStepCPairContent(pair);
     const splitInAi = isEmptyShell && new Set(
       aiPairs
         .filter((candidate) =>
@@ -157,7 +155,11 @@ function buildReviewPairs(
           && scope.classify(pair.drug, candidate.drug) === 'compatible')
         .map((candidate) => scope.key(candidate.drug)),
     ).size >= 2;
-    if (!splitInAi) merged.push(pair);
+    const coveredByExactAi = isEmptyShell && aiPairs.some((candidate) =>
+      normalizePairPart(candidate.term) === normalizePairPart(pair.term)
+      && scope.classify(pair.drug, candidate.drug) === 'exact'
+      && hasStepCPairContent(candidate));
+    if (!splitInAi && !coveredByExactAi) merged.push(pair);
   }
   // 표와 이름이 맞지 않거나 같은 약에 대해 서로 다른 유효 판단을 담은 AI 쌍도 모두 보존한다.
   for (const ai of aiPairs) {
@@ -167,7 +169,7 @@ function buildReviewPairs(
     const duplicate = merged.some((existing) =>
       normalizePairPart(existing.term) === normalizePairPart(term)
       && scope.classify(existing.drug, drug) === 'exact'
-      && canMergeStepCPair(existing, ai));
+      && stepCPairCovers(existing, ai));
     if (duplicate) continue;
     merged.push(mergeAiCausality({ term, drug }, ai, tableDrugs, scope));
   }

@@ -111,6 +111,22 @@ PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴�
 - **독립 개인정보 마스킹 검증(별도 판정)**: `probe-transport-local.mjs` + `inspect-transport.cjs` 종료 코드 **2**(`RESIDUAL_UNLABELLED_NAME_LOCAL_ONLY`: 무라벨 가명 4/4 잔존, 라벨·`patientNames`·수동 추가어 0/4 잔존, 번호 0/4). 실앱 UI 8단계(`short_review`, `format_retry`, `map`, `extract`, `opinion`, `recheck`, `opinionFix`, 후속 채팅) 모두 명시·구조화·수동 지정 항목 잔존 0건, 취소·모델 전환 재확인 통과. **무라벨 자유문 이름 자동 인식은 미보장(열린 위험).**
 - **문서 · Pages 영향**: `README.md`/`README.en.md`는 사용자 UI·설치 단계 변경이 없어 미변경. `origin/gh-pages:index.html`은 병합·릴리스 전 게시 보류(`L1117`, `L1263`, `L1372`, `L1409`, `L1521`, `L1559`, `L1730`, `L1874`, `L1953`, `L2070`, `L2119-L2120` 대조 완료).
 
+### 0.1.46 PR #252 무결성 게이트 마감 (①~④ 최초 손실 지점 수정 · ⑤ 진단 · 루프백 PHI 검사)
+
+- **기준 커밋**: `896404ad0e0b50c7129206b6234476355a897c82` (`feat/adr-0146-review-integrity`)
+- **사용자 조작과 최초 손실 지점**:
+  1. **① 잠금 메모·AI 원답**: 복합제 독립 두 소유자의 `10⁹/L` vs `109/L`, `CO₂` vs `CO2`, `1 mL` vs `1 ML`, `pH` vs `PH`, 줄바꿈·부호·`µ`/`μ` 차이 및 동일 메모 두 소유자 → `pairRecordIdentity.ts` `normText`의 NFKC·소문자화, `checklistSignature`의 `item.note` 변환, `dedupePairEvalsWithScope`의 소유자 미구분 → 원문 `item.note` 비교, `pair.source` 서명 포함, 다중 표 소유자 `::owner:<canonical>` 분리(`pairEvaluation.ts`에서 `tableDrugs` 전달). 동일 소유자 반복은 계속 1건으로 정리.
+  2. **② 확인 질문**: 별도 `key` 없는 `백혈구 10⁹/L 표기가 맞습니까?` 응답 후 `109/L` 재리뷰·동시 입력·선택지/대상 변경 → `clarification.ts` `clean`의 NFKC·소문자화와 `mergeClarificationQuestions`의 무조건 답변 승계 → `preserveText`/`cosmeticEnd` 분리 및 `canInheritClarificationAnswer` 추가. 문장 끝 구두점·이중 공백만 다른 동일 질문은 기존 답변 보존.
+  3. **③ 장문 빈 연결**: Step A 빈 연결 1건 + Step C 상충 2건(`different`/`reversed`/`identical`) → `reviewReplySpans.ts` `buildReviewPairs`에서 빈 껍데기를 남기고 `canMergeStepCPair`를 이미 포함됨 판정으로 사용 → `hasStepCPairContent`·`stepCPairCovers`로 빈 연결은 실제 AI 판단이 있을 때 생략하고 상충 두 AI 판단(`source: 'ai'`, 편집 대상 모호) 보존.
+  4. **④ 부분 응답·보완 조각**: `partial`/`partialReverse` 및 `ABC`/`BAC`/`ACB`·모호 조각 → `longEmrPipelineSupport.ts` `mergeStepCPairs`의 그리디 `findIndex` + `undefined` 이외 무조건 덮어쓰기 → exact 버킷별 순서 독립 병합과 `mergeCompatibleStepCPair`(빈 필드만 보완)·유일 소유자 보완(모호 시 미부착).
+- **보존할 값과 허용된 변경**: 약물 구조 키·검색 정규화는 유지하고, 기록 축소·답변 승계·부분 병합에서만 원문·출처·소유권을 보존한다. 제품 정규식 추가·확장 0건.
+- **가장 좁은 재현 명령**: `npx vitest run src/__tests__/pairRecordPreservation.test.ts src/__tests__/clarification.test.ts` (`scripts/areas.mjs` `review` 영역에 `clarification` 연결 완료).
+- **⑤ 진단 · 병합 보류 사유(코드 미변경)**:
+  - **최소 재현**: 표 쌍 `합성정 하늘 8mg (성분나) — 발진: Possible`, 의견 `"발진과 가상약 바다 4mg의 인과성은 WHO-UMC Possible로 판단한다. 합성정 하늘 8mg (성분나)의 발진은 WHO-UMC Probable로 판단한다."` (문장 역순 동일).
+  - **관찰 결과**: `reconcileOpinionCausality`가 **`conflicts = 0`** 을 반환해 `합성정 하늘 8mg (성분나)`의 실제 `Probable` vs `Possible` 충돌을 숨긴다. 반면 어순만 약물 우선(`"가상약 바다 4mg의 발진은 WHO-UMC Possible로 판단한다. ..."`)으로 바꾸면 **`conflicts = 1` (`autoFixable: true`)** 로 정상 검출된다. 단일 타 약 문장은 `conflicts[].autoFixable: false`·원문 불변(`changed: false`)·타 약 수리 권한 0건이나 `opinion` 재호출과 `opinion_fix_incomplete`를 유발한다.
+  - **판정**: 지시서에 따라 이번 PR에서 새 모호성 판독기나 `opinionPairAttribution.ts` 수정을 넣지 않고 **기존 충돌 은폐를 병합 보류 / 출시 차단 사유**로 기록한다.
+- **미검증·별도 차단**: 무라벨 자유문 이름 자동 마스킹은 미보장(별도 로컬 루프백 송신 점검 종료 코드 `2` 유지). UI 루프백 8단계 중 `recheck`·`opinionFix`는 미도달(단문 `gemma4:31b-cloud` 실모델에서는 `short_review` 외 단계 미도달). `origin/gh-pages:index.html`은 병합·릴리스 전까지 게시 보류.
+
 ### 0.1.46 PR #252 마무리 (독립 기록 보존 · WHO 귀속 통합 · 단일 패스 재사용)
 
 - **기준 커밋**: `d5f0755ad7ebd2c92d1455f7573814c827bd8fff` (`feat/adr-0146-review-integrity`)

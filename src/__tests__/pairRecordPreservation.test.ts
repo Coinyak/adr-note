@@ -9,18 +9,23 @@ import { parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
+import { findUniqueEditablePair } from '../workspace/checklistOwnership';
 import { buildKaersReportText } from '../workspace/kaersReportText';
 import {
   dedupePairEvals,
+  pairKey,
   replaceAiPairEvals,
 } from '../workspace/pairEvaluation';
 import { applyParsedReview, applyReviewResponse } from '../workspace/reviewResult';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 import {
   adrRow,
+  DRUG_8,
+  DRUG_8_SPACED,
   LOCK_MEMO,
   makeChecklist,
   makeWorking,
+  parseKaersSection68,
   POSSIBLE,
   PROBABLE,
   runPipelineScenario,
@@ -353,5 +358,168 @@ describe('독립 평가 기록 보존 및 주인 분리 (PR #252)', () => {
       expect(b.aiKorItems).toEqual(a.aiKorItems);
     }
     expect(LOCK_MEMO.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    { label: 'superscript', memoA: '백혈구 10⁹/L', memoB: '백혈구 109/L', rawA: '원답', rawB: '원답' },
+    { label: 'unit-case', memoA: '1 mL', memoB: '1 ML', rawA: '원답', rawB: '원답' },
+    { label: 'letter-case', memoA: '설명: pH', memoB: '설명: PH', rawA: '원답', rawB: '원답' },
+    { label: 'line-break', memoA: '첫 줄\n둘째 줄', memoB: '첫 줄 둘째 줄', rawA: '원답', rawB: '원답' },
+    { label: 'minus-sign', memoA: '검사 −1', memoB: '검사 -1', rawA: '원답', rawB: '원답' },
+    { label: 'micro-sign', memoA: '10µg', memoB: '10μg', rawA: '원답', rawB: '원답' },
+    { label: 'raw-subscript', memoA: '메모', memoB: '메모', rawA: 'CO₂', rawB: 'CO2' },
+    { label: 'raw-superscript', memoA: '메모', memoB: '메모', rawA: '10⁹/L', rawB: '109/L' },
+    { label: 'independent-equality', memoA: '동일메모', memoB: '동일메모', rawA: '동일원답', rawB: '동일원답' },
+  ])('① 독립 두 소유자 ($label): 순서를 바꿔도 양쪽 잠금 메모와 AI 원답 원문이 모두 남는다', async ({ memoA, memoB, rawA, rawB }) => {
+    const recA = makeSavedPair('own_a', PRE_A, PROBABLE, memoA, rawA);
+    const recB = makeSavedPair('own_b', PRE_B, PROBABLE, memoB, rawB);
+    const expected = [
+      [PRE_A, memoA, PROBABLE, rawA],
+      [PRE_B, memoB, PROBABLE, rawB],
+    ].sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+
+    for (const order of [[recA, recB], [recB, recA]]) {
+      const opened = parseSavedCases([JSON.stringify(makeTwoOwnerCase([PRE_A, PRE_B], order))], DEFAULT_REPORT_CONFIG)[0];
+      const calc = await applyCaseCausalityFromFacts(opened, 'clinical', DEFAULT_REPORT_CONFIG);
+      const reopened = parseSavedCases([JSON.stringify(calc)], DEFAULT_REPORT_CONFIG)[0];
+      const actual = (reopened.evalSummary.pairEvals ?? [])
+        .map((p) => [
+          p.drug,
+          p.korItems?.find((x) => x.locked)?.note ?? '',
+          p.aiWho ?? '',
+          p.aiKorItems?.[0]?.note ?? '',
+        ])
+        .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
+      expect(actual).toEqual(expected);
+      expect(kaersLines(reopened)).toHaveLength(2);
+    }
+
+    // 동일 소유자의 명백한 반복 2건은 여전히 1건으로 정리된다.
+    const dup = makeSavedPair('dup_a', PRE_A, PROBABLE, memoA, rawA);
+    const dupCase = parseSavedCases([JSON.stringify({
+      ...makeTwoOwnerCase([PRE_A, PRE_A], [recA, dup]),
+      suspectRows: [suspectRow(PRE_A)],
+    })], DEFAULT_REPORT_CONFIG)[0];
+    const dupCalc = await applyCaseCausalityFromFacts(dupCase, 'clinical', DEFAULT_REPORT_CONFIG);
+    expect(dupCalc.evalSummary.pairEvals).toHaveLength(1);
+  });
+
+  test.each([
+    { mode: 'different', reversed: false, drugs: [DRUG_8, DRUG_8_SPACED] as [string, string], expectCount: 2 },
+    { mode: 'reversed', reversed: true, drugs: [DRUG_8, DRUG_8_SPACED] as [string, string], expectCount: 2 },
+    { mode: 'identical', reversed: false, drugs: [DRUG_8, DRUG_8] as [string, string], expectCount: 2 },
+    { mode: 'same-control', reversed: false, drugs: [DRUG_8, DRUG_8_SPACED] as [string, string], expectCount: 1 },
+  ])('③ 장문 Step A 빈 연결 유무와 Step C $mode: 상충 두 AI 판단은 보존하고 동일 반복은 1건으로 정리한다', async ({ mode, drugs, reversed, expectCount }) => {
+    const first = { drug: drugs[0], term: TERM_RASH, who: POSSIBLE, korItems: makeChecklist(KOR_CHECKLIST_LABELS, 1, 3, '첫 근거') };
+    const second = mode === 'same-control'
+      ? { ...first, drug: drugs[1] }
+      : { drug: drugs[1], term: TERM_RASH, who: UNLIKELY, korItems: makeChecklist(KOR_CHECKLIST_LABELS, 1, 3, '둘째 근거') };
+    const cPairs = reversed ? [second, first] : [first, second];
+    const expectedGrades = mode === 'same-control' ? [POSSIBLE] : [POSSIBLE, UNLIKELY].sort();
+    const expectedNotes = mode === 'same-control' ? ['첫 근거'] : ['둘째 근거', '첫 근거'].sort();
+
+    for (const linked of [false, true]) {
+      const { output, working } = await runPipelineScenario({
+        tableDrugs: [DRUG_8],
+        linkDrugs: linked ? [DRUG_8] : [],
+        cWho: POSSIBLE,
+        cPairs,
+      });
+      const built = buildParsedReview(output);
+      expect(built?.ok).toBe(true);
+      const assembled = built!.data.causality?.pairs ?? [];
+      expect(assembled, `assembled ${mode} linked=${linked}`).toHaveLength(expectCount);
+      expect(assembled.map((p) => p.who).sort()).toEqual(expectedGrades);
+      expect(assembled.map((p) => p.korItems?.[0]?.note).sort()).toEqual(expectedNotes);
+
+      const applied = applyParsedReview({
+        working,
+        parsed: built!,
+        sourceDetail: working.detail,
+        sourceRawEmr: working.rawEmr,
+        reportProgress: () => {},
+      });
+      const calc = await applyCaseCausalityFromFacts(applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, {
+        recomputePairs: false,
+        newAiReview: true,
+      });
+      const reopened = parseSavedCases([JSON.stringify(calc)], DEFAULT_REPORT_CONFIG)[0];
+      const finalPairs = reopened.evalSummary.pairEvals ?? [];
+      expect(finalPairs, `reopened ${mode} linked=${linked}`).toHaveLength(expectCount);
+      expect(finalPairs.map((p) => p.source)).toEqual(Array(expectCount).fill('ai'));
+      expect(finalPairs.map((p) => p.who).sort()).toEqual(expectedGrades);
+      expect(finalPairs.map((p) => p.aiWho).sort()).toEqual(expectedGrades);
+      expect(finalPairs.map((p) => p.aiKorItems?.[0]?.note).sort()).toEqual(expectedNotes);
+      if (expectCount === 2) {
+        expect(finalPairs.every((p) => !findUniqueEditablePair(finalPairs, pairKey(p.term, p.drug)))).toBe(true);
+      } else {
+        expect(Boolean(findUniqueEditablePair(finalPairs, pairKey(finalPairs[0].term, finalPairs[0].drug)))).toBe(true);
+      }
+      const kaersText = buildKaersReportText(reopened, DEFAULT_REPORT_CONFIG).sections.find((s) => s.title.includes('6~8'))!.text;
+      const { pairLines, opinion } = parseKaersSection68(kaersText);
+      expect(pairLines).toHaveLength(expectCount);
+      expect(opinion).toContain(DRUG_8);
+    }
+  });
+
+  test('④ 부분 응답 순열(partial/partialReverse)과 보완 조각(ABC/BAC/ACB 및 모호 조각) 소유권을 보존한다', async () => {
+    const valid = { drug: DRUG_8, term: TERM_RASH, who: UNLIKELY, korItems: makeChecklist(KOR_CHECKLIST_LABELS, 1, 3, '첫 근거') };
+    const stub = { drug: DRUG_8, term: TERM_RASH, who: '미평가' };
+    for (const cPairs of [[valid, stub], [stub, valid]]) {
+      for (const linked of [false, true]) {
+        const { output, working } = await runPipelineScenario({
+          tableDrugs: [DRUG_8],
+          linkDrugs: linked ? [DRUG_8] : [],
+          cWho: UNLIKELY,
+          cPairs,
+        });
+        expect((output.aiPairs ?? []).map((p) => p.who)).toEqual([UNLIKELY]);
+        expect((output.aiPairs ?? []).map((p) => p.korItems?.[0]?.note)).toEqual(['첫 근거']);
+        const built = buildParsedReview(output)!;
+        const applied = applyParsedReview({
+          working,
+          parsed: built,
+          sourceDetail: working.detail,
+          sourceRawEmr: working.rawEmr,
+          reportProgress: () => {},
+        });
+        const calc = await applyCaseCausalityFromFacts(applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, {
+          recomputePairs: false,
+          newAiReview: true,
+        });
+        const reopened = parseSavedCases([JSON.stringify(calc)], DEFAULT_REPORT_CONFIG)[0];
+        const finalPairs = reopened.evalSummary.pairEvals ?? [];
+        expect(finalPairs).toHaveLength(1);
+        expect(finalPairs[0].source).toBe('ai');
+        expect(finalPairs[0].who).toBe(UNLIKELY);
+        expect(finalPairs[0].aiWho).toBe(UNLIKELY);
+        expect(finalPairs[0].aiKorItems?.[0]?.note).toBe('첫 근거');
+        const kaersText = buildKaersReportText(reopened, DEFAULT_REPORT_CONFIG).sections.find((s) => s.title.includes('6~8'))!.text;
+        expect(parseKaersSection68(kaersText).pairLines[0]).toContain(UNLIKELY);
+      }
+    }
+
+    const a = { term: TERM_RASH, drug: PRE_A, who: 'Probable' };
+    const b = { term: TERM_RASH, drug: PRE_B, who: 'Unlikely' };
+    const c = { term: TERM_RASH, drug: PRE_B, korItems: [{ label: KOR_CHECKLIST_LABELS[0], score: 3, state: 'ok', note: '둘째 근거' }] };
+    for (const perm of [[a, b, c], [b, a, c], [a, c, b]]) {
+      const parsed = parseStepCReply(JSON.stringify({ pairs: perm })).aiPairs;
+      expect(parsed).toHaveLength(2);
+      const outA = parsed.find((p) => p.drug === PRE_A)!;
+      const outB = parsed.find((p) => p.drug === PRE_B)!;
+      expect(outA.who).toBe('Probable');
+      expect(outA.korItems).toBeUndefined();
+      expect(outB.who).toBe('Unlikely');
+      expect(outB.korItems?.[0]?.note).toBe('둘째 근거');
+    }
+
+    const ambigB = { term: TERM_RASH, drug: PRE_A, who: 'Unlikely' };
+    const ambigC = { term: TERM_RASH, drug: PRE_A, korItems: [{ label: KOR_CHECKLIST_LABELS[0], score: 3, state: 'ok', note: '둘째 근거' }] };
+    for (const perm of [[a, ambigB, ambigC], [ambigB, a, ambigC], [ambigC, a, ambigB]]) {
+      const parsed = parseStepCReply(JSON.stringify({ pairs: perm })).aiPairs;
+      expect(parsed.find((p) => p.who === 'Probable')?.korItems).toBeUndefined();
+      expect(parsed.find((p) => p.who === 'Unlikely')?.korItems).toBeUndefined();
+      expect(parsed.some((p) => !p.who && p.korItems?.[0]?.note === '둘째 근거')).toBe(true);
+    }
   });
 });
