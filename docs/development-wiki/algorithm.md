@@ -71,17 +71,19 @@ npm run verify -- quick algorithm
 
 정규화 지도는 정규식과 문자열 정리가 값을 바꾸는 위치를 전수로 색인하고, 실제 경로 열 가지를 합성 반례로 추적한 조사다. 기준 커밋은 `896404ad`이며, 핵심 발견은 **검색할 때 같다고 본 값이 기록을 버리고 이전 답변을 이어받는 결정에도 쓰였다**는 점이다. 전체 지도는 메인 체크아웃의 로컬 폴더 `.artifacts/normalization-map-896404ad/`에 있으며 Git에 없어 작업 트리에는 포함되지 않는다.
 
-아래 상태는 `45e5cef`에서 지도의 합성 입력을 다시 실행해 확인한 것이다. **확인 안 함**은 고쳤는지 남았는지 판단하지 않았다는 뜻이다.
+상태 칸의 링크는 그 상태를 증명하는 테스트다. 동작이 달라지면 테스트가 실패하므로 표를 함께 고친다. **확인 안 함**은 고쳤는지 남았는지 판단하지 않았다는 뜻이다.
 
-| 경로 | 반례 | 지금 상태 | 코드·테스트 |
+지도의 기준 커밋 이후에 늘거나 줄어든 정규식·정규화는 스크립트로 뽑는다. `npm run normalization`은 파일별 개수, `npm run normalization -- --list`는 위치·함수·원문, `npm run normalization -- origin/main`은 분기점 이후의 추가·삭제를 보여 준다(줄만 옮긴 것은 세지 않는다). PR의 CI는 같은 차이를 `test-and-lint` 작업 요약에 적기만 하고 실패시키지 않는다. 결과는 커밋하지 않는다.
+
+| 경로 | 반례 | 지금 상태 (증명하는 테스트) | 코드 |
 | --- | --- | --- | --- |
-| 1. 잠금 메모와 원답 | 성분 순서만 다른 두 기록의 메모 `10⁹/L`·`109/L`가 같다고 처리돼 한 건이 사라짐 | 고침 (`adec4a2`) | [pairRecordIdentity](../../src/workspace/pairRecordIdentity.ts) · [pairRecordPreservation](../../src/__tests__/pairRecordPreservation.test.ts) |
-| 2. 확인 질문의 답변 승계 | 질문의 `10⁹/L`가 `109/L`로 바뀌어도 이전 '확인'이 붙음 | 고침 (`adec4a2`, `faca930`) | [clarification](../../src/workspace/clarification.ts) · [테스트](../../src/__tests__/clarification.test.ts) |
-| 3. 장문 빈 연결 | Step A의 빈 연결 때문에 Step C의 상충 평가 두 건이 모두 빠짐 | 고침 (`adec4a2`) | [reviewReplySpans](../../src/workspace/ai/reviewReplySpans.ts) · [pairRecordPreservation](../../src/__tests__/pairRecordPreservation.test.ts) |
-| 4. 부분 응답 병합 | 유효한 Unlikely 뒤에 '미평가' 조각이 오면 순서에 따라 결과가 달라짐 | 고침 (`adec4a2`) | [longEmrPipelineSupport](../../src/workspace/ai/longEmrPipelineSupport.ts) · [pairRecordPreservation](../../src/__tests__/pairRecordPreservation.test.ts) |
-| 5. WHO 의견 귀속 | '발진과 가상약 바다 4mg의 인과성은 …'을 표의 다른 약에 연결해 의견 수정을 추가 호출 | 일부 고침 (`efcd005`). 함량 없이 '가상약 바다'라고만 쓰면 **남아 있음** | [opinionPairAttribution](../../src/domain/opinionPairAttribution.ts) · [opinionWhoAttribution](../../src/__tests__/opinionWhoAttribution.test.ts) |
-| 6. 약물 키의 용도 | `8mg`과 `8 mg`은 구조상 같지만 쌍 키가 다르고, 8mg과 4mg은 검증용 약물 키가 같음 | 남아 있음 (용도 차이이며 지도도 결함으로 판정하지 않음) | [drugStructure](../../src/utils/drugStructure.ts) · [검증용 drugIdentity](../../src/domain/verification/drugIdentity.ts) · [pairEvaluation](../../src/workspace/pairEvaluation.ts) |
-| 7. AI 응답과 원문 | 모델 텍스트 처리에서 기호와 일부 공백이 바뀌어 파서마다 결과가 다름 | 남아 있음 (합성 문자열 출력이 같음) | [modelText](../../src/utils/modelText.ts) · [adrResponseParser](../../src/utils/adrResponseParser.ts) |
+| 1. 잠금 메모와 원답 | 성분 순서만 다른 두 기록의 메모 `10⁹/L`·`109/L`가 같다고 처리돼 한 건이 사라짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [pairRecordIdentity](../../src/workspace/pairRecordIdentity.ts) |
+| 2. 확인 질문의 답변 승계 | 질문의 `10⁹/L`가 `109/L`로 바뀌어도 이전 '확인'이 붙음 | [고침](../../src/__tests__/clarification.test.ts) | [clarification](../../src/workspace/clarification.ts) |
+| 3. 장문 빈 연결 | Step A의 빈 연결 때문에 Step C의 상충 평가 두 건이 모두 빠짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [reviewReplySpans](../../src/workspace/ai/reviewReplySpans.ts) |
+| 4. 부분 응답 병합 | 유효한 Unlikely 뒤에 '미평가' 조각이 오면 순서에 따라 결과가 달라짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [longEmrPipelineSupport](../../src/workspace/ai/longEmrPipelineSupport.ts) |
+| 5. WHO 의견 귀속 | '발진과 가상약 바다 4mg의 인과성은 …'을 표의 다른 약에 연결해 의견 수정을 추가 호출 | [일부 고침](../../src/__tests__/opinionWhoAttribution.test.ts). 함량 없이 '가상약 바다'라고만 쓰면 [**남아 있음**](../../src/__tests__/normalizationMap.test.ts) | [opinionPairAttribution](../../src/domain/opinionPairAttribution.ts) |
+| 6. 약물 키의 용도 | `8mg`과 `8 mg`은 구조상 같지만 쌍 키가 다르고, 8mg과 4mg은 검증용 약물 키가 같음 | [남아 있음](../../src/__tests__/normalizationMap.test.ts) (용도 차이이며 지도도 결함으로 판정하지 않음) | [drugStructure](../../src/utils/drugStructure.ts) · [검증용 drugIdentity](../../src/domain/verification/drugIdentity.ts) · [pairEvaluation](../../src/workspace/pairEvaluation.ts) |
+| 7. AI 응답과 원문 | 모델 텍스트 처리에서 기호와 일부 공백이 바뀌어 파서마다 결과가 다름 | [남아 있음](../../src/__tests__/normalizationMap.test.ts) | [modelText](../../src/utils/modelText.ts) · [adrResponseParser](../../src/utils/adrResponseParser.ts) |
 | 8. 근거와 시각 | 코드 추적만 함. 시각을 같게 읽어도 어느 사건의 날짜인지는 별도 문제 | 확인 안 함 | [temporalCompare](../../src/domain/temporalCompare.ts) · [citationAudit](../../src/domain/verification/citationAudit.ts) |
 | 9. 문항과 보고서 | 코드 추적만 함. 표시용 행이 다른 문항의 원답이나 저장 기록으로 쓰이지 않는지 | 확인 안 함 | [scaleTotal](../../src/domain/scaleTotal.ts) · [kaersValues](../../src/utils/kaersValues.ts) |
 | 10. 전송과 저장 | 코드 추적만 함. 전송용 마스킹과 저장 검색이 문자를 따로 변환 | 확인 안 함 | [phi.rs](../../src-tauri/src/clinical/phi.rs) · [storage](../../src-tauri/src/storage/mod.rs) |

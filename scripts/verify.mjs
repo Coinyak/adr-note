@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { areaContext, areas, evidenceTitles, validateArea, wikiPath } from './areas.mjs';
 import { contextBrief } from './context-brief.mjs';
+import { reportToJobSummary } from './normalization-map.mjs';
 import { scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 import { checkFileSizes } from './file-size-guard.mjs';
@@ -44,6 +45,7 @@ function vitest(targets, args = []) {
   }
 }
 function frontend() {
+  reportToJobSummary();
   for (const area of Object.keys(areas)) validateArea(area);
   const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
   nodeScript('.github/check-release-version.mjs', [`v${version}`]);
