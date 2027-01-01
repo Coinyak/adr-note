@@ -32,7 +32,7 @@ export function refersToReport(text: string, sources: string[] = []): boolean {
       const target = prefix ? word.slice(prefix.length) : references.includes(word) ? next : '';
       if (target.startsWith(name)) {
         const suffix = target.slice(name.length);
-        if (name !== '표' || !suffix || ['에', '의', '가', '를', '는', '도', '만'].some((p) => suffix.startsWith(p))) return true;
+        if (!suffix || targetParticles.includes(suffix) || locatives.some(p => suffix.startsWith(p))) return true;
       }
       return ['보고서', '문서', '표'].includes(name) && word.startsWith(name) &&
         locatives.some((particle) => (word + next).startsWith(name + particle));

@@ -14,7 +14,7 @@ const RULE_CLAUSE_BOUNDARY_RE =
 export function splitRuleClauseSegments(text: string): RuleClauseSegment[] {
   const segments: RuleClauseSegment[] = [];
   let start = 0;
-  for (const match of text.matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
+  for (const match of maskQuotedRuns(text).matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
     const end = (match.index ?? 0) + match[0].length;
     const clause = text.slice(start, end).trim();
     if (clause) segments.push({ text: clause, boundary: match[0] });
@@ -49,7 +49,7 @@ export function splitRuleTask(clause: string, matchers: RuleTaskSplitMatchers) {
     words.push({ raw: match[0], masked: masked.slice(start, end), start, end });
   }
   const hasAnyScope = (v: string) => matchers.hasGlobalScope(v) || matchers.hasReportScope(v);
-  for (let i = words.length - 2; i >= 0; i--) {
+  for (let i = 0; i < words.length - 1; i++) {
     const word = words[i].masked;
     const separator = word === '그리고' || word === '후' || word === '뒤';
     const connected = (word.endsWith('고') && word !== '말고') || word.endsWith('하며') || word.endsWith('하면서');
