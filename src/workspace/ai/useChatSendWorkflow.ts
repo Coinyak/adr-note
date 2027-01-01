@@ -47,6 +47,7 @@ import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrA
 import { createThreadReplyAppender } from './chatThreadReply';
 import { cancelExplicitRuleConfirm, handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
 import { resolveRuleRemainingScope } from './chatRuleCommand';
+import { analyzeChatWriteScope } from '../../domain/chatRequest';
 import { planChatRequest } from './chatRequestPlan';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
@@ -339,6 +340,13 @@ export function useChatSendWorkflow({
       return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
+    const scope = analyzeChatWriteScope(text);
+    const detailOnly = scope.requested.length === 1 && scope.requested[0] === 'detail';
+    const permitted = (reply: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>) => {
+      if (!detailOnly) return reply;
+      return { ...reply, data: { detail: reply.data.detail } };
+    };
+    parsed = permitted(parsed);
     let cleanReply = parsed.cleanReply;
     let latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
     let report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);
@@ -367,7 +375,7 @@ export function useChatSendWorkflow({
       }
       if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
         live = retry.live;
-        parsed = retry.parsed;
+        parsed = permitted(retry.parsed);
         cleanReply = retry.parsed.cleanReply;
         latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
         report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);

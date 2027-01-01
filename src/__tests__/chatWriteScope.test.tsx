@@ -266,3 +266,16 @@ describe('인용문·철회·첨부·채택·규칙·선택 카드 경계', () =
     expect(hBlocked.callAiWithAdrJsonRetry).not.toHaveBeenCalled();
   });
 });
+
+test('본문만 다듬을 때 AI가 보낸 제목과 의견은 적용하지 않는다', async () => {
+  const h = setupChatCase('write');
+  await act(async () => {
+    await h.result.current.handleSendChat('검토의견은 유지하고 본문만 다듬어줘', []);
+  });
+  expect(h.callAi).toHaveBeenCalledOnce();
+  expect(h.updateCaseById).toHaveBeenCalledOnce();
+  const applied = h.updateCaseById.mock.calls[0][1](h.curCase);
+  expect(applied.detail).toBe('무단본문');
+  expect(applied.opinion).toBe(h.curCase.opinion);
+  expect(applied.title).toBe(h.curCase.title);
+});
