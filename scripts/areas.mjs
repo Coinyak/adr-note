@@ -51,6 +51,7 @@ export const areas = Object.fromEntries(Object.entries({
   review: [[
     '평가 방식과 근거',
     'WHO-UMC 기준표',
+    '의견의 약물 귀속',
     '평가 문항 잠금',
     '중립 거버넌스 · 비파괴 초장문 EMR',
     '리뷰 진행 · 재시도',
@@ -128,6 +129,7 @@ export const areas = Object.fromEntries(Object.entries({
   clinical: [[
     '평가 방식과 근거',
     'WHO-UMC 기준표',
+    '의견의 약물 귀속',
     '평가 문항 잠금',
     '중단 후 호전 계산',
     '인과성 동기화와 평가 불가 처리',
