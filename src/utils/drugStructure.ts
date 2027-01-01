@@ -2,6 +2,7 @@ export const KOREAN_PARTICLE_PREFIX_RE =
   /^(?:은|는|이|가|을|를|에|에서|에게|께|로|으로|와|과|도|만|의|부터|까지|보다|처럼|하고|이나|나)(?![가-힣])/;
 export const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const PAREN_BLOCK_RE = /[\(（]([^)）]*)[\)）]/g;
+const WHITESPACE_RE = /\s+/g;
 export const STRENGTH_TOKEN_RE = /\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|%)\b/g;
 
 export type DrugStrengthRelation = 'exact' | 'only_a' | 'only_b' | 'both_unspecified' | 'conflict';
@@ -11,7 +12,7 @@ export type DrugSegment =
   | { kind: 'text'; text: string }
   | { kind: 'paren'; text: string }
   | { kind: 'bundles'; items: string[] }
-  | { kind: 'inline_bundles'; items: string[] };
+  | { kind: 'inline_bundles'; items: string[]; rawParts: string[] };
 
 export interface DrugStructure {
   canonical: string;
@@ -22,8 +23,31 @@ export interface DrugStructure {
   parens: string[];
 }
 
+export function collapseSpaces(value: string): string {
+  return value.replace(WHITESPACE_RE, ' ').trim();
+}
+
+export function stripSpaces(value: string): string {
+  return value.replace(WHITESPACE_RE, '');
+}
+
 export function isAsciiDigit(ch: string): boolean {
   return Boolean(ch && ch >= '0' && ch <= '9');
+}
+
+export function isPlainNumber(token: string): boolean {
+  if (!token) return false;
+  let sawDot = false;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (ch === '.') {
+      if (sawDot || i === 0 || i === token.length - 1) return false;
+      sawDot = true;
+    } else if (!isAsciiDigit(ch)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** 약물명 뒤에 붙은 한국어 조사는 이름 경계로 인정한다. */
@@ -43,6 +67,19 @@ export function readWordToken(hay: string, pos: number): { token: string; end: n
   let i = pos;
   while (i < hay.length && (WORD_CHAR_RE.test(hay[i]) || hay[i] === '.' || hay[i] === '-')) i += 1;
   return { token: hay.slice(pos, i), end: i };
+}
+
+/** 분모 단위 토큰을 읽되 끝에 붙은 한국어 조사(`10mg/ml의`, `10mg/포의`, `10mg/μL의`)는 소비하지 않는다. */
+export function readDenominatorToken(hay: string, pos: number): { token: string; end: number } {
+  const raw = readWordToken(hay, pos);
+  if (!raw.token) return raw;
+  for (let i = pos + 1; i < raw.end; i += 1) {
+    const suffix = hay.slice(i, raw.end);
+    if (suffix.match(KOREAN_PARTICLE_PREFIX_RE)?.[0] === suffix) {
+      return { token: hay.slice(pos, i), end: i };
+    }
+  }
+  return raw;
 }
 
 /** 약물명 경계 일치: 부분 문자열 약물명(예: A vs AB, 새론 vs 새론플러스)을 같은 약으로 오인하지 않는다. */
@@ -71,12 +108,10 @@ export function drugNameMatchesExactOrParticle(rowDrug: string, extractedTarget:
 }
 
 export function stripParentheticalModifiers(value: string): string {
-  return (value || '')
+  return collapseSpaces((value || '')
     .normalize('NFKC')
     .replace(PAREN_BLOCK_RE, ' ')
-    .replace(/\*/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+    .replace(/\*/g, ''))
     .toLowerCase();
 }
 
@@ -84,13 +119,13 @@ export function buildStrengthSpans(text: string): Array<{ start: number; end: nu
   const raw = Array.from(text.matchAll(STRENGTH_TOKEN_RE), (match) => ({
     start: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
-    compact: match[0].replace(/\s+/g, ''),
+    compact: stripSpaces(match[0]),
   }));
   const rawStarts = new Set(raw.map((span) => span.start));
   return raw.map((span) => {
     if (text[span.end] === '/' && !rawStarts.has(span.end + 1)) {
-      const denom = readWordToken(text, span.end + 1);
-      if (denom.token && !/^\d+(?:\.\d+)?$/.test(denom.token)) {
+      const denom = readDenominatorToken(text, span.end + 1);
+      if (denom.token && !isPlainNumber(denom.token)) {
         return { start: span.start, end: denom.end, token: `${span.compact}/${denom.token}` };
       }
     }
@@ -98,36 +133,44 @@ export function buildStrengthSpans(text: string): Array<{ start: number; end: nu
   });
 }
 
-function stripStrengthSpans(text: string): string {
+export function stripStrengthSpans(text: string): string {
   const spans = buildStrengthSpans(text);
-  if (spans.length === 0) return text.replace(/\s+/g, ' ').trim();
+  if (spans.length === 0) return collapseSpaces(text);
   let out = '';
   let last = 0;
   for (const span of spans) {
     out += `${text.slice(last, span.start)} `;
     last = span.end;
   }
-  return `${out}${text.slice(last)}`.replace(/\s+/g, ' ').trim();
+  return collapseSpaces(`${out}${text.slice(last)}`);
 }
 
 /** 함량 토큰 내부 공백(`8 mg` → `8mg`)과 앞 단어 경계 공백(`하늘8mg` → `하늘 8mg`)을 통일한다. */
 export function canonicalDrugText(value: string): string {
-  return (value || '')
+  return collapseSpaces((value || '')
     .normalize('NFKC')
     .toLowerCase()
     .replace(STRENGTH_TOKEN_RE, (token, offset: number, str: string) => {
-      const compact = token.replace(/\s+/g, '');
+      const compact = stripSpaces(token);
       return offset > 0 && WORD_CHAR_RE.test(str[offset - 1]) && !isAsciiDigit(str[offset - 1])
         ? ` ${compact}`
         : compact;
-    })
-    .replace(/\s+/g, ' ')
-    .trim();
+    }));
 }
 
 export function isCompleteComponentBundle(item: string): boolean {
   const spans = buildStrengthSpans(item);
   return spans.length > 0 && WORD_CHAR_RE.test(stripStrengthSpans(item));
+}
+
+function canonicalBundle(item: string): string {
+  const spans = buildStrengthSpans(item);
+  if (spans.length === 1) return `${stripStrengthSpans(item)}\u0000${spans[0].token}`;
+  return item;
+}
+
+function isPlainIngredientParen(inner: string): boolean {
+  return buildStrengthSpans(inner).length === 0 && WORD_CHAR_RE.test(inner);
 }
 
 function pushBundleSegment(segments: DrugSegment[], items: string[]): void {
@@ -147,46 +190,85 @@ function pushBundleSegment(segments: DrugSegment[], items: string[]): void {
   segments.push({ kind: 'bundles', items: [...items].sort() });
 }
 
+function tryBindPrecedingStrength(segments: DrugSegment[], ingredient: string): boolean {
+  const prev = segments[segments.length - 1];
+  if (prev?.kind !== 'text') return false;
+  const spans = buildStrengthSpans(prev.text);
+  const lastSpan = spans[spans.length - 1];
+  if (!lastSpan || lastSpan.end !== prev.text.length) return false;
+  const charBefore = lastSpan.start > 0 ? prev.text[lastSpan.start - 1] : '';
+  if (charBefore === '/' || (charBefore && WORD_CHAR_RE.test(charBefore))) return false;
+  const before = prev.text.slice(0, lastSpan.start).trim();
+  if (before) prev.text = before;
+  else segments.pop();
+  pushBundleSegment(segments, [`${ingredient}\u0000${lastSpan.token}`]);
+  return true;
+}
+
 export function readDrugStructure(value: string): DrugStructure {
   const normalized = (value || '').normalize('NFKC').toLowerCase().replace(/\*/g, '');
-  const segments: DrugSegment[] = [];
+  const rawTokens: Array<{ kind: 'text' | 'paren'; text: string }> = [];
   let cursor = 0;
   while (cursor < normalized.length) {
     const openIdx = normalized.indexOf('(', cursor);
     if (openIdx < 0) {
       const tail = canonicalDrugText(normalized.slice(cursor));
-      if (tail) segments.push({ kind: 'text', text: tail });
+      if (tail) rawTokens.push({ kind: 'text', text: tail });
       break;
     }
     const closeIdx = normalized.indexOf(')', openIdx + 1);
     if (closeIdx < 0) {
       const tail = canonicalDrugText(normalized.slice(cursor));
-      if (tail) segments.push({ kind: 'text', text: tail });
+      if (tail) rawTokens.push({ kind: 'text', text: tail });
       break;
     }
     const before = canonicalDrugText(normalized.slice(cursor, openIdx));
-    if (before) segments.push({ kind: 'text', text: before });
+    if (before) rawTokens.push({ kind: 'text', text: before });
     const inner = canonicalDrugText(normalized.slice(openIdx + 1, closeIdx));
-    if (inner) {
-      if (inner.includes('+')) {
-        const parts = inner.split('+').map((part) => part.trim()).filter(Boolean);
-        if (parts.length >= 2 && parts.every(isCompleteComponentBundle)) {
-          pushBundleSegment(segments, parts);
-        } else {
-          segments.push({ kind: 'paren', text: inner });
+    if (inner) rawTokens.push({ kind: 'paren', text: inner });
+    cursor = closeIdx + 1;
+  }
+
+  const segments: DrugSegment[] = [];
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const tok = rawTokens[i];
+    if (tok.kind === 'text') {
+      if (tok.text) segments.push({ kind: 'text', text: tok.text });
+      continue;
+    }
+    const inner = tok.text;
+    if (isPlainIngredientParen(inner)) {
+      // post(`8mg (성분가) 4mg (성분나)`)를 pre보다 먼저 확인해 앞 함량에 정확히 결합한다.
+      if (tryBindPrecedingStrength(segments, inner)) continue;
+      const next = rawTokens[i + 1];
+      if (next?.kind === 'text') {
+        const firstSpan = buildStrengthSpans(next.text)[0];
+        if (firstSpan && firstSpan.start === 0 && next.text[firstSpan.end] !== '/') {
+          next.text = next.text.slice(firstSpan.end).trim();
+          pushBundleSegment(segments, [`${inner}\u0000${firstSpan.token}`]);
+          continue;
         }
-      } else if (isCompleteComponentBundle(inner)) {
-        pushBundleSegment(segments, [inner]);
+      }
+      segments.push({ kind: 'paren', text: inner });
+      continue;
+    }
+    if (inner.includes('+')) {
+      const parts = inner.split('+').map((part) => part.trim()).filter(Boolean);
+      if (parts.length >= 2 && parts.every(isCompleteComponentBundle)) {
+        pushBundleSegment(segments, parts.map(canonicalBundle));
       } else {
         segments.push({ kind: 'paren', text: inner });
       }
+    } else if (isCompleteComponentBundle(inner)) {
+      pushBundleSegment(segments, [canonicalBundle(inner)]);
+    } else {
+      segments.push({ kind: 'paren', text: inner });
     }
-    cursor = closeIdx + 1;
   }
   if (segments.length === 1 && segments[0].kind === 'text' && segments[0].text.includes('+')) {
     const parts = segments[0].text.split('+').map((part) => part.trim()).filter(Boolean);
     if (parts.length >= 2 && parts.every(isCompleteComponentBundle)) {
-      segments[0] = { kind: 'inline_bundles', items: [...parts].sort() };
+      segments[0] = { kind: 'inline_bundles', rawParts: parts, items: [...parts].sort() };
     }
   }
   const outside = canonicalDrugText(stripParentheticalModifiers(value));
@@ -211,6 +293,29 @@ function compareStringLists(sA: readonly string[], sB: readonly string[]): DrugS
   if (sB.length === 0) return 'only_a';
   if (sA.length === sB.length && sA.every((item, index) => item === sB[index])) return 'exact';
   return 'conflict';
+}
+
+function stripTrailingBundle(first: string, bundle: string): string | null {
+  if (!first.endsWith(bundle)) return null;
+  const prefixRaw = first.slice(0, first.length - bundle.length);
+  if (prefixRaw && WORD_CHAR_RE.test(prefixRaw[prefixRaw.length - 1])) return null;
+  return prefixRaw.trim();
+}
+
+function isBrandPrefixedInlineReorder(partsA: readonly string[], partsB: readonly string[]): boolean {
+  if (partsA.length < 2 || partsA.length !== partsB.length) return false;
+  const restA = partsA.slice(1);
+  const restB = [...partsB.slice(1)];
+  const remA: string[] = [];
+  for (const item of restA) {
+    const matchIdx = restB.indexOf(item);
+    if (matchIdx >= 0) restB.splice(matchIdx, 1);
+    else remA.push(item);
+  }
+  if (remA.length !== 1 || restB.length !== 1) return false;
+  const prefixA = stripTrailingBundle(partsA[0], restB[0]);
+  const prefixB = stripTrailingBundle(partsB[0], remA[0]);
+  return Boolean(prefixA && prefixB && prefixA === prefixB);
 }
 
 function identityKeyOf(structure: DrugStructure): string {
@@ -242,11 +347,18 @@ export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
   if (strengthRel === 'conflict') return 'conflict';
   const parenRel = compareStringLists(sA.parens, sB.parens);
   if (parenRel === 'conflict') return 'conflict';
-  // 양쪽 모두 함량을 명시한 경우, 바깥 표기가 같고 한쪽에만 괄호 부기가 있는 단일 제품만 호환으로 본다.
+  // 양쪽 모두 함량을 명시한 경우, 바깥 표기가 같고 한쪽에만 괄호 부기가 있는 단일 제품 또는
+  // 양방향 역검증이 통과한 브랜드 접두 인라인 복합제 순서 변경만 호환으로 본다.
   if (strengthRel === 'exact') {
-    return sA.outside === sB.outside && (parenRel === 'only_a' || parenRel === 'only_b')
-      ? 'compatible'
-      : 'conflict';
+    if (sA.outside === sB.outside && (parenRel === 'only_a' || parenRel === 'only_b')) return 'compatible';
+    if (
+      sA.segments.length === 1 && sB.segments.length === 1
+      && sA.segments[0].kind === 'inline_bundles' && sB.segments[0].kind === 'inline_bundles'
+      && isBrandPrefixedInlineReorder(sA.segments[0].rawParts, sB.segments[0].rawParts)
+    ) {
+      return 'compatible';
+    }
+    return 'conflict';
   }
   if (!sA.base || !sB.base) return 'none';
   if (sA.base === sB.base) return 'compatible';

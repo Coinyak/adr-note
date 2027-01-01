@@ -8,6 +8,7 @@ import {
 import { verifyOpinionSyncResult } from '../domain/opinionSyncVerify';
 import type { PairEval } from '../types/adr';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
+import { matchDrugInSentence } from '../utils/drugNameMatch';
 
 const TERM = '발진';
 const SKY = '합성정 하늘 8mg (성분가)';
@@ -235,5 +236,168 @@ describe('결함 2: WHO 설명 괄호·무관한 괄호와 약물 귀속 범위 
     expect(lines[0]).toBe(`${skyCompact}의 ${TERM}은 WHO-UMC Probable (상당히 확실함)로 판단한다.`);
     expect(lines[1]).toBe(`${skyBCompact}의 ${TERM}은 WHO-UMC Unlikely (가능성 적음)로 판단한다.`);
     expect(lines[2]).toBe(`${skyCompact} 한국형 7점 (Probable), Naranjo 6점 (Probable).`);
+  });
+
+  test('단위 분모 뒤 조사(10mg/ml의, 10mg/포의, 10mg/5ml의, 10mg/μL의)와 검토일 괄호를 약물 범위와 정확히 분리한다', () => {
+    // unit, unit-other
+    for (const drugs of [['합성정 하늘 10mg/ml', '합성정 하늘 10mg'], ['합성정 하늘 10mg/ml', SEA]]) {
+      const pairs = drugs.map((drug, idx) => makePair(drug, idx === 0 ? PROBABLE : UNLIKELY, `u_${idx}`));
+      const evalSummary = { ...createBlankCase().evalSummary, who: pairs[0].who, pairEvals: pairs };
+      const text = `합성정 하늘 10mg/ml의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchDrugInSentence(text, '합성정 하늘 10mg/ml', TERM)).toBe('exact');
+      expect(matchPairForSentence(text, pairs)?.drug).toBe('합성정 하늘 10mg/ml');
+      const guard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: text }, pairs, new Set());
+      expect(guard.conflicts).toHaveLength(1);
+      expect(guard.conflicts[0].drug).toBe('합성정 하늘 10mg/ml');
+      expect(guard.working.opinion).toBe(text);
+
+      const preview = reconcileOpinionCausality(text, evalSummary, { apply: false });
+      const approved = preview.conflicts.filter((c) => c.autoFixable !== false);
+      const applied = reconcileOpinionCausality(text, evalSummary, {
+        apply: true,
+        allowedTargetSignatures: new Set(approved.map(conflictTargetSignature)),
+      });
+      expect(verifyOpinionSyncResult({
+        beforeOpinion: text,
+        afterOpinion: applied.opinion,
+        evalSummary,
+        approvedConflicts: approved,
+        appliedConflicts: applied.conflicts.filter((c) => c.applied),
+      }).ok).toBe(true);
+    }
+
+    // 비ASCII·숫자 분모
+    for (const unitDrug of ['합성정 하늘 10mg/포', '합성정 하늘 10mg/5ml', '합성정 하늘 10mg/μL']) {
+      const pairs = [makePair(unitDrug, PROBABLE, 'nu0'), makePair(SEA, UNLIKELY, 'nu1')];
+      const text = `${unitDrug}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)?.drug, unitDrug).toBe(unitDrug);
+      const guard = applyReviewCausalityGuardrails(
+        { ...createBlankCase(), evalSummary: { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs }, opinion: text },
+        pairs,
+        new Set(),
+      );
+      expect(guard.conflicts, unitDrug).toHaveLength(1);
+      expect(guard.conflicts[0].drug, unitDrug).toBe(unitDrug);
+    }
+
+    // unit-absent
+    {
+      const pairs = [makePair('합성정 하늘 10mg', PROBABLE, 'ua0'), makePair(SEA, UNLIKELY, 'ua1')];
+      const text = `합성정 하늘 10mg/ml의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)).toBeNull();
+      const guard = applyReviewCausalityGuardrails(
+        { ...createBlankCase(), evalSummary: { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs }, opinion: text },
+        pairs,
+        new Set(),
+      );
+      expect(guard.conflicts).toHaveLength(0);
+      expect(guard.working.opinion).toBe(text);
+    }
+
+    // date: (검토일 2월 1일)은 약물 범위에 포함하지 않되 자동 수리 권한은 넓히지 않는다.
+    {
+      const pairs = [makePair(SKY, PROBABLE, 'd0'), makePair(SEA, UNLIKELY, 'd1')];
+      const text = `${SKY} (검토일 2월 1일)의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)?.drug).toBe(SKY);
+      const evalSummary = { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs };
+      const guard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: text }, pairs, new Set());
+      expect(guard.conflicts).toHaveLength(1);
+      expect(guard.conflicts[0].drug).toBe(SKY);
+      expect(guard.conflicts[0].autoFixable).toBe(false);
+      expect(guard.working.opinion).toBe(text);
+      const applied = reconcileOpinionCausality(text, evalSummary, { apply: true });
+      expect(applied.opinion).toBe(text);
+    }
+
+    // 대조: 숫자가 있는 성분명·제형·진짜 다른 성분은 날짜 괄호로 오인하지 않는다.
+    for (const keptParen of ['(비타민 B12)', '(5-FU)', '(서방정)', '(성분나)']) {
+      const target = `신규정 솔바람 10mg ${keptParen}`;
+      const pairs = [makePair(target, PROBABLE, 'kp0'), makePair('신규정 솔바람 10mg', UNLIKELY, 'kp1')];
+      expect(matchPairForSentence(`${target}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`, pairs)?.drug, keptParen).toBe(target);
+      expect(matchPairForSentence(`신규정 솔바람 10mg (다른성분 2)의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`, [makePair('신규정 솔바람 10mg (성분가)', PROBABLE, 'kp2')]), `other ${keptParen}`).toBeNull();
+    }
+  });
+
+  test('단일 쌍·동일 등급 다중 쌍에서도 명시된 타 약 의견은 경고·수정이 0건이다', () => {
+    const skyCompact = SKY.replace(' (', '(');
+    // absent-single
+    {
+      const pairs = [makePair(SKY_B, PROBABLE, 'as0')];
+      const evalSummary = { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs };
+      const text = `${skyCompact}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)).toBeNull();
+      const warnings = new Set<string>();
+      const guard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: text }, pairs, warnings);
+      expect(guard.conflicts).toHaveLength(0);
+      expect(guard.working.opinion).toBe(text);
+    }
+    // absent-agree
+    {
+      const pairs = [makePair(SKY_B, PROBABLE, 'aa0'), makePair(SEA, PROBABLE, 'aa1')];
+      const evalSummary = { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs };
+      const text = `${skyCompact}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)).toBeNull();
+      const warnings = new Set<string>();
+      const guard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: text }, pairs, warnings);
+      expect(guard.conflicts).toHaveLength(0);
+      expect(guard.working.opinion).toBe(text);
+    }
+    // 2문장 혼재: 타 약 문장 + 실제 충돌 문장 → 충돌 문장 1건만 경고·수정
+    {
+      const pairs = [makePair(SKY_B, PROBABLE, 'mix0'), makePair(SEA, PROBABLE, 'mix1')];
+      const evalSummary = { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs };
+      const otherLine = `${skyCompact}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      const targetLine = `${SKY_B}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      const text = `${otherLine}\n${targetLine}`;
+      const preview = reconcileOpinionCausality(text, evalSummary, { apply: false });
+      expect(preview.conflicts).toHaveLength(1);
+      expect(preview.conflicts[0].drug).toBe(SKY_B);
+      const allowed = new Set(preview.conflicts.filter((c) => c.autoFixable !== false).map(conflictTargetSignature));
+      const applied = reconcileOpinionCausality(text, evalSummary, { apply: true, allowedTargetSignatures: allowed });
+      expect(applied.opinion).toBe(`${otherLine}\n${SKY_B}의 ${TERM}은 WHO-UMC ${PROBABLE}로 판단한다.`);
+    }
+  });
+
+  test('인라인 복합제 역순(inline-swap)·브랜드 접두 3성분 6순열 귀속 및 실제 짝 교환(inline-conflict) 분리', () => {
+    // bare inline-swap & inline-conflict
+    const bare = '성분가 8mg + 성분나 4mg';
+    const bareSwap = '성분나 4mg + 성분가 8mg';
+    const bareConflict = '성분나 8mg + 성분가 4mg';
+    {
+      const pairs = [makePair(bare, PROBABLE, 'is0'), makePair(SEA, UNLIKELY, 'is1')];
+      const evalSummary = { ...createBlankCase().evalSummary, who: PROBABLE, pairEvals: pairs };
+      const swapText = `${bareSwap}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(swapText, pairs)?.drug).toBe(bare);
+      const guard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: swapText }, pairs, new Set());
+      expect(guard.conflicts).toHaveLength(1);
+      expect(guard.conflicts[0].drug).toBe(bare);
+
+      const conflictText = `${bareConflict}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(conflictText, pairs)).toBeNull();
+      const conflictGuard = applyReviewCausalityGuardrails({ ...createBlankCase(), evalSummary, opinion: conflictText }, pairs, new Set());
+      expect(conflictGuard.conflicts).toHaveLength(0);
+      expect(conflictGuard.working.opinion).toBe(conflictText);
+    }
+
+    // 브랜드 접두 3성분 6순열
+    const brand = '신규정 솔바람';
+    const comps = ['염산 알파 12.5mg', '말레산 베타 5mg', '시트르산 감마 2.5mg'];
+    const tableDrug = `${brand} ${comps.join(' + ')}`;
+    const pairs = [makePair(tableDrug, PROBABLE, 'b0'), makePair(SEA, UNLIKELY, 'b1')];
+    for (const perm of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const mentioned = `${brand} ${perm.map((i) => comps[i]).join(' + ')}`;
+      const text = `${mentioned}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`;
+      expect(matchPairForSentence(text, pairs)?.drug, mentioned).toBe(tableDrug);
+    }
+
+    // 복합제 + 단일제(성분 1개 공유) 모호/오귀속 방지
+    {
+      const combo = '성분가 8mg + 성분나 4mg';
+      const single = '성분가 8mg';
+      const sharedPairs = [makePair(combo, PROBABLE, 'sh0'), makePair(single, UNLIKELY, 'sh1')];
+      expect(matchPairForSentence(`${single}의 ${TERM}은 WHO-UMC ${PROBABLE}로 판단한다.`, sharedPairs)?.drug).toBe(single);
+      expect(matchPairForSentence(`${combo}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`, sharedPairs)?.drug).toBe(combo);
+      expect(matchPairForSentence(`${bareSwap}의 ${TERM}은 WHO-UMC ${UNLIKELY}로 판단한다.`, sharedPairs)?.drug).toBe(combo);
+    }
   });
 });

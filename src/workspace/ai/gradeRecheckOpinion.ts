@@ -2,7 +2,7 @@
  * 등급을 다시 물어 바뀐 뒤, 검토의견에서 명확한 WHO-UMC 등급 표기만 바뀐 문장을 반영한다.
  * 등급 표기와 직후 필요한 조사(으로/로)를 제외한 나머지 본문이 같지 않으면 원문을 보존한다.
  */
-import { extractWhoKey, matchPairForSentence, splitSentencesKeepingSeparators, WHO_KO_LABEL } from '../../domain/evalChecklistOpinion';
+import { extractWhoKey, resolveSentencePairAttribution, splitSentencesKeepingSeparators, WHO_KO_LABEL } from '../../domain/evalChecklistOpinion';
 import { extractWhoMentions, findAutoReplaceableWhoMention, hasDetachedLineContext } from '../../domain/opinionGradeContext';
 import { extractJsonFromReply } from './longEmrPipelineSupport';
 
@@ -32,12 +32,10 @@ export function namesOldGrade(
   changed: readonly ChangedGrade[],
   pairs?: readonly { drug: string; term: string; who?: string }[],
 ): boolean {
-  if (!pairs || pairs.length <= 1) {
-    return gradesIn(opinion).some((grade) => changed.some((item) => item.from === grade));
-  }
+  const effectivePairs: ReadonlyArray<{ drug: string; term: string; who?: string }> = pairs?.length ? pairs : changed;
   const changedKey = new Set(changed.map((item) => `${item.drug}\u0000${item.term}`));
   const unchangedGrades = new Set(
-    pairs
+    effectivePairs
       .filter((pair) => !changedKey.has(`${pair.drug}\u0000${pair.term}`))
       .map((pair) => extractWhoKey(pair.who ?? ''))
       .filter((grade): grade is string => Boolean(grade)),
@@ -47,9 +45,10 @@ export function namesOldGrade(
     if (!trimmed) continue;
     const sentGrades = gradesIn(trimmed);
     if (sentGrades.length === 0) continue;
-    const matched = matchPairForSentence(trimmed, pairs);
-    if (matched) {
-      const move = changed.find((item) => item.drug === matched.drug && item.term === matched.term);
+    const attr = resolveSentencePairAttribution(trimmed, effectivePairs);
+    if (attr.kind === 'other_drug' || attr.kind === 'ambiguous') continue;
+    if (attr.kind === 'pair') {
+      const move = changed.find((item) => item.drug === attr.pair.drug && item.term === attr.pair.term);
       if (move && sentGrades.includes(move.from)) return true;
       continue;
     }
@@ -94,15 +93,16 @@ function buildSafeGradeOnlyReplacement(
   const afterTrimmed = after.trim();
   if (splitSentencesKeepingSeparators(beforeTrimmed).length !== 1) return null;
   if (splitSentencesKeepingSeparators(afterTrimmed).length !== 1) return null;
-  const named = pairs.length > 1 ? matchPairForSentence(beforeTrimmed, pairs) : null;
+  const beforeAttr = resolveSentencePairAttribution(beforeTrimmed, pairs);
+  if (beforeAttr.kind === 'other_drug' || beforeAttr.kind === 'ambiguous') return null;
+  const named = beforeAttr.kind === 'pair' ? beforeAttr.pair : null;
   const moves = (named ? [named] : pairs).map((pair) => changed.find((item) => item.drug === pair.drug && item.term === pair.term));
   const [move] = moves;
   if (!move || moves.some((item) => item?.from !== move.from || item.to !== move.to)) return null;
-  if (pairs.length > 1) {
-    const afterNamed = matchPairForSentence(afterTrimmed, pairs);
-    if ((afterNamed?.drug ?? null) !== (named?.drug ?? null) || (afterNamed?.term ?? null) !== (named?.term ?? null)) {
-      return null;
-    }
+  const afterAttr = resolveSentencePairAttribution(afterTrimmed, pairs);
+  if (afterAttr.kind !== beforeAttr.kind) return null;
+  if (afterAttr.kind === 'pair' && named && (afterAttr.pair.drug !== named.drug || afterAttr.pair.term !== named.term)) {
+    return null;
   }
   const beforeMatch = findAutoReplaceableWhoMention(beforeTrimmed, move);
   const afterMatch = findAutoReplaceableWhoMention(afterTrimmed, move);

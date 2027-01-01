@@ -1,4 +1,5 @@
 import { matchDrugPrefixInText, preferMoreSpecificDrug } from '../utils/drugNameMatch';
+import { collapseSpaces } from '../utils/drugStructure';
 import {
   ANCHOR_GRADE_CONNECTOR_RE,
   classifyParenContent,
@@ -104,7 +105,7 @@ export function hasDetachedLineContext(text: string, pos: number): boolean {
 }
 
 function normalizeHeaderPart(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+  return collapseSpaces(value.toLowerCase());
 }
 
 function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolean {

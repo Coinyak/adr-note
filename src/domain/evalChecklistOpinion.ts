@@ -1,5 +1,10 @@
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
-import { matchDrugInSentence } from '../utils/drugNameMatch';
+import {
+  matchPairForSentence,
+  resolveSentencePairAttribution,
+  shiftParsedMentions,
+} from './opinionPairAttribution';
+export { matchPairForSentence, resolveSentencePairAttribution };
 import {
   canSafelySyncWhoMention,
   sentenceAround,
@@ -123,44 +128,6 @@ export interface ReconcileOpinionResult {
   conflicts: OpinionCausalityConflict[];
 }
 
-function normalizeName(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, '').replace(/[()]/g, '');
-}
-
-function nameTokens(name: string): string[] {
-  const normalized = normalizeName(name);
-  const base = normalized.split(/[+/,·]/)[0] ?? normalized;
-  return Array.from(new Set([normalized, base, base.replace(/(\d+(?:\.\d+)?(?:mg|g|mcg|ml|iu).*)$/i, '')]))
-    .filter((token) => token.length >= 2);
-}
-
-/** 문장이 가리키는 쌍. 약물 언급 범위만 대조하며, 명시된 약이 충돌하면 증상만 같은 다른 약으로 넘기지 않는다. */
-export function matchPairForSentence<T extends { drug: string; term: string }>(sentence: string, pairs: readonly T[]): T | null {
-  const sentenceNorm = normalizeName(sentence);
-  const matches = pairs.map((pair) => {
-    const termMatch = nameTokens(pair.term).some((token) => sentenceNorm.includes(token));
-    const kind = matchDrugInSentence(sentence, pair.drug, pair.term);
-    const exactDrug = kind === 'exact';
-    const drugMatch = kind === 'exact' || kind === 'compatible';
-    const drugConflict = kind === 'conflict';
-    return { pair, termMatch, exactDrug, drugMatch, drugConflict };
-  });
-  const exactBoth = matches.filter((item) => item.termMatch && item.exactDrug);
-  if (exactBoth.length === 1) return exactBoth[0].pair;
-  if (exactBoth.length > 1) return null;
-  const both = matches.filter((item) => item.termMatch && item.drugMatch);
-  if (both.length === 1) return both[0].pair;
-  if (both.length > 1) return null;
-  const exactOnly = matches.filter((item) => item.exactDrug);
-  if (exactOnly.length === 1) return exactOnly[0].pair;
-  const drugOnly = matches.filter((item) => item.drugMatch);
-  if (drugOnly.length === 1) return drugOnly[0].pair;
-  if (drugOnly.length > 1) return null;
-  if (matches.some((item) => item.drugConflict)) return null;
-  const termOnly = matches.filter((item) => item.termMatch);
-  return termOnly.length === 1 ? termOnly[0].pair : null;
-}
-
 export function splitSentencesKeepingSeparators(text: string): Array<{ sentence: string; separator: string }> {
   const parts: Array<{ sentence: string; separator: string }> = [];
   let last = 0;
@@ -248,8 +215,65 @@ function reconcileWhoText(
 type ScaleField = 'who' | 'kor' | 'naranjo';
 type FieldSpec = { field: ScaleField; expected: string; items?: readonly CausalityChecklistItem[] };
 
-function shiftEdits(edits: readonly OpinionTextEdit[] | undefined, offset: number): OpinionTextEdit[] {
-  return (edits ?? []).map((edit) => ({ ...edit, start: edit.start + offset, end: edit.end + offset }));
+function collectPlanFromParsed(
+  fullText: string,
+  parsed: ReturnType<typeof parseOpinionScaleMentions>,
+  fields: ReadonlyArray<FieldSpec>,
+  apply: boolean,
+  pairKey: string,
+  allowedTargetSignatures?: ReadonlySet<string>,
+  targetPair?: SyncPairTarget,
+): {
+  conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }>;
+  synonymEdits: OpinionTextEdit[];
+  notices: string[];
+} {
+  const conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }> = [];
+  const synonymEdits: OpinionTextEdit[] = [];
+  const notices: string[] = [];
+  for (const { field, expected, items } of fields) {
+    if ((!expected || expected === '미평가') && !items?.length) continue;
+    const outcome = field === 'who'
+      ? reconcileWhoText(fullText, expected, parsed.who, targetPair)
+      : reconcileScaleText(
+        fullText,
+        field,
+        expected,
+        items,
+        field === 'kor'
+          ? { scores: parsed.kor, gradeOnly: parsed.korGradeOnly }
+          : { scores: parsed.naranjo, gradeOnly: parsed.naranjoGradeOnly },
+        targetPair,
+      );
+    if (outcome.conflict) {
+      const signature = conflictTargetSignature({
+        pairKey,
+        field,
+        found: outcome.conflict.found,
+        expected: outcome.conflict.expected,
+        sentence: outcome.conflict.sentence,
+        spanStart: outcome.conflict.spanStart,
+        spanEnd: outcome.conflict.spanEnd,
+      });
+      const legacySignature = conflictTargetSignature({
+        pairKey,
+        field,
+        found: outcome.conflict.found,
+        expected: outcome.conflict.expected,
+        sentence: outcome.conflict.sentence,
+      });
+      const allowed = !allowedTargetSignatures
+        || allowedTargetSignatures.has(signature)
+        || allowedTargetSignatures.has(legacySignature);
+      const canApply = apply && allowed && outcome.conflict.autoFixable && Boolean(outcome.conflict.edits?.length);
+      conflicts.push({ field, ...outcome.conflict, applied: canApply });
+    } else {
+      const notice = otherValuesInParsed(field, expected, parsed.who, field === 'kor' ? parsed.kor : parsed.naranjo);
+      if (notice) notices.push(notice);
+      if (outcome.synonymEdit) synonymEdits.push(outcome.synonymEdit);
+    }
+  }
+  return { conflicts, synonymEdits, notices };
 }
 
 function otherValuesInParsed(
@@ -275,80 +299,6 @@ function otherValuesInParsed(
     scaleMentions.map((m) => ({ key: `${m.score}점`, display: `${m.score}점` })),
     `${expectedScore}점`,
   );
-}
-
-function collectSlicePlan(
-  sliceText: string,
-  baseOffset: number,
-  fields: ReadonlyArray<FieldSpec>,
-  apply: boolean,
-  pairKey: string,
-  allowedTargetSignatures?: ReadonlySet<string>,
-  targetPair?: SyncPairTarget,
-): {
-  conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }>;
-  synonymEdits: OpinionTextEdit[];
-  notices: string[];
-} {
-  // 단일 패스 척도 귀속 파싱: 타 척도 점수·등급 단독 언급을 먼저 소유시킨 뒤 WHO를 추출한다.
-  const parsed = parseOpinionScaleMentions(sliceText);
-  const conflicts: Array<FieldConflict & { field: ScaleField; applied: boolean }> = [];
-  const synonymEdits: OpinionTextEdit[] = [];
-  const notices: string[] = [];
-
-  for (const { field, expected, items } of fields) {
-    if ((!expected || expected === '미평가') && !items?.length) continue;
-    const outcome = field === 'who'
-      ? reconcileWhoText(sliceText, expected, parsed.who, targetPair)
-      : reconcileScaleText(
-        sliceText,
-        field,
-        expected,
-        items,
-        field === 'kor'
-          ? { scores: parsed.kor, gradeOnly: parsed.korGradeOnly }
-          : { scores: parsed.naranjo, gradeOnly: parsed.naranjoGradeOnly },
-        targetPair,
-      );
-    if (outcome.conflict) {
-      const shiftedStart = outcome.conflict.spanStart !== undefined ? outcome.conflict.spanStart + baseOffset : undefined;
-      const shiftedEnd = outcome.conflict.spanEnd !== undefined ? outcome.conflict.spanEnd + baseOffset : undefined;
-      const shiftedEdits = shiftEdits(outcome.conflict.edits, baseOffset);
-      const signature = conflictTargetSignature({
-        pairKey,
-        field,
-        found: outcome.conflict.found,
-        expected: outcome.conflict.expected,
-        sentence: outcome.conflict.sentence,
-        spanStart: shiftedStart,
-        spanEnd: shiftedEnd,
-      });
-      const legacySignature = conflictTargetSignature({
-        pairKey,
-        field,
-        found: outcome.conflict.found,
-        expected: outcome.conflict.expected,
-        sentence: outcome.conflict.sentence,
-      });
-      const allowed = !allowedTargetSignatures
-        || allowedTargetSignatures.has(signature)
-        || allowedTargetSignatures.has(legacySignature);
-      const canApply = apply && allowed && outcome.conflict.autoFixable && shiftedEdits.length > 0;
-      conflicts.push({
-        field,
-        ...outcome.conflict,
-        spanStart: shiftedStart,
-        spanEnd: shiftedEnd,
-        edits: shiftedEdits,
-        applied: canApply,
-      });
-    } else {
-      const notice = otherValuesInParsed(field, expected, parsed.who, field === 'kor' ? parsed.kor : parsed.naranjo);
-      if (notice) notices.push(notice);
-      if (outcome.synonymEdit) synonymEdits.push(...shiftEdits([outcome.synonymEdit], baseOffset));
-    }
-  }
-  return { conflicts, synonymEdits, notices };
 }
 
 function finalizeAtomicEdits(
@@ -389,81 +339,110 @@ export function reconcileOpinionCausality(
   const conflicts: OpinionCausalityConflict[] = [];
   const synonymEdits: OpinionTextEdit[] = [];
 
-  if (pairs.length > 1) {
-    const mixedWho = new Set(pairWhoGrades(evalSummary)).size > 1;
-    const mixedKor = new Set(pairScaleKeys(evalSummary, 'kor')).size > 1;
-    const mixedNaranjo = new Set(pairScaleKeys(evalSummary, 'naranjo')).size > 1;
-    if (mixedWho || mixedKor || mixedNaranjo) {
-      let offset = 0;
-      for (const { sentence, separator } of splitSentencesKeepingSeparators(opinion)) {
-        if (sentence.trim()) {
-          const matched = matchPairForSentence(sentence, pairs);
-          if (matched) {
-            const pk = `${matched.drug}::${matched.term}`;
-            const fields: FieldSpec[] = [
-              { field: 'who', expected: matched.who },
-              { field: 'kor', expected: matched.kor, items: matched.korItems },
-              { field: 'naranjo', expected: matched.naranjo, items: matched.naranjoItems },
-            ];
-            const plan = collectSlicePlan(
-              sentence,
-              offset,
-              fields,
-              apply,
-              pk,
-              options.allowedTargetSignatures,
-              { drug: matched.drug, term: matched.term },
-            );
-            for (const conflict of plan.conflicts) {
-              const warningText = `${matched.drug} — ${matched.term}: ${conflict.reason}`;
-              conflicts.push({
-                pairKey: pk, term: matched.term, drug: matched.drug, field: conflict.field,
-                found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
-                reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
-                warningText, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
-              });
-              warnings.push(warningText);
-            }
-            synonymEdits.push(...plan.synonymEdits);
-            warnings.push(...plan.notices.map((notice) => `${matched.drug} — ${matched.term}: ${notice}`));
-          }
-        }
-        offset += sentence.length + separator.length;
-      }
-      if (conflicts.length === 0) {
-        warnings.push('쌍별 인과성 등급이 서로 달라 검토의견의 등급 표기를 자동 동기화하지 않았습니다.');
-      }
-      return { opinion: finalizeAtomicEdits(opinion, conflicts, synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
+  if (pairs.length === 0) {
+    const fields: FieldSpec[] = [
+      { field: 'who', expected: evalSummary.who },
+      { field: 'kor', expected: evalSummary.kor, items: evalSummary.korItems },
+      { field: 'naranjo', expected: evalSummary.naranjo, items: evalSummary.naranjoItems },
+    ];
+    const plan = collectPlanFromParsed(opinion, parseOpinionScaleMentions(opinion), fields, apply, 'case', options.allowedTargetSignatures);
+    for (const conflict of plan.conflicts) {
+      conflicts.push({
+        pairKey: 'case', term: '', drug: '', field: conflict.field,
+        found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
+        reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
+        warningText: conflict.reason, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
+      });
+      warnings.push(conflict.reason);
     }
+    warnings.push(...plan.notices);
+    return { opinion: finalizeAtomicEdits(opinion, conflicts, plan.synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
   }
 
-  const basePair = pairs.length === 1 ? pairs[0] : undefined;
-  const pk = basePair ? `${basePair.drug}::${basePair.term}` : 'case';
-  const fields: FieldSpec[] = [
-    { field: 'who', expected: evalSummary.who },
-    { field: 'kor', expected: evalSummary.kor, items: evalSummary.korItems ?? basePair?.korItems },
-    { field: 'naranjo', expected: evalSummary.naranjo, items: evalSummary.naranjoItems ?? basePair?.naranjoItems },
-  ];
-  const plan = collectSlicePlan(
-    opinion,
-    0,
-    fields,
-    apply,
-    pk,
-    options.allowedTargetSignatures,
-    basePair ? { drug: basePair.drug, term: basePair.term } : undefined,
-  );
-  for (const conflict of plan.conflicts) {
-    conflicts.push({
-      pairKey: pk, term: basePair?.term || '', drug: basePair?.drug || '', field: conflict.field,
-      found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
-      reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
-      warningText: conflict.reason, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
-    });
-    warnings.push(conflict.reason);
+  const mixedWho = pairs.length > 1 && new Set(pairWhoGrades(evalSummary)).size > 1;
+  const mixedKor = pairs.length > 1 && new Set(pairScaleKeys(evalSummary, 'kor')).size > 1;
+  const mixedNaranjo = pairs.length > 1 && new Set(pairScaleKeys(evalSummary, 'naranjo')).size > 1;
+  const hasMixed = mixedWho || mixedKor || mixedNaranjo;
+
+  const pushPlan = (
+    plan: ReturnType<typeof collectPlanFromParsed>,
+    meta: { pairKey: string; term: string; drug: string; warningPrefix: string },
+  ) => {
+    for (const conflict of plan.conflicts) {
+      const warningText = `${meta.warningPrefix}${conflict.reason}`;
+      conflicts.push({
+        pairKey: meta.pairKey, term: meta.term, drug: meta.drug, field: conflict.field,
+        found: conflict.found, expected: conflict.expected, sentence: conflict.sentence,
+        reason: conflict.reason, applied: conflict.applied, autoFixable: conflict.autoFixable,
+        warningText, spanStart: conflict.spanStart, spanEnd: conflict.spanEnd, edits: conflict.edits,
+      });
+      warnings.push(warningText);
+    }
+    synonymEdits.push(...plan.synonymEdits);
+    warnings.push(...plan.notices.map((notice) => `${meta.warningPrefix}${notice}`));
+  };
+
+  const singleParsed = pairs.length === 1
+    ? { who: [] as WhoMention[], kor: [] as ScaleMention[], naranjo: [] as ScaleMention[], korGradeOnly: [] as ReturnType<typeof parseOpinionScaleMentions>['korGradeOnly'], naranjoGradeOnly: [] as ReturnType<typeof parseOpinionScaleMentions>['naranjoGradeOnly'] }
+    : null;
+
+  let offset = 0;
+  for (const { sentence, separator } of splitSentencesKeepingSeparators(opinion)) {
+    if (sentence.trim()) {
+      const attr = resolveSentencePairAttribution(sentence, pairs);
+      if (attr.kind !== 'other_drug' && attr.kind !== 'ambiguous') {
+        const shifted = shiftParsedMentions(parseOpinionScaleMentions(sentence), offset);
+        if (singleParsed) {
+          singleParsed.who.push(...shifted.who);
+          singleParsed.kor.push(...shifted.kor);
+          singleParsed.naranjo.push(...shifted.naranjo);
+          singleParsed.korGradeOnly.push(...shifted.korGradeOnly);
+          singleParsed.naranjoGradeOnly.push(...shifted.naranjoGradeOnly);
+        } else if (attr.kind === 'pair') {
+          const matched = attr.pair;
+          const pk = `${matched.drug}::${matched.term}`;
+          const fields: FieldSpec[] = [
+            { field: 'who', expected: matched.who },
+            { field: 'kor', expected: matched.kor, items: matched.korItems },
+            { field: 'naranjo', expected: matched.naranjo, items: matched.naranjoItems },
+          ];
+          pushPlan(
+            collectPlanFromParsed(opinion, shifted, fields, apply, pk, options.allowedTargetSignatures, { drug: matched.drug, term: matched.term }),
+            { pairKey: pk, term: matched.term, drug: matched.drug, warningPrefix: `${matched.drug} — ${matched.term}: ` },
+          );
+        } else if (!hasMixed) {
+          const fields: FieldSpec[] = [
+            { field: 'who', expected: evalSummary.who },
+            { field: 'kor', expected: evalSummary.kor, items: evalSummary.korItems },
+            { field: 'naranjo', expected: evalSummary.naranjo, items: evalSummary.naranjoItems },
+          ];
+          pushPlan(
+            collectPlanFromParsed(opinion, shifted, fields, apply, 'case', options.allowedTargetSignatures),
+            { pairKey: 'case', term: '', drug: '', warningPrefix: '' },
+          );
+        }
+      }
+    }
+    offset += sentence.length + separator.length;
   }
-  warnings.push(...plan.notices);
-  return { opinion: finalizeAtomicEdits(opinion, conflicts, plan.synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
+
+  if (singleParsed) {
+    const basePair = pairs[0];
+    const pk = `${basePair.drug}::${basePair.term}`;
+    const fields: FieldSpec[] = [
+      { field: 'who', expected: evalSummary.who },
+      { field: 'kor', expected: evalSummary.kor, items: evalSummary.korItems ?? basePair.korItems },
+      { field: 'naranjo', expected: evalSummary.naranjo, items: evalSummary.naranjoItems ?? basePair.naranjoItems },
+    ];
+    pushPlan(
+      collectPlanFromParsed(opinion, singleParsed, fields, apply, pk, options.allowedTargetSignatures, { drug: basePair.drug, term: basePair.term }),
+      { pairKey: pk, term: basePair.term, drug: basePair.drug, warningPrefix: '' },
+    );
+  }
+  if (hasMixed && conflicts.length === 0) {
+    warnings.push('쌍별 인과성 등급이 서로 달라 검토의견의 등급 표기를 자동 동기화하지 않았습니다.');
+  }
+  return { opinion: finalizeAtomicEdits(opinion, conflicts, synonymEdits, apply), warnings: Array.from(new Set(warnings)), conflicts };
 }
 
 /** "Possible (가능함)" → "Possible" 처럼 등급 표기를 짧게 줄인다. */

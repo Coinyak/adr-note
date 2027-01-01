@@ -1,7 +1,9 @@
+import { dateMarkersIn } from '../domain/verification/numericDates';
 import {
   buildStrengthSpans,
   canonicalDrugText,
   classifyDrugMatch,
+  collapseSpaces,
   compareDrugStrengths,
   drugIdentityKey,
   drugNameMatches,
@@ -9,14 +11,17 @@ import {
   isAsciiDigit,
   isBoundaryAfter,
   isCompleteComponentBundle,
+  isPlainNumber,
   KOREAN_PARTICLE_PREFIX_RE,
   preferMoreSpecificDrug,
+  readDenominatorToken,
   readDrugStructure,
   readWordToken,
   skipSpaces,
   STRENGTH_TOKEN_RE,
   strengthsCompatible,
   stripParentheticalModifiers,
+  stripStrengthSpans,
   WORD_CHAR_RE,
   type DrugMatchKind,
   type DrugStructure,
@@ -53,11 +58,38 @@ function leadingDrugAnchor(structure: DrugStructure): { anchor: string; extraWor
     || canon;
   const extraWords = new Set<string>();
   if (structure.base.startsWith(anchor)) {
-    for (const token of structure.base.slice(anchor.length).split(/\s+/)) {
+    for (const token of collapseSpaces(structure.base.slice(anchor.length)).split(' ')) {
       if (token) extraWords.add(token);
     }
   }
   return { anchor, extraWords };
+}
+
+interface CandidateAnchor {
+  anchor: string;
+  requirePlus: boolean;
+  allowInlineScan: boolean;
+}
+
+function candidateAnchors(structure: DrugStructure, primaryAnchor: string): CandidateAnchor[] {
+  const anchors: CandidateAnchor[] = [{ anchor: primaryAnchor, requirePlus: false, allowInlineScan: false }];
+  if (structure.segments.length !== 1 || structure.segments[0].kind !== 'inline_bundles') {
+    return anchors;
+  }
+  const seen = new Set<string>([primaryAnchor]);
+  const add = (anchor: string, allowInlineScan: boolean) => {
+    if (!anchor || seen.has(anchor)) return;
+    seen.add(anchor);
+    anchors.push({ anchor, requirePlus: true, allowInlineScan });
+  };
+  for (const part of structure.segments[0].rawParts.slice(1)) {
+    add(stripStrengthSpans(part), false);
+  }
+  const words = collapseSpaces(primaryAnchor).split(' ').filter(Boolean);
+  for (let len = words.length - 1; len >= 1; len -= 1) {
+    add(words.slice(0, len).join(' '), true);
+  }
+  return anchors;
 }
 
 function isMentionBoundaryAfter(hay: string, pos: number, strengthEndAt: ReadonlyMap<number, number>): boolean {
@@ -97,6 +129,15 @@ function readPlusContinuation(
   return -1;
 }
 
+function isDateOnlyModifierParen(innerNorm: string, pairParens: ReadonlySet<string>): boolean {
+  if (!innerNorm || buildStrengthSpans(innerNorm).length > 0) return false;
+  if (dateMarkersIn(innerNorm).length === 0) return false;
+  for (const p of pairParens) {
+    if (p === innerNorm || p.startsWith(`${innerNorm}\u0000`)) return false;
+  }
+  return true;
+}
+
 /** 약물 앵커 직후의 함량·단위·괄호 부기·`+ 성분 함량` 범위만 확장해 문장 내 타 괄호(WHO 한글 병기·검토일)와 분리한다. */
 function extendDrugMention(
   hay: string,
@@ -104,6 +145,8 @@ function extendDrugMention(
   normTerm: string,
   strengthEndAt: ReadonlyMap<number, number>,
   pairExtraWords: ReadonlySet<string>,
+  pairParens: ReadonlySet<string>,
+  allowInlineScan: boolean,
 ): number {
   let pos = startEnd;
   let sawStrengthOrParen = false;
@@ -111,11 +154,17 @@ function extendDrugMention(
   while (pos < hay.length) {
     const nextPos = skipSpaces(hay, pos);
     const hadSpace = nextPos > pos;
-    // '/' 단위·복합 함량(예: 8mg/4mg, 10mg/ml)
+    // '/' 단위·복합 함량(예: 8mg/4mg, 10mg/ml) — 분모 뒤 한국어 조사(`의`)는 소비하지 않는다.
     if (hay[nextPos] === '/') {
       const afterSlash = skipSpaces(hay, nextPos + 1);
       if (!hadSpace) {
-        const next = readWordToken(hay, afterSlash);
+        const sEnd = strengthEndAt.get(afterSlash);
+        if (sEnd !== undefined) {
+          pos = sEnd;
+          sawStrengthOrParen = true;
+          continue;
+        }
+        const next = readDenominatorToken(hay, afterSlash);
         if (next.token) {
           pos = next.end;
           sawStrengthOrParen = true;
@@ -131,11 +180,12 @@ function extendDrugMention(
       }
       break;
     }
-    // 공백 유무와 무관한 괄호 블록(이상반응명 괄호 `(발진)`는 제외)
+    // 공백 유무와 무관한 괄호 블록(이상반응명 괄호 `(발진)` 및 표에 없는 날짜 괄호 `(검토일 2월 1일)`는 제외)
     const paren = matchParenBlockAt(hay, nextPos);
     if (paren) {
       const innerNorm = paren.inner.trim().toLowerCase();
       if (normTerm && innerNorm === normTerm) break;
+      if (isDateOnlyModifierParen(innerNorm, pairParens)) break;
       pos = paren.end;
       sawStrengthOrParen = true;
       continue;
@@ -158,6 +208,18 @@ function extendDrugMention(
       break;
     }
     if (hadSpace) {
+      // 브랜드 접두 인라인 복합제 역순(`브랜드 성분나 4mg + 성분가 8mg`) 스캔: 반드시 '+'가 이어질 때만 허용한다.
+      if (allowInlineScan && !sawStrengthOrParen) {
+        const scanEnd = readPlusContinuation(hay, nextPos, normTerm, strengthEndAt);
+        if (scanEnd > nextPos) {
+          const afterScan = skipSpaces(hay, scanEnd);
+          if (hay[afterScan] === '+') {
+            pos = scanEnd;
+            sawStrengthOrParen = true;
+            continue;
+          }
+        }
+      }
       // 대상 표기의 기본 명칭에 포함된 제형 단어(예: `tab` 뒤에 한국어 조사 `의`가 붙는 경우 포함)
       let matchedExtraEnd = -1;
       for (const extra of pairExtraWords) {
@@ -193,39 +255,62 @@ const MATCH_PRIORITY: Record<DrugMatchKind, number> = { exact: 3, compatible: 2,
 function findMentionAt(
   hay: string,
   index: number,
-  anchor: string,
+  candidate: CandidateAnchor,
   pairDrug: string,
   normTerm: string,
   strengthEndAt: ReadonlyMap<number, number>,
   pairExtraWords: ReadonlySet<string>,
-): { kind: DrugMatchKind; end: number } | null {
+  pairParens: ReadonlySet<string>,
+): { kind: DrugMatchKind; start: number; end: number } | null {
   const before = hay.slice(0, index).slice(-1);
   if (WORD_CHAR_RE.test(before)) return null;
-  if (!isMentionBoundaryAfter(hay, index + anchor.length, strengthEndAt)) return null;
-  const end = extendDrugMention(hay, index + anchor.length, normTerm, strengthEndAt, pairExtraWords);
-  return { kind: classifyDrugMatch(hay.slice(index, end), pairDrug), end };
+  if (!isMentionBoundaryAfter(hay, index + candidate.anchor.length, strengthEndAt)) return null;
+  const end = extendDrugMention(
+    hay,
+    index + candidate.anchor.length,
+    normTerm,
+    strengthEndAt,
+    pairExtraWords,
+    pairParens,
+    candidate.allowInlineScan,
+  );
+  const mention = hay.slice(index, end);
+  if (candidate.requirePlus && !mention.includes('+')) return null;
+  return { kind: classifyDrugMatch(mention, pairDrug), start: index, end };
+}
+
+/** 문장 전체가 아닌 약물 언급 범위와 위치를 돌려준다. */
+export function matchDrugMentionInSentence(
+  sentence: string,
+  pairDrug: string,
+  pairTerm?: string,
+): { kind: DrugMatchKind; start?: number; end?: number } {
+  const hay = canonicalDrugText(sentence);
+  const structure = readDrugStructure(pairDrug);
+  if (!hay || !structure.canonical) return { kind: 'none' };
+  const { anchor: primaryAnchor, extraWords } = leadingDrugAnchor(structure);
+  if (!primaryAnchor) return { kind: 'none' };
+  const normTerm = (pairTerm || '').normalize('NFKC').trim().toLowerCase();
+  const strengthEndAt = new Map(buildStrengthSpans(hay).map((span) => [span.start, span.end]));
+  const pairParens = new Set(structure.parens);
+  let best: { kind: DrugMatchKind; start?: number; end?: number } = { kind: 'none' };
+  for (const candidate of candidateAnchors(structure, primaryAnchor)) {
+    let index = hay.indexOf(candidate.anchor);
+    while (index >= 0) {
+      const hit = findMentionAt(hay, index, candidate, pairDrug, normTerm, strengthEndAt, extraWords, pairParens);
+      if (hit && MATCH_PRIORITY[hit.kind] > MATCH_PRIORITY[best.kind]) {
+        best = hit;
+        if (best.kind === 'exact') return best;
+      }
+      index = hay.indexOf(candidate.anchor, index + 1);
+    }
+  }
+  return best;
 }
 
 /** 문장 전체가 아닌 약물 언급 범위만 잘라 `classifyDrugMatch`로 판정한다. */
 export function matchDrugInSentence(sentence: string, pairDrug: string, pairTerm?: string): DrugMatchKind {
-  const hay = canonicalDrugText(sentence);
-  const structure = readDrugStructure(pairDrug);
-  if (!hay || !structure.canonical) return 'none';
-  const { anchor, extraWords } = leadingDrugAnchor(structure);
-  if (!anchor) return 'none';
-  const normTerm = (pairTerm || '').normalize('NFKC').trim().toLowerCase();
-  const strengthEndAt = new Map(buildStrengthSpans(hay).map((span) => [span.start, span.end]));
-  let best: DrugMatchKind = 'none';
-  let index = hay.indexOf(anchor);
-  while (index >= 0) {
-    const hit = findMentionAt(hay, index, anchor, pairDrug, normTerm, strengthEndAt, extraWords);
-    if (hit && MATCH_PRIORITY[hit.kind] > MATCH_PRIORITY[best]) {
-      best = hit.kind;
-      if (best === 'exact') return 'exact';
-    }
-    index = hay.indexOf(anchor, index + 1);
-  }
-  return best;
+  return matchDrugMentionInSentence(sentence, pairDrug, pairTerm).kind;
 }
 
 /** 정규화된 문자열 시작점(0)에서 약물 언급 범위를 판독하고 동일 문자열 기준 잔여 구간을 반환한다. */
@@ -237,13 +322,22 @@ export function matchDrugPrefixInText(
   const hay = canonicalDrugText(text);
   const structure = readDrugStructure(pairDrug);
   if (!hay || !structure.canonical) return null;
-  const { anchor, extraWords } = leadingDrugAnchor(structure);
-  if (!anchor || !hay.startsWith(anchor)) return null;
+  const { anchor: primaryAnchor, extraWords } = leadingDrugAnchor(structure);
+  if (!primaryAnchor) return null;
   const normTerm = (pairTerm || '').normalize('NFKC').trim().toLowerCase();
   const strengthEndAt = new Map(buildStrengthSpans(hay).map((span) => [span.start, span.end]));
-  const hit = findMentionAt(hay, 0, anchor, pairDrug, normTerm, strengthEndAt, extraWords);
-  if (!hit) return null;
-  return { kind: hit.kind, mention: hay.slice(0, hit.end), rest: hay.slice(hit.end) };
+  const pairParens = new Set(structure.parens);
+  let best: { kind: DrugMatchKind; start: number; end: number } | null = null;
+  for (const candidate of candidateAnchors(structure, primaryAnchor)) {
+    if (!hay.startsWith(candidate.anchor)) continue;
+    const hit = findMentionAt(hay, 0, candidate, pairDrug, normTerm, strengthEndAt, extraWords, pairParens);
+    if (hit && (!best || MATCH_PRIORITY[hit.kind] > MATCH_PRIORITY[best.kind])) {
+      best = hit;
+      if (best.kind === 'exact') break;
+    }
+  }
+  if (!best) return null;
+  return { kind: best.kind, mention: hay.slice(0, best.end), rest: hay.slice(best.end) };
 }
 
 export interface MatchDrugPairsOptions {
@@ -355,7 +449,7 @@ function nonNumericNameTokens(drug?: string): string[] {
     .replace(STRENGTH_TOKEN_RE, ' ')
     .split(/[\s,;/·()[\]+-]+/)
     .map((token) => token.trim())
-    .filter((token) => token.length >= 1 && !/^\d+(?:\.\d+)?$/.test(token));
+    .filter((token) => token.length >= 1 && !isPlainNumber(token));
 }
 
 /**
@@ -384,7 +478,7 @@ export function drugMentionedInClause(
     if (uniqueTokens.length === 0) {
       // 이름 토큰이 다른 약(예: 함량만 다른 제제)과 같으면 함량까지 확인한다.
       if (!strengthsCompatible(hay, drug)) return false;
-      const base = stripParentheticalModifiers(drug).replace(STRENGTH_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim();
+      const base = collapseSpaces(stripParentheticalModifiers(drug).replace(STRENGTH_TOKEN_RE, ' '));
       return drugNameMatches(hay, drug) || (Boolean(base) && drugNameMatches(hay, base));
     }
     return uniqueTokens.some((token) => drugNameMatches(hay, token));

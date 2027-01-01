@@ -329,4 +329,175 @@ describe('결함 1: 복합제 성분별 함량 묶음 보존 및 동일성 판�
     expect(repaired[0].who).toBe(POSSIBLE);
     expect(repaired[0].naranjoItems?.[1]?.note).toBe(MARKER_8);
   });
+
+  test.each([
+    {
+      label: 'pre',
+      cDrug: '가상제제 모래 (성분가) 8mg + (성분나) 4mg',
+      aDrug: '가상제제 모래 (성분나) 4mg + (성분가) 8mg',
+      expectedKind: 'exact' as const,
+    },
+    {
+      label: 'post',
+      cDrug: '가상제제 모래 8mg (성분가) + 4mg (성분나)',
+      aDrug: '가상제제 모래 4mg (성분나) + 8mg (성분가)',
+      expectedKind: 'exact' as const,
+    },
+    {
+      label: 'preNoPlus',
+      cDrug: '가상제제 모래 (성분가) 8mg (성분나) 4mg',
+      aDrug: '가상제제 모래 (성분나) 4mg (성분가) 8mg',
+      expectedKind: 'exact' as const,
+    },
+    {
+      label: 'postNoPlus',
+      cDrug: '가상제제 모래 8mg (성분가) 4mg (성분나)',
+      aDrug: '가상제제 모래 4mg (성분나) 8mg (성분가)',
+      expectedKind: 'exact' as const,
+    },
+    {
+      label: 'labelled',
+      cDrug: '가상제제 모래 성분가 8mg + 성분나 4mg',
+      aDrug: '가상제제 모래 성분나 4mg + 성분가 8mg',
+      expectedKind: 'compatible' as const,
+    },
+  ])('단일 행 복합제 재정렬($label): A/C 표기 순서가 바뀌어도 병합→저장→재계산→KAERS까지 1건·잠금·AI 원답을 유지한다', async ({ cDrug, aDrug, expectedKind }) => {
+    expect(classifyDrugMatch(cDrug, aDrug)).toBe(expectedKind);
+
+    const base = makeWorking();
+    const initial = await runFullFlow({
+      previous: { ...base, adrRows: [adrRow(TERM_RASH)], suspectRows: [suspectRow(cDrug)] },
+      tableDrugs: [cDrug],
+      linkDrugs: [cDrug],
+      cPairs: [makeCPair(cDrug, PROBABLE, MARKER_8)],
+      cDrug,
+      cWho: PROBABLE,
+    });
+    const prior = structuredClone(initial.reloaded);
+    const firstPair = prior.evalSummary.pairEvals!.find((p) => p.drug === cDrug)!;
+    firstPair.korItems = [{ label: KOR_CHECKLIST_LABELS[0], state: 'ok', score: 3, locked: true, note: LOCK_MEMO }];
+    const [prev] = parseSavedCases([JSON.stringify(prior)], DEFAULT_REPORT_CONFIG);
+
+    // 대조: 동일 표기 재리뷰
+    const ctrl = await runFullFlow({
+      previous: prev,
+      tableDrugs: [cDrug],
+      linkDrugs: [cDrug],
+      cPairs: [makeCPair(cDrug, PROBABLE, MARKER_8)],
+      cDrug,
+      cWho: PROBABLE,
+    });
+    expect(ctrl.reloaded.evalSummary.pairEvals).toHaveLength(1);
+    expect(has8mgLock(ctrl.reloaded.evalSummary.pairEvals![0])).toBe(true);
+
+    // A/C 방향 교환: 표와 연결 약명만 aDrug, Step C는 cDrug
+    const next = await runFullFlow({
+      previous: prev,
+      tableDrugs: [aDrug],
+      linkDrugs: [aDrug],
+      cPairs: [makeCPair(cDrug, PROBABLE, MARKER_8)],
+      cDrug,
+      cWho: PROBABLE,
+    });
+    expect(next.parsed.data.causality?.pairs).toHaveLength(1);
+    const pairs = next.reloaded.evalSummary.pairEvals ?? [];
+    expect(pairs).toHaveLength(1);
+    expect(isOffTablePair(pairs[0])).toBe(false);
+    expect(has8mgLock(pairs[0])).toBe(true);
+    expect(hasMarker(pairs[0], MARKER_8)).toBe(true);
+    expect(pairs[0].aiNaranjoItems?.some((item) => item.note === MARKER_8)).toBe(true);
+
+    const kaers68 = buildKaersReportText(next.reloaded, DEFAULT_REPORT_CONFIG).sections.find((s) => s.title.includes('6~8'))!.text;
+    const kaersLines = kaers68.split('\n').filter((line) => line.startsWith('- '));
+    expect(kaersLines).toHaveLength(1);
+
+    // 동일 연산 2회 멱등성 확인
+    const twice = await applyCaseCausalityFromFacts(structuredClone(next.reloaded), 'clinical', DEFAULT_REPORT_CONFIG);
+    expect(twice.evalSummary.pairEvals).toHaveLength(1);
+    expect(isOffTablePair(twice.evalSummary.pairEvals![0])).toBe(false);
+    expect(has8mgLock(twice.evalSummary.pairEvals![0])).toBe(true);
+    expect(twice.evalSummary.pairEvals![0].aiNaranjoItems?.some((item) => item.note === MARKER_8)).toBe(true);
+  });
+
+  test('일반화 대조: 새 약명·다단어 성분 3종 6순열(pre/post/labelled), A/C 교환, 무관 약물·본문 추가를 보존한다', () => {
+    const brand = '신규정 솔바람';
+    const comps = [
+      { name: '염산 알파', dose: '12.5mg' },
+      { name: '말레산 베타', dose: '5mg' },
+      { name: '시트르산 감마', dose: '2.5mg' },
+    ];
+    const perms = [
+      [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+    ];
+    const renderers = [
+      { kind: 'pre', expected: 'exact' as const, fmt: (order: number[]) => `${brand} ${order.map((i) => `(${comps[i].name}) ${comps[i].dose}`).join(' + ')}` },
+      { kind: 'post', expected: 'exact' as const, fmt: (order: number[]) => `${brand} ${order.map((i) => `${comps[i].dose} (${comps[i].name})`).join(' + ')}` },
+      { kind: 'labelled', expected: 'compatible' as const, fmt: (order: number[]) => `${brand} ${order.map((i) => `${comps[i].name} ${comps[i].dose}`).join(' + ')}` },
+    ];
+    for (const r of renderers) {
+      const ref = r.fmt(perms[0]);
+      for (const perm of perms.slice(1)) {
+        const candidate = r.fmt(perm);
+        const want = r.kind === 'labelled' && perm[0] === 0 ? 'exact' : r.expected;
+        expect(classifyDrugMatch(ref, candidate), `${r.kind} ${perm}`).toBe(want);
+        expect(classifyDrugMatch(candidate, ref), `${r.kind} rev ${perm}`).toBe(want);
+      }
+      // 반대 대조: 짝 교환 (첫 두 성분의 용량 교환)
+      const swappedDose = r.kind === 'pre'
+        ? `${brand} (염산 알파) 5mg + (말레산 베타) 12.5mg + (시트르산 감마) 2.5mg`
+        : r.kind === 'post'
+          ? `${brand} 5mg (염산 알파) + 12.5mg (말레산 베타) + 2.5mg (시트르산 감마)`
+          : `${brand} 염산 알파 5mg + 말레산 베타 12.5mg + 시트르산 감마 2.5mg`;
+      expect(classifyDrugMatch(ref, swappedDose), `${r.kind} swappedDose`).toBe('conflict');
+    }
+  });
+
+  test('반대 대조: 다른 제품명(X/Y), 무라벨 역순, 농도 vs 단일, 반복 성분, 다른 제형, 2차수, 축약명 복수 후보는 결합하지 않는다', async () => {
+    // 1. 동일 조성 다른 제품명(X vs Y)
+    expect(classifyDrugMatch('제품엑스 (성분가) 8mg + (성분나) 4mg', '제품와이 (성분나) 4mg + (성분가) 8mg')).toBe('conflict');
+    expect(classifyDrugMatch('제품엑스 성분가 8mg + 성분나 4mg', '제품와이 성분나 4mg + 성분가 8mg')).toBe('conflict');
+    // 2. 무라벨 함량열 역순 및 농도 vs 단일
+    expect(classifyDrugMatch('제품엑스 8mg/4mg', '제품엑스 4mg/8mg')).toBe('conflict');
+    expect(classifyDrugMatch('제품엑스 10mg/ml', '제품엑스 10mg')).toBe('conflict');
+    // 3. 같은 성분 반복 횟수 보존
+    const dupA = '제품엑스 (성분가) 8mg + (성분가) 8mg + (성분나) 4mg';
+    const dupAReordered = '제품엑스 (성분나) 4mg + (성분가) 8mg + (성분가) 8mg';
+    const dupTwo = '제품엑스 (성분가) 8mg + (성분나) 4mg';
+    const dupB = '제품엑스 (성분나) 4mg + (성분나) 4mg + (성분가) 8mg';
+    expect(classifyDrugMatch(dupA, dupAReordered)).toBe('exact');
+    expect(classifyDrugMatch(dupA, dupTwo)).toBe('conflict');
+    expect(classifyDrugMatch(dupA, dupB)).toBe('conflict');
+    // 4. 다른 제형 보존
+    expect(classifyDrugMatch('제품엑스 (성분가) 8mg 서방정 + (성분나) 4mg', '제품엑스 (성분나) 4mg + (성분가) 8mg 정')).toBe('conflict');
+    expect(classifyDrugMatch('제품엑스 (성분가) 8mg + (성분나) 4mg 서방정', '제품엑스 (성분가) 8mg + (성분나) 4mg')).toBe('conflict');
+    // 5. 한 축약명에 후보 두 개(X/Y) — 잘못된 잠금 이전 0건
+    const x = '제품엑스 (성분가) 8mg + (성분나) 4mg';
+    const y = '제품와이 (성분가) 8mg + (성분나) 4mg';
+    const prevXY = makePriorFor(x, [x, y]);
+    const replaced = replaceAiPairEvals([{
+      drug: '(성분가) 8mg + (성분나) 4mg',
+      term: TERM_RASH,
+      source: 'ai',
+      who: UNLIKELY,
+      kor: '미평가',
+      naranjo: '미평가',
+      ctcae: '미평가',
+      sae: '비중대',
+      outcome: '',
+    }], prevXY.evalSummary.pairEvals, [x, y]);
+    expect(has8mgLock(replaced.find((p) => p.drug === x))).toBe(true);
+    expect(has8mgLock(replaced.find((p) => p.drug === y))).toBe(false);
+    // 6. 동일 약 두 차수(서로 다른 투여일) — 하나로 오인하지 않음
+    const twoEp: AdrCase = {
+      ...makeWorking(),
+      adrRows: [adrRow(TERM_RASH)],
+      suspectRows: [
+        suspectRow(x, { startDate: '2026-01-01', action: '용량변경없음' }),
+        suspectRow(x, { startDate: '2026-02-01', action: '투여중지' }),
+      ],
+    };
+    const twoBuilt = await buildPairEvalsForCase(twoEp, 'clinical', prevXY.evalSummary.pairEvals);
+    expect(twoBuilt).toHaveLength(1);
+    expect(has8mgLock(twoBuilt[0])).toBe(true);
+  });
 });
