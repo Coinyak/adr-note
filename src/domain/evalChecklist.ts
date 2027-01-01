@@ -47,35 +47,14 @@ const WHO_KEY_TO_OPTION: Record<string, string> = {
   Unassessable: 'Unassessable (평가불가)',
 };
 
-export interface ScoreItemSpec {
-  label: string;
-  okScore: number;
-  noScore: number;
-}
-
-export const KOR_SCORE_SPEC: ScoreItemSpec[] = [
-  { label: '1. 시간적 선후관계', okScore: 3, noScore: -3 },
-  { label: '2. 감량 또는 중단', okScore: 3, noScore: -2 },
-  { label: '3. 이상사례 과거력', okScore: 1, noScore: -1 },
-  { label: '4. 병용약물', okScore: 2, noScore: -3 },
-  { label: '5. 비약물요인', okScore: 1, noScore: -1 },
-  { label: '6. 약물에 대해 알려진 정보', okScore: 3, noScore: 0 },
-  { label: '7. 재투약', okScore: 3, noScore: -2 },
-  { label: '8. 특이적인 검사', okScore: 3, noScore: -1 },
-];
-
-export const NARANJO_SCORE_SPEC: ScoreItemSpec[] = [
-  { label: '1. 기존 보고 여부', okScore: 1, noScore: 0 },
-  { label: '2. 의심약 투여 후 발생', okScore: 2, noScore: -1 },
-  { label: '3. 중단/길항제 후 호전', okScore: 1, noScore: 0 },
-  { label: '4. 재투여 시 재발', okScore: 2, noScore: -1 },
-  { label: '5. 대체 원인 존재 여부', okScore: 2, noScore: -1 },
-  { label: '6. 위약 투여 시 재발', okScore: 1, noScore: -1 },
-  { label: '7. 혈중 독성 농도', okScore: 1, noScore: 0 },
-  { label: '8. 용량/속도 반응', okScore: 1, noScore: 0 },
-  { label: '9. 과거 유사 반응', okScore: 1, noScore: 0 },
-  { label: '10. 객관적 증거', okScore: 1, noScore: 0 },
-];
+import {
+  KOR_SCORE_SPEC,
+  NARANJO_SCORE_SPEC,
+  mapChecklistItemsBySlot,
+  resolveChecklistSlot,
+  type ScoreItemSpec,
+} from './scaleTotal';
+export { KOR_SCORE_SPEC, NARANJO_SCORE_SPEC, type ScoreItemSpec };
 
 export function formatWhoLabelFromKey(key: string): string {
   return WHO_KEY_TO_OPTION[key] || '미평가';
@@ -92,6 +71,42 @@ export function cycleCheckState(state: EvalCheckState): EvalCheckState {
   return 'ok';
 }
 
+/** 공식 8/10 문항을 모두 미응답·빈 메모 상태로 생성한다. */
+export function buildUnansweredChecklistItems(kind: 'kor' | 'naranjo'): CausalityChecklistItem[] {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  return specs.map((sp) => ({
+    label: sp.label,
+    state: 'na',
+    score: 0,
+    note: '',
+    locked: false,
+    unanswered: true,
+    okScore: sp.okScore,
+    noScore: sp.noScore,
+  }));
+}
+
+/** 저장된 부분 문항 배열을 공식 8/10 문항 순서로 채워 빈 슬롯을 미응답 행으로 보전한다(표시 전용). */
+export function ensureAllChecklistSlots(
+  items: readonly CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+): CausalityChecklistItem[] {
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  const bySlot = mapChecklistItemsBySlot(items, kind);
+  return specs.map((sp, idx) => (
+    bySlot.get(idx + 1) ?? {
+      label: sp.label,
+      state: 'na',
+      score: 0,
+      note: '',
+      locked: false,
+      unanswered: true,
+      okScore: sp.okScore,
+      noScore: sp.noScore,
+    }
+  ));
+}
+
 function normalizeState(raw?: string): EvalCheckState {
   if (raw === 'ok' || raw === 'no' || raw === 'na') return raw;
   return 'na';
@@ -103,37 +118,47 @@ export function enrichChecklistItems(
 ): CausalityChecklistItem[] {
   const specList = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
   return items.map((item, idx) => {
-    const prefix = item.label.split('.')[0]?.trim();
-    const matchedSpec =
-      specList.find((sp) => sp.label === item.label || (prefix && sp.label.startsWith(`${prefix}.`))) ||
-      specList[idx];
+    const slot = resolveChecklistSlot(item.label, kind);
+    const matchedSpec = (slot !== null ? specList[slot - 1] : undefined) || specList[idx];
     return {
       label: item.label || matchedSpec?.label || `항목 ${idx + 1}`,
       state: normalizeState(item.state),
       score: typeof item.score === 'number' ? item.score : 0,
       note: item.note || '',
       locked: Boolean(item.locked),
+      ...(item.unanswered ? { unanswered: true } : {}),
       okScore: item.okScore ?? matchedSpec?.okScore ?? 1,
       noScore: item.noScore ?? matchedSpec?.noScore ?? 0,
     };
   });
 }
 
-/** 새로 계산한 문항에 이전의 잠금 문항(점수·메모·상태)을 덮어씌운다. */
+/** 새로 계산한 문항에 이전의 잠금 문항(점수·메모·상태)을 덮어씌우고, 미매칭 잠금 문항도 버리지 않는다. */
 export function mergeLockedChecklistItems(
   generated: CausalityChecklistItem[],
-  previous?: CausalityChecklistItem[]
+  previous?: CausalityChecklistItem[],
+  kind?: 'kor' | 'naranjo',
 ): CausalityChecklistItem[] {
   if (!previous?.length) return generated;
-  return generated.map((item) => {
-    const prefix = item.label.split('.')[0]?.trim();
-    const locked = previous.find(
-      (old) =>
-        old.locked &&
-        (old.label === item.label || (prefix ? old.label.startsWith(`${prefix}.`) : false)),
-    );
-    return locked ? { ...item, ...locked, locked: true } : item;
+  const detectedKind = kind ?? (generated.length === NARANJO_SCORE_SPEC.length ? 'naranjo' : 'kor');
+  const prevLocked = previous.filter((old) => old.locked);
+  if (!prevLocked.length) return generated;
+  const matchedLocked = new Set<CausalityChecklistItem>();
+  const merged = generated.map((item) => {
+    const itemSlot = resolveChecklistSlot(item.label, detectedKind);
+    const locked = prevLocked.find((old) => {
+      if (old.label === item.label) return true;
+      const oldSlot = resolveChecklistSlot(old.label, detectedKind);
+      return itemSlot !== null && oldSlot === itemSlot;
+    });
+    if (!locked) return item;
+    matchedLocked.add(locked);
+    const { unanswered: _baseUnanswered, ...baseRest } = item;
+    const { unanswered: lockedUnanswered, ...lockedRest } = locked;
+    return { ...baseRest, ...lockedRest, locked: true, ...(lockedUnanswered ? { unanswered: true } : {}) };
   });
+  const unmatched = prevLocked.filter((old) => !matchedLocked.has(old));
+  return unmatched.length ? [...merged, ...unmatched] : merged;
 }
 
 export function buildDefaultKorItems(
@@ -174,10 +199,16 @@ export function buildDefaultKorItems(
       : temporalOk === false
         ? make(0, 'no', -3, '투약 전 발현 등 선후관계 모순 (-3)')
         : make(0, 'na', 0, '선후관계 정보 없음 (0)');
+  const isDoseReductionOnly = facts.discontinuationImproved !== true && facts.doseDependent === true;
+  const dechActionLabel = isDoseReductionOnly
+    ? '용량감소'
+    : facts.discontinuationImproved === true || facts.discontinuationImproved === undefined
+      ? (ctx.firstAction || '투여중지')
+      : '감량·중단';
   const d = ctx.noDechallenge
     ? make(1, 'na', 0, `${ctx.noDechallenge} (0)`)
     : facts.dechallengeImproved === true
-      ? make(1, 'ok', 3, `${ctx.firstAction || '감량·중단'} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
+      ? make(1, 'ok', 3, `${dechActionLabel} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
       : facts.dechallengeImproved === false
         ? make(1, 'no', -2, '감량/중단과 무관한 경과 (-2)')
         : make(1, 'na', 0, `${ctx.firstAction || '감량·중단'} 미시행 또는 중단 후 경과 불명확 (0)`);
@@ -269,8 +300,11 @@ export function buildDefaultNaranjoItems(
     : temporalOk === false
       ? make(1, 'no', -1, '투여 전 발생 (-1)')
       : make(1, 'na', 0, '모름 (0)');
-  const q3 = !ctx.noDechallenge && facts.dechallengeImproved === true
-    ? make(2, 'ok', 1, `${ctx.firstAction || '중단'} 후 호전 (+1)`)
+  const naranjoDechallenge = facts.discontinuationImproved !== undefined
+    ? facts.discontinuationImproved
+    : facts.dechallengeImproved;
+  const q3 = !ctx.noDechallenge && naranjoDechallenge === true
+    ? make(2, 'ok', 1, `${ctx.firstAction === '용량감소' ? '중단/길항제' : ctx.firstAction || '중단'} 후 호전 (+1)`)
     : make(2, 'na', 0, `${ctx.noDechallenge || '중단/길항제 투여 후 호전 미확인'} (0)`);
   const q4 =
     facts.rechallengeRecurred === true

@@ -3,14 +3,17 @@ import { isDirectEntryOption } from '../utils/clarificationOptions';
 import { applyClarificationPreview } from './clarificationApply';
 export { deriveDateGapQuestions } from '../utils/dateGaps';
 
-const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+const preserveText = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim();
+const foldSearch = (s?: string) => preserveText(s).toLowerCase();
+// Compare only sentence-ending punctuation as cosmetic; retain clinical punctuation inside sentences.
+const cosmeticEnd = (s?: string) => preserveText(s).replace(/[.!?。]+$/g, '').trim();
 const drug = (q: EditQuestionItem) => q.targetDrug;
 const adr = (q: EditQuestionItem) => q.targetAdr;
 const evidence = (q: EditQuestionItem) => q.evidenceQuote;
 /** Small deterministic digest; never stores source text. */
 export function clarificationCoverageFingerprint(text: string): string {
   let a = 2166136261, b = 0x9e3779b9;
-  for (const ch of clean(text)) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822519); }
+  for (const ch of preserveText(text)) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822519); }
   return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
 const STATUS_PRIORITY: Record<NonNullable<EditQuestionItem['status']>, number> = {
@@ -23,23 +26,54 @@ const STATUS_PRIORITY: Record<NonNullable<EditQuestionItem['status']>, number> =
 };
 
 function identity(q: EditQuestionItem): string {
-  if (q.key && q.key.trim()) return clarificationCoverageFingerprint(`key\u0000${clean(q.key)}`);
-  const slot = clean(q.slot);
+  if (q.key && q.key.trim()) return clarificationCoverageFingerprint(`key\u0000${preserveText(q.key)}`);
+  const slot = foldSearch(q.slot);
   if (slot === 'attribution') {
     const candidateValues = Array.from(
-      new Set((q.options || []).filter((opt) => !isDirectEntryOption(opt)).map((opt) => clean(opt.value)).filter(Boolean)),
+      new Set((q.options || []).filter((opt) => !isDirectEntryOption(opt)).map((opt) => preserveText(opt.value)).filter(Boolean)),
     ).sort();
-    const anchor = candidateValues.length > 0 ? candidateValues.join('|') : clean(drug(q));
+    const anchor = candidateValues.length > 0 ? candidateValues.join('|') : preserveText(drug(q));
     if (anchor || adr(q)) {
-      const targetScope = clean(adr(q)) || (candidateValues.length > 0 ? clean(q.question) : '');
+      const targetScope = cosmeticEnd(adr(q)) || (candidateValues.length > 0 ? cosmeticEnd(q.question) : '');
       return clarificationCoverageFingerprint(['attribution', anchor, targetScope].join('\u0000'));
     }
   }
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
-  return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
+  return clarificationCoverageFingerprint(
+    scoped
+      ? [foldSearch(q.slot), preserveText(drug(q)), preserveText(adr(q)), cosmeticEnd(evidence(q)), cosmeticEnd(q.purpose || q.question)].join('\u0000')
+      : [cosmeticEnd(q.question), cosmeticEnd(evidence(q))].join('\u0000'),
+  );
 }
+
+function canInheritClarificationAnswer(previous: EditQuestionItem, incoming: EditQuestionItem): boolean {
+  if (previous.status === 'open' || previous.status === 'reopened') return true;
+  if (preserveText(previous.targetDrug) !== preserveText(incoming.targetDrug)) return false;
+  if (preserveText(previous.targetAdr) !== preserveText(incoming.targetAdr)) return false;
+  const keyed = Boolean(previous.key?.trim() && incoming.key?.trim());
+  const isAttribution = foldSearch(previous.slot) === 'attribution' && foldSearch(incoming.slot) === 'attribution';
+  if (!keyed && !isAttribution) {
+    if (cosmeticEnd(previous.question) !== cosmeticEnd(incoming.question)) return false;
+    if (cosmeticEnd(previous.evidenceQuote) !== cosmeticEnd(incoming.evidenceQuote)) return false;
+  }
+  if (previous.status === 'answered' && incoming.options.length > 0) {
+    if (previous.selectedOptions?.length) {
+      if (!previous.selectedOptions.every((val) => incoming.options.some((opt) => opt.value === val))) return false;
+    } else if (previous.selectedOption && previous.options.some((opt) => opt.value === previous.selectedOption)) {
+      const nextOpt = incoming.options.find((opt) => opt.value === previous.selectedOption);
+      if (!nextOpt) return false;
+      if (previous.answerValue && nextOpt.structuredValue) {
+        if (nextOpt.structuredValue.kind !== previous.answerValue.kind || nextOpt.structuredValue.value !== previous.answerValue.value) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
-  const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
+  const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => cosmeticEnd(q.question) === cosmeticEnd(s))).map(question => ({ id: '', question, options: [] }))];
   const out: EditQuestionItem[] = [];
   const semanticIndex = new Map<string, number>();
   for (const raw of all) {
@@ -60,8 +94,13 @@ export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], 
         ? { resolved: false, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined }
         : {}),
     };
-    const dedupeKey = raw.key?.trim() || clean(raw.slot) === 'attribution' ? id : '';
+    const dedupeKey = raw.key?.trim() || foldSearch(raw.slot) === 'attribution' ? id : '';
     if (!dedupeKey) {
+      if (out.some(item => item.id === id)) {
+        normalized.id = id + '_' + clarificationCoverageFingerprint(JSON.stringify([
+          drug(raw), adr(raw), cleanedOptions.map(o => [o.value, o.structuredValue]),
+        ]));
+      }
       out.push(normalized);
       continue;
     }
@@ -88,11 +127,41 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);
   const merged = [...old];
   for (const q of fresh) {
-    const index = merged.findIndex(p => identity(p) === identity(q));
+    const matches = (p: EditQuestionItem) => identity(p) === identity(q);
+    const compatible = merged.findIndex(p => matches(p) && canInheritClarificationAnswer(p, q));
+    const index = compatible < 0 ? merged.findIndex(matches) : compatible;
     if (index < 0) merged.push(q);
-    else { const p = merged[index]; const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })); const selected = p.options.find(o => o.value === p.selectedOption); if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview }); for (const value of p.selectedOptions || []) { const saved = p.options.find(o => o.value === value); if (saved && !options.some(o => o.value === value)) options.push({ ...saved, preview: saved.preview }); } merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, selectedOptions: p.selectedOptions, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options }; }
+    else {
+      const p = merged[index];
+      if (!canInheritClarificationAnswer(p, q)) {
+        if (q.key?.trim()) {
+          merged[index] = {
+            ...q,
+            id: p.id,
+            status: 'open',
+            resolved: false,
+            selectedOption: undefined,
+            selectedOptions: undefined,
+            answerValue: undefined,
+            answerSource: undefined,
+            supplementalQuote: undefined,
+          };
+        } else {
+          merged.push({ ...q, status: 'open', resolved: false });
+        }
+        continue;
+      }
+      const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview }));
+      const selected = p.options.find(o => o.value === p.selectedOption);
+      if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview });
+      for (const value of p.selectedOptions || []) {
+        const saved = p.options.find(o => o.value === value);
+        if (saved && !options.some(o => o.value === value)) options.push({ ...saved, preview: saved.preview });
+      }
+      merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, selectedOptions: p.selectedOptions, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options };
+    }
   }
-  return merged;
+  return normalizeClarificationQuestions(merged);
 }
 /** Merge derived date questions and drop stale unresolved ones for rows that no longer need them. */
 export function mergeDerivedClarifications(previous: EditQuestionItem[], incoming: EditQuestionItem[], currentDerived: EditQuestionItem[], opts?: { keepReopened?: boolean; addDerived?: boolean }): EditQuestionItem[] {
@@ -137,50 +206,55 @@ export function clarificationQueue(items: EditQuestionItem[], previousIds: strin
   const active = ordered.find(q => q.id === pinnedId && ids.includes(q.id)) || ordered.find(isOpenQuestion);
   return { ids, active, progress: active ? { current: ids.indexOf(active.id) + 1, total: ids.length } : undefined };
 }
-const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/(?<=[.!?。])\s+|[\r\n]+/).map(clean).filter(Boolean);
+const sentences = (text: string) => text.split(/(?<=[.!?。])\s+|[\r\n]+/).map(preserveText).filter(Boolean);
 export function reconcileClarificationsForDocumentChange(items: EditQuestionItem[], before: string, after: string): { questions: EditQuestionItem[]; staleFacts: boolean; staleEvaluation: boolean; needsReview: boolean } {
-  if (clean(before) === clean(after)) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
+  if (preserveText(before) === preserveText(after)) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
   const old = sentences(before), current = sentences(after);
-  // Compare only sentence-ending punctuation as cosmetic; retain clinical punctuation inside sentences.
-  const cosmetic = (s: string) => clean(s).replace(/[.!?。]+$/g, '').trim();
-  const oldKeys = new Set(old.map(cosmetic));
-  const currentKeys = new Set(current.map(cosmetic));
+  const oldKeys = new Set(old.map(cosmeticEnd));
+  const currentKeys = new Set(current.map(cosmeticEnd));
   const changed = [
-    ...old.filter((s) => !currentKeys.has(cosmetic(s))),
-    ...current.filter((s) => !oldKeys.has(cosmetic(s))),
+    ...old.filter((s) => !currentKeys.has(cosmeticEnd(s))),
+    ...current.filter((s) => !oldKeys.has(cosmeticEnd(s))),
   ];
   if (!changed.length) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
   const changedKeys = new Set(changed);
-  const added = current.filter((s) => !oldKeys.has(cosmetic(s)));
+  const added = current.filter((s) => !oldKeys.has(cosmeticEnd(s)));
   const datePattern = /\d{1,4}\s*[-./년월일]|\d+\s*(?:일|주|개월|년)\s*(?:전|뒤|후|째)/;
   let needsReview = false, affected = false;
   const questions = items.map(q => {
-    const quote = clean(evidence(q)), d = clean(drug(q)), a = clean(adr(q));
-    const entities = changed.filter(s => (d && s.includes(d)) || (a && s.includes(a)));
-    const slot = clean(q.slot);
+    const quoteRaw = preserveText(evidence(q)), quoteEnd = cosmeticEnd(evidence(q)), d = foldSearch(drug(q)), a = foldSearch(adr(q));
+    const entities = changed.filter(s => {
+      const folded = foldSearch(s);
+      return (d && folded.includes(d)) || (a && folded.includes(a));
+    });
+    const slot = foldSearch(q.slot);
     const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, onset: /발현|발생|시작|onset/i, record_gap: /기록|누락|미상|불명|확인|종료|회복/i, sae: /중대|사망|치명|sae/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
     const marker = markers[slot];
     const adjacent = [old, current].some(sequence => sequence.some((s, index) => {
       if (!changedKeys.has(s) || !marker?.test(s) || index === 0) return false;
       const preceding = sequence[index - 1];
+      const precedingFold = foldSearch(preceding);
       const matching = items.filter(item => {
-        const itemDrug = clean(drug(item)), itemAdr = clean(adr(item)), itemQuote = clean(evidence(item));
-        return (itemQuote && cosmetic(preceding).includes(cosmetic(itemQuote))) || (itemDrug && preceding.includes(itemDrug)) || (itemAdr && preceding.includes(itemAdr));
+        const itemDrug = foldSearch(drug(item)), itemAdr = foldSearch(adr(item)), itemQuote = cosmeticEnd(evidence(item));
+        return (itemQuote && cosmeticEnd(preceding).includes(itemQuote)) || (itemDrug && precedingFold.includes(itemDrug)) || (itemAdr && precedingFold.includes(itemAdr));
       });
       if (matching.length > 1 && matching.includes(q)) needsReview = true;
       return matching.includes(q);
     }));
     const related = entities.some(s => !marker || marker.test(s)) || adjacent;
     if (entities.length && marker && !related) needsReview = true;
-    const dateRelated = !!q.dateField && added.some(s => datePattern.test(s) && ((d && s.includes(d)) || (a && s.includes(a))));
+    const dateRelated = !!q.dateField && added.some(s => {
+      const folded = foldSearch(s);
+      return datePattern.test(s) && ((d && folded.includes(d)) || (a && folded.includes(a)));
+    });
     if (dateRelated) needsReview = true;
-    const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote) && !current.some(s => cosmetic(s).includes(cosmetic(quote)));
+    const quoteLost = !!quoteRaw && preserveText(before).includes(quoteRaw) && !preserveText(after).includes(quoteRaw) && !current.some(s => cosmeticEnd(s).includes(quoteEnd));
     if (related || quoteLost || dateRelated) {
       affected = true;
       if (quoteLost || (!d && !a)) needsReview = true;
       return { ...q, status: 'reopened' as const, resolved: false };
     }
-    if (!d && !a && !quote) needsReview = true;
+    if (!d && !a && !quoteRaw) needsReview = true;
     return q;
   });
   return { questions, staleFacts: affected || needsReview, staleEvaluation: affected || needsReview, needsReview };

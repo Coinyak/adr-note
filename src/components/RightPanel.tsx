@@ -27,6 +27,7 @@ import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
 import { ConfirmProposalCard } from './rightpanel/ConfirmProposalCard';
 import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
+import { resolveDisplayedScaleSummary } from '../workspace/whoChoice';
 import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
 import { ProofreadTabPanel } from './rightpanel/ProofreadTabPanel';
 import { KaersTabPanel } from './rightpanel/KaersTabPanel';
@@ -94,7 +95,7 @@ interface RightPanelProps {
   reportScopedRules?: readonly string[];
   writingSettings?: import('../types/adr').WritingSettings;
   reviewVerification?: ReviewVerificationSummary | null;
-  onApplyReviewCausalityFix?: (caseId: string) => void;
+  onApplyReviewCausalityFix?: (caseId: string, displayed: ReviewVerificationSummary['causalityConflicts']) => void;
   onOpenSpan?: (spanId: string) => void;
   onRestoreCheckpoint?: (checkpointId: string) => void;
   rightTab?: RightPanelTab;
@@ -358,13 +359,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <span className="eval-row-name">
                     한국형 v2.0 체크
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.kor}</span>
+                  <span className="eval-row-val">{resolveDisplayedScaleSummary(curCase, 'kor')}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
                   <span className="eval-row-name">
                     나란조 (Naranjo)
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
+                  <span className="eval-row-val">{resolveDisplayedScaleSummary(curCase, 'naranjo')}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">

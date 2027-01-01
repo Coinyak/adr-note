@@ -1,9 +1,4 @@
 import React from 'react';
-import {
-  CTCAE_MEDDRA_VERSION,
-  CTCAE_VERSION,
-  extractCtcaeGradeNumber,
-} from '../../constants/ctcaeGuideline';
 import { WHO_OFFICIAL_CATS } from '../../constants/kaers';
 import type { AdrCase, EvalCheckState, EvalTab } from '../../types/adr';
 import {
@@ -12,32 +7,58 @@ import {
   buildDefaultWhoChecks,
   cycleCheckState,
   extractWhoKey,
-  formatKorSummary,
-  formatNaranjoSummary,
   formatWhoLabelFromKey,
-  getCaseKorItems,
-  getCaseNaranjoItems,
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
 } from '../../domain/evalChecklist';
-import { CtcaeGuidelinePanel } from '../CtcaeGuidelinePanel';
+import type { ChecklistAnswerConflict } from '../../domain/clinicalFactAuthority';
+import {
+  checklistSlot,
+  findUniqueEditablePair,
+  resolveChecklistPresentation,
+  type ChecklistEditTarget,
+  type ChecklistItemEditMeta,
+  type ChecklistScale,
+} from '../../workspace/whoChoice';
+import { EvaluationChecklistTab } from './EvaluationChecklistTab';
+import { EvaluationCtcaeTab } from './EvaluationCtcaeTab';
 import { WrittenTableFacts } from './WrittenTableFacts';
 
 interface EvaluationModalProps {
   curCase: AdrCase;
   evalTab: EvalTab;
   setEvalTab: (tab: EvalTab) => void;
-  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
-  onToast: (msg: string) => void;
+  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean, meta?: ChecklistItemEditMeta) => void;
+  onToast?: (msg: string) => void;
   onClose: () => void;
 }
 
 export const EvaluationModal: React.FC<EvaluationModalProps> = ({
-  curCase, evalTab, setEvalTab, onUpdateEvalSummary, onToast, onClose,
+  curCase, evalTab, setEvalTab, onUpdateEvalSummary, onClose,
 }) => {
-const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
-        const korItems = getCaseKorItems(curCase);
-        const naranjoItems = getCaseNaranjoItems(curCase);
+const [targetOverrides, setTargetOverrides] = React.useState<
+          Partial<Record<ChecklistScale, { caseId: string; target: ChecklistEditTarget }>>
+        >({});
+        const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase);
+        const activeOverride = (scale: ChecklistScale): ChecklistEditTarget | undefined => {
+          const saved = targetOverrides[scale];
+          if (!saved || saved.caseId !== curCase.id) return undefined;
+          return saved.target;
+        };
+        const selected = evalTab === 'kor' || evalTab === 'naranjo' ? activeOverride(evalTab) : undefined;
+        const targetMissing = selected?.kind === 'pair' &&
+          !findUniqueEditablePair(curCase.evalSummary.pairEvals, selected.pairKey);
+        const pinTarget = (scale: ChecklistScale, target: ChecklistEditTarget) => {
+          setTargetOverrides((prev) => ({
+            ...prev,
+            [scale]: { caseId: curCase.id, target },
+          }));
+        };
+        const korPresentation = resolveChecklistPresentation(curCase, 'kor', activeOverride('kor'));
+        const naranjoPresentation = resolveChecklistPresentation(curCase, 'naranjo', activeOverride('naranjo'));
+        const targetScopeKeyOf = (target: ChecklistEditTarget) => (
+          target.kind === 'pair' ? `${curCase.id}:pair:${target.pairKey}` : `${curCase.id}:case`
+        );
         const ctcaeGrades = curCase.evalSummary.ctcaeGrades || buildDefaultCtcaeGrades(curCase);
         const saeItems = curCase.evalSummary.saeItems || buildDefaultSaeItems(curCase);
         const matchedWhoKey = extractWhoKey(curCase.evalSummary.who);
@@ -86,10 +107,12 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
           onUpdateEvalSummary?.({ whoChecks: cloned }, true);
         };
 
-        const toggleScoreItem = (kind: 'kor' | 'naranjo', idx: number) => {
-          const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
-          const target = list[idx];
-          if (!target) return;
+        const toggleScoreItem = (kind: ChecklistScale, idx: number) => {
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const target = presentation.items[idx];
+          const slot = target ? checklistSlot(target.label, kind) : null;
+          if (!target || slot === null) return;
+          pinTarget(kind, presentation.target);
           const nextState = cycleCheckState(target.state);
           const nextScore =
             nextState === 'ok'
@@ -97,53 +120,51 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
               : nextState === 'no'
                 ? (target.noScore ?? 0)
                 : 0;
-          list[idx] = { ...target, state: nextState, score: nextScore, locked: true };
-          if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list, kor: formatKorSummary(list) });
-          } else {
-            onUpdateEvalSummary?.({ naranjoItems: list, naranjo: formatNaranjoSummary(list) });
-          }
-        };
-
-        const updateScoreNote = (kind: 'kor' | 'naranjo', idx: number, note: string) => {
-          const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
-          if (!list[idx]) return;
-          list[idx] = { ...list[idx], note, locked: true };
-          if (kind === 'kor') {
-            onUpdateEvalSummary?.({ korItems: list }, true);
-          } else {
-            onUpdateEvalSummary?.({ naranjoItems: list }, true);
-          }
-        };
-
-        const toggleCtcaeGrade = (idx: number) => {
-          const nextGrades = ctcaeGrades.map((g, i) => ({
-            ...g,
-            state: (i === idx ? 'ok' : 'no') as EvalCheckState,
-          }));
-          const picked = nextGrades[idx];
-          const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
-          const hasSae = saeItems.some((s) => s.state === 'ok');
-          onUpdateEvalSummary?.({
-            ctcaeGrades: nextGrades,
-            ctcae: `CTCAE G${picked.grade} · ${hasSae ? '중대성(SAE) 검토' : '비중대'}`,
-            ctcaeSource: 'manual',
-            ...(prevGrade !== picked.grade ? { ctcaeReason: undefined } : {}),
+          onUpdateEvalSummary?.({}, false, {
+            caseId: curCase.id,
+            target: presentation.target,
+            editedSlots: [slot],
+            action: { kind: 'badge', scale: kind, slot, state: nextState, score: nextScore },
           });
         };
 
-        const toggleSaeItem = (idx: number) => {
-          const nextSae = saeItems.map((s, i) =>
-            i === idx ? { ...s, state: (s.state === 'ok' ? 'no' : 'ok') as EvalCheckState } : s
-          );
-          const activeGrade = ctcaeGrades.find((g) => g.state === 'ok')?.grade || 3;
-          const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
-          const hasSae = nextSae.some((s) => s.state === 'ok');
-          onUpdateEvalSummary?.({
-            saeItems: nextSae,
-            ctcae: `CTCAE G${activeGrade} · ${hasSae ? '중대성(SAE) 검토' : '비중대'}`,
-            ctcaeSource: 'manual',
-            ...(prevGrade !== activeGrade ? { ctcaeReason: undefined } : {}),
+        const updateScoreNote = (kind: ChecklistScale, idx: number, note: string) => {
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const target = presentation.items[idx];
+          const slot = target ? checklistSlot(target.label, kind) : null;
+          if (!target || slot === null) return;
+          pinTarget(kind, presentation.target);
+          onUpdateEvalSummary?.({}, true, {
+            caseId: curCase.id,
+            target: presentation.target,
+            editedSlots: [slot],
+            action: { kind: 'note', scale: kind, slot, note },
+          });
+        };
+
+        const resolveAnswerConflict = (
+          kind: ChecklistScale,
+          slot: number,
+          mode: 'apply_answer' | 'keep_independent',
+          conflict: ChecklistAnswerConflict,
+        ) => {
+          const presentation = kind === 'kor' ? korPresentation : naranjoPresentation;
+          const currentItem = presentation.items.find((item) => checklistSlot(item.label, kind) === slot);
+          pinTarget(kind, presentation.target);
+          const state = mode === 'apply_answer'
+            ? conflict.correctionState
+            : (conflict.keepState ?? currentItem?.state ?? 'na');
+          const score = mode === 'apply_answer'
+            ? conflict.correctionScore
+            : (conflict.keepScore ?? currentItem?.score ?? 0);
+          const note = mode === 'apply_answer'
+            ? conflict.correctionNote
+            : (conflict.keepNote ?? currentItem?.note ?? '');
+          onUpdateEvalSummary?.({}, false, {
+            caseId: curCase.id,
+            target: presentation.target,
+            editedSlots: [slot],
+            action: { kind: 'answer_conflict', scale: kind, slot, state, score, note },
           });
         };
 
@@ -194,23 +215,76 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 <span>
                   각 <b style={{ color: 'var(--green)' }}>✓</b>/<b style={{ color: 'var(--red)' }}>✕</b>/<b>—</b> 배지를 눌러 직접 수정하고, 근거 문장도 바로 고칠 수 있습니다.
                 </span>
-                <button
-                  type="button"
-                  className="btn-xs"
-                  onClick={() => {
-                    onUpdateEvalSummary?.({
-                      whoLockedFor: undefined,
-                      whoChecks: undefined,
-                      korItems: undefined,
-                      naranjoItems: undefined,
-                      ctcaeGrades: undefined,
-                      saeItems: undefined,
-                    });
-                    onToast('체크리스트를 기본 판정 상태로 복원했습니다.');
-                  }}
-                >
-                  ↺ 초기 판정 복원
-                </button>
+                {(() => {
+                  if (targetMissing) return null;
+                  const resetConfig = evalTab === 'who'
+                    ? {
+                      label: '↺ WHO-UMC 복원',
+                      ariaLabel: 'WHO-UMC 초기 판정 복원',
+                      onClick: () => onUpdateEvalSummary?.(
+                        { whoLockedFor: undefined, whoChecks: undefined },
+                        false,
+                        { caseId: curCase.id, toastMessage: 'WHO-UMC 판정을 초기 상태로 복원했습니다.' },
+                      ),
+                    }
+                    : evalTab === 'kor'
+                      ? {
+                        label: '↺ 한국형 복원',
+                        ariaLabel: '한국형 초기 판정 복원',
+                        onClick: () => {
+                          pinTarget('kor', korPresentation.target);
+                          onUpdateEvalSummary?.(
+                            {},
+                            false,
+                            {
+                              caseId: curCase.id,
+                              target: korPresentation.target,
+                              resetScale: 'kor',
+                              action: { kind: 'reset', scale: 'kor' },
+                              toastMessage: `${korPresentation.targetLabel} 한국형 v2.0 판정을 복원했습니다.`,
+                            },
+                          );
+                        },
+                      }
+                      : evalTab === 'naranjo'
+                        ? {
+                          label: '↺ 나란조 복원',
+                          ariaLabel: '나란조 초기 판정 복원',
+                          onClick: () => {
+                            pinTarget('naranjo', naranjoPresentation.target);
+                            onUpdateEvalSummary?.(
+                              {},
+                              false,
+                              {
+                                caseId: curCase.id,
+                                target: naranjoPresentation.target,
+                                resetScale: 'naranjo',
+                                action: { kind: 'reset', scale: 'naranjo' },
+                                toastMessage: `${naranjoPresentation.targetLabel} 나란조 판정을 복원했습니다.`,
+                              },
+                            );
+                          },
+                        }
+                        : {
+                          label: '↺ CTCAE · SAE 복원',
+                          ariaLabel: 'CTCAE · SAE 초기 판정 복원',
+                          onClick: () => onUpdateEvalSummary?.(
+                            { ctcaeGrades: undefined, saeItems: undefined },
+                            false,
+                            { caseId: curCase.id, toastMessage: 'CTCAE · SAE 체크리스트를 초기 상태로 복원했습니다.' },
+                          ),
+                        };
+                  return (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      aria-label={resetConfig.ariaLabel}
+                      onClick={resetConfig.onClick}
+                    >
+                      {resetConfig.label}
+                    </button>
+                  );
+                })()}
               </div>
 
               {evalTab === 'who' && (
@@ -317,177 +391,38 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
               )}
 
               {(evalTab === 'kor' || evalTab === 'naranjo') && (() => {
-                const isKor = evalTab === 'kor';
-                const items = isKor ? korItems : naranjoItems;
-                const summary = isKor ? curCase.evalSummary.kor : curCase.evalSummary.naranjo;
-                const guide = isKor
-                  ? '한국형 v2.0 기준: 확실함 ≥12 · 상당히 확실함 6~11 · 가능함 2~5'
-                  : 'Naranjo 기준: Definite ≥9 · Probable 5~8 · Possible 1~4';
+                if (targetMissing) return <p>편집 대상이 표에서 사라졌거나 구분되지 않습니다. 평가창을 다시 열어 주세요.</p>;
+                const presentation = evalTab === 'kor' ? korPresentation : naranjoPresentation;
                 return (
-                  <>
-                    <div className="card" style={{ background: 'var(--accent-soft)', padding: '9px 12px', marginBottom: 10 }}>
-                      <strong>{summary.includes('평가불가') ? `${summary} — 투약 시점·중단 경과를 보완한 뒤 [자동 판정] 또는 [다시 리뷰]를 실행하세요` : `${summary} (${guide})`}</strong>
-                    </div>
-                    <table className="wide-tbl">
-                      <thead>
-                        <tr>
-                          <th style={{ width: '8%', textAlign: 'center' }}>판정</th>
-                          <th style={{ width: '42%' }}>공식 평가 항목</th>
-                          <th style={{ width: '12%' }}>점수</th>
-                          <th>본 사례 임상 근거 (클릭 시 수정)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {items.map((item, idx) => (
-                          <tr key={item.label}>
-                            <td style={{ textAlign: 'center' }}>
-                              {renderBadge(
-                                item.state,
-                                () => toggleScoreItem(evalTab, idx),
-                                `${item.label} 판정`
-                              )}
-                            </td>
-                            <td><b>{item.label}</b></td>
-                            <td><b>{item.score > 0 ? `+${item.score}점` : `${item.score}점`}</b></td>
-                            <td>
-                              <input
-                                type="text"
-                                className="crit-note"
-                                aria-label={`${item.label} 근거`}
-                                style={{ fontSize: 12, color: 'var(--ink)' }}
-                                value={item.note}
-                                placeholder="임상 근거 입력…"
-                                onChange={(e) => updateScoreNote(evalTab, idx, e.target.value)}
-                              />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
+                  <EvaluationChecklistTab
+                    curCase={curCase}
+                    evalTab={evalTab}
+                    items={presentation.items}
+                    summary={presentation.summary}
+                    target={presentation.target}
+                    targetPair={presentation.targetPair}
+                    targetScopeKey={targetScopeKeyOf(presentation.target)}
+                    targetLabel={presentation.targetLabel}
+                    canSwitchScope={presentation.canSwitchScope}
+                    switchPair={presentation.switchPair}
+                    onSelectTarget={(nextTarget) => pinTarget(evalTab, nextTarget)}
+                    canEdit={Boolean(onUpdateEvalSummary)}
+                    renderBadge={renderBadge}
+                    onToggleScoreItem={toggleScoreItem}
+                    onUpdateScoreNote={updateScoreNote}
+                    onResolveAnswerConflict={resolveAnswerConflict}
+                  />
                 );
               })()}
 
               {evalTab === 'ctcae' && (
-                <>
-                  {onUpdateEvalSummary && (
-                    <div className="card" style={{ marginBottom: 12 }}>
-                      <div className="card-head">
-                        <strong>CTCAE / 중대성(SAE) 직접 입력</strong>
-                        <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>아래 ✓ 배지를 클릭해도 바로 반영됩니다</span>
-                      </div>
-                      <label style={{ fontSize: 12, display: 'block' }}>
-                        CTCAE ({CTCAE_VERSION}) / 중대성(SAE)
-                        <input
-                          aria-label="CTCAE 수동 입력"
-                          className="field-inp"
-                          style={{ width: '100%', marginTop: 4 }}
-                          value={curCase.evalSummary.ctcae}
-                          onChange={(e) => {
-                            const nextValue = e.target.value;
-                            const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
-                            const nextGrade = extractCtcaeGradeNumber(nextValue);
-                            onUpdateEvalSummary({
-                              ctcae: nextValue,
-                              ctcaeSource: 'manual',
-                              ...(prevGrade !== nextGrade ? { ctcaeReason: undefined } : {}),
-                            });
-                          }}
-                        />
-                      </label>
-                      {curCase.evalSummary.ctcaeReason && (
-                        <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 6 }}>
-                          <b>판정 근거:</b> {curCase.evalSummary.ctcaeReason}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <details className="ctcae-guide-details">
-                    <summary>CTCAE {CTCAE_VERSION} · 법정 SAE 가이드라인 보기</summary>
-                    <CtcaeGuidelinePanel compact />
-                  </details>
-
-                  <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>
-                    1) CTCAE {CTCAE_VERSION} (2025.07 · {CTCAE_MEDDRA_VERSION}) 중증도 등급 비교 (✓ 클릭 시 해당 등급 선택)
-                  </div>
-                  <table className="wide-tbl" style={{ marginBottom: 12 }}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: '8%', textAlign: 'center' }}>해당</th>
-                        <th style={{ width: '20%' }}>등급</th>
-                        <th style={{ width: '36%' }}>공식 정의</th>
-                        <th>본 사례 근거 (클릭 시 수정)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ctcaeGrades.map((g, idx) => (
-                        <tr key={g.grade} className={g.state === 'ok' ? 'eval-cat-row matched' : 'eval-cat-row'}>
-                          <td style={{ textAlign: 'center' }}>
-                            {renderBadge(g.state, () => toggleCtcaeGrade(idx), `${g.label} 선택`)}
-                          </td>
-                          <td><b>{g.label}</b></td>
-                          <td>{g.definition}</td>
-                          <td>
-                            <input
-                              type="text"
-                              className="crit-note"
-                              aria-label={`${g.label} 근거`}
-                              style={{ fontSize: 12, color: 'var(--ink)' }}
-                              value={g.note}
-                              placeholder="근거 메모 입력…"
-                              onChange={(e) => {
-                                const nextGrades = ctcaeGrades.map((item, i) =>
-                                  i === idx ? { ...item, note: e.target.value } : item
-                                );
-                                onUpdateEvalSummary?.({ ctcaeGrades: nextGrades }, true);
-                              }}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>
-                    2) 약사법·식약처 법정 중대한 이상사례(SAE) 5대 기준
-                  </div>
-                  <table className="wide-tbl">
-                    <thead>
-                      <tr>
-                        <th style={{ width: '8%', textAlign: 'center' }}>해당</th>
-                        <th style={{ width: '35%' }}>법정 중대성 기준</th>
-                        <th>본 사례 검토 결과 (클릭 시 수정)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {saeItems.map((s, idx) => (
-                        <tr key={s.label}>
-                          <td style={{ textAlign: 'center' }}>
-                            {renderBadge(s.state, () => toggleSaeItem(idx), `${s.label} 해당 여부`)}
-                          </td>
-                          <td><b>{s.label}</b></td>
-                          <td>
-                            <input
-                              type="text"
-                              className="crit-note"
-                              aria-label={`${s.label} 근거`}
-                              style={{ fontSize: 12, color: 'var(--ink)' }}
-                              value={s.note}
-                              placeholder="검토 결과 입력…"
-                              onChange={(e) => {
-                                const nextSae = saeItems.map((item, i) =>
-                                  i === idx ? { ...item, note: e.target.value } : item
-                                );
-                                onUpdateEvalSummary?.({ saeItems: nextSae }, true);
-                              }}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </>
+                <EvaluationCtcaeTab
+                  curCase={curCase}
+                  ctcaeGrades={ctcaeGrades}
+                  saeItems={saeItems}
+                  renderBadge={renderBadge}
+                  onUpdateEvalSummary={onUpdateEvalSummary}
+                />
               )}
             </div>
           </div>

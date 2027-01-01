@@ -281,7 +281,7 @@ describe('PR #219 리뷰 회귀 — 시간·부정·중단 경과·대체원인'
       suspectRows: [makeSuspect({ action: '' })] as never,
       adrRows: [makeAdr({ term: '설사', outcome: '회복됨' })] as never,
     };
-    expect(requireFacts(keptStoppedCase).dechallengeImproved).toBe(true);
+    expect(requireFacts(keptStoppedCase).dechallengeImproved).toBeNull();
   });
 
   test('음성 검사 결과로 명시 배제된 경우와 검사 필요 없음 배제는 nonDrugExplain=false로 구분한다', () => {

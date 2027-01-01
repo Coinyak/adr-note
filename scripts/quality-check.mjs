@@ -31,6 +31,33 @@ test('quick chat keeps the MedDRA typo-tie tests', () => {
   );
 });
 
+test('review and clinical both surface 평가 문항 잠금 and run core ownership/legacy tests', () => {
+  for (const areaName of ['review', 'clinical']) {
+    assert.ok(
+      areas[areaName].evidence.includes('평가 문항 잠금'),
+      `${areaName} is missing 평가 문항 잠금 evidence row`,
+    );
+  }
+  assert.match(areaContext('review', ['잠금']), /\| 평가 문항 잠금 \|/);
+  const coreOwnershipTests = [
+    ['checklistLocksBridge', '.ts'],
+    ['pairRepresentativeLockIsolation', '.tsx'],
+    ['evalChecklistEditResetIsolation', '.tsx'],
+    ['evalOwnershipAndSeverityIsolation', '.tsx'],
+    ['evalSeverityAndResetIsolation', '.tsx'],
+    ['incompleteScaleDisplay', '.ts'],
+    ['evalOwnershipIntegrityMatrix', '.tsx'],
+  ];
+  for (const [name, ext] of coreOwnershipTests) {
+    const file = testPathFor(name);
+    assert.equal(file, `src/__tests__/${name}.test${ext}`, `${name} resolved to wrong extension`);
+    assert.ok(fs.existsSync(file), `${file} is missing`);
+    for (const areaName of ['review', 'clinical']) {
+      assert.ok(areas[areaName].tests.includes(file), `${areaName} is missing ${file}`);
+    }
+  }
+});
+
 test('quick registry keeps the case-search target in persistence', () => {
   assert.ok(
     areas.persistence.tests.some((file) => file.endsWith('/caseSearch.test.ts')),

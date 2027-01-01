@@ -10,6 +10,7 @@ fn base_facts() -> ClinicalFacts {
         temporal_ok: None,
         temporal_state: None,
         dechallenge_improved: None,
+        discontinuation_improved: None,
         prior_exposure_adr: None,
         concom_can_explain: None,
         non_drug_explain: None,

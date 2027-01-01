@@ -287,19 +287,29 @@ describe('CodeRabbit review fixes — rules, verification, retrieval (synthetic)
         { id: 'p2', term: '중증 두드러기', drug: '합성약 A', who: 'Probable (상당히 확실함)', kor: '6점 (Probable)', naranjo: '5점 (Probable)', ctcae: '', sae: '비중대', outcome: '' },
       ],
     };
-    const opinion = '첫 문단입니다.\n\n합성약 A 투여 후 발진은 WHO-UMC Possible로 평가합니다.';
+    const opinion = '첫 문단입니다.\n\n합성약 A 발진은 WHO-UMC Possible로 평가합니다.';
     const result = reconcileOpinionCausality(opinion, summary);
     expect(result.conflicts).toHaveLength(0);
-    const korean = reconcileOpinionCausality('합성약 A 투여 후 발진은 Possible (확실함)로 평가합니다.', summary);
+    const korean = reconcileOpinionCausality('합성약 A 발진은 Possible (확실함)로 평가합니다.', summary);
     expect(korean.conflicts.some((item) => item.reason.includes('한국어 표기'))).toBe(true);
-    const synced = reconcileOpinionCausality('합성약 A 투여 후 발진은 Possible (확실함)로 평가합니다.', summary, { apply: true });
-    expect(synced.opinion).toContain('Possible (가능함)');
+    // [0.1.46 PART A 변경] 기존부터 한·영 병기가 어긋난 표기는 임의 보정하지 않고 확인 전용으로 남긴다.
+    const synced = reconcileOpinionCausality('합성약 A 발진은 Possible (확실함)로 평가합니다.', summary, { apply: true });
+    expect(synced.opinion).toBe('합성약 A 발진은 Possible (확실함)로 평가합니다.');
+    expect(synced.conflicts[0]).toMatchObject({ field: 'who', applied: false, autoFixable: false });
     const paragraphs = reconcileOpinionCausality(
+      '첫 문단입니다.\n\n합성약 A 발진은 WHO-UMC Probable로 평가합니다.',
+      summary,
+      { apply: true },
+    );
+    expect(paragraphs.opinion).toBe('첫 문단입니다.\n\n합성약 A 발진은 WHO-UMC Possible로 평가합니다.');
+    // 자유서술 접두("투여 후 발진은")가 붙은 문장은 확인 전용으로 원문을 보존한다.
+    const prose = reconcileOpinionCausality(
       '첫 문단입니다.\n\n합성약 A 투여 후 발진은 WHO-UMC Probable로 평가합니다.',
       summary,
       { apply: true },
     );
-    expect(paragraphs.opinion).toBe('첫 문단입니다.\n\n합성약 A 투여 후 발진은 WHO-UMC Possible로 평가합니다.');
+    expect(prose.opinion).toBe('첫 문단입니다.\n\n합성약 A 투여 후 발진은 WHO-UMC Probable로 평가합니다.');
+    expect(prose.conflicts[0]).toMatchObject({ field: 'who', applied: false, autoFixable: false });
   });
 
   test('pair label status matches normalized drug names rather than first token', () => {

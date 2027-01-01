@@ -7,7 +7,12 @@ import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS, WHO_UMC_CRITERIA_RULE } from '../domain/causalityScoring';
 import type { AdrCase, CausalityChecklistItem, PairEval } from '../types/adr';
 import { citedParagraphs, createGradeAsk, GRADE_RECHECK_PROGRESS, recheckGrades, type RecheckPair } from '../workspace/ai/gradeRecheck';
-import { applyOpinionSentences } from '../workspace/ai/gradeRecheckOpinion';
+import { applyOpinionSentencesWithReport } from '../workspace/ai/gradeRecheckOpinion';
+const applyOpinionSentences = (
+  opinion: string,
+  sentences: readonly { before?: unknown; after?: unknown }[],
+  scope: Parameters<typeof applyOpinionSentencesWithReport>[2],
+) => applyOpinionSentencesWithReport(opinion, sentences, scope).opinion;
 import { buildPairEvalsForCase, replaceAiPairEvals } from '../workspace/pairEvaluation';
 import type { PreparedChatSession } from '../workspace/usePhiGate';
 
@@ -212,11 +217,25 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
     return { out, ask };
   };
 
-  test('등급이 바뀌면 한 번 더 요청해 그 문장만 바꾼다', async () => {
-    const { out, ask } = await run(sentences('중단 후 경과가 불분명해 Possible로 평가한다.'));
-    expect(ask).toHaveBeenCalledTimes(2);
-    expect(ask.mock.calls[1][0]).toContain('WHO-UMC 등급이 Probable (상당히 확실함)에서 Possible (가능함)(으)로 바뀌었다');
-    expect(out.opinion).toBe(opinion.replace(before, '중단 후 경과가 불분명해 Possible로 평가한다.'));
+  // 정책 변경(0.1.46): 자동 수정은 수동 동기화와 동일한 구조적 허용목록(명시적 WHO-UMC 앵커 + 결론 도입부/정확한 쌍 헤더)만 허용한다.
+  // 임상 서술·비앵커 문장은 원문을 보존하고 사용자 확인 경고로 남긴다.
+  test('등급이 바뀌면 한 번 더 요청해 구조적 WHO 등급 표기만 바꾼 문장은 반영하고 이유/서술 결합 문장은 보존한다', async () => {
+    const structured = '합성약 A 10mg 투여 3일 뒤 발진이 생겼다. WHO-UMC Probable로 평가한다. Naranjo 5점이다.';
+    const gradeOnly = await run(sentences('WHO-UMC Possible로 평가한다.', 'WHO-UMC Probable로 평가한다.'), { opinion: structured });
+    expect(gradeOnly.ask).toHaveBeenCalledTimes(2);
+    expect(gradeOnly.ask.mock.calls[1][0]).toContain('WHO-UMC 등급이 Probable (상당히 확실함)에서 Possible (가능함)(으)로 바뀌었다');
+    expect(gradeOnly.out.opinion).toBe(structured.replace('WHO-UMC Probable로 평가한다.', 'WHO-UMC Possible로 평가한다.'));
+    expect(gradeOnly.out.opinionWarnings ?? []).toEqual([]);
+
+    const narrativeCombined = await run(sentences('중단 후 호전되어 Possible로 평가한다.'));
+    expect(narrativeCombined.ask).toHaveBeenCalledTimes(2);
+    expect(narrativeCombined.out.opinion).toBe(opinion);
+    expect((narrativeCombined.out.opinionWarnings ?? []).length).toBeGreaterThan(0);
+
+    const reasonChanged = await run(sentences('중단 후 경과가 불분명해 Possible로 평가한다.'));
+    expect(reasonChanged.ask).toHaveBeenCalledTimes(2);
+    expect(reasonChanged.out.opinion).toBe(opinion);
+    expect((reasonChanged.out.opinionWarnings ?? []).length).toBeGreaterThan(0);
   });
 
   test('옛 등급이 적혀 있지 않으면 요청하지 않는다', async () => {
@@ -240,8 +259,8 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
     expect((await run(fix)).out.opinion).toBe(opinion);
   });
 
-  test('두 번 나오는 문장, 수치나 약 이름을 잃는 문장은 적용하지 않는다', () => {
-    const scope = { changed: [{ drug: '아스피린', term: '발진', from: 'Probable', to: 'Possible' }], pairs: [{ drug: '아스피린', term: '발진' }], drugs: ['아스피린(aspirin) 100mg'] };
+  test('두 번 나오는 문장, 수치나 약 이름을 잃는 문장, 이유를 덧쓴 문장은 적용하지 않는다', () => {
+    const scope = { changed: [{ drug: '아스피린', term: '발진', from: 'Probable', to: 'Possible' }], pairs: [{ drug: '아스피린', term: '발진' }] };
     const twice = 'Probable로 본다. Probable로 본다.';
     expect(applyOpinionSentences(twice, [{ before: 'Probable로 본다.', after: 'Possible로 본다.' }], scope)).toBe(twice);
     const text = '아스피린 3일 복용. 아스피린은 3일 만에 발진이 나서 Probable로 본다.';
@@ -249,7 +268,15 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
     const fix = (after: string, before = target) => applyOpinionSentences(text, [{ before, after }], scope);
     expect(fix('아스피린은 발진이 나서 Possible로 본다.')).toBe(text);
     expect(fix('그 약은 3일 만에 발진이 나서 Possible로 본다.')).toBe(text);
-    expect(fix('아스피린은 3일 만에 발진이 났고 경과가 불분명해 Possible로 본다.')).toBe('아스피린 3일 복용. 아스피린은 3일 만에 발진이 났고 경과가 불분명해 Possible로 본다.');
+    // 정책 변경(0.1.46): 새로운 임상 이유('경과가 불분명해')를 추가하는 수정은 자동 적용하지 않는다.
+    expect(fix('아스피린은 3일 만에 발진이 났고 경과가 불분명해 Possible로 본다.')).toBe(text);
+    // 정책 변경(0.1.46): 비앵커·자유서술 결합 문장은 자동 치환하지 않고 원문을 보존한다.
+    expect(fix('아스피린은 3일 만에 발진이 나서 Possible로 본다.')).toBe(text);
+    // 명시적 WHO-UMC 앵커 + 구조 헤더 문장의 등급 표기만 바꾼 수정은 정상 적용된다.
+    const anchoredText = '아스피린 3일 복용. 아스피린 발진은 WHO-UMC Probable로 평가한다.';
+    const anchoredTarget = '아스피린 발진은 WHO-UMC Probable로 평가한다.';
+    expect(applyOpinionSentences(anchoredText, [{ before: anchoredTarget, after: '아스피린 발진은 WHO-UMC Possible로 평가한다.' }], scope))
+      .toBe('아스피린 3일 복용. 아스피린 발진은 WHO-UMC Possible로 평가한다.');
   });
 
   test.each([
@@ -263,22 +290,23 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
     expect((await run(sentences(after, target), { opinion: text })).out.opinion).toBe(text);
   });
 
-  test('쌍이 여럿이면 바뀐 쌍을 가리키는 문장만 고친다', async () => {
-    const text = '합성약 A에 의한 발진은 Probable로 평가한다. 합성약 B에 의한 설사는 Probable로 평가한다. 종합하면 Probable로 평가한다.';
+  test('쌍이 여럿이면 바뀐 쌍을 가리키는 구조적 WHO 문장만 고친다', async () => {
+    const text = '합성약 A에 의한 발진은 WHO-UMC Probable로 평가한다. 합성약 B에 의한 설사는 WHO-UMC Probable로 평가한다. 종합하면 WHO-UMC Probable로 평가한다.';
     const fix = JSON.stringify({ sentences: ['합성약 A에 의한 발진은', '합성약 B에 의한 설사는', '종합하면'].map((head) => (
-      { before: `${head} Probable로 평가한다.`, after: `${head} Possible로 평가한다.` })) });
+      { before: `${head} WHO-UMC Probable로 평가한다.`, after: `${head} WHO-UMC Possible로 평가한다.` })) });
     const { out } = await run(fix, {
       opinion: text,
       rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']),
       pairs: [pair('합성약 A', '발진', response), pair('합성약 B', '설사')],
     }, JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Possible' }] }));
-    expect(out.opinion).toBe(text.replace('설사는 Probable', '설사는 Possible'));
+    expect(out.opinion).toBe(text.replace('설사는 WHO-UMC Probable', '설사는 WHO-UMC Possible'));
   });
 
   test('사례 등급만 내려가도 의견의 처음 등급을 고친다', async () => {
     const low = [pair('합성약 A', '발진', { who: 'Possible' })];
-    const { out } = await run(sentences('중단 후 호전되어 Possible로 평가한다.'), { pairs: low, who: 'Probable' });
-    expect([out.who, out.pairs[0], out.opinion]).toEqual(['Possible', low[0], opinion.replace('Probable', 'Possible')]);
+    const structured = '합성약 A 10mg 투여 3일 뒤 발진이 생겼다. WHO-UMC Probable로 평가한다. Naranjo 5점이다.';
+    const { out } = await run(sentences('WHO-UMC Possible로 평가한다.', 'WHO-UMC Probable로 평가한다.'), { opinion: structured, pairs: low, who: 'Probable' });
+    expect([out.who, out.pairs[0], out.opinion]).toEqual(['Possible', low[0], structured.replace('WHO-UMC Probable', 'WHO-UMC Possible')]);
   });
 
   test('순위가 같은 다른 등급은 더 낮은 답이 아니므로 받지 않는다', async () => {
@@ -288,17 +316,18 @@ describe('바뀐 등급의 의견 문장 고치기', () => {
   });
 
   test('모든 쌍이 똑같이 바뀌었으면 쌍을 적지 않은 결론 문장도 고친다', async () => {
-    const text = '두 이상반응 모두 시간관계가 맞는다. 종합하면 Probable로 평가한다.';
-    const fix = sentences('종합하면 Possible로 평가한다.', '종합하면 Probable로 평가한다.');
+    const text = '두 이상반응 모두 시간관계가 맞는다. 종합하면 WHO-UMC Probable로 평가한다.';
+    const fix = sentences('종합하면 WHO-UMC Possible로 평가한다.', '종합하면 WHO-UMC Probable로 평가한다.');
     const answer = (second: string) => JSON.stringify({ pairs: [{ drug: '합성약 A', reaction: '발진', who: 'Possible' }, { drug: '합성약 A', reaction: '설사', who: second }] });
     const extra = { opinion: text, rows: rows(['합성약 A'], ['발진', '설사']), pairs: [pair('합성약 A', '발진'), pair('합성약 A', '설사')] };
-    expect((await run(fix, extra, answer('Possible'))).out.opinion).toBe(text.replace('Probable', 'Possible'));
+    expect((await run(fix, extra, answer('Possible'))).out.opinion).toBe(text.replace('WHO-UMC Probable', 'WHO-UMC Possible'));
     expect((await run(fix, extra, answer('Unlikely'))).out.opinion).toBe(text);
   });
 
   test('쌍이 여럿이면 바뀐 쌍의 약과 이상반응을 적는다', async () => {
     const answer = JSON.stringify({ pairs: [{ drug: '합성약 B', reaction: '설사', who: 'Unlikely' }] });
     const { ask } = await run(null, {
+      opinion: '합성약 A 발진은 WHO-UMC Probable로 평가한다. 합성약 B 설사는 WHO-UMC Probable로 평가한다.',
       rows: rows(['합성약 A', '합성약 B'], ['발진', '설사']),
       pairs: [pair('합성약 A', '발진', response), pair('합성약 B', '설사')],
     }, answer);

@@ -129,6 +129,13 @@ describe('workspace/caseCausality', () => {
   test('selectRepresentativeCausalitySummary keeps unanimous pair, uses the highest of mixed pairs, guards Unassessable, and respects case locks', () => {
     const korItems: CausalityChecklistItem[] = [
       { label: '1. 투여 후 발현 시간관계', state: 'ok', score: 3, note: '시간 합당', locked: true },
+      { label: '2. 감량 또는 중단', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '3. 이상사례 과거력', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '4. 병용약물', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '5. 비약물요인', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '6. 약물에 대해 알려진 정보', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '7. 재투약', state: 'na', score: 0, note: '정보 부족', locked: false },
+      { label: '8. 특이적인 검사', state: 'na', score: 0, note: '정보 부족', locked: false },
     ];
     const naranjoItems: CausalityChecklistItem[] = [
       { label: '1. 이전 보고 여부', state: 'ok', score: 1, note: '보고 있음', locked: false },

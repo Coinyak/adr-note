@@ -23,11 +23,18 @@ describe('인과성 등급 — 등급에 직접 붙은 참고·부정 표현만 
     expect(reconcileOpinionCausality(opinion, summary()).conflicts).toEqual([]);
   });
 
-  test('점수 동기화는 근거 설명을 남기고 점수만 실제로 바꾼다', () => {
+  test('[0.1.46 최종 범위 축소] 순수 등급 괄호는 동기화하고 비등급 괄호는 원문을 보존한다', () => {
     for (const label of ['Naranjo', 'Naranjo 척도', 'Naranjo 알고리즘']) {
-      const result = reconcileOpinionCausality(`${label} 6점 (재투여 기록 없음)`, summary({ naranjo: '4점 (Possible)' }), { apply: true });
-      expect(result.opinion, label).toBe(`${label} 4점 (재투여 기록 없음)`);
-      expect(result.conflicts[0].applied, label).toBe(true);
+      const synced = reconcileOpinionCausality(`${label} 6점 (Probable)`, summary({ naranjo: '4점 (Possible)' }), { apply: true });
+      expect(synced.opinion, `pure ${label}`).toBe(`${label} 4점 (Possible)`);
+      expect(synced.conflicts[0].applied, `pure ${label}`).toBe(true);
+
+      for (const note of ['재투여 기록 없음', '타원 평가']) {
+        const raw = `${label} 6점 (${note})`;
+        const kept = reconcileOpinionCausality(raw, summary({ naranjo: '4점 (Possible)' }), { apply: true });
+        expect(kept.opinion, `${label} (${note})`).toBe(raw);
+        expect(kept.conflicts[0], `${label} (${note})`).toMatchObject({ applied: false, autoFixable: false });
+      }
     }
   });
 });

@@ -32,13 +32,15 @@ export const DETAIL_H1_ELEMENTS: ReadonlyArray<{ id: DetailH1ElementId; label: s
 /** ICH E2B(R3) H.1 6요소 상세내용 정리 지시. 메타 주석·해설·헤딩·스팬 ID를 금지한다. */
 export const DETAIL_H1_RULES = [
   '[상세내용 H.1 정리 규칙 — ICH E2B(R3) H.1 6요소]',
-  '- 상세내용은 다음 6요소만 순수 임상 한국어 서술로 간결하게 정리한다.',
+  '- 상세내용은 다음 6요소를 바탕으로 순수 임상 한국어 서술로 간결하게 정리한다.',
   '  ① 핵심 배경: 연령·성별·기저질환·관련 기저치',
   '  ② 의심약 투여력: 약물명·용량·용법·투여 기간',
   '  ③ 발현 시점·증상·객관 수치 추이: 발현일·증상·검사 수치 변화',
   '  ④ 약물 조치·대증치료: 투여 중단·감량·대증 처치',
   '  ⑤ 중단 후 경과·회복·재투여: 경과·회복 여부·재투여 결과',
   '  ⑥ 감별 병용약·비약물 요인: 병용약·기저질환·비약물 원인',
+  '- 시간순·발췌·검사표·줄글 등 사용자 설정 서식을 존중하고 고정 문단 수, 무관 검사값 전체 나열, 항목별 "정보 없음" 반복을 피한다.',
+  '- 요약에서 생략한 사실을 부재로 단정하지 않고, 기록 간 상충은 각 출처와 함께 남긴다.',
   '- AI 해설, 마크다운 헤딩, 내부 스팬 ID(예: (S0001)), 내부 문맥 표식([negated] 등)은 쓰지 않는다.',
   '- 불확실·확인 필요·추정·부정·과거·계획·조건은 자연어로 보존하고 확정 사실로 바꾸지 않는다.',
   '- 원문에 없는 사실·날짜·수치·용량을 창작하지 않는다. [PATIENT_1], [REG_1] 같은 가명 토큰은 그대로 보존한다.',
@@ -60,62 +62,53 @@ export function buildDetailDistillFieldExample(detailDistill: boolean): string {
 const STRONG_EMR_LINE_PATTERNS: RegExp[] = [
   /^(?:외래\s*경과|응급실\s*진료기록|입원기록|퇴원요약|경과기록|진료기록)\b/,
   /^(?:S|O|A|P)\]\s*/,
-  /(?:작성과|작성자|작성일자|담당과|주진단)\s*[:：]/,
-  /^\[?\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}/,
-  /^\[\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[^\]]*\]/,
+  /(?:작성과|작성자|작성일자)\s*[:：]/,
 ];
 
-const MEDIUM_EMR_LINE_PATTERNS: RegExp[] = [
-  /\b(?:BP|BT|HR|RR|SpO2|V\/S|Vitals?)\s*[:：]?\s*\d/i,
-  /^(?:검사명|참고치)\b/,
+const RAW_CHART_ARTIFACT_PATTERNS: RegExp[] = [
   /^\s*\(\d+\)\s*.+?(?:mg|mcg|mL|정|캡슐|PO|IV|IM|SC)\b/i,
-  /\b(?:q\d+h|qd|bid|tid|qid|PRN)\b/i,
   /^(?:정규\s*오더|추가\s*오더)\b/,
   /^(?:작성자|작성일자)\b/,
   /^(?:음주|흡연)\s*\(\s*\)\s*$/,
-  /^[A-Za-z가-힣]{1,12}\s*[:：]\s*[\d.]+\s*(?:mg\/dL|U\/L|mmHg|°C|℃|\/\s*µ?L)?/i,
 ];
 
 function hasStrongEmrSignal(line: string): boolean {
   return STRONG_EMR_LINE_PATTERNS.some((pattern) => pattern.test(line));
 }
 
-function hasMediumEmrSignal(line: string): boolean {
-  return MEDIUM_EMR_LINE_PATTERNS.some((pattern) => pattern.test(line));
+function hasRawChartArtifact(line: string): boolean {
+  return RAW_CHART_ARTIFACT_PATTERNS.some((pattern) => pattern.test(line));
+}
+
+function countRawEmrSignals(detail: string): { visits: number; strong: number; artifact: number } {
+  const trimmed = (detail || '').replace(/\r\n?/g, '\n').trim();
+  if (!trimmed) return { visits: 0, strong: 0, artifact: 0 };
+  const visits = parseOutpatientVisits(trimmed).length;
+  const lines = trimmed.split('\n').map((line) => line.trim()).filter(Boolean);
+  let strong = 0;
+  let artifact = 0;
+  for (const line of lines) {
+    if (hasStrongEmrSignal(line)) strong += 1;
+    else if (hasRawChartArtifact(line)) artifact += 1;
+  }
+  return { visits, strong, artifact };
+}
+
+function normalizeDetailWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/** AI 요약·정리본·초안이 적용된 뒤에는 rawEmr를 불변 원본으로 잠근다. */
+export function isRawEmrLocked(caseItem: Pick<AdrCase, 'rawEmr' | 'detail' | 'rawEmrLocked'>): boolean {
+  return Boolean(caseItem.rawEmrLocked)
+    || (caseItem.rawEmr.trim() !== '' && caseItem.rawEmr !== caseItem.detail);
 }
 
 /** 원시 EMR/경과기록과 사용자가 직접 쓴 서술문을 0-LLM 결정론적으로 구분한다. */
 export function classifyDetailSource(curCase: Pick<AdrCase, 'detail' | 'rawEmr'>): DetailSource {
-  const detail = (curCase.detail || '').replace(/\r\n?/g, '\n');
-  const trimmed = detail.trim();
-  if (!trimmed) return 'user_prose';
-  if (parseOutpatientVisits(trimmed).length > 0) return 'raw_emr';
-
-  const lines = trimmed.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (lines.length === 0) return 'user_prose';
-
-  let strong = 0;
-  let medium = 0;
-  let noisyLines = 0;
-  for (const line of lines) {
-    if (hasStrongEmrSignal(line)) {
-      strong += 1;
-      noisyLines += 1;
-    } else if (hasMediumEmrSignal(line)) {
-      medium += 1;
-      noisyLines += 1;
-    }
-  }
-  if (strong >= 1) return 'raw_emr';
-
-  const noiseRatio = noisyLines / lines.length;
-  if (medium >= 3) return 'raw_emr';
-  if (medium >= 2 && noiseRatio >= 0.3) return 'raw_emr';
-  if (medium >= 1 && lines.length >= 2 && noiseRatio >= 0.5) return 'raw_emr';
-
-  // 날짜·시각이 찍힌 짧은 차트 줄이 여러 개면 원문으로 본다.
-  const timestampLines = lines.filter((line) => /\d{1,2}:\d{2}/.test(line) && /\d{1,2}[-/.]\d{1,2}/.test(line)).length;
-  if (timestampLines >= 2 && timestampLines / lines.length >= 0.4) return 'raw_emr';
+  const { visits, strong, artifact } = countRawEmrSignals(curCase.detail);
+  if (visits > 0 || strong >= 1 || artifact >= 2) return 'raw_emr';
+  // 날짜·시각, 검사표, 약어만으로는 약사의 시간순/발췌 작성을 원시 EMR로 단정하지 않는다.
   return 'user_prose';
 }
 
@@ -248,29 +241,99 @@ export function auditDetailH1Coverage(detail: string, rows?: CoverageRows): Deta
   }));
 }
 
+type DetailProtectionCase = Pick<
+  AdrCase,
+  'detail' | 'rawEmr' | 'rawEmrLocked' | 'originalDetail' | 'reviewedAt' | 'detailDistilledOnce' | 'fixes'
+>;
+
+function hasProtectedDetailHistory(curCase: DetailProtectionCase): boolean {
+  if (curCase.reviewedAt || curCase.detailDistilledOnce) return true;
+  if (!curCase.detail.trim()) return true;
+  if (isRawEmrLocked(curCase)) return true;
+  if (curCase.originalDetail?.trim() && curCase.originalDetail.trim() !== curCase.detail.trim()) return true;
+  return Boolean(curCase.fixes?.some((fx) => fx.applied));
+}
+
 /**
- * 최초 리뷰에서만, 아직 정리하지 않은 원시 EMR에 대해 상세내용 자동 정리를 시도한다.
- * 다시 리뷰(reviewedAt 존재)와 사용자 서술문은 절대 덮어쓰지 않는다.
+ * 최초 1회 자동 교체를 허용할 수 있는 명백한 미정리 원시 EMR인지 판정한다.
+ * 서술문에 작성일자·작성과 같은 단일 헤더 한 줄만 붙은 경우는 자동 교체하지 않는다.
  */
-export function needsDetailDistill(curCase: Pick<AdrCase, 'detail' | 'rawEmr' | 'reviewedAt' | 'detailDistilledOnce'>): boolean {
-  if (curCase.reviewedAt || curCase.detailDistilledOnce) return false;
-  if (!curCase.detail.trim()) return false;
-  return classifyDetailSource(curCase) === 'raw_emr';
+export function canAutoReplaceDetail(curCase: DetailProtectionCase): boolean {
+  if (hasProtectedDetailHistory(curCase)) return false;
+  const { visits, strong, artifact } = countRawEmrSignals(curCase.detail);
+  return visits > 0 || strong + artifact >= 2;
+}
+
+/**
+ * 최초 리뷰에서만, 아직 정리하지 않았고 사용자 초안/편집 출처가 없는 원시 EMR에 대해 상세내용 자동 정리를 시도한다.
+ * 다시 리뷰(reviewedAt 존재), 원문 잠금·초안 적용본, 사용자 서술문은 절대 덮어쓰지 않는다.
+ */
+export function needsDetailDistill(curCase: DetailProtectionCase): boolean {
+  return canAutoReplaceDetail(curCase);
+}
+
+export type DetailDistillDecision =
+  | { mode: 'auto_replace'; detail: string }
+  | { mode: 'propose_only'; detail: string }
+  | { mode: 'preserve'; detail: '' };
+
+/**
+ * 초안 생성 필요 여부와 자동 교체/제안 권한을 한 곳에서 결정한다.
+ * 제안 생성과 최종 본문 반영이 같은 결과를 재사용하며, 중복 제안과 보호 본문 덮어쓰기를 막는다.
+ */
+export function decideDetailDistillAction(
+  sourceCase: DetailProtectionCase & Pick<AdrCase, 'pendingProposals'>,
+  aiDetail: string,
+): DetailDistillDecision {
+  const sanitized = sanitizeClinicalDetail(aiDetail);
+  const normalizedCandidate = normalizeDetailWhitespace(sanitized);
+  if (!normalizedCandidate || normalizedCandidate === normalizeDetailWhitespace(sourceCase.detail)) {
+    return { mode: 'preserve', detail: '' };
+  }
+  if (canAutoReplaceDetail(sourceCase)) {
+    return { mode: 'auto_replace', detail: sanitized };
+  }
+  const alreadySeen = (sourceCase.pendingProposals ?? []).some((proposal) => (
+    proposal.kind === 'detail'
+    && normalizeDetailWhitespace(String(proposal.payload?.revisedDetail ?? '')) === normalizedCandidate
+  ));
+  return alreadySeen
+    ? { mode: 'preserve', detail: '' }
+    : { mode: 'propose_only', detail: sanitized };
 }
 
 /** 자동 반영 가능한 정리본을 반환한다. 조건을 하나라도 벗어나면 빈 문자열. */
 export function resolveAutoDistilledDetail(curCase: AdrCase, aiDetail: string): string {
-  if (!needsDetailDistill(curCase)) return '';
-  const sanitized = sanitizeClinicalDetail(aiDetail);
-  if (!sanitized || sanitized === curCase.detail.trim()) return '';
-  return sanitized;
+  const decision = decideDetailDistillAction(curCase, aiDetail);
+  return decision.mode === 'auto_replace' ? decision.detail : '';
+}
+
+/** 원시 EMR/정리본·제안 적용 시 불변 원문 잠금과 1회 정리 표식을 함께 남긴다. */
+export function applyProtectedDetail(
+  next: AdrCase,
+  previous: Pick<AdrCase, 'detail' | 'rawEmr' | 'originalDetail'>,
+  nextDetail: string,
+): AdrCase {
+  const preservedRawEmr = previous.rawEmr.trim() ? previous.rawEmr : previous.detail;
+  return {
+    ...next,
+    rawEmr: preservedRawEmr,
+    ...(preservedRawEmr.trim() ? { rawEmrLocked: true } : {}),
+    originalDetail: previous.originalDetail ?? previous.detail,
+    detail: nextDetail,
+    detailDistilledOnce: true,
+    customDetailEdited: true,
+    isBlank: false,
+    fixes: next.fixes.filter((fx) => fx.applied || fx.dictAdded || Boolean(fx.orig && nextDetail.includes(fx.orig))),
+  };
 }
 
 /** 원문 잠금과 최초 1회 표식을 함께 남기며 정리된 상세내용을 반영한다. */
 export function withDistilledDetail(next: AdrCase, previous: AdrCase, sanitizedDetail: string): AdrCase {
   if (!sanitizedDetail) return next;
-  const nextRawEmr = previous.rawEmr || previous.detail;
-  const nextOriginalDetail = previous.originalDetail ?? previous.detail;
+  const base = applyProtectedDetail(next, previous, sanitizedDetail);
+  const nextRawEmr = base.rawEmr;
+  const nextOriginalDetail = base.originalDetail;
   const meddraReviewTerms = next.meddraReviewTerms?.map((term) => {
     if (term.sourceLabel !== '상세내용') return term;
     const evidence = term.sourceContext || term.original;
@@ -284,14 +347,7 @@ export function withDistilledDetail(next: AdrCase, previous: AdrCase, sanitizedD
     return term;
   });
   return {
-    ...next,
-    rawEmr: nextRawEmr,
-    rawEmrLocked: true,
-    originalDetail: nextOriginalDetail,
-    detail: sanitizedDetail,
-    detailDistilledOnce: true,
-    customDetailEdited: true,
-    fixes: next.fixes.filter((fx) => fx.applied || fx.dictAdded || Boolean(fx.orig && sanitizedDetail.includes(fx.orig))),
+    ...base,
     ...(meddraReviewTerms ? { meddraReviewTerms } : {}),
   };
 }

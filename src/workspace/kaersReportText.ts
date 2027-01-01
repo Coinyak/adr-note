@@ -7,9 +7,10 @@ import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit
 import { buildPatientMeasureGrounding, deriveKnownDrugs, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import type { VerificationViolation } from '../domain/verification/types';
+import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import { normalizeClarificationQuestions } from './clarification';
 import { listedPairEvals, resolveRepresentativePairFacts } from './pairEvaluation';
-import { keptWho } from './whoChoice';
+import { keptWho, resolveDisplayedScaleSummary } from './whoChoice';
 import { resolveOriginText } from '../utils/a4Origin';
 import { resolveEvalToolSelection } from '../utils/evalToolSelection';
 import { isKeptValue, KAERS_TABLE_FIELDS, type KaersField } from '../utils/kaersValues';
@@ -64,16 +65,16 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
       const grades = [
         evalTools.who ? `WHO-UMC ${pe.who}` : '',
-        evalTools.kor ? `한국형 ${pe.kor}` : '',
-        evalTools.naranjo ? `Naranjo ${pe.naranjo}` : '',
+        evalTools.kor ? `한국형 ${resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}` : '',
+        evalTools.naranjo ? `Naranjo ${resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}` : '',
       ].filter(Boolean).join(' / ');
       return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}`;
     })
     .join('\n');
   const evalLines = [
     evalTools.who ? `WHO-UMC: ${curCase.evalSummary.who}` : '',
-    evalTools.kor ? `한국형: ${curCase.evalSummary.kor}` : '',
-    evalTools.naranjo ? `Naranjo: ${curCase.evalSummary.naranjo}` : '',
+    evalTools.kor ? `한국형: ${resolveDisplayedScaleSummary(curCase, 'kor')}` : '',
+    evalTools.naranjo ? `Naranjo: ${resolveDisplayedScaleSummary(curCase, 'naranjo')}` : '',
   ].filter(Boolean).join(' / ');
   const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(validPairEvals);
   const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;

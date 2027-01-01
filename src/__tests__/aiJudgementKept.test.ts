@@ -119,7 +119,7 @@ describe('AI의 인과성 판단을 그대로 둔다', () => {
     };
     const { pairs } = await review(answer([pair()]), { editQuestionItems: [question] } as unknown as Partial<AdrCase>);
     expect(pairs[0].who).toBe(PROBABLE);
-    expect(pairs[0].korItems?.[1]).toMatchObject({ score: -2, note: '평가자 답변 반영' });
+    expect(pairs[0].korItems?.[1]).toMatchObject({ score: -2, note: '평가자 답변 반영 (중단 후 호전 없음)' });
     expect(scoresOf(pairs[0].korItems)).toEqual(KOR.map((score, i) => (i === 1 ? -2 : score)));
     expect(pairs[0].aiKorItems?.[1].score).toBe(3);
     expect(pairs[0].gradeConflict).toContain('평가자 답변');
