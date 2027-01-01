@@ -14,7 +14,6 @@ import { buildReviewVerificationSummary } from './reviewVerification';
 import { createWholeSourceLimit, linkAbortSignal } from './wholeSourceLimit';
 import type { GradeAsk } from './gradeRecheck';
 import { evaluateRowsForReview, reviewPatientNames } from './singleReviewExecution';
-import { resolveEffectiveSinglePairKorItems } from '../whoChoice';
 import type { LiveChatResult, PreparedChatSession } from '../usePhiGate';
 import type { ReviewAiCallOptions, ReviewAiCallResult } from './reviewAiCall';
 
@@ -125,7 +124,6 @@ export async function decomposedReviewCall(
       writingSettings: opts.writingSettings,
       caseRules: opts.caseRules,
       policy: opts.policy,
-      lockedKorItems: resolveEffectiveSinglePairKorItems(opts.working),
       editQuestionItems: opts.working.editQuestionItems,
       detailDistill: needsDetailDistill(opts.working),
       wholeSourceMaxChars: limit.chars(),

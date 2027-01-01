@@ -41,7 +41,7 @@ describe('표현 설정 적용 범위 분리 및 pathBCases 리뷰 격리 (4A)',
     const runFor = async (rule?: string) => {
       const prompts: { map: string[]; extract: string; opinion: string } = { map: [], extract: '', opinion: '' };
       await runLongEmrPipeline({
-        rawEmr: '합성약 가 100mg 투여 후 2026-05-02 발진 발생. 2026-05-03 중단 후 호전.',
+        rawEmr: '합성약 가 100mg 투여 후 2026-05-02 발진 발생. 2026-05-03 중단 후 호전.\n'.repeat(180),
         caseId: 'synth_4a_pipeline',
         reportConfig: DEFAULT_REPORT_CONFIG,
         caseRules: rule ? [rule] : [],
@@ -62,6 +62,7 @@ describe('표현 설정 적용 범위 분리 및 pathBCases 리뷰 격리 (4A)',
       return prompts;
     };
     const base = await runFor();
+    expect(base.map.length).toBeGreaterThan(0);
     for (const rule of EXPRESSION_RULES) {
       const variant = await runFor(rule);
       expect(variant.map, rule).toEqual(base.map);

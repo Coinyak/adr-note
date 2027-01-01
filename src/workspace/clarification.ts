@@ -96,6 +96,11 @@ export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], 
     };
     const dedupeKey = raw.key?.trim() || foldSearch(raw.slot) === 'attribution' ? id : '';
     if (!dedupeKey) {
+      if (out.some(item => item.id === id)) {
+        normalized.id = id + '_' + clarificationCoverageFingerprint(JSON.stringify([
+          drug(raw), adr(raw), cleanedOptions.map(o => [o.value, o.structuredValue]),
+        ]));
+      }
       out.push(normalized);
       continue;
     }
@@ -122,7 +127,9 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);
   const merged = [...old];
   for (const q of fresh) {
-    const index = merged.findIndex(p => identity(p) === identity(q));
+    const matches = (p: EditQuestionItem) => identity(p) === identity(q);
+    const compatible = merged.findIndex(p => matches(p) && canInheritClarificationAnswer(p, q));
+    const index = compatible < 0 ? merged.findIndex(matches) : compatible;
     if (index < 0) merged.push(q);
     else {
       const p = merged[index];
@@ -154,7 +161,7 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
       merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, selectedOptions: p.selectedOptions, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options };
     }
   }
-  return merged;
+  return normalizeClarificationQuestions(merged);
 }
 /** Merge derived date questions and drop stale unresolved ones for rows that no longer need them. */
 export function mergeDerivedClarifications(previous: EditQuestionItem[], incoming: EditQuestionItem[], currentDerived: EditQuestionItem[], opts?: { keepReopened?: boolean; addDerived?: boolean }): EditQuestionItem[] {

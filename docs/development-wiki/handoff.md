@@ -111,6 +111,12 @@ PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴�
 - **독립 개인정보 마스킹 검증(별도 판정)**: `probe-transport-local.mjs` + `inspect-transport.cjs` 종료 코드 **2**(`RESIDUAL_UNLABELLED_NAME_LOCAL_ONLY`: 무라벨 가명 4/4 잔존, 라벨·`patientNames`·수동 추가어 0/4 잔존, 번호 0/4). 실앱 UI 8단계(`short_review`, `format_retry`, `map`, `extract`, `opinion`, `recheck`, `opinionFix`, 후속 채팅) 모두 명시·구조화·수동 지정 항목 잔존 0건, 취소·모델 전환 재확인 통과. **무라벨 자유문 이름 자동 인식은 미보장(열린 위험).**
 - **문서 · Pages 영향**: `README.md`/`README.en.md`는 사용자 UI·설치 단계 변경이 없어 미변경. `origin/gh-pages:index.html`은 병합·릴리스 전 게시 보류(`L1117`, `L1263`, `L1372`, `L1409`, `L1521`, `L1559`, `L1730`, `L1874`, `L1953`, `L2070`, `L2119-L2120` 대조 완료).
 
+### #252 통합 검토
+
+- `d419f1b3` 기준. 저장된 CTCAE가 다르면 원답이 같아도 두 기록을 보존하고, 기존 답변과 호환되지 않는 무키 질문을 별도 ID로 유지한다. 평가창에서 선택한 대상이 사라지면 다시 열기 전까지 해당 척도 편집을 중지한다.
+- 장문 색인 입력 순서와 Map 실행 여부를 검사한다. 처치별 결과와 미답변을 구분하며, 의견 대조는 공용 척도 요약과 전체 인용 범위를 사용한다.
+- 재현은 `pairRecordPreservation`, `evalOwnershipIntegrityMatrix`, `clarification`, `pr252ReviewFixes`, `dechallengeFormattingInvariance`, `p01AnswerScoreAssembly` 테스트를 사용한다. 설치본과 실제 클립보드 확인은 별도다.
+
 ### 0.1.46 PR #252 무결성 게이트 마감 (①~④ 최초 손실 지점 수정 · ⑤ 진단 · 루프백 PHI 검사)
 
 - **기준 커밋**: `896404ad0e0b50c7129206b6234476355a897c82` (`feat/adr-0146-review-integrity`)

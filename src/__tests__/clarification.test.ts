@@ -212,6 +212,14 @@ describe('② 확인 질문 식별·답변 승계 차단·정상 대조군', () 
   expect(diffOptions[0].status).toBe('open');
   expect(diffOptions[0].selectedOption).toBeUndefined();
 
+  const unkeyed = { ...prev, key: undefined };
+  const incoming = { ...unkeyed, status: 'open' as const, resolved: false, selectedOption: undefined,
+   options: [{ label: '보류', value: '보류' }] };
+  const merged = mergeClarificationQuestions([unkeyed], [incoming]);
+  expect(merged.map(q => q.status)).toEqual(['answered', 'open']);
+  expect(new Set(merged.map(q => q.id)).size).toBe(2);
+  expect(mergeClarificationQuestions(merged, [incoming])).toEqual(merged);
+
   const diffDrug = mergeClarificationQuestions([prev], [{
    ...prev,
    targetDrug: '합성약 B',

@@ -300,7 +300,10 @@ export function selectPairScopedDetail(
   let cursor = 0;
   const pushKept = (part: string, sep: string) => {
     const trimmed = part.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      if (sep.includes('\n') && kept.at(-1)?.endsWith('\n')) droppedSinceLast = true;
+      return;
+    }
     const mentionsCurrentAdr = clauseMentionsTerm(trimmed, adrTerm);
     const mentionsOtherAdr = otherAdrTerms.some((term) => clauseMentionsTerm(trimmed, term));
     const drugHit = drugMentionedInClause(trimmed, suspectDrug, otherDrugs);

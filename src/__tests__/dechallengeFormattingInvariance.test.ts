@@ -205,3 +205,14 @@ describe('서식·개행 변경에 흔들리지 않는 중단 후 호전 규칙 
     expect(deriveClinicalFactsForPair(sandwiched, sandwiched.adrRows[0], sandwiched.suspectRows[0]).dechallengeImproved).toBeNull();
   });
 });
+
+test('단일 개행의 부정과 서로 다른 처치 경과를 구별한다', () => {
+  const read = (text: string) => deriveDechallengeEvidence(true, '알 수 없음', text, '발진');
+  const stop = '중단 후 발진 호전 없음.';
+  expect.soft(read('중단 후\n발진 호전\n없음.')).toEqual(read(stop));
+  expect.soft(read(stop + ' 감량 후 발진 호전.')).toMatchObject({
+    discontinuationImproved: false, doseReductionImproved: true, anyDechallengeImproved: null,
+  });
+  expect.soft(read(stop + ' 발진 호전.').discontinuationImproved).toBeNull();
+  expect.soft(read('감량 후 발진 호전. 감량 후 발진 호전 없음. ' + stop).anyDechallengeImproved).toBeNull();
+});

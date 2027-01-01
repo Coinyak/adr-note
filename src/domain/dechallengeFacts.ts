@@ -193,6 +193,8 @@ function finalizeChannel(
 ): boolean | null {
   if (ch.notImproved && ch.notImprovedIndex >= 0) {
     const hasLaterConflict = segments.slice(ch.notImprovedIndex + 1).some((later) => {
+      // 명시된 중단·감량 절은 해당 채널에서 이미 집계한다.
+      if (DECHALLENGE_STOP_RE.test(later.text)) return false;
       const ev = evaluateClause(later.text, '');
       return Boolean(ev && ev.subjectKind === 'match' && !ev.hedged && !ev.transient && ev.hasPos && !ev.hasNeg);
     });
@@ -295,6 +297,13 @@ export function deriveDechallengeEvidence(
       predicate = predicate ? `${predicate} ${next}` : next;
       lookahead += 1;
     }
+    if (segments[lookahead].softBreakAfter && lookahead + 1 < segments.length) {
+      const joined = predicate + ' ' + segments[lookahead + 1].text;
+      if (evaluateClause(joined, beforeStop)?.confirmedNeg) {
+        predicate = joined;
+        lookahead += 1;
+      }
+    }
     const ev = evaluateClause(predicate, beforeStop);
     if (!ev || ev.subjectKind === 'other' || ev.subjectKind === 'ambiguous_generic') continue;
     const isReduction = stopMatch[1] === '감량';
@@ -310,11 +319,11 @@ export function deriveDechallengeEvidence(
   const anyState = discState === true
     ? true
     : discState === false
-      ? (redState === true || red.hedged ? null : false)
+      ? (red.improved || red.hedged ? null : false)
       : redState === true
         ? true
         : redState === false
-          ? (disc.hedged ? null : false)
+          ? (disc.hedged || (disc.improved && disc.notImproved) ? null : false)
           : null;
   return {
     anyDechallengeImproved: anyState,

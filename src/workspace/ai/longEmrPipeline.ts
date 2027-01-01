@@ -1,3 +1,4 @@
+import { resolveEffectiveSinglePairKorItems } from '../whoChoice';
 import { pairKey } from '../pairEvaluation';
 import type {
   AdrCase, CausalityChecklistItem, EditQuestionItem, LiteratureItem,
@@ -285,10 +286,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy, input.editQuestionItems);
-  const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
+  const lockedKorItems = input.evaluator ? resolveEffectiveSinglePairKorItems(input.evaluator, rows) : input.lockedKorItems;
+  const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, lockedKorItems, rows);
   const authoritativeFacts = applySinglePairSpecificTestLock(
     input.facts ?? fallbackRule.authoritativeFacts,
-    input.lockedKorItems,
+    lockedKorItems,
     rows,
   );
   const [evidence, ruleEval] = await Promise.all([
@@ -457,12 +459,15 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: opinionPairs });
     const singlePairAiKorItems = singlePair && opinionPairs.length === 1 ? opinionPairs[0].korItems : undefined;
     const altCauseAnswered = fallbackRule.sources.concom === 'user_answer' || fallbackRule.sources.nonDrug === 'user_answer';
+    const verifiedLocks = input.evaluator
+      ? resolveEffectiveSinglePairKorItems(input.evaluator, { ...rows, pairEvals: opinionPairs })
+      : lockedKorItems;
     const pairAuthFacts = input.facts
       ? authoritativeFacts
       : resolvePipelineAuthoritativeFacts({
           caseLike: fallbackRule.caseLike,
           pairs: opinionPairs,
-          lockedKorItems: input.lockedKorItems,
+          lockedKorItems: verifiedLocks,
           fallbackAuthoritativeFacts: authoritativeFacts,
         });
     const v5 = verifyTier1GuidelineAudit({
@@ -472,7 +477,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       suspectRows: rows.suspectRows,
       aiPairs: opinionPairs,
       pairKey: singlePair && opinionPairs.length === 1 ? pairKey(opinionPairs[0].term, opinionPairs[0].drug) : undefined,
-      lockedKorItems: singlePair ? input.lockedKorItems : undefined,
+      lockedKorItems: singlePair ? verifiedLocks : undefined,
       alternativeCauseAnswered: altCauseAnswered,
       ruleWho: ruleEval.who,
       aiWho: effectiveAiWho || undefined,

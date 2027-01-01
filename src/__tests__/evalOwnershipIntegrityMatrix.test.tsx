@@ -464,3 +464,20 @@ describe('C. 구형 요약 전용 문서 메모 보존 및 5종 대조군', () =
     expect(resolveChecklistPresentation(afterBadge.next, 'kor').items).toHaveLength(8);
   });
 });
+
+test('열린 창에서 선택한 쌍이 사라지면 다른 쌍으로 편집 대상을 넘기지 않는다', () => {
+  const doc = makeFixture('AB');
+  const b = findDrug(doc, DRUG_B);
+  b.who = PROBABLE;
+  b.whoLocked = true;
+  const props = { evalTab: 'naranjo' as const, setEvalTab: vi.fn(), onClose: vi.fn(), onUpdateEvalSummary: vi.fn() };
+  const { rerender } = render(<EvaluationModal curCase={doc} {...props} />);
+  expect(screen.getByTestId('eval-edit-target')).toHaveTextContent(DRUG_B);
+  fireEvent.click(screen.getByRole('button', { name: /초기 판정 복원/ }));
+  const changed = { ...doc, evalSummary: { ...doc.evalSummary, pairEvals: [findDrug(doc, DRUG_A)] } };
+  rerender(<EvaluationModal curCase={changed} {...props} />);
+  expect(screen.queryByTestId('eval-edit-target')).toBeNull();
+  expect(screen.queryByRole('button', { name: /초기 판정 복원/ })).toBeNull();
+  rerender(<EvaluationModal curCase={{ ...changed, id: 'other' }} {...props} />);
+  expect(screen.getByTestId('eval-edit-target')).toHaveTextContent(DRUG_A);
+});

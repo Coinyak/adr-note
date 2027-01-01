@@ -183,6 +183,7 @@ function sameAiOrigin(locked: PairEval, unlocked: PairEval): boolean {
   const lWho = normGrade(locked.aiWho);
   const uWho = normGrade(unlocked.aiWho);
   if (!lWho && !uWho) return false;
+  if (normSummary(locked.ctcae) !== normSummary(unlocked.ctcae)) return false;
   if (lWho !== uWho) return false;
   if (normSummary(locked.aiKor) !== normSummary(unlocked.aiKor)) return false;
   if (normSummary(locked.aiNaranjo) !== normSummary(unlocked.aiNaranjo)) return false;

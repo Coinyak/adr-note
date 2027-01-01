@@ -384,3 +384,14 @@ describe('PR #252 결함 C-2: 실제 제품 경로에서의 사용자 직접 편
     expect(warnings.size).toBeGreaterThan(0);
   });
 });
+
+test('완결 문항의 유효 0점으로 대조하고 여러 줄 인용은 바꾸지 않는다', () => {
+  const summary = { ...createBlankCase().evalSummary, kor: '12점 (Certain)',
+    korItems: makeItems(KOR_CHECKLIST_LABELS, {}), naranjo: '6점 (Probable)' };
+  const correct = '한국형 0점 (Unlikely).';
+  const quote = '"이전 평가 기록입니다.\nNaranjo 3점 (Possible).\n"';
+  expect.soft(reconcileOpinionCausality(correct, summary, { apply: true }).conflicts).toEqual([]);
+  expect.soft(reconcileOpinionCausality(quote, summary, { apply: true }).opinion).toBe(quote);
+  expect(reconcileOpinionCausality('Naranjo 3점 (Possible).', summary, { apply: true }).opinion)
+    .toBe('Naranjo 6점 (Probable).');
+});

@@ -76,7 +76,7 @@ export async function evaluateRowsForReview(
   };
   const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy, opts.working.editQuestionItems);
   const bundle = deriveCaseFactsWithSources(provisional);
-  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working);
+  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working, rows);
   const facts = applySinglePairSpecificTestLock(bundle?.facts ?? fallback.facts, effectiveKorItems, rows);
   const authoritativeFacts = applySinglePairSpecificTestLock(
     bundle?.authoritativeFacts ?? fallback.authoritativeFacts,
@@ -217,7 +217,7 @@ async function verifySingleReview(
   const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: aiPairs });
   const singlePairAiKorItems = singlePair && aiPairs?.length === 1 ? aiPairs[0].korItems : undefined;
   const alternativeCauseAnswered = sources.concom === 'user_answer' || sources.nonDrug === 'user_answer';
-  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working);
+  const effectiveKorItems = resolveEffectiveSinglePairKorItems(opts.working, { ...rows, pairEvals: aiPairs });
   const pairAuthFacts = resolvePipelineAuthoritativeFacts({
     caseLike: {
       ...opts.working,

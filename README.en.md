@@ -38,6 +38,8 @@ If the AI omits its opinion in a short review, the app does not run an extra aut
 
 When no manual marks are saved, the WHO-UMC checklist shows AI Korean item evidence only for the unique drug–reaction pair matching the current table, while manual marks and locked items take precedence. On Korean v2.0 and Naranjo checklists, unanswered items are distinguished from valid `0` scores and out-of-range values (`미산정`), showing `미응답` and `미완성 (N/M문항)`. The causality modal displays one target's items and total alongside its explicit edit target (`drug — reaction` or case scope when tied or without pairs), showing a small inline switch button only when case locks and pair values coexist. Memo edits and resets (`WHO-UMC`, `Korean`, `Naranjo`, `CTCAE · SAE`) apply only to the active tab and explicit target—preserving other pairs, scales, case locks, and manual CTCAE/SAE notes—and keep the active edit target pinned after reset. Only valid scores count toward representative pair selection. Adding a note keeps an incomplete assessment incomplete, even when just one unanswered item was saved. Legacy pairs with only a total show unanswered rows and retain the original total when you edit or reset notes. In the KAERS completeness audit, a suspected drug counts as complete only when both its dose and indication are filled in.
 
+After you edit a drug–reaction pair in the Korean or Naranjo checklist, the editor stays on that pair even if the representative changes. If the pair disappears or becomes ambiguous, editing and reset stop. Reopen the checklist to select the current target.
+
 ## Useful links
 
 - [AI connections and updates](docs/guides/adr-note.en.md#setup) · [Korean drug API setup (Korean)](docs/guides/data-go-kr-api-guide.md)

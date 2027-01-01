@@ -43,11 +43,11 @@ const [targetOverrides, setTargetOverrides] = React.useState<
         const activeOverride = (scale: ChecklistScale): ChecklistEditTarget | undefined => {
           const saved = targetOverrides[scale];
           if (!saved || saved.caseId !== curCase.id) return undefined;
-          if (saved.target.kind === 'pair' && !findUniqueEditablePair(curCase.evalSummary.pairEvals, saved.target.pairKey)) {
-            return undefined;
-          }
           return saved.target;
         };
+        const selected = evalTab === 'kor' || evalTab === 'naranjo' ? activeOverride(evalTab) : undefined;
+        const targetMissing = selected?.kind === 'pair' &&
+          !findUniqueEditablePair(curCase.evalSummary.pairEvals, selected.pairKey);
         const pinTarget = (scale: ChecklistScale, target: ChecklistEditTarget) => {
           setTargetOverrides((prev) => ({
             ...prev,
@@ -216,6 +216,7 @@ const [targetOverrides, setTargetOverrides] = React.useState<
                   각 <b style={{ color: 'var(--green)' }}>✓</b>/<b style={{ color: 'var(--red)' }}>✕</b>/<b>—</b> 배지를 눌러 직접 수정하고, 근거 문장도 바로 고칠 수 있습니다.
                 </span>
                 {(() => {
+                  if (targetMissing) return null;
                   const resetConfig = evalTab === 'who'
                     ? {
                       label: '↺ WHO-UMC 복원',
@@ -390,6 +391,7 @@ const [targetOverrides, setTargetOverrides] = React.useState<
               )}
 
               {(evalTab === 'kor' || evalTab === 'naranjo') && (() => {
+                if (targetMissing) return <p>편집 대상이 표에서 사라졌거나 구분되지 않습니다. 평가창을 다시 열어 주세요.</p>;
                 const presentation = evalTab === 'kor' ? korPresentation : naranjoPresentation;
                 return (
                   <EvaluationChecklistTab

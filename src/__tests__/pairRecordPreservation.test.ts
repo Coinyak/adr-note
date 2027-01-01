@@ -1,3 +1,4 @@
+import { selectPairScopedDetail } from '../domain/temporalFacts';
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { KOR_CHECKLIST_LABELS, NARANJO_CHECKLIST_LABELS } from '../domain/causalityScoring';
@@ -9,7 +10,7 @@ import { parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
-import { findUniqueEditablePair } from '../workspace/checklistOwnership';
+import { findUniqueEditablePair, resolveEffectiveSinglePairKorItems } from '../workspace/checklistOwnership';
 import { buildKaersReportText } from '../workspace/kaersReportText';
 import {
   dedupePairEvals,
@@ -522,4 +523,33 @@ describe('독립 평가 기록 보존 및 주인 분리 (PR #252)', () => {
       expect(parsed.some((p) => !p.who && p.korItems?.[0]?.note === '둘째 근거')).toBe(true);
     }
   });
+});
+
+test('WHO 잠금과 원답이 같아도 서로 다른 CTCAE는 보존한다', () => {
+  const pair = makeSavedPair('first', DRUG_8, POSSIBLE, MEMO_A, RAW_A, { locked: false });
+  const locked = { ...pair, whoLocked: true, ctcae: 'Grade 1' };
+  const copy = { ...pair, id: 'second', ctcae: 'Grade 1' };
+  expect(dedupePairEvals([locked, copy])).toHaveLength(1);
+  expect(dedupePairEvals([locked, { ...copy, ctcae: 'Grade 3' }])).toHaveLength(2);
+});
+
+test('추출된 약물 또는 증상이 달라지면 이전 쌍의 잠금을 사용하지 않는다', () => {
+  const c = makeWorking();
+  const pair = makeSavedPair('first', DRUG_8, POSSIBLE, MEMO_A, RAW_A);
+  c.evalSummary.pairEvals = [pair];
+  const forRows = (drug: string, term: string) => resolveEffectiveSinglePairKorItems(c, {
+    adrRows: [adrRow(term)], suspectRows: [suspectRow(drug)],
+  });
+  expect(forRows(DRUG_8, TERM_RASH)).toEqual(pair.korItems);
+  expect(forRows('가상제제 모래 4mg', TERM_RASH)).toBeUndefined();
+  expect(forRows(DRUG_8, '두통')).toBeUndefined();
+});
+
+test('쌍별 근거를 고를 때 공백이 있는 문단 경계도 유지한다', () => {
+  const c = makeWorking();
+  c.suspectRows = [suspectRow(DRUG_8), suspectRow('합성약 나')];
+  for (const gap of ['\n', '\n \n', '\n\n']) {
+    c.detail = DRUG_8 + ' 중단 후' + gap + TERM_RASH + ' 호전';
+    expect(selectPairScopedDetail(c, TERM_RASH, DRUG_8)).toBe(c.detail.replace('\n \n', '\n\n'));
+  }
 });

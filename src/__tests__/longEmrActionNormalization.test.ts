@@ -24,7 +24,8 @@ const makeLongRaw = (core: string) =>
 async function runLongActionNormCase(action: string, kor2: number, nar3: number) {
   const core = '2026-03-11 가상약 시트러스 20mg 투여 시작. 2026-03-14 두드러기 발생. 2026-03-17 가상약 시트러스 중단.';
   const raw = makeLongRaw(core);
-  const doc = indexEmrLocal('long_action_norm_case', raw);
+  const doc = indexEmrLocal(raw, 'long_action_norm_case');
+  expect(doc.spans.length).toBeGreaterThan(1);
   const stages: string[] = [];
 
   const out = await runLongEmrPipeline({

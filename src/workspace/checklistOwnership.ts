@@ -20,7 +20,8 @@ import {
   resolveChecklistSlot,
   resolveEffectiveScaleSummary,
 } from '../domain/scaleTotal';
-import { pairKey } from './pairEvaluation';
+import { isPlaceholderText } from '../utils/casePlaceholder';
+import { classifyDrugMatch, normalizePairPart, pairKey } from './pairEvaluation';
 
 export type ChecklistScale = 'kor' | 'naranjo';
 
@@ -203,11 +204,27 @@ export function resolveDisplayedScaleSummary(curCase: AdrCase, kind: ChecklistSc
 }
 
 /** 단일 비-표밖 쌍 리뷰 경로에서 현재 표시 대상 소유 한국형 문항을 섞지 않고 반환한다. */
-export function resolveEffectiveSinglePairKorItems(curCase: AdrCase): CausalityChecklistItem[] | undefined {
+export function resolveEffectiveSinglePairKorItems(
+  curCase: AdrCase,
+  rows?: Pick<AdrCase, 'adrRows' | 'suspectRows'> & { pairEvals?: readonly Partial<PairEval>[] },
+): CausalityChecklistItem[] | undefined {
   const pairs = curCase.evalSummary.pairEvals ?? [];
   if (onTablePairsOf(pairs).length === 1) {
     const presentation = resolveChecklistPresentation(curCase, 'kor');
-    return presentation.target.kind === 'pair' ? presentation.targetPair?.korItems : curCase.evalSummary.korItems;
+    const owner = presentation.targetPair;
+    if (!owner) return curCase.evalSummary.korItems;
+    if (rows) {
+      const terms = rows.adrRows.filter(row => !isPlaceholderText(row.term));
+      const drugs = rows.suspectRows.filter(row => !isPlaceholderText(row.drug));
+      const sameTerm = (term: string) => normalizePairPart(term) === normalizePairPart(owner.term);
+      const sameDrug = (drug: string) => {
+        const match = classifyDrugMatch(owner.drug, drug);
+        return match === 'exact' || match === 'compatible';
+      };
+      if (terms.length !== 1 || !sameTerm(terms[0].term) || drugs.length !== 1 || !sameDrug(drugs[0].drug)) return undefined;
+      if (rows.pairEvals?.some(pair => (pair.drug && !sameDrug(pair.drug)) || (pair.term && !sameTerm(pair.term)))) return undefined;
+    }
+    return owner.korItems;
   }
   return curCase.evalSummary.korItems;
 }

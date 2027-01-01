@@ -114,9 +114,11 @@ export function resolveScopedAnswerOverrides(c: AdrCase, drug: string, adr: stri
   } else if (discontinuation === 'yes') {
     dechallenge = 'yes';
   } else if (discontinuation === 'no') {
-    dechallenge = (doseReduction === 'yes' || ambiguousDech === 'yes') ? 'clear' : 'no';
+    dechallenge = [doseReduction, ambiguousDech].every(answer => answer === 'none' || answer === 'no') ? 'no' : 'clear';
   } else if (doseReduction === 'yes' || ambiguousDech === 'yes') {
     dechallenge = 'yes';
+  } else if (discontinuation === 'clear') {
+    dechallenge = 'clear';
   } else if (doseReduction === 'no' && (ambiguousDech === 'none' || ambiguousDech === 'no')) {
     dechallenge = 'no';
   } else if (ambiguousDech === 'no' && doseReduction === 'none') {

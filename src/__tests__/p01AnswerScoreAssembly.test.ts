@@ -388,3 +388,12 @@ describe('P0-1 사용자 답변 → 최종 점수 조립 및 저장 후 재계�
     ]).toEqual([3, 0, 1]);
   });
 });
+
+test('중단 미호전 답변은 보존하되 감량 질문 미답변을 부정으로 합치지 않는다', () => {
+  const stop = makeQuestion({ question: '중단 후 호전되었나요?', answerValue: { kind: 'dechallenge', value: 'no' } });
+  const pending = makeQuestion({ id: 'red', status: 'open', selectedOption: undefined, answerValue: undefined });
+  const read = (...questions: EditQuestionItem[]) =>
+    resolveScopedAnswerOverrides(makeCase({ questions, action: '투여중지' }), '새론정 10mg', '발진');
+  expect(read(stop)).toMatchObject({ discontinuation: 'no', dechallenge: 'no' });
+  expect(read(stop, pending)).toMatchObject({ discontinuation: 'no', doseReduction: 'clear', dechallenge: 'clear' });
+});

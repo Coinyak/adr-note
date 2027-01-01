@@ -21,7 +21,8 @@ describe('장문 EMR 분해 경로 경계·의견 불일치 전달·실패 복�
     const core = '2026-06-01 합성약 PP 10mg 실제 투여 후 2026-06-03 발진 발생. 중단 후 경과 미상.';
     const raw = `${Array.from({ length: 140 }, (_, i) => fillerVisit(i)).join('\n\n')}\n\n${core}\n\n${Array.from({ length: 60 }, (_, i) => fillerVisit(i + 200)).join('\n\n')}`;
     expect(raw.length).toBeGreaterThan(8000);
-    const doc = indexEmrLocal('long_boundary_1', raw);
+    const doc = indexEmrLocal(raw, 'long_boundary_1');
+    expect(doc.spans.length).toBeGreaterThan(1);
     const stages: string[] = [];
 
     const out = await runLongEmrPipeline({
@@ -85,7 +86,8 @@ describe('장문 EMR 분해 경로 경계·의견 불일치 전달·실패 복�
   test('의견 생성(opinion) 실패 시 표는 보존하고 opinionMissing으로 안전하게 복구한다', async () => {
     const raw = Array.from({ length: 160 }, (_, i) => fillerVisit(i)).join('\n\n')
       + '\n\n2026-06-01 합성약 QQ 5mg 투여 후 2026-06-03 오심 발생.';
-    const doc = indexEmrLocal('long_boundary_2', raw);
+    const doc = indexEmrLocal(raw, 'long_boundary_2');
+    expect(doc.spans.length).toBeGreaterThan(1);
     const out = await runLongEmrPipeline({
       caseId: 'long_boundary_2',
       rawEmr: raw,
