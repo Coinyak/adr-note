@@ -56,6 +56,7 @@ export function prepareChatRequestContext(params: {
     options: visibleOptions,
     chatScope,
     detail: curCase.detail,
+    opinion: curCase.opinion,
     messages: visibleHistoryMessages,
   });
   return {

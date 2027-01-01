@@ -21,6 +21,10 @@ export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow 
 }
 
 const QUOTED_SPAN_RE = /“[^”]*”|"[^"\n]*"|‘[^’]*’|'[^'\n]*'/g;
+export function withoutRuleQuotes(text: string): string {
+  return text.replace(QUOTED_SPAN_RE, ' ');
+}
+
 /** '써줄래?'처럼 물음표로 끝나는 부탁은 질문이 아니다. */
 const POLITE_REQUEST_ENDING_RE = /(?:줄래요?|주실래요|주시겠어요)\s*[?？]\s*$/;
 
@@ -29,7 +33,7 @@ const POLITE_REQUEST_ENDING_RE = /(?:줄래요?|주실래요|주시겠어요)\s*
  * 규칙으로 오인되면 카드의 '답변받기'로 되돌린다. 인용한 문구의 물음표는 제외한다.
  */
 export function isRuleQuestion(text: string): boolean {
-  return /[?？]/.test(text.replace(QUOTED_SPAN_RE, ' ').replace(POLITE_REQUEST_ENDING_RE, ''));
+  return /[?？]/.test(withoutRuleQuotes(text).replace(POLITE_REQUEST_ENDING_RE, ''));
 }
 
 /** 저장·등록이나 규칙·설정 자체를 거부·취소하는 말. */
