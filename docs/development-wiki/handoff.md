@@ -121,10 +121,10 @@ PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴�
   4. **④ 부분 응답·보완 조각**: `partial`/`partialReverse` 및 `ABC`/`BAC`/`ACB`·모호 조각 → `longEmrPipelineSupport.ts` `mergeStepCPairs`의 그리디 `findIndex` + `undefined` 이외 무조건 덮어쓰기 → exact 버킷별 순서 독립 병합과 `mergeCompatibleStepCPair`(빈 필드만 보완)·유일 소유자 보완(모호 시 미부착).
 - **보존할 값과 허용된 변경**: 약물 구조 키·검색 정규화는 유지하고, 기록 축소·답변 승계·부분 병합에서만 원문·출처·소유권을 보존한다. 제품 정규식 추가·확장 0건.
 - **가장 좁은 재현 명령**: `npx vitest run src/__tests__/pairRecordPreservation.test.ts src/__tests__/clarification.test.ts` (`scripts/areas.mjs` `review` 영역에 `clarification` 연결 완료).
-- **⑤ 진단 · 병합 보류 사유(코드 미변경)**:
+- **⑤ 증상 우선 문장의 귀속 수정**:
   - **최소 재현**: 표 쌍 `합성정 하늘 8mg (성분나) — 발진: Possible`, 의견 `"발진과 가상약 바다 4mg의 인과성은 WHO-UMC Possible로 판단한다. 합성정 하늘 8mg (성분나)의 발진은 WHO-UMC Probable로 판단한다."` (문장 역순 동일).
-  - **관찰 결과**: `reconcileOpinionCausality`가 **`conflicts = 0`** 을 반환해 `합성정 하늘 8mg (성분나)`의 실제 `Probable` vs `Possible` 충돌을 숨긴다. 반면 어순만 약물 우선(`"가상약 바다 4mg의 발진은 WHO-UMC Possible로 판단한다. ..."`)으로 바꾸면 **`conflicts = 1` (`autoFixable: true`)** 로 정상 검출된다. 단일 타 약 문장은 `conflicts[].autoFixable: false`·원문 불변(`changed: false`)·타 약 수리 권한 0건이나 `opinion` 재호출과 `opinion_fix_incomplete`를 유발한다.
-  - **판정**: 지시서에 따라 이번 PR에서 새 모호성 판독기나 `opinionPairAttribution.ts` 수정을 넣지 않고 **기존 충돌 은폐를 병합 보류 / 출시 차단 사유**로 기록한다.
+  - **수정 전 관찰 결과**: `reconcileOpinionCausality`가 **`conflicts = 0`** 을 반환해 `합성정 하늘 8mg (성분나)`의 실제 `Probable` vs `Possible` 충돌을 숨긴다. 반면 어순만 약물 우선(`"가상약 바다 4mg의 발진은 WHO-UMC Possible로 판단한다. ..."`)으로 바꾸면 **`conflicts = 1` (`autoFixable: true`)** 로 정상 검출된다. 단일 타 약 문장은 `conflicts[].autoFixable: false`·원문 불변(`changed: false`)·타 약 수리 권한 0건이나 `opinion` 재호출과 `opinion_fix_incomplete`를 유발한다.
+  - **수정 후**: 약물 매칭이 없고 척도 앞에 함량이 있으면 증상만으로 귀속하지 않는다. 두 문장 순서 모두 대상 충돌 1건, 타 약 단독 충돌 0건을 `opinionWhoAttribution.test.ts`에서 검증한다.
 - **미검증·별도 차단**: 무라벨 자유문 이름 자동 마스킹은 미보장(별도 로컬 루프백 송신 점검 종료 코드 `2` 유지). UI 루프백 8단계 중 `recheck`·`opinionFix`는 미도달(단문 `gemma4:31b-cloud` 실모델에서는 `short_review` 외 단계 미도달). `origin/gh-pages:index.html`은 병합·릴리스 전까지 게시 보류.
 
 ### 0.1.46 PR #252 마무리 (독립 기록 보존 · WHO 귀속 통합 · 단일 패스 재사용)

@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 검토의견에서 증상이 먼저 나와도 약명이 일치하지 않고 함량이 적힌 문장은 대상 약의 WHO 등급과 대조하지 않습니다. 다른 문장에 적힌 대상 약의 등급 차이는 계속 표시합니다.
+
 - 수정(①~④ 기록·질문·장문 빈 연결·부분 응답 무결성 보강 및 결정론적 PHI 루프백 검사):
   - **① 잠금 메모·AI 원답 원문 보존(`pairRecordIdentity.ts`, `pairEvaluation.ts`)**: `normText`에서 `.normalize('NFKC')`를 제거하고 `checklistSignature`가 메모(`item.note`) 원문을 그대로 비교하게 했으며, `pairContentSignature`에 `pair.source`를 포함했습니다. `dedupePairEvalsWithScope`는 표에 서로 다른 원표기 소유자가 둘 이상 존재하면 동일 메모·원답이어도 소유자별로 보존하고, 동일 소유자의 중복 반복만 정리합니다.
   - **② 확인 질문 식별·답변 승계 차단(`clarification.ts`)**: `clarificationCoverageFingerprint`·`identity`·문서 변경 감지를 `preserveText`/`cosmeticEnd`(NFKC·소문자화 미적용)로 분리해 `10⁹/L`↔`109/L`, `CO₂`↔`CO2`, `1 mL`↔`1 ML`을 별개 질문·변경으로 구분하되, 문장 끝 구두점·이중 공백만 다른 동일 반복 질문의 기존 답변은 유지합니다. `canInheritClarificationAnswer`로 대상 약물·이상반응·질문·근거·선택지가 호환되지 않으면 이전 답을 승계하지 않습니다.

@@ -173,6 +173,8 @@ export function resolveSentencePairAttribution<T extends { drug: string; term: s
   const termOnly = matches.filter((m) => m.termMatch);
   if (termOnly.length > 0) {
     const hasForeignPrefix = termOnly.some((m) => !isAllowedIntroPrefix(textBeforeTermInPrefix(prefix, nameTokens(m.pair.term))));
+    // 약물 일치 없이 증상 뒤에 함량이 남으면 증상만으로 소유자를 정할 수 없다.
+    if (buildStrengthSpans(prefix).length > 0) return { kind: 'ambiguous' };
     if (hasForeignPrefix) return { kind: 'other_drug' };
     if (termOnly.length === 1) return { kind: 'pair', pair: termOnly[0].pair };
     if (termOnly.length === pairs.length) return { kind: 'case_conclusion' };

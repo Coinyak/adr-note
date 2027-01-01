@@ -401,3 +401,27 @@ describe('결함 2: WHO 설명 괄호·무관한 괄호와 약물 귀속 범위 
     }
   });
 });
+
+describe('증상만 일치하는 타 약 문장과 대상 약의 WHO 대조', () => {
+  const who = 'Possible';
+  const pair = makePair(SKY_B, who, 'target');
+  const summary = { ...createBlankCase().evalSummary, who, pairEvals: [pair] };
+  const target = `${SKY_B}의 발진은 WHO-UMC Probable로 판단한다.`;
+  const foreign = '발진과 가상약 바다 4mg의 인과성은 WHO-UMC Possible로 판단한다.';
+
+  test.each([[foreign, target], [target, foreign]])('문장 순서와 관계없이 대상 충돌 보존 %s', (a, b) => {
+    const opinion = [a, b].join(' ');
+    const result = reconcileOpinionCausality(opinion, summary, { apply: true });
+    expect(result.conflicts).toHaveLength(1);
+    expect(result.conflicts[0]).toMatchObject({ drug: SKY_B, autoFixable: true });
+    expect(result.opinion).toBe(opinion.replace('Probable', who));
+  });
+
+  test('타 약 단독 문장은 수정하지 않고 증상 단독 및 명시 대상은 계속 대조한다', () => {
+    const unrelated = foreign.replace(who, 'Probable');
+    expect(reconcileOpinionCausality(unrelated, summary, { apply: true }).conflicts).toEqual([]);
+    for (const subject of ['발진', `발진과 ${SKY_B}의 인과성`]) {
+      expect(matchPairForSentence(`${subject}은 WHO-UMC Probable로 판단한다.`, [pair])).toBe(pair);
+    }
+  });
+});
