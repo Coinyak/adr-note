@@ -998,6 +998,9 @@ export function resolveMeddraFollowUp(
   // can resume a lookup across intervening turns, but a question alone cannot.
   const terms = extractMeddraFollowupTerms(normalized);
   const explicitOperand = terms.length === 1 && terms[0] !== normalized.replace(/[?？!.]+$/, '') && normalized.startsWith(terms[0]);
-  if (!lastAiRecord && (!explicitOperand || normalized.endsWith('?') || normalized.endsWith('？'))) return null;
+  const lastUser = [...messages].reverse().find(message => message.sender === 'user');
+  const replay = lastUser && MEDDRA_FOLLOWUP_REPLAY_RE.test(lastUser.text);
+  const question = normalized.endsWith('?') || normalized.endsWith('？');
+  if (!lastAiRecord && (!explicitOperand || (question && !replay))) return null;
   return terms.length > 0 ? { kind: 'lookup', terms } : null;
 }
