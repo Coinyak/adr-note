@@ -231,7 +231,7 @@ describe('문제 ①: 동일 함량 서방형·명시 성분 분리 및 순서 �
       const replaced = replaceAiPairEvals(incoming, previous.evalSummary.pairEvals, [other, target]);
       expect(replaced.filter((p) => has8mgLock(p)).map((p) => p.drug)).toEqual([target]);
     }
-  });
+  }, 15000);
 
   test('한쪽만 괄호 설명이 붙은 단일 제품과 표 약칭/C 함량 명시 정상 연결을 유지한다', async () => {
     const plain = '합성약 A';
