@@ -301,7 +301,7 @@ export function selectPairScopedDetail(
   const pushKept = (part: string, sep: string) => {
     const trimmed = part.trim();
     if (!trimmed) {
-      if (sep.includes('\n') && kept.at(-1)?.endsWith('\n')) droppedSinceLast = true;
+      if (sep.includes('\n') && kept[kept.length - 1]?.endsWith('\n')) droppedSinceLast = true;
       return;
     }
     const mentionsCurrentAdr = clauseMentionsTerm(trimmed, adrTerm);
