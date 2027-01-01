@@ -36,6 +36,7 @@ export const areas = Object.fromEntries(Object.entries({
     'chatPrompt', 'phiGateIntegration', 'neutralGuidelineLongEmr', 'issue240ConditionsAndLongEmr',
     'gradeRecheckPaths', 'gradeRecheckSignals', 'reviewCaseWhoPipeline', 'pairEval',
     'checklistOfficialScores', 'workspace.persistence', 'kaersTab', 'pairRecordPreservation', 'normalizationMap',
+    'clarification', 'opinionWhoAttribution',
   ]],
   writing: [[
     '쓰기 원문과 첨삭본',

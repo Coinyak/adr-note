@@ -1,4 +1,4 @@
-// 개발 위키 '정규화 지도'의 반례 5~7을 지금 동작으로 고정한다. 동작을 바꾸면 위키 표도 함께 고친다.
+// 개발 위키 '정규화 지도'의 반례 2와 5~7을 지금 동작으로 고정한다. 동작을 바꾸면 위키 표도 함께 고친다.
 import { describe, expect, it } from 'vitest';
 import { drugIdentityKey as verificationDrugKey } from '../domain/verification/drugIdentity';
 import { resolveSentencePairAttribution } from '../domain/opinionPairAttribution';
@@ -6,7 +6,27 @@ import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
 import { classifyDrugMatch, drugIdentityKey } from '../utils/drugStructure';
 import { normalizeModelText } from '../utils/modelText';
 import { parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
+import { mergeClarificationQuestions } from '../workspace/clarification';
 import { pairKey } from '../workspace/pairEvaluation';
+import type { EditQuestionItem } from '../types/adr';
+
+describe('정규화 지도 2: 확인 질문의 답변 승계', () => {
+  const ask = (unit: string, extra: Partial<EditQuestionItem>): EditQuestionItem => ({
+    id: unit, question: `가상 수치 ${unit} 맞습니까?`, options: [{ label: '확인', value: '확인' }], targetDrug: '합성약 A', targetAdr: '발진', ...extra,
+  });
+  const statusAfter = (extra: Partial<EditQuestionItem>) => mergeClarificationQuestions(
+    [ask('10⁹/L', { ...extra, status: 'answered', selectedOption: '확인' })], [ask('109/L', { ...extra, status: 'open' })],
+  ).find((item) => item.question.includes('109/L'))?.status;
+
+  it('일반 질문은 단위 표기가 바뀌면 다시 묻는다', () => {
+    expect(statusAfter({ slot: 'onset' })).toBe('open');
+  });
+
+  it('귀속 질문과 key가 있는 질문은 문구를 비교하지 않아 이전 답이 이어진다', () => {
+    expect(statusAfter({ slot: 'attribution' })).toBe('answered');
+    expect(statusAfter({ slot: 'onset', key: 'k1' })).toBe('answered');
+  });
+});
 
 describe('정규화 지도 5: WHO 의견 귀속', () => {
   const pairs = [{ drug: '합성정 하늘 8mg (성분나)', term: '발진' }];

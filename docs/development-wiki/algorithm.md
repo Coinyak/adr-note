@@ -78,7 +78,7 @@ npm run verify -- quick algorithm
 | 경로 | 반례 | 지금 상태 (증명하는 테스트) | 코드 |
 | --- | --- | --- | --- |
 | 1. 잠금 메모와 원답 | 성분 순서만 다른 두 기록의 메모 `10⁹/L`·`109/L`가 같다고 처리돼 한 건이 사라짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [pairRecordIdentity](../../src/workspace/pairRecordIdentity.ts) |
-| 2. 확인 질문의 답변 승계 | 질문의 `10⁹/L`가 `109/L`로 바뀌어도 이전 '확인'이 붙음 | [고침](../../src/__tests__/clarification.test.ts) | [clarification](../../src/workspace/clarification.ts) |
+| 2. 확인 질문의 답변 승계 | 질문의 `10⁹/L`가 `109/L`로 바뀌어도 이전 '확인'이 붙음 | 일반 질문은 [고침](../../src/__tests__/clarification.test.ts). `slot`이 `attribution`이거나 `key`가 있는 질문은 문구를 비교하지 않아 [이전 답이 이어짐](../../src/__tests__/normalizationMap.test.ts) | [clarification](../../src/workspace/clarification.ts) |
 | 3. 장문 빈 연결 | Step A의 빈 연결 때문에 Step C의 상충 평가 두 건이 모두 빠짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [reviewReplySpans](../../src/workspace/ai/reviewReplySpans.ts) |
 | 4. 부분 응답 병합 | 유효한 Unlikely 뒤에 '미평가' 조각이 오면 순서에 따라 결과가 달라짐 | [고침](../../src/__tests__/pairRecordPreservation.test.ts) | [longEmrPipelineSupport](../../src/workspace/ai/longEmrPipelineSupport.ts) |
 | 5. WHO 의견 귀속 | '발진과 가상약 바다 4mg의 인과성은 …'을 표의 다른 약에 연결해 의견 수정을 추가 호출 | [일부 고침](../../src/__tests__/opinionWhoAttribution.test.ts). 함량 없이 '가상약 바다'라고만 쓰면 [**남아 있음**](../../src/__tests__/normalizationMap.test.ts) | [opinionPairAttribution](../../src/domain/opinionPairAttribution.ts) |
