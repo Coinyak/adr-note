@@ -1,3 +1,4 @@
+import { cases, other, target, term, marker, memo, recordRequest } from './pair-policy.mjs';
 // inspect-prompts.mjs가 Vite로 불러온다. 실제 환자·저장소·모델 연결 없이 제품 함수의 경계를 따라간다.
 import assert from 'node:assert/strict';
 import { createBlankCase, DEFAULT_REPORT_CONFIG as reportConfig } from '../src/data/seedCases';
@@ -23,12 +24,6 @@ const options = {
   confirmedAnswers: [], evidence: [], pathBCases: [], userRefs: [], providerStatuses: [],
   llmConfig: { provider: 'ollamaLocal', model: 'synthetic', reasoningEffort: 'medium' },
 };
-const base = '가상제제 모래';
-const target = base + ' 8mg';
-const other = base + ' 4mg';
-const term = '발진';
-const marker = '합성 근거 8mg';
-const memo = '수동 메모\n둘째 줄 | 보존';
 const events = [
   ['2026-02-03', target + ' 사용 시작'],
   ['2026-02-04', term + ' 발생'],
@@ -81,7 +76,10 @@ function answers(link, drugs) {
   };
 }
 
-async function replay(link, drugs) {
+async function replay(spec, observation = {}) {
+  const [link, drugs] = spec;
+  const trace = {};
+  observation.trace = trace;
   const prompts = {};
   const fixture = answers(link, drugs);
   const output = await runLongEmrPipeline({
@@ -89,38 +87,48 @@ async function replay(link, drugs) {
     reportConfig, writingSettings, policy: options.policy, reviewInstruction: request,
     detailDistill: needsDetailDistill(working), skipLiterature: true,
     callAi: async (prompt, { stage }) => {
+      if (stage === 'opinion') recordRequest(observation, prompt, spec);
       assert.ok(Object.hasOwn(fixture, stage) && !Object.hasOwn(prompts, stage), '모의 응답 경로를 확인하세요. ' + stage);
       prompts[stage] = prompt;
-      return JSON.stringify(fixture[stage]);
+      const reply = JSON.stringify(fixture[stage]);
+      if (stage === 'opinion') {
+        const { who, opinion, pairs } = JSON.parse(reply);
+        trace.opinion = { who, opinion, pairs: project(pairs) };
+      }
+      if (stage === 'recheck' || stage === 'opinionFix') trace[stage] = JSON.parse(reply);
+      return reply;
     },
   });
   assert.ok(output.rows && !output.opinionMissing && prompts.opinion, '표 또는 의견이 생성되지 않음');
   return { prompts, output };
 }
 
+function pairSummary(c) {
+  return c.evalSummary.pairEvals.map(p => ({
+    약: p.drug, 증상: p.term, 표밖: isOffTablePair(p), 출처: p.source, WHO: p.who,
+    근거: p.naranjoItems?.find(it => it.note === marker)?.note,
+    잠금: p.korItems?.filter(it => it.locked).map(it => [it.label, it.score, it.note]) ?? [],
+  }));
+}
+
 function snapshot(c) {
   return {
-    pairs: c.evalSummary.pairEvals.map(p => ({
-      약: p.drug, 증상: p.term, 표밖: isOffTablePair(p), 출처: p.source, WHO: p.who,
-      근거: p.naranjoItems?.find(it => it.note === marker)?.note,
-      잠금: p.korItems?.filter(it => it.locked).map(it => [it.label, it.score, it.note]) ?? [],
-    })),
+    pairs: pairSummary(c),
     복사문: buildKaersReportText(c, reportConfig).sections.find(s => s.title.includes('6~8')).text,
   };
 }
 
-function apply(working, output) {
+function apply(working, output, steps) {
   const parsed = buildParsedReview(output);
   assert.ok(parsed?.ok);
-  const result = applyParsedReview({
+  if (steps) steps.merged = project(parsed.data.causality.pairs ?? []);
+  return applyParsedReview({
     working, parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress() {},
   });
-  return { parsed, result };
 }
 
-async function makePriorCase() {
-  const { output } = await replay(target, [target, other]);
-  const { result } = apply(structuredClone(working), output);
+function makePriorCase(output) {
+  const result = apply(structuredClone(working), output);
   const previous = structuredClone(working);
   previous.suspectRows = result.working.suspectRows;
   previous.adrRows = result.working.adrRows;
@@ -131,24 +139,46 @@ async function makePriorCase() {
   return previous;
 }
 
-async function trace(previous, link, drugs) {
-  const { output } = await replay(link, drugs);
-  const { parsed, result } = apply(structuredClone(previous), output);
-  const applied = snapshot(result.working).pairs;
+function item(value) {
+  if (value) return [value.label, value.state, value.score, value.note];
+}
+
+function project(pairs) {
+  return pairs.map(p => {
+    const items = [p.korItems, p.naranjoItems, p.aiKorItems, p.aiNaranjoItems].flat().filter(Boolean);
+    const k = p.korItems?.[0];
+    return {
+      drug: p.drug, term: p.term, who: p.who, aiFirstWho: p.aiFirstWho, aiWho: p.aiWho,
+      표밖: isOffTablePair(p), locks: p.korItems?.filter(i => i.locked).length,
+      kor: k?.locked ? [...item(k), k.locked] : item(k), naranjo: item(p.naranjoItems?.[1]),
+      aiKor: item(p.aiKorItems?.[0]), aiNaranjo: item(p.aiNaranjoItems?.[1]),
+      carriesEvidence: items.some(i => i.note === memo || i.note === marker),
+    };
+  });
+}
+
+async function trace(previous, output, steps) {
+  steps.processed = project(output.aiPairs);
+  steps.finalOpinion = output.opinion;
+  const result = apply(structuredClone(previous), output, steps);
+  steps.applied = project(result.working.evalSummary.pairEvals);
+  const applied = pairSummary(result.working);
   const beforeRules = result.working.evalSummary.pairEvals;
   const calculated = await applyCaseCausalityFromFacts(result.working, options.policy, reportConfig, undefined, {
     recomputePairs: !result.hasNewAiPairs, newAiReview: true, aiCaseWho: result.aiCaseWho,
   });
   const warnings = new Set(result.guardrailWarnings);
   const final = applyReviewCausalityGuardrails(calculated, beforeRules, warnings, { aiCaseWho: result.aiCaseWho }).working;
+  steps.calculated = project(final.evalSummary.pairEvals);
   const before = snapshot(final);
   const [loaded] = parseSavedCases([JSON.stringify(final)], reportConfig);
+  steps.loaded = project(loaded.evalSummary.pairEvals);
   const after = snapshot(loaded);
   const linked = after.pairs.filter(p => p.근거 === marker);
   const onTarget = p => p.약 === target && p.증상 === term;
   return {
     표: output.rows.suspectRows.map(d => d.drug), A: output.rows.pairEvals.map(p => p.drug),
-    C: output.aiPairs.map(p => p.drug), 병합: parsed.data.causality.pairs.map(p => p.drug),
+    C: output.aiPairs.map(p => p.drug), 병합: steps.merged.map(p => p.drug),
     적용직후: applied, 반영단계안내: [...warnings], ...after,
     확인: {
       표내연결: after.pairs.some(p => onTarget(p) && !p.표밖),
@@ -161,21 +191,32 @@ async function trace(previous, link, drugs) {
   };
 }
 
-export async function inspect(choice) {
-  if (choice === 'pairs') {
-    const previous = await makePriorCase();
-    const cases = {
-      명시: [target, [target, other]], 명시역순: [target, [other, target]],
-      축약: [base, [target, other]], 역순: [base, [other, target]],
-      함량충돌: [base, [other]], 함량충돌명시: [target, [other]],
-    };
-    const observed = {};
-    for (const [key, args] of Object.entries(cases)) observed[key] = await trace(previous, ...args);
-    return JSON.stringify(observed, null, 2);
+export async function observePairs() {
+  const rows = {};
+  let previous;
+  for (const [name, spec] of Object.entries(cases)) {
+    const row = rows[name] = {};
+    try {
+      const { output } = await replay(spec, row);
+      previous ??= makePriorCase(structuredClone(output));
+      row.view = await trace(previous, output, row.trace);
+    } catch (error) {
+      row.error = row.requestError ?? error.message;
+      delete row.trace;
+    }
   }
+  return rows;
+}
+
+export function pairViews(rows) {
+  return Object.fromEntries(Object.entries(rows).map(([name, row]) => [name, row.view ?? { error: row.error }]));
+}
+
+export async function inspect(choice) {
+  if (choice === 'pairs') return JSON.stringify(pairViews(await observePairs()), null, 2);
   const short = makeCase(content);
   const chat = (scope, readOnly = false) => buildReportSystemPrompt({ ...options, scope, readOnly, curCase: short });
-  const { prompts } = await replay(target, [target, other]);
+  const { prompts } = await replay(cases.명시);
   const blocks = {
     single: buildSingleReviewPrompt(options, short),
     ...prompts, write: chat('write'), edit: chat('edit'), readOnly: chat('write', true),

@@ -1,6 +1,6 @@
 # 개발 중 검증
 
-코드를 고치기 전에 [현재 동작과 유지할 조건](workspace.md)에서 영향받는 사용자 조작과 기대 결과를 찾는다. `workspace.md` 전체를 읽는 대신 `npm run verify -- context <area> [keyword...]`로 해당 영역의 유지 조건과 대상 테스트를 먼저 확인한다. 표에 행을 추가하면 `scripts/areas.mjs`의 영역에도 연결한다. 연결하지 않으면 `scripts/quality-check.mjs`가 실패한다. 같은 입력으로 변경 전후를 확인하고, 결함을 수정할 때는 기존 코드에서 실패하는 테스트를 먼저 확보한다.
+코드를 고치기 전에 [현재 동작과 유지할 조건](workspace.md)에서 영향받는 사용자 조작과 기대 결과를 찾는다. `workspace.md` 전체를 읽는 대신 `npm run verify -- context <area> [keyword...]`로 짧은 첫 화면(현재 SHA·작업본 상태·관련 단계·첫 검사)을 먼저 확인하고, 원문 전체가 필요하면 `--full`을 붙인다. 표에 행을 추가하면 `scripts/areas.mjs`의 영역에도 연결한다. 연결하지 않으면 `scripts/quality-check.mjs`가 실패한다. 같은 입력으로 변경 전후를 확인하고, 결함을 수정할 때는 기존 코드에서 실패하는 테스트를 먼저 확보한다.
 
 ## 로컬에서 실행
 
@@ -8,10 +8,11 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 
 | 명령 | 확인 범위 |
 | --- | --- |
-| `npm run verify -- context writing` | 쓰기 영역에서 지켜야 할 동작과 대상 테스트 목록을 출력한다. 검사는 실행하지 않는다. |
+| `npm run verify -- context writing` | 쓰기 영역의 짧은 첫 화면(기준 SHA·작업본 상태·중심 행·나머지 제목·영역 기본 검사)을 출력한다. 검사는 실행하지 않는다. |
+| `npm run verify -- context --full writing` | 쓰기 영역에 연결된 위키 행 원문과 전체 대상 테스트 목록을 그대로 출력한다. |
 | `npm run verify -- context algorithm 함량` | 리뷰 값이 어느 단계에서 바뀌는지 관련 소스와 테스트를 찾는다. [알고리즘 재현 방법](algorithm.md)도 참고한다. |
-| `npm run inspect:prompts` | 합성 입력으로 현재 트리의 지시문을 조립한다. `-- pairs`를 붙이면 약·증상·문항 근거와 잠금 메모의 귀속을 비교한다. 모델 호출은 없다. |
-| `npm run verify -- context review KAERS` | 리뷰 영역에서 키워드가 하나라도 들어간 행만 원문으로 출력하고, 나머지 행은 제목만 알린다. `review`처럼 출력이 큰 영역에서 쓰고, 흔한 낱말보다 기능 이름이나 화면 문구를 고른다. 관련 있는 제목이 보이면 그 제목을 따옴표로 묶어 키워드로 다시 실행한다. |
+| `npm run inspect:prompts` | 합성 입력으로 현재 트리의 지시문을 조립한다. `-- pairs`는 원본 관찰, `-- pairs-policy`는 여섯 조건을 모두 검사한다. 모델 호출은 없다. |
+| `npm run verify -- context review KAERS` | 제목·구절·복수 키워드 일치와 위키의 직접 연결을 우선한다. 여러 검색어 중 한 글자는 결합 구절로만 찾는다. 다른 영역의 관련 후보와 영역 기본 검사를 구분한다. 전체 원문은 `--full`로 확인한다. |
 | `npm run verify -- quick writing` | 쓰기 관련 테스트, 타입, 린트 및 코드 경계. 다른 기능은 `npm run verify -- help`에서 찾는다. |
 | `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·파일 크기 가드레일·미사용 코드·Tauri 커맨드 대조·전체 테스트·빌드 |
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
