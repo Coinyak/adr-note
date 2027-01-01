@@ -319,9 +319,9 @@ test('같은 대화 중 표의 발현일을 바꾸고 지우면 조회 때마다
 });
 
 test('공통 규칙 뒤의 작업을 모두 원래 순서대로 보존한다', () => {
-  const command = parseChatRuleCommand('앞으로 공통 규칙은 간결하게 쓰고 본문을 수정하고 빈칸을 알려줘');
+  const command = parseChatRuleCommand('앞으로 공통 규칙은 간결하고 정확하게 쓰고 본문을 수정하고 빈칸을 알려줘');
   expect(command?.remainingRequest).toBe('본문을 수정하고 빈칸을 알려줘');
-  expect(command?.text).not.toContain('본문을 수정');
+  expect(command?.text).toBe('앞으로 공통 규칙은 간결하고 정확하게');
 });
 
 test('환자군 일반 질문과 현재 환자 참조를 구분한다', () => {

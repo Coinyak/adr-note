@@ -37,6 +37,12 @@ export interface RuleTaskSplitMatchers {
   isSeparateTask: (value: string) => boolean;
 }
 
+function stripSharedEnding(value: string, connected: boolean) {
+  const sharedEnding = connected ? ['작성해 주고', '작성하고', '써 주고', '써주고', '쓰고', '하면서', '하며', '하고']
+        .find((ending) => value.endsWith(ending)) : undefined;
+  return sharedEnding ? value.slice(0, -sharedEnding.length).trim() : value;
+}
+
 // Keep the original text on both sides of a boundary. A connector alone is
 // insufficient: both sides must either have different rule scopes, or exactly
 // one side needs rule scope and the other a task.
@@ -49,11 +55,13 @@ export function splitRuleTask(clause: string, matchers: RuleTaskSplitMatchers) {
     words.push({ raw: match[0], masked: masked.slice(start, end), start, end });
   }
   const hasAnyScope = (v: string) => matchers.hasGlobalScope(v) || matchers.hasReportScope(v);
-  for (let i = 0; i < words.length - 1; i++) {
-    const word = words[i].masked;
+  const boundaries = words.flatMap(({ masked: word }, i) => {
     const separator = word === '그리고' || word === '후' || word === '뒤';
     const connected = (word.endsWith('고') && word !== '말고') || word.endsWith('하며') || word.endsWith('하면서');
-    if (!separator && !connected && !word.endsWith(',')) continue;
+    return i < words.length - 1 && (separator || connected || word.endsWith(','))
+      ? [{ i, separator, connected }] : [];
+  });
+  for (const [index, { i, separator, connected }] of boundaries.entries()) {
     const leftEnd = separator ? words[i].start : words[i].end;
     const rightStart = words[i + 1].start;
     const left = clause.slice(0, leftEnd).trim();
@@ -77,10 +85,13 @@ export function splitRuleTask(clause: string, matchers: RuleTaskSplitMatchers) {
       continue;
     }
     if (leftScope === rightScope) continue;
-    if (leftScope && matchers.isSeparateTask(rightUnquoted)) {
-      const sharedEnding = connected ? ['작성해 주고', '작성하고', '써 주고', '써주고', '쓰고', '하면서', '하며', '하고']
-        .find((ending) => left.endsWith(ending)) : undefined;
-      const rule = sharedEnding ? left.slice(0, -sharedEnding.length).trim() : left;
+    // Only the adjacent clause can justify a split. Keep subsequent tasks together.
+    const next = boundaries[index + 1];
+    const firstTask = next
+      ? stripSharedEnding(withoutRuleQuotes(clause.slice(rightStart, words[next.i].end)), next.connected)
+      : rightUnquoted;
+    if (leftScope && matchers.isSeparateTask(firstTask)) {
+      const rule = stripSharedEnding(left, connected);
       if (rule) return { rule, reportRule: undefined, task: right };
     }
     if (rightScope && matchers.isSeparateTask(leftUnquoted)) {
