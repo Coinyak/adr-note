@@ -73,7 +73,7 @@ npm run verify -- quick algorithm
 
 상태 칸의 링크는 그 상태를 증명하는 테스트다. 동작이 달라지면 테스트가 실패하므로 표를 함께 고친다. **확인 안 함**은 고쳤는지 남았는지 판단하지 않았다는 뜻이다.
 
-지도의 기준 커밋 이후에 늘거나 줄어든 정규식·정규화는 스크립트로 뽑는다. `npm run normalization`은 파일별 개수, `npm run normalization -- --list`는 위치·함수·원문, `npm run normalization -- origin/main`은 분기점 이후의 추가·삭제를 보여 준다(줄만 옮긴 것은 세지 않는다). PR의 CI는 같은 차이를 `test-and-lint` 작업 요약에 적기만 하고 실패시키지 않는다. 결과는 커밋하지 않는다.
+지도의 기준 커밋 이후에 늘거나 줄어든 정규식·정규화는 스크립트로 뽑는다. `npm run normalization`은 파일별 개수, `npm run normalization -- --list`는 위치·함수·원문, `npm run normalization -- origin/main`은 분기점 이후의 추가·삭제를 보여 준다(줄만 옮긴 것은 세지 않는다. 상수나 목록으로 조립한 `RegExp`는 식만 비교하므로 그 상수나 목록이 바뀐 것은 나오지 않는다. 0건이 패턴이 그대로라는 뜻은 아니다). PR의 CI는 같은 차이를 `test-and-lint` 작업 요약에 적기만 하고 실패시키지 않는다. 결과는 커밋하지 않는다.
 
 | 경로 | 반례 | 지금 상태 (증명하는 테스트) | 코드 |
 | --- | --- | --- | --- |

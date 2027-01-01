@@ -112,7 +112,7 @@ function formatChanges({ from, added, removed }) {
   return [
     `## 정규식·정규화 변화 (기준 ${from.slice(0, 12)})`,
     '',
-    `추가 ${added.length}건, 삭제 ${removed.length}건. 알림이며 검사 결과에는 영향이 없습니다.`,
+    `추가 ${added.length}건, 삭제 ${removed.length}건. 알림이며 검사 결과에는 영향이 없습니다. 상수나 목록을 바꿔 RegExp로 조립한 패턴의 내용 변화는 세지 않습니다.`,
     ...section('추가', added),
     ...section('삭제', removed),
     '',
