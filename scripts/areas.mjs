@@ -28,13 +28,14 @@ export const areas = Object.fromEntries(Object.entries({
     '단문과 장문 분기',
     '사건 시각과 인용',
     '약물 함량과 쌍 연결',
+    '정규화와 기록 동일성',
     '척도 문항과 WHO 등급',
     '의견과 확인 답변',
     '표시와 저장 및 복사',
   ], [
     'chatPrompt', 'phiGateIntegration', 'neutralGuidelineLongEmr', 'issue240ConditionsAndLongEmr',
     'gradeRecheckPaths', 'gradeRecheckSignals', 'reviewCaseWhoPipeline', 'pairEval',
-    'checklistOfficialScores', 'workspace.persistence', 'kaersTab',
+    'checklistOfficialScores', 'workspace.persistence', 'kaersTab', 'pairRecordPreservation',
   ]],
   writing: [[
     '쓰기 원문과 첨삭본',
