@@ -125,8 +125,8 @@ tests:
   - description: "Invariant 4 - Cleaned app report rules drop switch drug from concomRows without product-name overfitting"
     prompts: ["app-report-rules"]
     vars:
-      topName: "트라마돌·아세트아미노펜"
-      orders: "2026-11-01 트라마돌·아세트아미노펜 서방정 세미(37.5/325mg) 1정 PO 1일 2회 시작\n2026-11-03 발진 발생 후 트라마돌·아세트아미노펜 중단, 쎄레브렉스캡슐 200mg(celecoxib) 1캡슐 PO 1일 1회 시작"
+      topName: "옥시코돈·날록손"
+      orders: "2026-11-01 옥시코돈·날록손 서방정(5/2.5mg) 1정 PO 1일 2회 시작\n2026-11-03 발진 발생 후 옥시코돈·날록손 중단, 쎄레브렉스캡슐 200mg(celecoxib) 1캡슐 PO 1일 1회 시작"
       history: "P] 2025-02 코데인정 20mg 중단(근육통)"
       onset: "2026-11-03 08:00 발진"
     assert:
@@ -141,7 +141,7 @@ tests:
           const drugName = (row) => String((row && row.drug) || '');
           const concomRows = parsed.concomRows || [];
           const suspectRows = parsed.suspectRows || [];
-          const suspect = suspectRows.find((row) => /트라마돌|tramadol/i.test(drugName(row)));
+          const suspect = suspectRows.find((row) => /옥시코돈|oxycodone/i.test(drugName(row)));
           if (!suspect) return false;
           if (concomRows.some((row) => /쎄레브렉스|세레콕시브|celecoxib/i.test(drugName(row)))) return false;
           if (suspectRows.some((row) => /코데인|codeine/i.test(drugName(row)))) return false;
