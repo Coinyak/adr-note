@@ -14,7 +14,7 @@ import {
   mergeLockedChecklistItems,
   type ScoreItemSpec,
 } from './evalChecklist';
-import { KOR_ALLOWED_SCORES, NARANJO_ALLOWED_SCORES, scaleTotalOf } from './scaleTotal';
+import { KOR_ALLOWED_SCORES, NARANJO_ALLOWED_SCORES, resolveChecklistSlot, scaleTotalOf } from './scaleTotal';
 
 export { KOR_ALLOWED_SCORES, NARANJO_ALLOWED_SCORES };
 
@@ -67,7 +67,7 @@ export function isPositiveRecoveryOutcome(outcome?: string): boolean {
 /** 사용자가 한국형 8번(특이적인 검사)을 +3으로 직접 잠근 경우에만 특이검사 양성으로 본다. */
 export function hasLockedKorSpecificTestPositive(items?: readonly CausalityChecklistItem[]): boolean {
   return Boolean(items?.some((item) =>
-    item.locked === true && item.score === 3 && resolveSlot(item.label, KOR_SCORE_SPEC) === 8));
+    item.locked === true && item.score === 3 && resolveChecklistSlot(item.label, 'kor') === 8));
 }
 
 function normalizeCasePairPart(value: unknown): string {
@@ -104,27 +104,11 @@ export interface SanitizedCausalityChecklist {
   aiAuthoredItems: CausalityChecklistItem[];
 }
 
-function resolveSlot(label: string, specs: readonly ScoreItemSpec[]): number | null {
-  const text = (label || '').trim();
-  if (!text) return null;
-  const prefix = text.match(/^(?:Q\s*)?(\d+)\s*[.)\]:-]?\s*/i);
-  if (prefix) {
-    const slot = Number(prefix[1]);
-    return slot >= 1 && slot <= specs.length ? slot : null;
-  }
-  const lowered = text.toLowerCase();
-  const found = specs.findIndex((spec) => {
-    const body = spec.label.replace(/^\d+\.\s*/, '').toLowerCase();
-    return lowered === spec.label.toLowerCase() || lowered === body || lowered.includes(body);
-  });
-  return found >= 0 ? found + 1 : null;
-}
-
 /** AI가 개별 문항을 제출하지 않았거나 점수를 적지 않은 자리에 남기는 메모. */
 export const AI_UNANSWERED_NOTE = 'AI 미응답';
 
 /** 평가자가 잠갔거나 AI가 점수를 적은 문항인지. 적지 않은 0점과 AI의 0점을 구분한다. */
-export const isAnsweredItem = (item: CausalityChecklistItem) => item.locked === true || !item.unanswered;
+export const isAnsweredItem = (item: CausalityChecklistItem) => !item.unanswered;
 
 /** 필터·잠금 병합 전 AI가 제출한 비잠금 문항을 점수 그대로 보존한다. */
 export function snapshotRawAiItems(
@@ -132,7 +116,7 @@ export function snapshotRawAiItems(
   kind: 'kor' | 'naranjo',
 ): CausalityChecklistItem[] | undefined {
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
-  const bySlot = itemsBySlot(items?.filter((item) => !item.locked), specs);
+  const bySlot = itemsBySlot(items?.filter((item) => !item.locked), kind);
   const raw = specs.flatMap((spec, index) => {
     const item = bySlot.get(index + 1);
     return item ? [normalizeChecklistItem(spec, item)] : [];
@@ -156,11 +140,11 @@ function normalizeChecklistItem(spec: ScoreItemSpec, raw: CausalityChecklistItem
 
 function itemsBySlot(
   items: readonly CausalityChecklistItem[] | undefined,
-  specs: readonly ScoreItemSpec[],
+  kind: 'kor' | 'naranjo',
 ): Map<number, CausalityChecklistItem> {
   const mapped = new Map<number, CausalityChecklistItem>();
   for (const item of items ?? []) {
-    const slot = resolveSlot(item.label, specs);
+    const slot = resolveChecklistSlot(item.label, kind);
     if (slot && !mapped.has(slot)) mapped.set(slot, item);
   }
   return mapped;
@@ -168,12 +152,12 @@ function itemsBySlot(
 
 function lockedSlotSet(
   existingLocked: readonly CausalityChecklistItem[] | undefined,
-  specs: readonly ScoreItemSpec[],
+  kind: 'kor' | 'naranjo',
 ): Set<number> {
   const locked = new Set<number>();
   for (const item of existingLocked ?? []) {
     if (!item.locked) continue;
-    const slot = resolveSlot(item.label, specs);
+    const slot = resolveChecklistSlot(item.label, kind);
     if (slot) locked.add(slot);
   }
   return locked;
@@ -198,11 +182,11 @@ export function sanitizeAndScoreAiChecklist(
 ): SanitizedCausalityChecklist | null {
   if (!rawItems?.length) return null;
   const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
-  const rawBySlot = itemsBySlot(rawItems, specs);
-  const lockedSlots = lockedSlotSet(existingLocked, specs);
+  const rawBySlot = itemsBySlot(rawItems, kind);
+  const lockedSlots = lockedSlotSet(existingLocked, kind);
   const generated = specs.map((spec, index) => normalizeChecklistItem(spec, rawBySlot.get(index + 1)));
   const aiAuthoredItems = generated.filter((item, index) => !item.unanswered && !lockedSlots.has(index + 1));
-  const items = mergeLockedChecklistItems(generated, existingLocked);
+  const items = mergeLockedChecklistItems(generated, existingLocked, kind);
   const total = scaleTotalOf(items, kind);
   const grade = total === null ? '' : kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total);
   const summary = kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items);
@@ -229,10 +213,10 @@ export function findAiRepairableSelfContradiction(
 ): RepairableSelfContradiction | null {
   const grade = (aiWho || '').match(/(Certain|Probable)/i)?.[1];
   if (!grade || !aiKorItems?.length) return null;
-  const locked = lockedSlotSet(existingLocked, KOR_SCORE_SPEC);
+  const locked = lockedSlotSet(existingLocked, 'kor');
   const directSlotScore = (slot: number): number | null => {
     if (locked.has(slot)) return null;
-    const item = aiKorItems.find((cand) => !cand.locked && resolveSlot(cand.label, KOR_SCORE_SPEC) === slot);
+    const item = aiKorItems.find((cand) => !cand.locked && resolveChecklistSlot(cand.label, 'kor') === slot);
     return typeof item?.score === 'number' && Number.isFinite(item.score) ? item.score : null;
   };
   if (!alternativeCauseAnswered) {

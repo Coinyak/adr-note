@@ -1,7 +1,16 @@
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { describe, expect, it } from 'vitest';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
-import { clarificationQueue, mergeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import {
+  clarificationQueue,
+  mergeClarificationQuestions,
+  normalizeClarificationQuestions,
+  reconcileClarificationsForDocumentChange,
+  setClarificationAnswer,
+} from '../workspace/clarification';
+import { applyParsedReview } from '../workspace/reviewResult';
+import { parseSavedCases } from '../workspace/workspaceBootstrap';
 import type { EditQuestionItem } from '../types/adr';
 
 const q: EditQuestionItem = { id: 'model', question: '중단했나요?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: '약 A 투여 후 발진.', status: 'answered', selectedOption: '예' };
@@ -125,4 +134,122 @@ test('explicit unknown seriousness keeps the wording and is not read as serious'
  const result = parse({ adrRows: [{ term: '발진', sae: '중대성 미상' }] });
  expect(result.ok && result.data.adrRows?.[0].sae).toBe('중대성 미상');
  expect(result.ok && deriveSaeStatus(result.data.adrRows!)).toBe('unconfirmed');
+});
+
+describe('② 확인 질문 식별·답변 승계 차단·정상 대조군', () => {
+ const applyQuestions = (working: ReturnType<typeof createBlankCase>, texts: string[]) => {
+  const parsed = parseAdrUpdateResponse(
+   '```adr-update\n' + JSON.stringify({
+    questions: texts.map((t) => ({ question: `${t} 표기가 맞습니까?`, options: ['확인', '아니오'] })),
+    opinion: '검토',
+   }) + '\n```',
+  );
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) throw new Error('unexpected parse failure');
+  return applyParsedReview({
+   working,
+   parsed,
+   sourceDetail: working.detail,
+   sourceRawEmr: working.rawEmr,
+   reportProgress: () => {},
+  }).working;
+ };
+
+ it.each([
+  ['백혈구 10⁹/L', '백혈구 109/L'],
+  ['CO₂', 'CO2'],
+  ['1 mL', '1 ML'],
+ ])('별도 key 없는 질문 %s vs %s 는 ID 분리·동시 보존·재리뷰 미응답·문서 변경 감지를 지킨다', (firstText, secondText) => {
+  const both = normalizeClarificationQuestions([
+   { id: 'q0', question: `${firstText} 표기가 맞습니까?`, options: [{ value: '확인', label: '확인' }] },
+   { id: 'q1', question: `${secondText} 표기가 맞습니까?`, options: [{ value: '확인', label: '확인' }] },
+  ]);
+  expect(both).toHaveLength(2);
+  expect(both[0].id).not.toBe(both[1].id);
+  const answeredOne = setClarificationAnswer(both, both[0].id, '확인');
+  expect(answeredOne.map((item) => item.status)).toEqual(['answered', 'open']);
+
+  const seed = { ...createBlankCase(), id: 'clar_sep', isBlank: false, detail: '합성 검사 결과', rawEmr: '합성 검사 결과' };
+  const together = applyQuestions(seed, [firstText, secondText]);
+  expect(together.editQuestionItems?.map((item) => [item.question, item.status])).toEqual([
+   [`${firstText} 표기가 맞습니까?`, 'open'],
+   [`${secondText} 표기가 맞습니까?`, 'open'],
+  ]);
+
+  const firstRun = applyQuestions(seed, [firstText]);
+  const answered = setClarificationAnswer(firstRun.editQuestionItems!, firstRun.editQuestionItems![0].id, '확인');
+  const reReviewed = applyQuestions({ ...firstRun, editQuestionItems: answered }, [secondText]);
+  const [reopened] = parseSavedCases([JSON.stringify(reReviewed)], DEFAULT_REPORT_CONFIG);
+  expect(reopened.editQuestionItems?.map((item) => [item.question, item.status])).toEqual([
+   [`${firstText} 표기가 맞습니까?`, 'answered'],
+   [`${secondText} 표기가 맞습니까?`, 'open'],
+  ]);
+
+  const docState = reconcileClarificationsForDocumentChange([answered[0]], firstText, secondText);
+  expect(docState.staleFacts).toBe(true);
+  expect(docState.needsReview).toBe(true);
+ });
+
+ it('선택지나 대상 약물이 호환되지 않으면 기존 답변을 승계하지 않는다', () => {
+  const prev: EditQuestionItem = {
+   id: 'prev',
+   key: 'same-key',
+   question: '조치를 확인해 주세요.',
+   targetDrug: '합성약 A',
+   targetAdr: '발진',
+   options: [{ label: '예', value: '예' }, { label: '아니오', value: '아니오' }],
+   status: 'answered',
+   resolved: true,
+   selectedOption: '예',
+  };
+  const diffOptions = mergeClarificationQuestions([prev], [{
+   ...prev,
+   status: 'open',
+   resolved: false,
+   selectedOption: undefined,
+   options: [{ label: '중단 후 재투여', value: '중단 후 재투여' }, { label: '용량 유지', value: '용량 유지' }],
+  }]);
+  expect(diffOptions[0].status).toBe('open');
+  expect(diffOptions[0].selectedOption).toBeUndefined();
+
+  const unkeyed = { ...prev, key: undefined };
+  const incoming = { ...unkeyed, status: 'open' as const, resolved: false, selectedOption: undefined,
+   options: [{ label: '보류', value: '보류' }] };
+  const merged = mergeClarificationQuestions([unkeyed], [incoming]);
+  expect(merged.map(q => q.status)).toEqual(['answered', 'open']);
+  expect(new Set(merged.map(q => q.id)).size).toBe(2);
+  expect(mergeClarificationQuestions(merged, [incoming])).toEqual(merged);
+
+  const diffDrug = mergeClarificationQuestions([prev], [{
+   ...prev,
+   targetDrug: '합성약 B',
+   status: 'open',
+   resolved: false,
+   selectedOption: undefined,
+  }]);
+  expect(diffDrug[0].status).toBe('open');
+  expect(diffDrug[0].selectedOption).toBeUndefined();
+ });
+
+ it('정상 대조군: 문장부호 차이·이중 공백·동일 반복 질문은 기존 답변을 보존한다', () => {
+  const punctPrev = normalizeClarificationQuestions([
+   { id: 'p1', question: '백혈구 10⁹/L 표기가 맞습니까?', options: [{ value: '확인', label: '확인' }] },
+  ]);
+  const punctAnswered = setClarificationAnswer(punctPrev, punctPrev[0].id, '확인');
+  const punctMerged = mergeClarificationQuestions(punctAnswered, [
+   { id: 'p2', question: '백혈구 10⁹/L 표기가 맞습니까.', options: [{ value: '확인', label: '확인' }] },
+  ]);
+  expect(punctMerged).toHaveLength(1);
+  expect(punctMerged[0].status).toBe('answered');
+
+  const spacePrev = normalizeClarificationQuestions([
+   { id: 's1', question: '1 mg 표기가 맞습니까?', options: [{ value: '확인', label: '확인' }] },
+  ]);
+  const spaceAnswered = setClarificationAnswer(spacePrev, spacePrev[0].id, '확인');
+  const spaceMerged = mergeClarificationQuestions(spaceAnswered, [
+   { id: 's2', question: '1  mg 표기가 맞습니까?', options: [{ value: '확인', label: '확인' }] },
+  ]);
+  expect(spaceMerged).toHaveLength(1);
+  expect(spaceMerged[0].status).toBe('answered');
+ });
 });

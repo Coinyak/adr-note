@@ -3,6 +3,7 @@ import type { AdrCase, CausalityChecklistItem, EvalCheckState, PairEval, WhoChec
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { normalizeModelText } from '../utils/modelText';
 import { isOffTablePair, uniqueRepresentativePair } from './gradeStatus';
+import { KOR_ALLOWED_SCORES } from './scaleTotal';
 
 const emptyWhoChecks = (): Record<string, WhoCheckItem[]> =>
   Object.fromEntries(
@@ -60,6 +61,7 @@ function applyAiItems(
     if (item.locked || item.unanswered) continue;
     const slot = parseKorSlot(item.label);
     if (slot === null) continue;
+    if (typeof item.score === 'number' && KOR_ALLOWED_SCORES[slot] && !KOR_ALLOWED_SCORES[slot].includes(item.score)) continue;
     const note = (item.note ?? '').trim();
     if (item.state === 'ok' || item.state === 'no' || note.length > 0) {
       map.set(slot, { ...item, note });
@@ -92,7 +94,8 @@ function sourceKorItemsBySlot(curCase: AdrCase): Map<number, CausalityChecklistI
     if (!rep || !pairMatchesCurrentTable(curCase, rep)) return bySlot;
     if (rep.aiKorItems?.length) {
       applyAiItems(bySlot, rep.aiKorItems);
-    } else if (rep.source === 'ai' && rep.korItems?.length) {
+    }
+    if (rep.source === 'ai' && rep.korItems?.length) {
       applyAiItems(bySlot, rep.korItems);
     }
     applyLockedItems(bySlot, rep.korItems);

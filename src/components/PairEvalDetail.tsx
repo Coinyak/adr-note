@@ -1,10 +1,11 @@
 import { ruleOrigin } from '../domain/gradeStatus';
 import { shortWhoLabel } from '../domain/evalChecklist';
-import { SCALE_TOTAL_UNCOMPUTED, scaleTotalOf } from '../domain/scaleTotal';
+import { describeScaleTotal, resolveEffectiveScaleSummary, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from '../domain/scaleTotal';
 import React from 'react';
 import type { CausalityChecklistItem, PairEval } from '../types/adr';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { ALL_EVAL_TOOLS } from '../utils/evalToolSelection';
+import { hasGradeChoice } from '../domain/gradeStatus';
 import { PairWhoChoice } from './PairWhoChoice';
 
 /** 쌍(의심약-이상반응)의 선택된 평가 척도 + 중대성 + 결과를 나란히 보여 준다. */
@@ -16,12 +17,15 @@ export const PairEvalGrid: React.FC<{
   <div className="pair-eval-grid">
     {tools.who && <PairWhoChoice pe={pe} onSelectWho={onSelectWho} />}
     {tools.who && <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>}
-    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>}
-    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{pe.naranjo}</b></div>}
+    {tools.kor && <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}</b></div>}
+    {tools.naranjo && <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}</b></div>}
     {tools.ctcae && <div className="pair-eval-cell"><span className="pair-eval-lbl">CTCAE</span><b>{pe.ctcae}</b></div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">중대성</span><b>{pe.sae || '미입력'}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">결과</span><b>{pe.outcome || '미입력'}</b></div>
     {tools.who && pe.aiFirstWho && <div className="pair-eval-cell"><span className="pair-eval-lbl">AI의 처음 답</span><span>{shortWhoLabel(pe.aiFirstWho)}</span></div>}
+    {pe.scaleConflict && (pe.whoLocked || pe.scaleConflict !== pe.gradeConflict || !hasGradeChoice(pe)) && (
+      <p className="pair-who-note">{pe.scaleConflict}</p>
+    )}
   </div>
 );
 
@@ -36,15 +40,15 @@ const ChecklistItems: React.FC<{
     <details className={detailsClassName}>
       <summary>{summaryText}</summary>
       <ul className={listClassName}>
-        {items.map((it) => (
-          <li key={it.label}>
+        {items.map((it, idx) => (
+          <li key={`${it.label}-${idx}`}>
             <span className={`chk-badge ${it.state}`} aria-hidden="true">
               {it.state === 'ok' ? '✓' : it.state === 'no' ? '✕' : '–'}
             </span>
             <span className="naranjo-item-label">{it.label}</span>
             <span className="naranjo-item-note">{it.note}</span>
-            <b className={`naranjo-item-score ${it.score > 0 ? 'pos' : it.score < 0 ? 'neg' : ''}`}>
-              {it.score > 0 ? `+${it.score}` : `${it.score}`}
+            <b className={`naranjo-item-score ${it.unanswered ? 'unanswered' : it.score > 0 ? 'pos' : it.score < 0 ? 'neg' : ''}`}>
+              {it.unanswered ? '미응답' : it.score > 0 ? `+${it.score}` : `${it.score}`}
             </b>
           </li>
         ))}
@@ -57,10 +61,15 @@ type ItemListProps = { items?: CausalityChecklistItem[]; unassessable?: boolean;
 
 /** 한국형 v2.0 문항별 점수를 접어서 보여 주는 목록. */
 export const KorItemList: React.FC<ItemListProps> = ({ items, unassessable, ruleOnly }) => {
-  const total = scaleTotalOf(items ?? [], 'kor');
+  const assessment = describeScaleTotal(items ?? [], 'kor');
+  const totalLabel = assessment.status === 'invalid'
+    ? `총 ${SCALE_TOTAL_UNCOMPUTED}`
+    : assessment.status === 'incomplete'
+      ? `${SCALE_TOTAL_INCOMPLETE} · ${assessment.answeredCount}/${assessment.totalCount}문항`
+      : `총 ${assessment.total ?? 0}점`;
   const summaryText = unassessable
     ? '한국형 v2.0 문항별 참고 항목 (정보 부족 · 평가불가)'
-    : `한국형 v2.0 문항별 점수 (총 ${total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점`}${ruleOnly ? ' · 규칙 계산' : ''})`;
+    : `한국형 v2.0 문항별 점수 (${totalLabel}${ruleOnly ? ' · 규칙 계산' : ''})`;
   return (
     <ChecklistItems
       detailsClassName="pair-kor"
@@ -73,10 +82,15 @@ export const KorItemList: React.FC<ItemListProps> = ({ items, unassessable, rule
 
 /** Naranjo 문항별 점수를 접어서 보여 주는 목록. */
 export const NaranjoItemList: React.FC<ItemListProps> = ({ items, unassessable, ruleOnly }) => {
-  const total = scaleTotalOf(items ?? [], 'naranjo');
+  const assessment = describeScaleTotal(items ?? [], 'naranjo');
+  const totalLabel = assessment.status === 'invalid'
+    ? `총 ${SCALE_TOTAL_UNCOMPUTED}`
+    : assessment.status === 'incomplete'
+      ? `${SCALE_TOTAL_INCOMPLETE} · ${assessment.answeredCount}/${assessment.totalCount}문항`
+      : `총 ${assessment.total ?? 0}점`;
   const summaryText = unassessable
     ? 'Naranjo 문항별 참고 항목 (정보 부족 · 평가불가)'
-    : `Naranjo 문항별 점수 (총 ${total === null ? SCALE_TOTAL_UNCOMPUTED : `${total}점`}${ruleOnly ? ' · 규칙 계산' : ''})`;
+    : `Naranjo 문항별 점수 (${totalLabel}${ruleOnly ? ' · 규칙 계산' : ''})`;
   return (
     <ChecklistItems
       detailsClassName="pair-naranjo"

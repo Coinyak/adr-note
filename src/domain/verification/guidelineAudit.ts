@@ -4,6 +4,7 @@ import {
   resolveTemporalState,
 } from '../causalityRules';
 import { findAiRepairableSelfContradiction } from '../causalityScoring';
+import { resolveChecklistSlot } from '../scaleTotal';
 import { deriveRechallengeRecurred } from '../temporalFacts';
 import { extractExplicitOpinionWhoKey } from '../opinionGradeContext';
 import type {
@@ -30,12 +31,12 @@ function gradeKey(grade?: string): GradeKey | null {
 
 /** 표의 재투여 칸이나 AI의 한국형 7번·Naranjo 4번이 재발을 적었는지. 의심약이 여럿이면 약마다 있어야 한다. */
 function recurrenceRecorded(input: Tier1AuditInput): boolean {
-  const scored = (items: readonly { label: string; score: number }[] | undefined, slot: number) =>
-    Boolean(items?.some((item) => Number.parseInt(item.label, 10) === slot && item.score > 0));
-  if (scored(input.aiKorItems, 7)) return true;
+  const scored = (items: readonly { label: string; score: number }[] | undefined, kind: 'kor' | 'naranjo', slot: number) =>
+    Boolean(items?.some((item) => resolveChecklistSlot(item.label, kind) === slot && item.score > 0));
+  if (scored(input.aiKorItems, 'kor', 7)) return true;
   const name = (drug: unknown) => String(drug ?? '').trim().toLowerCase();
   const fromRows = (input.suspectRows ?? []).filter((row) => deriveRechallengeRecurred(String(row.rechallenge ?? '')) === true);
-  const fromPairs = (input.aiPairs ?? []).filter((pair) => scored(pair.korItems, 7) || scored(pair.naranjoItems, 4));
+  const fromPairs = (input.aiPairs ?? []).filter((pair) => scored(pair.korItems, 'kor', 7) || scored(pair.naranjoItems, 'naranjo', 4));
   const supported = [...fromRows, ...fromPairs].map((entry) => name(entry.drug));
   const drugs = new Set((input.suspectRows?.length ? input.suspectRows : input.aiPairs ?? []).map((entry) => name(entry.drug)));
   return drugs.size <= 1 ? supported.length > 0 : [...drugs].every((drug) => supported.includes(drug));

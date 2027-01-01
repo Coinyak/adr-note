@@ -317,7 +317,7 @@ describe('표와 의견에서 약 이름을 다르게 적은 평가', () => {
   };
 
   test('의심약이 둘이어도 짧은 이름의 연결에 AI 평가를 채우고 빈 평가를 남기지 않는다', async () => {
-    expect(await evaluate(['합성약 A', '합성약 B'], [['합성약 A 50mg inj (성분가)', 'Unlikely'], ['합성약 B 75mg tab (성분나)', 'Possible']])).toEqual([['합성약 A', 'Unlikely'], ['합성약 B', 'Possible']]);
+    expect(await evaluate(['합성약 A', '합성약 B'], [['합성약 A 50mg inj (성분가)', 'Unlikely'], ['합성약 B 75mg tab (성분나)', 'Possible']])).toEqual([['합성약 A 50mg inj (성분가)', 'Unlikely'], ['합성약 B 75mg tab (성분나)', 'Possible']]);
   });
 
   test('이름이나 함량이 다른 약의 평가를 가져오지 않는다', async () => {

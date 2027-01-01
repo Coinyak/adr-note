@@ -1,9 +1,18 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::causality_temporal::{
     ctcae_summary, data_sufficiency, effective_temporal_ok, emr_label_advice, kor_grade,
     naranjo_grade, resolve_temporal_state, who_grade, TemporalEvidenceState,
 };
+
+/// JSON 필드가 생략되면 `None`, 명시적 `null`이면 `Some(None)`, 불리언이면 `Some(Some(b))`로 역직렬화한다.
+/// 구버전 요청(필드 생략)은 `dechallenge_improved`를 따르고, 신버전의 명시적 `null`(감량 단독 등)은 보존한다.
+fn deserialize_optional_tri_state<'de, D>(deserializer: D) -> Result<Option<Option<bool>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Some(Option::<bool>::deserialize(deserializer)?))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +22,9 @@ pub struct ClinicalFacts {
     #[serde(default)]
     pub temporal_state: Option<TemporalEvidenceState>,
     pub dechallenge_improved: Option<bool>,
+    /// 완전 중단 후 호전(Naranjo 3번). 생략(`None`)은 `dechallenge_improved` 폴백, 명시적 `null`은 `Some(None)`.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_optional_tri_state")]
+    pub discontinuation_improved: Option<Option<bool>>,
     pub prior_exposure_adr: Option<bool>,
     pub concom_can_explain: Option<bool>,
     pub non_drug_explain: Option<bool>,
@@ -114,8 +126,17 @@ pub fn evaluate_causality(
         Some(false) => (-3, "no", "투약 전 발현 등 선후관계 모순 (-3)"),
         None => (0, "na", "선후관계 정보 없음 (0)"),
     };
+    let is_dose_reduction_only = facts.discontinuation_improved == Some(None) && facts.dose_dependent == Some(true);
     let (d_s, d_st, d_n) = match facts.dechallenge_improved {
-        Some(true) => (3, "ok", "감량 또는 투약 중단 후 임상적 호전 (+3)"),
+        Some(true) => (
+            3,
+            "ok",
+            if is_dose_reduction_only {
+                "용량감소 후 임상적 호전 (+3)"
+            } else {
+                "감량 또는 투약 중단 후 임상적 호전 (+3)"
+            },
+        ),
         Some(false) => (-2, "no", "감량/중단과 무관한 경과 (-2)"),
         None => (0, "na", "감량·중단 미시행 또는 정보 없음 (0)"),
     };
@@ -175,7 +196,10 @@ pub fn evaluate_causality(
         Some(false) => (-1, "no", "투여 전 발생 (-1)"),
         None => (0, "na", "모름 (0)"),
     };
-    let (nq3, nq3s, nq3n) = match facts.dechallenge_improved {
+    let naranjo_dechallenge = facts
+        .discontinuation_improved
+        .unwrap_or(facts.dechallenge_improved);
+    let (nq3, nq3s, nq3n) = match naranjo_dechallenge {
         Some(true) => (1, "ok", "중단/길항제 후 호전 (+1)"),
         _ => (0, "na", "아니오 또는 모름 (0)"),
     };
@@ -253,6 +277,7 @@ mod tests {
             temporal_ok: Some(true),
             temporal_state: Some(TemporalEvidenceState::PlausibleDated),
             dechallenge_improved: Some(true),
+            discontinuation_improved: None,
             prior_exposure_adr: Some(false),
             concom_can_explain: Some(false),
             non_drug_explain: Some(false),
@@ -486,5 +511,81 @@ mod tests {
         assert_eq!(locked_naranjo.state, locked_state.state);
         assert_eq!(locked_naranjo.score, locked_state.score);
         assert_eq!(locked_naranjo.note, locked_state.note);
+    }
+
+    #[test]
+    fn dose_reduction_only_scores_k2_and_n8_without_forcing_n3() {
+        let mut facts = sample_irr_facts();
+        facts.dechallenge_improved = Some(true);
+        facts.discontinuation_improved = Some(None);
+        facts.dose_dependent = Some(true);
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.kor_items[1].score, 3);
+        assert_eq!(eval.naranjo_items[2].score, 0);
+        assert_eq!(eval.naranjo_items[7].score, 1);
+
+        let raw_json = serde_json::json!({
+            "temporalOk": true,
+            "dechallengeImproved": true,
+            "discontinuationImproved": null,
+            "priorExposureAdr": null,
+            "concomCanExplain": false,
+            "nonDrugExplain": false,
+            "labelStatus": "unknown",
+            "rechallengeRecurred": null,
+            "specificTestPositive": null,
+            "placeboRecurred": null,
+            "toxicLevelDetected": null,
+            "doseDependent": true,
+            "objectiveEvidence": false,
+            "delayedAfterStop": false,
+            "firstDoseIrr": false,
+            "ctcaeGrade": 0,
+            "saeHospitalization": false,
+            "saeMedicallyImportant": false
+        });
+        let parsed: ClinicalFacts = serde_json::from_value(raw_json).expect("deserialize explicit null");
+        assert_eq!(parsed.discontinuation_improved, Some(None));
+        let eval_json = evaluate_causality(&parsed, "clinical", None);
+        assert_eq!(eval_json.kor_items[1].score, 3);
+        assert_eq!(eval_json.naranjo_items[2].score, 0);
+
+        let mut omitted_facts = parsed.clone();
+        omitted_facts.discontinuation_improved = None;
+        let omitted_json = serde_json::to_value(&omitted_facts).expect("serialize omitted");
+        assert!(omitted_json.get("discontinuationImproved").is_none());
+        let parsed_legacy: ClinicalFacts = serde_json::from_value(omitted_json).expect("deserialize legacy");
+        assert_eq!(parsed_legacy.discontinuation_improved, None);
+        assert_eq!(evaluate_causality(&parsed_legacy, "clinical", None).naranjo_items[2].score, 1);
+
+        let explicit_json = serde_json::to_value(&parsed).expect("serialize explicit null");
+        assert_eq!(explicit_json.get("discontinuationImproved"), Some(&serde_json::Value::Null));
+        let roundtrip: ClinicalFacts = serde_json::from_value(explicit_json).expect("roundtrip explicit null");
+        assert_eq!(roundtrip.discontinuation_improved, Some(None));
+        assert_eq!(evaluate_causality(&roundtrip, "clinical", None).naranjo_items[2].score, 0);
+    }
+
+    #[test]
+    fn negative_discontinuation_preserves_locked_n3_antagonist_and_independent_n8() {
+        let mut facts = sample_irr_facts();
+        facts.dechallenge_improved = Some(false);
+        facts.discontinuation_improved = Some(Some(false));
+        facts.dose_dependent = Some(true);
+        let prev = ExistingLockedItems {
+            kor_items: vec![],
+            naranjo_items: vec![CausalityItem {
+                label: "3. 중단/길항제 후 호전".into(),
+                state: "ok".into(),
+                score: 1,
+                note: "특이 길항제 투여 후 호전".into(),
+                locked: true,
+            }],
+        };
+        let eval = evaluate_causality(&facts, "clinical", Some(&prev));
+        assert_eq!(eval.kor_items[1].score, -2);
+        assert_eq!(eval.naranjo_items[2].score, 1);
+        assert_eq!(eval.naranjo_items[2].note, "특이 길항제 투여 후 호전");
+        assert!(eval.naranjo_items[2].locked);
+        assert_eq!(eval.naranjo_items[7].score, 1);
     }
 }

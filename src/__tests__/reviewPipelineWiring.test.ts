@@ -288,7 +288,7 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     const working: AdrCase = {
       ...base,
       id: 'case_mixed_pairs',
-      opinion: '합성약 A는 WHO-UMC Certain으로 판단한다. 합성약 B는 WHO-UMC Certain으로 판단한다.',
+      opinion: '합성약 A 발진은 WHO-UMC Certain으로 판단한다. 합성약 B 두통은 WHO-UMC Certain으로 판단한다.',
       evalSummary: {
         ...base.evalSummary,
         who: 'Possible (가능함)',
@@ -325,8 +325,8 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
     expect(updateCaseById).toHaveBeenCalledTimes(1);
     const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
     const next = updater(working);
-    expect(next.opinion).toContain('합성약 A는 WHO-UMC Possible으로 판단한다');
-    expect(next.opinion).toContain('합성약 B는 WHO-UMC Certain으로 판단한다');
+    expect(next.opinion).toContain('합성약 A 발진은 WHO-UMC Possible으로 판단한다');
+    expect(next.opinion).toContain('합성약 B 두통은 WHO-UMC Certain으로 판단한다');
 
     const conditional = reconcileOpinionCausality(
       '평가 결과 WHO-UMC Conditional (조건부)로 본다.',

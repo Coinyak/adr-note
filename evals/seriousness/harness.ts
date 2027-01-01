@@ -93,7 +93,7 @@ export async function runReview(working: AdrCase, ask: AskModel, userPrompt = RE
       ...(applied.aiCaseWho ? { aiCaseWho: applied.aiCaseWho } : {}),
     },
   );
-  return { aiRows, final, held: applied.confirmProposals, violations: verification?.violations ?? [] };
+  return { aiRows, final, held: applied.confirmProposals, warnings: applied.guardrailWarnings, violations: verification?.violations ?? [] };
 }
 
 /** 표에 남는 중대성을 채점한다. */

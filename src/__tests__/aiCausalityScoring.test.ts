@@ -376,9 +376,26 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
       source: 'ai',
       korItems: [
         { label: '1. 시간적 선후관계', state: 'ok', score: 3, note: '투여 후 발현' },
+        { label: '2. 감량 또는 중단', state: 'na', score: 0, note: '정보 부족' },
+        { label: '3. 이상사례 과거력', state: 'na', score: 0, note: '정보 부족' },
         { label: '4. 병용약물', state: 'ok', score: 2, note: '병용약 단독 설명 불가' },
+        { label: '5. 비약물요인', state: 'na', score: 0, note: '정보 부족' },
+        { label: '6. 약물에 대해 알려진 정보', state: 'na', score: 0, note: '정보 부족' },
+        { label: '7. 재투약', state: 'na', score: 0, note: '정보 부족' },
+        { label: '8. 특이적인 검사', state: 'na', score: 0, note: '정보 부족' },
       ],
-      naranjoItems: [{ label: '1. 기존 보고 여부', state: 'ok', score: 1, note: '문헌 보고' }],
+      naranjoItems: [
+        { label: '1. 기존 보고 여부', state: 'ok', score: 1, note: '문헌 보고' },
+        { label: '2. 의심약 투여 후 발생', state: 'na', score: 0, note: '정보 부족' },
+        { label: '3. 중단/길항제 후 호전', state: 'na', score: 0, note: '정보 부족' },
+        { label: '4. 재투여 시 재발', state: 'na', score: 0, note: '정보 부족' },
+        { label: '5. 대체 원인 존재 여부', state: 'na', score: 0, note: '정보 부족' },
+        { label: '6. 위약 투여 시 재발', state: 'na', score: 0, note: '정보 부족' },
+        { label: '7. 혈중 독성 농도', state: 'na', score: 0, note: '정보 부족' },
+        { label: '8. 용량/속도 반응', state: 'na', score: 0, note: '정보 부족' },
+        { label: '9. 과거 유사 반응', state: 'na', score: 0, note: '정보 부족' },
+        { label: '10. 객관적 증거', state: 'na', score: 0, note: '정보 부족' },
+      ],
     };
     const { container } = render(
       React.createElement('div', null,

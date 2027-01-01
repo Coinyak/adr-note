@@ -1,3 +1,4 @@
+import { resolveEffectiveSinglePairKorItems } from '../whoChoice';
 import { pairKey } from '../pairEvaluation';
 import type {
   AdrCase, CausalityChecklistItem, EditQuestionItem, LiteratureItem,
@@ -9,7 +10,7 @@ import type {
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { isSinglePairCase } from '../../domain/causalityScoring';
 import { resolveSinglePairAiWho, selectOpinionRepairInput } from './stepCVerification';
-import { citedParagraphs, recheckGrades } from './gradeRecheck';
+import { citedParagraphs, recheckGrades, type GradeRecheckEvent } from './gradeRecheck';
 import type {
   EmrIndexDocument,
   EmrPageIndexNode,
@@ -28,6 +29,7 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
+import { resolveStepAExtractionScope } from '../../domain/governance/presentationScope';
 import { applyDeterministicOpinionToolRules } from '../../domain/governance/toolMentionPolicy';
 import { externalEvidenceTextsFrom, verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
@@ -127,6 +129,8 @@ export interface LongEmrPipelineOutput {
   error?: string;
   rows: StepAExtraction;
   opinion: string;
+  opinionWarnings?: string[];
+  opinionEvents?: GradeRecheckEvent[];
   detail?: string;
   aiWho?: string;
   aiCtcae?: string;
@@ -214,10 +218,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
 
   const confirmedAnswers = input.confirmedAnswers?.trim() || undefined;
-  const extractionSlot = compiledRules.slots.find((slot) => slot.slot === 'extractionScope');
-  const extractionScopeText = extractionSlot?.overridden
-    ? extractionSlot.value.replace(/^추출 범위:\s*/, '').trim()
-    : undefined;
+  const extractionScopeText = resolveStepAExtractionScope(compiledRules, input.writingSettings);
+  const stepAReviewInstruction = input.reviewInstruction?.trim() || undefined;
   const buildExtractionPrompt = () => buildStepAPrompt({
     spans,
     extractionScope: input.writingSettings?.extractionScope,
@@ -225,7 +227,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     timeline: formatTimeline(timeline),
     pageIndexPaths: pageIndexPaths(doc.pageIndex, spans),
     confirmedAnswers,
-    reviewInstruction: input.reviewInstruction,
+    reviewInstruction: stepAReviewInstruction,
     includeClinicalReasoning: !wholeSource,
   });
 
@@ -284,10 +286,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy, input.editQuestionItems);
-  const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
+  const lockedKorItems = input.evaluator ? resolveEffectiveSinglePairKorItems(input.evaluator, rows) : input.lockedKorItems;
+  const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, lockedKorItems, rows);
   const authoritativeFacts = applySinglePairSpecificTestLock(
     input.facts ?? fallbackRule.authoritativeFacts,
-    input.lockedKorItems,
+    lockedKorItems,
     rows,
   );
   const [evidence, ruleEval] = await Promise.all([
@@ -336,6 +339,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     sourceText: wholeSource ? sentText : undefined,
     timeline: formatTimeline(timeline),
     clinicalReasoning: wholeSource ? undefined : rows.clinicalReasoning,
+    confirmedAnswers,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
     userRefs: input.userRefs,
@@ -406,8 +410,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   ]);
   // 문항과 등급이 어긋난 답은 검증 전에 그 등급만 다시 묻는다.
   let recheckCalls = 0;
+  let recheckOpinionWarnings: string[] | undefined;
+  let recheckOpinionEvents: GradeRecheckEvent[] | undefined;
   const cited = citedParagraphs(spans, timeline);
-  ({ pairs: aiPairs, who: aiWho = '', opinion } = await recheckGrades({
+  ({ pairs: aiPairs, who: aiWho = '', opinion, opinionWarnings: recheckOpinionWarnings, opinionEvents: recheckOpinionEvents } = await recheckGrades({
     // 다른 단계처럼 상한을 넘는 글은 통째로 보내지 않는다. 그때는 묻지 않고 첫 답을 둔다.
     source: (cited || sentText).length <= (input.wholeSourceMaxChars ?? WHOLE_SOURCE_MAX_CHARS) ? sentText : '',
     cited,
@@ -453,12 +459,15 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const singlePair = isSinglePairCase({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, pairEvals: opinionPairs });
     const singlePairAiKorItems = singlePair && opinionPairs.length === 1 ? opinionPairs[0].korItems : undefined;
     const altCauseAnswered = fallbackRule.sources.concom === 'user_answer' || fallbackRule.sources.nonDrug === 'user_answer';
+    const verifiedLocks = input.evaluator
+      ? resolveEffectiveSinglePairKorItems(input.evaluator, { ...rows, pairEvals: opinionPairs })
+      : lockedKorItems;
     const pairAuthFacts = input.facts
       ? authoritativeFacts
       : resolvePipelineAuthoritativeFacts({
           caseLike: fallbackRule.caseLike,
           pairs: opinionPairs,
-          lockedKorItems: input.lockedKorItems,
+          lockedKorItems: verifiedLocks,
           fallbackAuthoritativeFacts: authoritativeFacts,
         });
     const v5 = verifyTier1GuidelineAudit({
@@ -468,7 +477,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       suspectRows: rows.suspectRows,
       aiPairs: opinionPairs,
       pairKey: singlePair && opinionPairs.length === 1 ? pairKey(opinionPairs[0].term, opinionPairs[0].drug) : undefined,
-      lockedKorItems: singlePair ? input.lockedKorItems : undefined,
+      lockedKorItems: singlePair ? verifiedLocks : undefined,
       alternativeCauseAnswered: altCauseAnswered,
       ruleWho: ruleEval.who,
       aiWho: effectiveAiWho || undefined,
@@ -549,6 +558,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     mode,
     rows,
     opinion,
+    ...(recheckOpinionWarnings?.length ? { opinionWarnings: recheckOpinionWarnings } : {}),
+    ...(recheckOpinionEvents?.length ? { opinionEvents: recheckOpinionEvents } : {}),
     detail: aiDetail,
     aiWho,
     ...(aiCtcae ? { aiCtcae } : {}),

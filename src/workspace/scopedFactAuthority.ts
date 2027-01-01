@@ -21,6 +21,7 @@ export const EMPTY_AUTHORITATIVE_FACTS: ClinicalFactsPayload = {
   temporalOk: null,
   temporalState: 'missing_supplementable',
   dechallengeImproved: null,
+  discontinuationImproved: null,
   priorExposureAdr: null,
   concomCanExplain: null,
   nonDrugExplain: null,
@@ -69,6 +70,46 @@ export function derivePairFactsWithSources(
     overrides,
     lockedSpecificTestPositive,
   });
+}
+
+/**
+ * 동일 약물명의 다중 투여 회차 행이 있을 때 회차 속성이 일치하는 사실만 유지하고,
+ * 회차 간 충돌하는 사실은 첫 행 값으로 단정하지 않고 미확정(null)으로 보류한다.
+ */
+export function derivePairFactsForRows(
+  c: AdrCase,
+  adr: { term: string; startDate: string; startTime?: string; timeNote?: string; sae: string; outcome: string },
+  matchedSuspects: ReadonlyArray<Pick<SuspectRow, 'drug' | 'startDate' | 'startTime' | 'action' | 'rechallenge'>>,
+  lockedSpecificTestPositive = false,
+): DerivedFactBundle {
+  if (matchedSuspects.length <= 1) {
+    return derivePairFactsWithSources(c, adr, matchedSuspects[0] ?? null, lockedSpecificTestPositive);
+  }
+  const bundles = matchedSuspects.map((row) => derivePairFactsWithSources(c, adr, row, lockedSpecificTestPositive));
+  const first = bundles[0];
+  const shared = <K extends keyof ClinicalFactsPayload>(key: K, list: readonly ClinicalFactsPayload[]) => (
+    list.every((item) => item[key] === list[0][key]) ? list[0][key] : null
+  );
+  const allFacts = bundles.map((item) => item.facts);
+  const allAuth = bundles.map((item) => item.authoritativeFacts);
+  const sharedTemporal = (list: readonly ClinicalFactsPayload[]) => (
+    list.every((item) => item.temporalOk === list[0].temporalOk && item.temporalState === list[0].temporalState)
+      ? { temporalOk: list[0].temporalOk, temporalState: list[0].temporalState }
+      : { temporalOk: null, temporalState: 'missing_supplementable' as const }
+  );
+  const merge = (list: readonly ClinicalFactsPayload[]): ClinicalFactsPayload => ({
+    ...list[0],
+    ...sharedTemporal(list),
+    dechallengeImproved: shared('dechallengeImproved', list),
+    discontinuationImproved: shared('discontinuationImproved', list),
+    doseDependent: shared('doseDependent', list),
+    rechallengeRecurred: shared('rechallengeRecurred', list),
+  });
+  return {
+    facts: merge(allFacts),
+    authoritativeFacts: merge(allAuth),
+    sources: first.sources,
+  };
 }
 
 /**

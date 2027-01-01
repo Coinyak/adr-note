@@ -246,16 +246,25 @@ describe('임상 판정 일관성 가드', () => {
         naranjo: '평가불가 (정보 부족)',
       },
     });
+    // 변경 전/후/사유: '시간적 관계가 불명확하나 ...'처럼 임상 근거 절이 결합된 문장은
+    // PART A 허용 범위 축소에 따라 자동 치환하지 않고 확인 전용으로 보존한다.
     const whoOpinion = '시간적 관계가 불명확하나 WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.';
     const r1Warn = reconcile!(whoOpinion, conflictCase.evalSummary);
     expect(r1Warn.opinion).toBe(whoOpinion);
     expect(r1Warn.conflicts?.length).toBeGreaterThan(0);
+    expect(r1Warn.warnings.length).toBeGreaterThan(0);
     const r1 = reconcile!(whoOpinion, conflictCase.evalSummary, { apply: true });
-    expect(r1.opinion).toContain('Unassessable');
-    expect(r1.opinion).not.toMatch(/WHO-UMC\s*Possible/i);
-    expect(r1.opinion).toContain('평가불가');
-    expect(r1.opinion).not.toMatch(/Naranjo\s*4점/i);
+    expect(r1.opinion).toBe(whoOpinion);
     expect(r1.warnings.length).toBeGreaterThan(0);
+
+    // 임상 근거 절이 없는 병렬 결론 문장은 WHO·Naranjo 모두 자동 동기화한다.
+    const parallelOpinion = 'WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.';
+    const r1Parallel = reconcile!(parallelOpinion, conflictCase.evalSummary, { apply: true });
+    expect(r1Parallel.opinion).toContain('Unassessable');
+    expect(r1Parallel.opinion).not.toMatch(/WHO-UMC\s*Possible/i);
+    expect(r1Parallel.opinion).toContain('평가불가');
+    expect(r1Parallel.opinion).not.toMatch(/Naranjo\s*4점/i);
+    expect(r1Parallel.warnings.length).toBeGreaterThan(0);
 
     const scoreCase = caseWith({
       evalSummary: {

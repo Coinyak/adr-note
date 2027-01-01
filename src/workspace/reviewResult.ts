@@ -22,15 +22,17 @@ import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChe
 import { validAiWhoGrade } from './caseCausality';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
 import { preserveProposedSymptoms } from './chatProposals';
-import { isCaseWhoFromRule, numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { isCaseWhoFromRule, numericHoldCollection, numericHoldOf, recheckEventsOf } from './ai/reviewReplySpans';
 import { clearedCellLabels, keepTableValues } from '../domain/verification/previousRows';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
-import { pairKey, replaceAiPairEvals } from './pairEvaluation';
+import { isPlaceholderText } from '../utils/casePlaceholder';
+import { isLockedPair } from './offTablePairs';
+import { classifyDrugMatch, normalizePairPart, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
-import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
+import { decideDetailDistillAction, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 interface IncomingPairLike {
   term?: string;
@@ -94,12 +96,12 @@ export function applyReviewResponse(
   const hasNewAiPairWho = incomingPairs.some(hasPairWhoGrade);
   const links = incomingPairs.filter((pair) => pair.term?.trim() && pair.drug?.trim());
   const previous = source.evalSummary.pairEvals ?? [];
-  const protectedLinks = source.evalSummary.whoLockedFor || previous.some((pair) =>
-    pair.whoLocked || pair.korItems?.some((item) => item.locked) || pair.naranjoItems?.some((item) => item.locked),
-  );
+  const protectedLinks = source.evalSummary.whoLockedFor || previous.some(isLockedPair);
   const shouldReplacePairs = hasNewAiPairs || (links.length > 0 && !protectedLinks);
   const linkNotices = shouldReplacePairs ? [] : links
-    .filter((link) => !previous.some((old) => pairKey(old.term, old.drug) === pairKey(link.term, link.drug)))
+    .filter((link) => !previous.some((old) =>
+      normalizePairPart(old.term) === normalizePairPart(link.term)
+      && classifyDrugMatch(old.drug, link.drug) === 'exact'))
     .map((link) => link.drug + ' — ' + link.term + ' 연결을 AI가 제안했습니다. 직접 선택한 평가를 유지했으니 연결을 확인하세요.');
   const aiCaseWho = !hasNewAiPairWho && !isCaseWhoFromRule(parsed)
     ? validAiWhoGrade(causality?.who)
@@ -126,11 +128,14 @@ export function applyReviewResponse(
     };
   }
   if (shouldReplacePairs && incomingPairs.length > 0) {
+    const tableDrugs = [...working.suspectRows, ...working.concomRows]
+      .map((row) => row.drug)
+      .filter((drug) => !isPlaceholderText(drug));
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals),
+        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals, tableDrugs),
       },
     };
   }
@@ -237,6 +242,8 @@ export function applyParsedReview(args: {
   parsed: Extract<ParseAdrUpdateResult, { ok: true }>;
   sourceDetail: string;
   sourceRawEmr: string;
+  /** 상세내용 자동 교체/제안 권한을 판정할 리뷰 시작 시점 문서 스냅샷. */
+  detailSourceCase?: AdrCase;
   reportProgress: (message: string) => void;
   preserveOpinion?: boolean;
 }) {
@@ -269,15 +276,17 @@ export function applyParsedReview(args: {
   };
   const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
-  const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
+  const detailDecision = args.preserveOpinion
+    ? { mode: 'preserve' as const, detail: '' as const }
+    : decideDetailDistillAction(args.detailSourceCase ?? working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
-  if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
+  if (detailDecision.mode === 'propose_only') {
     confirmProposals.push({
       id: `sp_detail_${Date.now()}`,
       kind: 'detail',
       label: '본문 정리 제안 (EMR → ADR 보고서)',
-      summary: detailCandidate,
-      payload: { revisedDetail: detailCandidate },
+      summary: detailDecision.detail,
+      payload: { revisedDetail: detailDecision.detail },
       applied: false,
     });
   }
@@ -321,6 +330,8 @@ export function applyParsedReview(args: {
     hasIncomingOpinion: review.hasIncomingOpinion,
     aiCaseWho: review.aiCaseWho,
     detailCandidate,
+    detailDecision,
+    recheckEvents: recheckEventsOf(args.parsed) ?? [],
   };
 }
 

@@ -253,9 +253,12 @@ export function buildReportSystemPrompt(params: {
   // 각 규칙·평가 기준·슬롯 값은 RuleCompiler 출력에 한 번만 담긴다.
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
   const refsBlock = buildUserRefsPromptBlock(userRefs);
-  const examples = pathBCases
-    .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
-    .join('\n');
+  // 리뷰에서는 과거 사례(pathBCases)의 원문·상세내용·평가·등급·수치가 신규 환자 판단에 섞이지 않도록 제외한다.
+  const examples = scope === 'review'
+    ? ''
+    : pathBCases
+        .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
+        .join('\n');
   const meddraReviewSources = scope === 'review' && !readOnly
     ? buildMeddraSourceSegments(buildMeddraReviewSourceInputs(curCase))
     : [];
@@ -370,11 +373,14 @@ export function buildReportSystemPrompt(params: {
   });
   const evalSettings = resolveEvaluationPromptSettings(reportConfig);
   const hasDetailText = Boolean(curCase.detail.trim());
+  const distilledDetailNote = scope === 'review' && !readOnly && curCase.detailDistilledOnce && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()
+    ? '- 아래 상세내용은 이전 정리본 또는 사용자가 수정한 본문입니다. 이전 요약·결론을 별도 독립 근거로 중복 계산하지 말고 EMR 원문과 대조하되, 사용자가 추가·정정한 사실은 보존하세요.'
+    : '';
   const reportStateBlock = isEmpty
     ? '[현재 보고서 상태]\n상세내용이 아직 비어 있습니다.'
     : !hasDetailText
       ? '[현재 보고서 상태]\n상세내용 본문은 아직 비어 있으며 표 또는 EMR 원문만 기록되어 있습니다.'
-      : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
+      : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.${distilledDetailNote ? `\n${distilledDetailNote}` : ''}`;
   const meddraReviewRules = scope === 'review' && !readOnly
     ? [
         '- adr-update JSON에 "meddraTerms" 배열을 추가해 MedDRA 표준 용어 후보를 담아라. 각 항목은 {"spanId":"S0001","quote":"근거 구절","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"llt":["영문 LLT명"],"targetDrug":"","note":""} 형식이다.',

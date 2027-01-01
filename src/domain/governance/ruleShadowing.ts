@@ -1,7 +1,7 @@
 import { GOVERNANCE_PRIORITY, type GovernanceScope, type GovernanceSlot } from '../../types/governance';
 import { classifySlotValues } from './ruleConflicts';
 import { SLOT_ORDER } from './ruleDefaults';
-import { setsWholeLength } from './ruleSlotClassification';
+import { RULE_CLAUSE_SPLIT_RE, setsWholeLength } from './ruleSlotClassification';
 
 type ScopedRule = { text: string; scope: GovernanceScope };
 export type SlotOwners = Map<GovernanceSlot, GovernanceScope>;
@@ -17,7 +17,7 @@ function slotsForShadowing(text: string): GovernanceSlot[] {
 
 function hasExtraInstruction(text: string): boolean {
   const clauses = text
-    .split(/(?:\r?\n|[.;]+|\s+(?:쓰고|작성하고|하고|쓰며|작성하며|하며|이며|이고|되고|두고|유지하고|포함하고|제외하고|빼고|넣고)\s+)/)
+    .split(RULE_CLAUSE_SPLIT_RE)
     .map((clause) => clause.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
   if (clauses.length <= 1) return false;
