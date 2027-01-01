@@ -14,6 +14,7 @@ export interface ChatWriteScope {
   prohibited: WriteTarget[];
   requested: Array<WriteTarget | 'implicit'>;
   exampleOnly: boolean;
+  detailOnly: boolean;
   forbidsDocument: boolean;
   allowsDocumentAction: boolean;
 }
@@ -373,6 +374,7 @@ export function analyzeChatWriteScope(text: string): ChatWriteScope {
   let chatOnly = false;
   let exampleOnly = false;
   let hadPositiveAction = false;
+  let detailOnly = false;
 
   for (const line of inspectableLines(text)) {
     const unquoted = stripQuotes(line).trim();
@@ -413,6 +415,9 @@ export function analyzeChatWriteScope(text: string): ChatWriteScope {
         }
         if (isActionSentence(clause)) {
           hadPositiveAction = true;
+          if (docTargets.includes('detail') && tokens.some(token =>
+            sectionTargetStems.some(entry => entry.target === 'detail' && token === entry.stem + '만')
+          )) detailOnly = true;
           if (docTargets.length > 0) {
             for (const target of docTargets) requested.add(target);
           } else {
@@ -428,6 +433,7 @@ export function analyzeChatWriteScope(text: string): ChatWriteScope {
     prohibited: [...prohibited],
     requested: [...requested],
     exampleOnly,
+    detailOnly: detailOnly && requested.size === 1,
     forbidsDocument: false,
     allowsDocumentAction: false,
   };

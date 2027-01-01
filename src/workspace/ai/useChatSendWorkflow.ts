@@ -340,8 +340,7 @@ export function useChatSendWorkflow({
       return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
-    const scope = analyzeChatWriteScope(text);
-    const detailOnly = scope.requested.length === 1 && scope.requested[0] === 'detail';
+    const { detailOnly } = analyzeChatWriteScope(text);
     const permitted = (reply: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>) => {
       if (!detailOnly) return reply;
       return { ...reply, data: { detail: reply.data.detail } };
