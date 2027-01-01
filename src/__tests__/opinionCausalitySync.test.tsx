@@ -409,7 +409,7 @@ describe('검토의견 동기화 버튼 및 안전 적용 (Part A)', () => {
     const onFix = vi.fn();
     rerender(
       <VerificationSummaryCard
-        curCase={baseCase}
+        curCase={{ ...baseCase, opinion: baseCase.opinion + ' Naranjo 7점 (Probable)으로 평가한다.' }}
         onApplyCausalityFix={onFix}
         summary={{
           caseId: baseCase.id,
@@ -464,7 +464,11 @@ describe('검토의견 동기화 버튼 및 안전 적용 (Part A)', () => {
     expect(screen.getByText(/\(직접 확인 필요\)/)).toBeInTheDocument();
     const btn = screen.getByRole('button', { name: '평가표 등급으로 검토의견 동기화' });
     fireEvent.click(btn);
-    expect(onFix).toHaveBeenCalledWith(baseCase.id);
+    expect(onFix).toHaveBeenCalledWith(baseCase.id, [
+      expect.objectContaining({ field: 'who', applied: true }),
+      expect.objectContaining({ field: 'kor', autoFixable: false }),
+      expect.objectContaining({ field: 'naranjo', autoFixable: true }),
+    ]);
 
     // 실행 취소(Undo) 등으로 의견이 다시 충돌 상태로 돌아오면 (적용됨) 대신 미해결 충돌과 동기화 버튼을 복원한다.
     const revertedCase = makeCase('WHO-UMC 기준으로 Probable로 평가하였다.', {
