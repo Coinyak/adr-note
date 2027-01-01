@@ -72,9 +72,7 @@ test('one synthetic replay checks request, transition, attribution and copy inde
   assert.deepEqual(report.extra, []);
   assert.equal(report.results.length, 6);
   assert.ok(report.results.every(r => r.validRequest));
-  // #255 단독. 통합 시 아래 두 줄을 assert.ok(report.ok)로 교체한다.
-  const required = ['명시', '명시역순', '함량충돌명시'];
-  for (const name of required) assert.deepEqual(report.results.find(r => r.name === name)?.failures, [], name);
+  assert.ok(report.ok);
   for (const name of ['명시', '명시역순']) {
     assert.deepEqual(views[name].C, ['가상제제 모래 8mg']);
     assert.equal(views[name].적용직후[0].잠금.length, 1);
