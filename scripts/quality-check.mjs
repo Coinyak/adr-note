@@ -8,6 +8,14 @@ import { checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaud
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 import './file-size-guard-checks.mjs';
 import './tauri-commands-checks.mjs';
+import './dev-context-checks.mjs';
+
+test('algorithm context finds both ends of a pair and its tests', () => {
+  const { tests } = validateArea('algorithm');
+  const result = areaContext('algorithm', ['pairEvals']).split('# 키워드')[0];
+  assert.ok(result.includes('reviewReplySpans.ts') && result.includes('pairEvaluation.ts'));
+  assert.ok(tests.includes(testPathFor('pairEval')));
+});
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { areaContext, areas, evidenceTitles, validateArea, wikiPath } from './areas.mjs';
+import { contextBrief } from './context-brief.mjs';
 import { scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 import { checkFileSizes } from './file-size-guard.mjs';
@@ -61,14 +62,18 @@ function rust() {
   run('cargo', ['clippy', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings']);
 }
 function ui() { nodeScript('node_modules/@playwright/test/cli.js', ['test']); }
-const usage = 'Usage: npm run verify -- context <area> [keyword...] | quick <area> | frontend | rust | ui | all';
+const usage = 'Usage: npm run verify -- context [--full|--brief] <area> [keyword...] | quick <area> | frontend | rust | ui | all';
 try {
   const [scope, area, ...extra] = process.argv.slice(2);
   if ((extra.length && scope !== 'context') || !scope || (!['quick', 'context'].includes(scope) && area)) throw new Error(usage);
   if (scope === 'help') {
-    console.log(`${usage}\ncontext prints the behavior to keep and the tests for an area; quick runs them.\nWith keywords, context prints the rows containing any of them and only the titles of the rest.\nAreas: ${Object.keys(areas).join(', ')}`);
+    console.log(`${usage}\ncontext prints a short first screen (SHA, working tree, linked entries and tests).\ncontext --full prints the verbatim wiki rows and full test list; quick runs them.\nWith keywords, context ranks phrase/title/multi-keyword matches first and distinguishes related candidates.\nAreas: ${Object.keys(areas).join(', ')}`);
   } else if (scope === 'context') {
-    console.log(areaContext(area, extra));
+    const args = process.argv.slice(3);
+    const [target, ...keywords] = args.filter(arg => arg !== '--full' && arg !== '--brief');
+    if (!target) throw new Error(usage);
+    const render = args.lastIndexOf('--full') > args.lastIndexOf('--brief') ? areaContext : contextBrief;
+    console.log(render(target, keywords));
   } else if (scope === 'quick') {
     const selected = validateArea(area);
     console.log(`Area: ${area}\nEvidence: ${wikiPath} rows "${evidenceTitles(selected).join('", "')}"\nTests: ${selected.tests.join(', ')}`);

@@ -22,6 +22,20 @@ export function testPathFor(name) {
 
 /** 영역마다 지켜야 할 workspace.md의 행과 먼저 실행할 테스트. 첫 행이 그 영역의 중심이다. */
 export const areas = Object.fromEntries(Object.entries({
+  algorithm: [[
+    '요청 범위와 작성 규칙',
+    '원문과 전송 경계',
+    '단문과 장문 분기',
+    '사건 시각과 인용',
+    '약물 함량과 쌍 연결',
+    '척도 문항과 WHO 등급',
+    '의견과 확인 답변',
+    '표시와 저장 및 복사',
+  ], [
+    'chatPrompt', 'phiGateIntegration', 'neutralGuidelineLongEmr', 'issue240ConditionsAndLongEmr',
+    'gradeRecheckPaths', 'gradeRecheckSignals', 'reviewCaseWhoPipeline', 'pairEval',
+    'checklistOfficialScores', 'workspace.persistence', 'kaersTab',
+  ]],
   writing: [[
     '쓰기 원문과 첨삭본',
     'A4 쓰기 설정과 AI 작성',
