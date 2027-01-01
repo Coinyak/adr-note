@@ -88,3 +88,13 @@ PR은 [저장소 양식](../../.github/pull_request_template.md)에 맞춰 쓴�
   - JetBrains MCP `get_file_problems`: 수정 제품 파일 11개 ERROR 0건.
   - 개발용 Tauri WebView2 + 격리 SQLite: UI 실제 클릭·상충 노출·정정·K3 수정·재계산·저장·재시작·재열기 5개 대조군 및 PHI 확인 모달(`confirmPhiBeforeSend: true`) 검증 통과. 클라우드 3모델(`gemma4:31b-cloud` 단문, `gpt-oss:20b-cloud` 단문, `deepseek-v4.1-flash:1214-cloud` 장문 분해 `map`/`extract`/`opinion`) 각 1회 첫 시도 성공·`phiMasked: true`·`pathBCases` 격리·SQLite 재열기 일치 확인(단, 모델 자체의 감량/중단 N3=1 오답은 N3 문구 실험 C 미포함 범위로 기록).
 - **미검증 항목**: `origin/gh-pages:index.html`은 `v0.1.45` 기준이며 병합·릴리스 전까지 게시 보류(K2/N3/N8 분리·상충 1클릭 정정·Step A 자유 지시 보존·상세내용 보호 반영 예정). 수동 서명 Windows 설치본 업그레이드 검증은 별도 릴리스 단계에서 확인(CI 설치본 결과는 PR #252 체크에서 확인).
+
+### 0.1.46 후속 수정 (PR #252 · 복합제 `pre`/`post`/`preNoPlus` 분리 & 괄호 붙임 WHO 귀속)
+
+- **기준 커밋**: `fd46042b0a4d5303f1a0c1034fe7e0bbc85f5d35` (`feat/adr-0146-review-integrity`)
+- **변경 요약**:
+  1. `src/utils/drugStructure.ts`(285줄 신규)로 구조 판독·동일성 비교를 분리하고 `src/utils/drugNameMatch.ts`(498줄 → 402줄)는 문장/접두 언급 범위와 집합 매칭을 담당. 단독 괄호 정렬(`extractParentheticalItems`), 미사용 `extractStrengthSet`, `compareStringSets`, `outsideDrugText`, `matchStrengthAt`, 중복 `new RegExp` 2곳, `opinionGradeContext.ts`의 중복 함량 정규식을 제거. `gradeRecheck.ts:17`이 참조하는 `pairEvaluation.ts`의 `resolveUniqueDrugMatch` 재수출은 유지.
+  2. `isExactPairHeaderPrefix`가 `matchDrugPrefixInText`·`preferMoreSpecificDrug`를 재사용해 붙임 표기(`8mg(성분가)`)·전각 괄호·제형 뒤 조사(`tab의`)에서 정확한 대상만 경고·동기화하고 표보다 구체적인 자유서술(`합성약 A` vs `합성약 A 10mg`) 자동 교체를 차단.
+  3. 정식 회귀 테스트 확장: `compoundDrugIdentity.test.ts` (`pre`/`post`/`preNoPlus` 전체 파이프라인, 중복·단일 괄호 위치·인라인 재정렬·Step C 6순열), `opinionWhoAttribution.test.ts` (띄움/붙임 24조건·승인 전후·타 척도 보존·특수 표기 8종).
+- **검증 결과**: 독립 감사 5종 모두 종료 코드 `0`(`spaced 12/12`, `compact 12/12`, `Distinct product cases with failures []`, `sameTwo exact 1`, `X/Y parsed count 2`), `quick clinical` 25/25(354/354), `quick review` 62/62(1113/1113), `frontend` 288/288(4015/4015) + ESLint/tsc/Knip/파일크기/품질/Vite 빌드, `ui --workers=1` 44/44(병렬 43/44, `chatRuleCommands.spec.ts:162` timeout 기록), `rust` 222/222·통합 5/5·Clippy `-D warnings`, `quality-check` 50/50, `check-docs`, `git diff --check` 통과. Windows Tauri/WebView2 실앱(고정 응답 + `gemma4:31b-cloud` 16,451자 장문, 격리 SQLite·재기동·실제 KAERS 6~8 복사 버튼·2회 연속 복원 무변화·추가 호출 0회) 확인.
+- **별도 관찰 · 미검증**: `gemma4:31b-cloud` 실앱 프록시(`ollamaLocal`)에서 합성 가명·등록번호(`박모의`/`0000-1111`)가 마스킹되지 않은 채 통과한 건을 별도 이슈 후보로 기록(본 PR 2결함 범위 밖). `README.md`/`README.en.md`는 내부 괄호·복합제 파싱 세부사항을 다루지 않아 변경 불필요. `origin/gh-pages:index.html`은 병합·릴리스 전까지 게시 보류(이번 2건 반영 여부 함께 확인).

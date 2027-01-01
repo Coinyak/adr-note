@@ -1,3 +1,4 @@
+import { matchDrugPrefixInText, preferMoreSpecificDrug } from '../utils/drugNameMatch';
 import {
   ANCHOR_GRADE_CONNECTOR_RE,
   classifyParenContent,
@@ -112,19 +113,18 @@ function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolea
   const withoutTopic = withoutBullet.replace(/(?:\s*[:：]|(?:은|는))$/, '');
   const body = normalizeHeaderPart(withoutTopic);
   if (!body) return false;
-  const term = normalizeHeaderPart(pair.term);
-  const drugFull = normalizeHeaderPart(pair.drug);
-  const drugBase = normalizeHeaderPart(pair.drug.replace(/\s+\d+(?:\.\d+)?\s*(?:mg|g|mcg|ml|iu)\b.*$/i, ''));
-  const drugCandidates = Array.from(new Set([drugFull, drugBase].filter(Boolean)));
-  for (const drug of drugCandidates) {
-    if (!body.startsWith(drug)) continue;
-    const rest = body.slice(drug.length);
-    if (rest.trim() === `(${term})`) return true;
-    if (rest.endsWith(term) && EXACT_PAIR_CONNECTOR_RE.test(rest.slice(0, rest.length - term.length))) {
-      return true;
-    }
+  const term = normalizeHeaderPart(pair.term.normalize('NFKC'));
+  const prefix = matchDrugPrefixInText(body, pair.drug, pair.term);
+  if (
+    !prefix
+    || (prefix.kind !== 'exact'
+      && !(prefix.kind === 'compatible' && preferMoreSpecificDrug(pair.drug, prefix.mention) === pair.drug))
+  ) {
+    return false;
   }
-  return false;
+  const { rest } = prefix;
+  if (rest.trim() === `(${term})`) return true;
+  return rest.endsWith(term) && EXACT_PAIR_CONNECTOR_RE.test(rest.slice(0, rest.length - term.length));
 }
 
 /**
