@@ -104,14 +104,29 @@ export function hasDetachedLineContext(text: string, pos: number): boolean {
   return false;
 }
 
+const LEADING_BULLET_RE = /^[-•*]\s*/;
+const TOPIC_HEADER_SUFFIX_RE = /(?:\s*[:：]|(?:은|는))$/;
+
 function normalizeHeaderPart(value: string): string {
   return collapseSpaces(value.toLowerCase());
 }
 
+/** 순수 결론 도입부 허용목록에 해당하는지 확인한다(임의 명사구 제외). */
+export function isAllowedIntroPrefix(prefix: string): boolean {
+  const trimmed = prefix.trim();
+  return !trimmed || ALLOWED_INTRO_PREFIX_RE.test(trimmed);
+}
+
+/** 문장 접두가 콜론 또는 주제 조사(`은`/`는`) 헤더로 끝나는지 판별한다. */
+export function hasTopicHeaderSuffix(text: string): boolean {
+  const withoutBullet = text.trim().replace(LEADING_BULLET_RE, '');
+  return Boolean(withoutBullet) && TOPIC_HEADER_SUFFIX_RE.test(withoutBullet);
+}
+
 function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolean {
   if (!pair?.drug.trim() || !pair?.term.trim()) return false;
-  const withoutBullet = trimmed.replace(/^[-•*]\s*/, '');
-  const withoutTopic = withoutBullet.replace(/(?:\s*[:：]|(?:은|는))$/, '');
+  const withoutBullet = trimmed.replace(LEADING_BULLET_RE, '');
+  const withoutTopic = withoutBullet.replace(TOPIC_HEADER_SUFFIX_RE, '');
   const body = normalizeHeaderPart(withoutTopic);
   if (!body) return false;
   const term = normalizeHeaderPart(pair.term.normalize('NFKC'));
@@ -135,9 +150,8 @@ function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolea
  * 그 외 임의의 명사구·자유서술은 모두 거부한다.
  */
 function isAllowedSyncPrefix(prefix: string, targetPair?: SyncPairTarget): boolean {
-  const trimmed = prefix.trim();
-  if (!trimmed || ALLOWED_INTRO_PREFIX_RE.test(trimmed)) return true;
-  return isExactPairHeaderPrefix(trimmed, targetPair);
+  if (isAllowedIntroPrefix(prefix)) return true;
+  return isExactPairHeaderPrefix(prefix.trim(), targetPair);
 }
 
 /**

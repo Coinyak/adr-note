@@ -5,6 +5,7 @@ import {
   classifyDrugMatch,
   collapseSpaces,
   compareDrugStrengths,
+  createDrugStructureScope,
   drugIdentityKey,
   drugNameMatches,
   drugNameMatchesExactOrParticle,
@@ -25,6 +26,7 @@ import {
   WORD_CHAR_RE,
   type DrugMatchKind,
   type DrugStructure,
+  type DrugStructureScope,
 } from './drugStructure';
 
 export {
@@ -129,9 +131,23 @@ function readPlusContinuation(
   return -1;
 }
 
-function isDateOnlyModifierParen(innerNorm: string, pairParens: ReadonlySet<string>): boolean {
+function isDateOnlyModifierParen(
+  innerNorm: string,
+  pairParens: ReadonlySet<string>,
+  hasUnmatchedPairParen: boolean,
+): boolean {
   if (!innerNorm || buildStrengthSpans(innerNorm).length > 0) return false;
-  if (dateMarkersIn(innerNorm).length === 0) return false;
+  const markers = dateMarkersIn(innerNorm);
+  if (markers.length !== 1) return false;
+  const prefix = innerNorm.slice(0, markers[0].start).trim();
+  const suffix = innerNorm.slice(markers[0].end).trim();
+  if (suffix !== '') return false;
+  if (prefix) {
+    for (let i = 0; i < prefix.length; i += 1) {
+      if (!WORD_CHAR_RE.test(prefix[i])) return false;
+    }
+    if (hasUnmatchedPairParen) return false;
+  }
   for (const p of pairParens) {
     if (p === innerNorm || p.startsWith(`${innerNorm}\u0000`)) return false;
   }
@@ -151,6 +167,7 @@ function extendDrugMention(
   let pos = startEnd;
   let sawStrengthOrParen = false;
   let sawModifierWord = false;
+  const seenPairParens = new Set<string>();
   while (pos < hay.length) {
     const nextPos = skipSpaces(hay, pos);
     const hadSpace = nextPos > pos;
@@ -185,7 +202,11 @@ function extendDrugMention(
     if (paren) {
       const innerNorm = paren.inner.trim().toLowerCase();
       if (normTerm && innerNorm === normTerm) break;
-      if (isDateOnlyModifierParen(innerNorm, pairParens)) break;
+      const hasUnmatchedPairParen = [...pairParens].some((p) => !seenPairParens.has(p));
+      if (isDateOnlyModifierParen(innerNorm, pairParens, hasUnmatchedPairParen)) break;
+      for (const p of pairParens) {
+        if (p === innerNorm || p.startsWith(`${innerNorm}\u0000`)) seenPairParens.add(p);
+      }
       pos = paren.end;
       sawStrengthOrParen = true;
       continue;
@@ -346,25 +367,28 @@ export interface MatchDrugPairsOptions {
     side: 'left' | 'right';
     tableDrugs: readonly string[];
   };
+  /** 호출 단위 약물 구조 판독 재사용 범위(전역 캐시 없음). */
+  scope?: DrugStructureScope;
 }
 
 function passesTableDisambiguation(
   evaluatedDrug: string,
   otherDrug: string,
   tableDrugs: readonly string[],
+  scope: DrugStructureScope,
 ): boolean {
   if (tableDrugs.length === 0) return true;
-  if (tableDrugs.some((drug) => classifyDrugMatch(drug, evaluatedDrug) === 'exact')) return true;
-  const compatible = tableDrugs.filter((drug) => classifyDrugMatch(drug, evaluatedDrug) === 'compatible');
-  const distinctKeys = new Set(compatible.map((drug) => drugIdentityKey(drug)));
+  if (tableDrugs.some((drug) => scope.classify(drug, evaluatedDrug) === 'exact')) return true;
+  const compatible = tableDrugs.filter((drug) => scope.classify(drug, evaluatedDrug) === 'compatible');
+  const distinctKeys = new Set(compatible.map((drug) => scope.key(drug)));
   if (distinctKeys.size >= 2) return false;
-  if (distinctKeys.size === 1) return classifyDrugMatch(compatible[0], otherDrug) !== 'conflict';
+  if (distinctKeys.size === 1) return scope.classify(compatible[0], otherDrug) !== 'conflict';
   return true;
 }
 
 /**
- * 전체 집합 기준·순서 독립적 2단계(exact → compatible) 쌍 매칭.
- * 2단계에서도 이미 짝지어진 항목을 후보 검사에서 제외하지 않아 행 순서에 따라 소유자가 바뀌지 않는다.
+ * 전체 집합 기준·순서 독립적 3단계(원표기 canonical → 구조 exact → compatible) 쌍 매칭.
+ * 후속 단계에서도 이미 짝지어진 항목을 후보 검사에서 제외하지 않아 행 순서에 따라 소유자가 바뀌지 않는다.
  */
 export function matchDrugPairs<
   L extends { term: string; drug: string },
@@ -375,6 +399,7 @@ export function matchDrugPairs<
   normalizeTerm: (term: string) => string,
   opts?: MatchDrugPairsOptions,
 ): Map<number, number> {
+  const scope = opts?.scope ?? createDrugStructureScope();
   const result = new Map<number, number>();
   const matchedLeft = new Set<number>();
   const matchedRight = new Set<number>();
@@ -390,58 +415,67 @@ export function matchDrugPairs<
   };
   const leftGroups = groupByTerm(left);
   const rightGroups = groupByTerm(right);
+  const isLiteral = (a: string, b: string) => {
+    const ca = scope.read(a).canonical;
+    return Boolean(ca) && ca === scope.read(b).canonical;
+  };
+  const isExact = (a: string, b: string) => scope.classify(a, b) === 'exact';
   const isCompat = (a: string, b: string) => {
-    const kind = classifyDrugMatch(a, b);
+    const kind = scope.classify(a, b);
     return kind === 'exact' || kind === 'compatible';
   };
 
   for (const [termKey, lIdxs] of leftGroups) {
     const rIdxs = rightGroups.get(termKey);
     if (!rIdxs?.length) continue;
-    for (const li of lIdxs) {
-      const exactR = rIdxs.filter((ri) => classifyDrugMatch(left[li].drug, right[ri].drug) === 'exact');
-      if (exactR.length !== 1) continue;
-      const ri = exactR[0];
-      const exactL = lIdxs.filter((cand) => classifyDrugMatch(left[cand].drug, right[ri].drug) === 'exact');
-      if (exactL.length !== 1 || exactL[0] !== li || matchedRight.has(ri)) continue;
-      result.set(li, ri);
-      matchedLeft.add(li);
-      matchedRight.add(ri);
-    }
-    for (const li of lIdxs) {
-      if (matchedLeft.has(li)) continue;
-      const candR = rIdxs.filter((ri) => isCompat(left[li].drug, right[ri].drug));
-      if (candR.length !== 1) continue;
-      const ri = candR[0];
-      if (matchedRight.has(ri)) continue;
-      const candL = lIdxs.filter((cand) => isCompat(left[cand].drug, right[ri].drug));
-      if (candL.length !== 1 || candL[0] !== li) continue;
-      if (opts?.disambiguate) {
-        const evaluatedDrug = opts.disambiguate.side === 'left' ? left[li].drug : right[ri].drug;
-        const otherDrug = opts.disambiguate.side === 'left' ? right[ri].drug : left[li].drug;
-        if (!passesTableDisambiguation(evaluatedDrug, otherDrug, opts.disambiguate.tableDrugs)) continue;
+    const matchPass = (pred: (a: string, b: string) => boolean, disambiguate: boolean) => {
+      for (const li of lIdxs) {
+        if (matchedLeft.has(li)) continue;
+        const candR = rIdxs.filter((ri) => pred(left[li].drug, right[ri].drug));
+        if (candR.length !== 1) continue;
+        const ri = candR[0];
+        if (matchedRight.has(ri)) continue;
+        const candL = lIdxs.filter((cand) => pred(left[cand].drug, right[ri].drug));
+        if (candL.length !== 1 || candL[0] !== li) continue;
+        if (disambiguate && opts?.disambiguate) {
+          const evaluatedDrug = opts.disambiguate.side === 'left' ? left[li].drug : right[ri].drug;
+          const otherDrug = opts.disambiguate.side === 'left' ? right[ri].drug : left[li].drug;
+          if (!passesTableDisambiguation(evaluatedDrug, otherDrug, opts.disambiguate.tableDrugs, scope)) continue;
+        }
+        result.set(li, ri);
+        matchedLeft.add(li);
+        matchedRight.add(ri);
       }
-      result.set(li, ri);
-      matchedLeft.add(li);
-      matchedRight.add(ri);
-    }
+    };
+    matchPass(isLiteral, false);
+    matchPass(isExact, false);
+    matchPass(isCompat, true);
   }
   return result;
 }
 
-/** exact 일치를 우선 반환하고, 없을 때만 compatible 후보의 동일성 키가 유일한 경우 반환한다. */
+/** 원표기(canonical) → 구조 exact → compatible 순으로 반환하며, 복수 표면 표기가 섞이면 빈 배열을 반환한다. */
 export function resolveUniqueDrugMatch<T>(
   items: readonly T[],
   targetDrug: string,
   getDrug: (item: T) => string,
+  scope: DrugStructureScope = createDrugStructureScope(),
 ): T[] {
   if (!targetDrug?.trim()) return [];
-  const exact = items.filter((item) => classifyDrugMatch(getDrug(item), targetDrug) === 'exact');
-  if (exact.length > 0) return exact;
-  const compatible = items.filter((item) => classifyDrugMatch(getDrug(item), targetDrug) === 'compatible');
+  const targetCanon = scope.read(targetDrug).canonical;
+  if (targetCanon) {
+    const literal = items.filter((item) => scope.read(getDrug(item)).canonical === targetCanon);
+    if (literal.length > 0) return literal;
+  }
+  const exact = items.filter((item) => scope.classify(getDrug(item), targetDrug) === 'exact');
+  if (exact.length > 0) {
+    const distinctCanons = new Set(exact.map((item) => scope.read(getDrug(item)).canonical));
+    return distinctCanons.size === 1 ? exact : [];
+  }
+  const compatible = items.filter((item) => scope.classify(getDrug(item), targetDrug) === 'compatible');
   if (compatible.length === 0) return [];
-  const distinctDrugs = new Set(compatible.map((item) => drugIdentityKey(getDrug(item))));
-  return distinctDrugs.size === 1 ? compatible : [];
+  const distinctCanons = new Set(compatible.map((item) => scope.read(getDrug(item)).canonical));
+  return distinctCanons.size === 1 ? compatible : [];
 }
 
 function nonNumericNameTokens(drug?: string): string[] {

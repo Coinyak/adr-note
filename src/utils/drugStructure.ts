@@ -318,13 +318,36 @@ function isBrandPrefixedInlineReorder(partsA: readonly string[], partsB: readonl
   return Boolean(prefixA && prefixB && prefixA === prefixB);
 }
 
-function identityKeyOf(structure: DrugStructure): string {
+export function identityKeyOf(structure: DrugStructure): string {
   if (structure.segments.length === 0) return structure.canonical;
   return JSON.stringify(structure.segments.map((seg) => {
     if (seg.kind === 'bundles') return ['B', seg.items];
     if (seg.kind === 'inline_bundles') return ['I', seg.items];
     return [seg.kind === 'paren' ? 'P' : 'T', seg.text];
   }));
+}
+
+export interface DrugStructureScope {
+  read(raw: string): DrugStructure;
+  key(raw: string): string;
+  classify(a: string, b: string): DrugMatchKind;
+}
+
+/** 단일 계산/병합 호출 안에서만 원문별 구조 분석을 재사용한다(전역 캐시 없음). */
+export function createDrugStructureScope(): DrugStructureScope {
+  const cache = new Map<string, DrugStructure>();
+  const read = (raw: string): DrugStructure => {
+    const hit = cache.get(raw);
+    if (hit) return hit;
+    const parsed = readDrugStructure(raw);
+    cache.set(raw, parsed);
+    return parsed;
+  };
+  return {
+    read,
+    key: (raw) => identityKeyOf(read(raw)),
+    classify: (a, b) => classifyDrugStructures(read(a), read(b)),
+  };
 }
 
 /** 두 약물 표기의 명시 함량(중복·단위 분모 보존) 관계를 판별한다. */
@@ -337,10 +360,8 @@ export function drugIdentityKey(value: string): string {
   return identityKeyOf(readDrugStructure(value));
 }
 
-/** 동일성(exact), 한쪽 정보 생략 호환(compatible), 명시 정보 충돌(conflict), 무관(none)을 구분한다. */
-export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
-  const sA = readDrugStructure(a);
-  const sB = readDrugStructure(b);
+/** 이미 판독된 두 약물 구조의 동일성·호환·충돌·무관 관계를 판별한다. */
+export function classifyDrugStructures(sA: DrugStructure, sB: DrugStructure): DrugMatchKind {
   if (!sA.canonical || !sB.canonical) return 'none';
   if (sA.canonical === sB.canonical || identityKeyOf(sA) === identityKeyOf(sB)) return 'exact';
   const strengthRel = compareStringLists(sA.strengths, sB.strengths);
@@ -370,6 +391,11 @@ export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
     return 'conflict';
   }
   return 'compatible';
+}
+
+/** 동일성(exact), 한쪽 정보 생략 호환(compatible), 명시 정보 충돌(conflict), 무관(none)을 구분한다. */
+export function classifyDrugMatch(a: string, b: string): DrugMatchKind {
+  return classifyDrugStructures(readDrugStructure(a), readDrugStructure(b));
 }
 
 /** 문자열 길이 대신 구조적 명시 정보(함량·괄호·포함 관계)로 더 구체적인 표기를 선택한다. */

@@ -224,4 +224,184 @@ describe('WHO 등급 재확인 전 귀속 확정 및 opinionFix 호출·안전 �
     expect(separateRep.appliedCount).toBe(1);
     expect(separateRep.opinion).toBe('WHO-UMC Possible 및 Naranjo 6점으로 판단한다.');
   });
+
+  test.each([
+    { key: 'differentBrand', opinion: '모의약 솔잎 5mg의 발진은 WHO-UMC Probable로 판단한다.' },
+    { key: 'differentEvent', opinion: '시험정 여울 10mg (성분나)의 두통은 WHO-UMC Probable로 판단한다.' },
+    { key: 'bothDifferent', opinion: '모의약 솔잎 5mg의 두통은 WHO-UMC Probable로 판단한다.' },
+    { key: 'mixedDate', opinion: '시험정 여울 10mg (성분가, 검토일 3월 5일)의 발진은 WHO-UMC Probable로 판단한다.' },
+    { key: 'brandNoStrengthDiffEvent', opinion: '시험정 노을의 두통은 WHO-UMC Probable로 판단한다.' },
+    { key: 'colonHeader', opinion: '모의약 솔잎 5mg — 두통: WHO-UMC Probable로 판단한다.' },
+    { key: 'objectParticle', opinion: '모의약 솔잎의 두통을 WHO-UMC Probable로 판단한다.' },
+    { key: 'partialScopeDrug', opinion: '일부 약제는 WHO-UMC Probable로 판단한다.' },
+    { key: 'partialScopePair', opinion: '일부 쌍만 WHO-UMC Probable로 판단한다.' },
+  ])('독립 음성 대조($key): 잘못된 충돌·opinionFix·opinion_fix_incomplete 0건 및 원문 불변', async ({ opinion }) => {
+    const targetDrug = '시험정 여울 10mg (성분나)';
+    const calls: string[] = [];
+    const result = await recheckGrades({
+      source: `${targetDrug} 투여 후 발진 발생. 중단 후 경과 미상.`,
+      pairs: [makePair(targetDrug)],
+      rows: makeRows([targetDrug]),
+      evaluator: createBlankCase(),
+      who: 'Probable',
+      opinion,
+      ask: async (_, kind) => {
+        calls.push(kind ?? 'recheck');
+        return JSON.stringify(
+          kind === 'opinion'
+            ? { sentences: [{ before: opinion, after: opinion.replace('Probable', 'Possible') }] }
+            : { check: '중단 후 경과 미상', who: 'Possible' },
+        );
+      },
+    });
+    expect(calls).toEqual(['recheck']);
+    expect(result.opinion).toBe(opinion);
+    expect((result.opinionEvents ?? []).filter((e) => e.kind === 'opinion_fix_incomplete')).toHaveLength(0);
+    expect(namesOldGrade(opinion, [{ drug: targetDrug, term: TERM, from: 'Probable', to: 'Possible' }], [makePair(targetDrug)])).toBe(false);
+  });
+
+  test('날짜만 있는 대조군(검토일 3월 5일)은 자동 수정 권한을 확대하지 않고 원문을 보존한다', async () => {
+    const targetDrug = '시험정 여울 10mg (성분나)';
+    const opinion = `${targetDrug} (검토일 3월 5일)의 발진은 WHO-UMC Probable로 판단한다.`;
+    const report = applyOpinionSentencesWithReport(
+      opinion,
+      [{ before: opinion, after: opinion.replace('Probable', 'Possible') }],
+      {
+        changed: [{ drug: targetDrug, term: TERM, from: 'Probable', to: 'Possible' }],
+        pairs: [makePair(targetDrug)],
+      },
+    );
+    expect(report.appliedCount).toBe(0);
+    expect(report.opinion).toBe(opinion);
+  });
+
+  test('다중 쌍 총괄 치환 보류: 같은 최종 등급 우연 일치·제3 등급 잔류·다른 출발 등급·잠금 유지', async () => {
+    const drugA = '시험정 여울 10mg (성분나)';
+    const drugB = '모의약 솔잎 5mg';
+    const generic = 'WHO-UMC Probable로 판단한다.';
+
+    // (a) 두 쌍이 우연히 같은 최종 등급(Possible)이지만 한 쌍만 Probable → Possible 이동
+    {
+      const pairs = [makePair(drugA, 'Probable'), makePair(drugB, 'Possible')];
+      const calls: string[] = [];
+      const res = await recheckGrades({
+        source: `${drugA} 및 ${drugB} 발진. 중단 후 경과 미상.`,
+        pairs,
+        rows: makeRows([drugA, drugB]),
+        evaluator: createBlankCase(),
+        who: 'Probable',
+        opinion: generic,
+        ask: async (_, kind) => {
+          calls.push(kind ?? 'recheck');
+          return JSON.stringify({
+            pairs: [
+              { drug: drugA, reaction: TERM, check: '미상', who: 'Possible' },
+              { drug: drugB, reaction: TERM, check: '유지', who: 'Possible' },
+            ],
+          });
+        },
+      });
+      expect(calls).toEqual(['recheck']);
+      expect(res.opinion).toBe(generic);
+    }
+
+    // (b) 한 쌍은 Probable → Possible, 다른 쌍은 제3 등급(Unlikely) 유지
+    {
+      const pairs = [makePair(drugA, 'Probable'), makePair(drugB, 'Unlikely')];
+      const calls: string[] = [];
+      const res = await recheckGrades({
+        source: `${drugA} 및 ${drugB} 발진. 중단 후 경과 미상.`,
+        pairs,
+        rows: makeRows([drugA, drugB]),
+        evaluator: createBlankCase(),
+        who: 'Probable',
+        opinion: generic,
+        ask: async (_, kind) => {
+          calls.push(kind ?? 'recheck');
+          return JSON.stringify({
+            pairs: [
+              { drug: drugA, reaction: TERM, check: '미상', who: 'Possible' },
+              { drug: drugB, reaction: TERM, check: '유지', who: 'Unlikely' },
+            ],
+          });
+        },
+      });
+      expect(calls).toEqual(['recheck']);
+      expect(res.opinion).toBe(generic);
+    }
+
+    // (c) 서로 다른 출발 등급(Certain → Possible, Probable → Possible)
+    {
+      const pairs = [makePair(drugA, 'Certain'), makePair(drugB, 'Probable')];
+      const calls: string[] = [];
+      const res = await recheckGrades({
+        source: `${drugA} 및 ${drugB} 발진. 중단 후 경과 미상.`,
+        pairs,
+        rows: makeRows([drugA, drugB]),
+        evaluator: createBlankCase(),
+        who: 'Certain',
+        opinion: generic,
+        ask: async (_, kind) => {
+          calls.push(kind ?? 'recheck');
+          return JSON.stringify({
+            pairs: [
+              { drug: drugA, reaction: TERM, check: '미상', who: 'Possible' },
+              { drug: drugB, reaction: TERM, check: '미상', who: 'Possible' },
+            ],
+          });
+        },
+      });
+      expect(calls).toEqual(['recheck']);
+      expect(res.opinion).toBe(generic);
+    }
+
+    // (d) 한 쌍 잠금 유지 + 다른 쌍만 이동 → 총괄 문장 보류, 특정 쌍 문장은 수정 유지
+    {
+      const evaluator = createBlankCase();
+      evaluator.evalSummary.pairEvals = [{
+        id: 'locked_b',
+        drug: drugB,
+        term: TERM,
+        who: 'Probable',
+        whoLocked: true,
+        kor: '미평가',
+        naranjo: '미평가',
+        ctcae: '미평가',
+        sae: '비중대',
+        outcome: '',
+        source: 'ai',
+      }];
+      const specificLine = `${drugA}의 발진은 WHO-UMC Probable로 판단한다.`;
+      const opinion = `${generic}\n${specificLine}`;
+      const calls: string[] = [];
+      const res = await recheckGrades({
+        source: `${drugA} 및 ${drugB} 발진. 중단 후 경과 미상.`,
+        pairs: [makePair(drugA, 'Probable'), makePair(drugB, 'Probable')],
+        rows: makeRows([drugA, drugB]),
+        evaluator,
+        who: 'Probable',
+        opinion,
+        ask: async (_, kind) => {
+          calls.push(kind ?? 'recheck');
+          return JSON.stringify(
+            kind === 'opinion'
+              ? { sentences: [{ before: specificLine, after: specificLine.replace('Probable', 'Possible') }] }
+              : { pairs: [{ drug: drugA, reaction: TERM, check: '미상', who: 'Possible' }] },
+          );
+        },
+      });
+      expect(calls).toEqual(['recheck', 'opinion']);
+      expect(res.opinion).toBe(`${generic}\n${specificLine.replace('Probable', 'Possible')}`);
+    }
+
+    // CO₂ · 10⁹/L · 괄호 · 줄바꿈 보존
+    const rich = `CO₂ 40mmHg, 백혈구 10⁹/L (참고치 내).\n${drugA}의 발진은 WHO-UMC Probable로 판단한다.`;
+    const richRep = applyOpinionSentencesWithReport(
+      rich,
+      [{ before: `${drugA}의 발진은 WHO-UMC Probable로 판단한다.`, after: `${drugA}의 발진은 WHO-UMC Possible로 판단한다.` }],
+      { changed: [{ drug: drugA, term: TERM, from: 'Probable', to: 'Possible' }], pairs: [makePair(drugA)] },
+    );
+    expect(richRep.appliedCount).toBe(1);
+    expect(richRep.opinion).toBe(`CO₂ 40mmHg, 백혈구 10⁹/L (참고치 내).\n${drugA}의 발진은 WHO-UMC Possible로 판단한다.`);
+  });
 });

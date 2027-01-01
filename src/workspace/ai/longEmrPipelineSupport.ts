@@ -8,11 +8,12 @@ import {
 } from '../../domain/causalityScoring';
 import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
 import {
-  classifyDrugMatch,
   compareDrugStrengths,
   matchDrugPairs,
   preferMoreSpecificDrug,
 } from '../../utils/drugNameMatch';
+import { createDrugStructureScope } from '../../utils/drugStructure';
+import { canMergeStepCPair } from '../pairRecordIdentity';
 import { normalizePairPart, resolveRepresentativePairFacts } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
@@ -349,22 +350,30 @@ function mergeStepCPairs(
   aiPairs: readonly StepCAiPair[],
 ): StepCAiPair[] {
   if (aiPairs.length === 0) return [...previousPairs];
-  // 같은 응답 안에 함께 온 별개 평가(compatible 포함)는 서로 덮어쓰지 않고 exact 중복만 접는다.
+  const scope = createDrugStructureScope();
+  // 같은 응답 안에 함께 온 별개 판단은 서로 덮어쓰지 않고 내용까지 호환되는 exact 중복만 접는다.
   const incoming: StepCAiPair[] = [];
   for (const pair of aiPairs) {
     const termKey = normalizePairPart(pair.term);
     const dupIdx = incoming.findIndex((existing) =>
       normalizePairPart(existing.term) === termKey
-      && classifyDrugMatch(existing.drug, pair.drug) === 'exact');
+      && scope.classify(existing.drug, pair.drug) === 'exact'
+      && canMergeStepCPair(existing, pair));
     if (dupIdx >= 0) {
-      incoming[dupIdx] = { ...incoming[dupIdx], ...pair, term: incoming[dupIdx].term, drug: incoming[dupIdx].drug };
+      const existing = incoming[dupIdx];
+      incoming[dupIdx] = {
+        ...existing,
+        ...Object.fromEntries(Object.entries(pair).filter(([, value]) => value !== undefined)),
+        term: existing.term,
+        drug: existing.drug,
+      };
     } else {
       incoming.push({ ...pair });
     }
   }
   if (previousPairs.length === 0) return incoming;
   const merged: StepCAiPair[] = previousPairs.map((pair) => ({ ...pair }));
-  const matches = matchDrugPairs(incoming, previousPairs, normalizePairPart);
+  const matches = matchDrugPairs(incoming, previousPairs, normalizePairPart, { scope });
   incoming.forEach((pair, incIdx) => {
     const prevIdx = matches.get(incIdx);
     if (prevIdx === undefined) {
@@ -372,7 +381,7 @@ function mergeStepCPairs(
       return;
     }
     const existing = merged[prevIdx];
-    const drug = classifyDrugMatch(existing.drug, pair.drug) === 'exact'
+    const drug = scope.classify(existing.drug, pair.drug) === 'exact'
       ? pair.drug
       : compareDrugStrengths(existing.drug, pair.drug) === 'only_b'
         ? pair.drug

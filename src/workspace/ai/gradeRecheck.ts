@@ -292,6 +292,13 @@ export async function recheckGrades<P extends RecheckPair>(input: {
   let opinion = input.opinion;
   const opinionEvents: GradeRecheckEvent[] = [];
   const changedLabel = lowered.map((item) => `${item.drug} — ${item.term}: ${item.from} → ${item.to}`).join(', ');
+  const recheckOpinionPairs = pairs.map((pair) => {
+    const prevCandidates = (input.evaluator.evalSummary.pairEvals ?? []).filter((old) =>
+      normalizePairPart(old.term) === normalizePairPart(pair.term));
+    const matchedPrev = resolveUniqueDrugMatch(prevCandidates, pair.drug, (old) => old.drug);
+    const previous = matchedPrev.length === 1 ? matchedPrev[0] : undefined;
+    return previous?.whoLocked ? { ...pair, whoLocked: true } : pair;
+  });
   // 옛 등급이 적혀 있지 않으면 표와 어긋나는 것이 없으므로 요청하지 않는다.
   if (lowered.length > 0) {
     if (!opinion.trim()) {
@@ -302,11 +309,11 @@ export async function recheckGrades<P extends RecheckPair>(input: {
           message: `등급이 변경되었습니다(${changedLabel}). 새 AI 응답에 검토의견이 빠져 기존 검토의견을 유지했으니 결론과 이유 문장을 확인하세요.`,
         });
       }
-    } else if (namesOldGrade(opinion, lowered, pairs)) {
+    } else if (namesOldGrade(opinion, lowered, recheckOpinionPairs)) {
       const fix = await input.ask(buildOpinionFixPrompt({ opinion, changed: lowered, onlyPair, reason: reply }), 'opinion');
-      const report = fix ? correctOpinionWithReport(opinion, fix, { changed: lowered, pairs }) : null;
+      const report = fix ? correctOpinionWithReport(opinion, fix, { changed: lowered, pairs: recheckOpinionPairs }) : null;
       if (report) opinion = report.opinion;
-      if (!fix || namesOldGrade(opinion, lowered, pairs) || (report?.rejectedCount ?? 0) > 0) {
+      if (!fix || namesOldGrade(opinion, lowered, recheckOpinionPairs) || (report?.rejectedCount ?? 0) > 0) {
         const reasonNote = report?.skippedReasonOnly
           ? '일부 이유 문장은 자동 치환하지 않았습니다.'
           : '자동 수정이 완료되지 않았거나 일부 문장이 보존되었습니다.';

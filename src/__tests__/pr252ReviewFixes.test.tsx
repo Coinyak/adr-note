@@ -240,7 +240,7 @@ describe('PR #252 결함 B: 다중 쌍에서 미변경 쌍의 정상 등급 보�
       [{ drug: '합성약 A', term: '발진', who: 'Possible' }, { drug: '합성약 B', term: '발진', who: 'Probable' }],
     )).toBe(false);
 
-    // 주어 생략: 미변경 쌍이 Probable 유지 중이면 false, 모두 Unlikely면 true
+    // 주어 생략: 미변경 쌍·제3 등급(Unlikely) 잔류 시 보류(false), 모든 쌍이 동일 출발→도착 이동 시 true
     const omitted = 'WHO-UMC Probable입니다.';
     expect(namesOldGrade(
       omitted,
@@ -251,6 +251,14 @@ describe('PR #252 결함 B: 다중 쌍에서 미변경 쌍의 정상 등급 보�
       omitted,
       [{ drug: '합성약 A', term: '발진', from: 'Probable', to: 'Possible' }],
       [{ drug: '합성약 A', term: '발진', who: 'Possible' }, { drug: '합성약 B', term: '발진', who: 'Unlikely' }],
+    )).toBe(false);
+    expect(namesOldGrade(
+      omitted,
+      [
+        { drug: '합성약 A', term: '발진', from: 'Probable', to: 'Possible' },
+        { drug: '합성약 B', term: '발진', from: 'Probable', to: 'Possible' },
+      ],
+      [{ drug: '합성약 A', term: '발진', who: 'Possible' }, { drug: '합성약 B', term: '발진', who: 'Possible' }],
     )).toBe(true);
 
     // 타 척도 등급은 WHO 변경 대상에 포함하지 않음

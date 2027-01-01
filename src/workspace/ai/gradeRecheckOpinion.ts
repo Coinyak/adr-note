@@ -22,24 +22,35 @@ const gradesIn = (text: string) => extractWhoMentions(text).flatMap((mention) =>
   return [mention.canonicalKey ?? extractWhoKey(mention.grade)];
 });
 
+/** 모든 쌍이 잠금 없이 동일한 출발 등급에서 동일한 도착 등급으로 이동한 경우에만 총괄 이동을 반환한다. */
+function resolveUnanimousCaseMove(
+  changed: readonly ChangedGrade[],
+  pairs: readonly { drug: string; term: string; whoLocked?: boolean }[],
+): { from: string; to: string } | null {
+  if (pairs.length === 0 || changed.length !== pairs.length) return null;
+  let common: { from: string; to: string } | null = null;
+  for (const pair of pairs) {
+    if (pair.whoLocked) return null;
+    const matched = changed.filter((item) => item.drug === pair.drug && item.term === pair.term);
+    if (matched.length !== 1) return null;
+    const [move] = matched;
+    if (!common) common = { from: move.from, to: move.to };
+    else if (common.from !== move.from || common.to !== move.to) return null;
+  }
+  return common;
+}
+
 /**
- * 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내를 내는 것과 같은 판독기로 본다.
- * 다중 쌍에서는 문장을 귀속 가능한 쌍과 대조해, 바뀌지 않은 다른 쌍의 정상 등급이나
- * 미변경 쌍이 여전히 유지 중인 등급을 가리키는 문장 때문에 오탐하지 않는다.
+ * 의견에 바뀌기 전 등급이 적혀 있는지. 등급 불일치 안내·응답 적용과 같은 귀속 판독기를 사용한다.
+ * 주어 없는 총괄 문장은 범위의 모든 쌍이 동일한 출발→도착 등급으로 이동했을 때만 참으로 본다.
  */
 export function namesOldGrade(
   opinion: string,
   changed: readonly ChangedGrade[],
-  pairs?: readonly { drug: string; term: string; who?: string }[],
+  pairs?: readonly { drug: string; term: string; who?: string; whoLocked?: boolean }[],
 ): boolean {
-  const effectivePairs: ReadonlyArray<{ drug: string; term: string; who?: string }> = pairs?.length ? pairs : changed;
-  const changedKey = new Set(changed.map((item) => `${item.drug}\u0000${item.term}`));
-  const unchangedGrades = new Set(
-    effectivePairs
-      .filter((pair) => !changedKey.has(`${pair.drug}\u0000${pair.term}`))
-      .map((pair) => extractWhoKey(pair.who ?? ''))
-      .filter((grade): grade is string => Boolean(grade)),
-  );
+  const effectivePairs: ReadonlyArray<{ drug: string; term: string; who?: string; whoLocked?: boolean }> = pairs?.length ? pairs : changed;
+  const unanimous = resolveUnanimousCaseMove(changed, effectivePairs);
   for (const { sentence } of splitSentencesKeepingSeparators(opinion)) {
     const trimmed = sentence.trim();
     if (!trimmed) continue;
@@ -52,9 +63,7 @@ export function namesOldGrade(
       if (move && sentGrades.includes(move.from)) return true;
       continue;
     }
-    if (changed.some((item) => sentGrades.includes(item.from) && !unchangedGrades.has(item.from))) {
-      return true;
-    }
+    if (unanimous && sentGrades.includes(unanimous.from)) return true;
   }
   return false;
 }
@@ -87,7 +96,7 @@ function buildSafeGradeOnlyReplacement(
   before: string,
   after: string,
   changed: readonly ChangedGrade[],
-  pairs: readonly { drug: string; term: string }[],
+  pairs: readonly { drug: string; term: string; whoLocked?: boolean }[],
 ): string | null {
   const beforeTrimmed = before.trim();
   const afterTrimmed = after.trim();
@@ -96,16 +105,18 @@ function buildSafeGradeOnlyReplacement(
   const beforeAttr = resolveSentencePairAttribution(beforeTrimmed, pairs);
   if (beforeAttr.kind === 'other_drug' || beforeAttr.kind === 'ambiguous') return null;
   const named = beforeAttr.kind === 'pair' ? beforeAttr.pair : null;
-  const moves = (named ? [named] : pairs).map((pair) => changed.find((item) => item.drug === pair.drug && item.term === pair.term));
-  const [move] = moves;
-  if (!move || moves.some((item) => item?.from !== move.from || item.to !== move.to)) return null;
+  const move = named
+    ? changed.find((item) => item.drug === named.drug && item.term === named.term) ?? null
+    : resolveUnanimousCaseMove(changed, pairs);
+  if (!move) return null;
   const afterAttr = resolveSentencePairAttribution(afterTrimmed, pairs);
   if (afterAttr.kind !== beforeAttr.kind) return null;
   if (afterAttr.kind === 'pair' && named && (afterAttr.pair.drug !== named.drug || afterAttr.pair.term !== named.term)) {
     return null;
   }
-  const beforeMatch = findAutoReplaceableWhoMention(beforeTrimmed, move);
-  const afterMatch = findAutoReplaceableWhoMention(afterTrimmed, move);
+  const targetPair = named ? { drug: named.drug, term: named.term } : undefined;
+  const beforeMatch = findAutoReplaceableWhoMention(beforeTrimmed, targetPair);
+  const afterMatch = findAutoReplaceableWhoMention(afterTrimmed, targetPair);
   if (!beforeMatch || !afterMatch) return null;
   if (beforeMatch.key !== move.from || afterMatch.key !== move.to) return null;
   const next = gradesIn(afterTrimmed);
@@ -144,7 +155,7 @@ export function buildOpinionFixPrompt(input: {
 interface OpinionFixScope {
   changed: readonly ChangedGrade[];
   /** 보고서의 모든 쌍. */
-  pairs: readonly { drug: string; term: string }[];
+  pairs: readonly { drug: string; term: string; whoLocked?: boolean }[];
 }
 
 export interface OpinionFixReport {

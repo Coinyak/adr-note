@@ -70,7 +70,7 @@ export function splitOffTablePairs(
   const terms = [...new Map(c.adrRows.filter((row) => !isPlaceholderText(row.term)).map((row) => [normalize(row.term), row.term])).entries()];
   const singleSuspect = c.suspectRows.filter((row) => !isPlaceholderText(row.drug)).length === 1;
   const fits = (pair: PairEval) => terms.some(([key]) => key === normalize(pair.term))
-    && (pair.drug ? Boolean(findDrug(normalize(pair.drug))) : singleSuspect);
+    && (pair.drug ? Boolean(findDrug(pair.drug)) : singleSuspect);
   const aiTerms = new Set(pairs.filter(isFreshAiPair).map((pair) => normalize(pair.term)));
   const tableNames = tableNamesOf(c, normalize);
   const rowPairs: PairEval[] = [];
