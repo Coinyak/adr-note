@@ -57,7 +57,9 @@ test('looking up a field also shows its official definition, even when no wiki r
   assert.match(verify('review', '병용약'), /영역 기본 검사[^]*# 공식 기준[^]*\nD3 병용약/);
   assert.match(verify('--full', 'proofreading', 'concomRows'), /# 공식 기준[^]*\nD3 /);
   assert.match(verify('review', '해당사항'), /No review row contains[^]*\nD9 /);
+  assert.match(verify('review', '병용약'), /\nD2 |더 있음:[^\n]*D2 /);
   assert.throws(() => verify('review', '없는키워드'));
+  assert.throws(() => verify('없는영역', '병용약'));
   assert.ok(!verify('settings', '업데이트').includes('# 공식 기준'));
 });
 

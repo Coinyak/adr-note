@@ -79,7 +79,7 @@ try {
     const official = guidelineBrief(keywords);
     let brief;
     try { brief = render(target, keywords); } catch (error) {
-      if (!official || !areas[target]) throw error;
+      if (!official || !error.message.startsWith(`No ${target} row contains:`)) throw error;
       brief = error.message;
     }
     console.log([brief, official].filter(Boolean).join('\n\n'));
