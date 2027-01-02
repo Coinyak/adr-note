@@ -26,7 +26,7 @@ ADR Note를 수정할 때 작업이 바뀌거나 채팅이 끊겨도, 앞서 합
 | 중단·호전 분리, 평가 방식 저장/적용 분리, 표현/근거 분리 설계 | [인과성 계산 · 평가 방식 저장/적용 · 표현/근거 분리 설계](../superpowers/specs/2026-12-02-causality-profile-style-separation.md) |
 | 검토의견 스타일 10건 실사용 테스트, 발견한 오류·UI 마찰, 메모→규칙 설계 리서치 | [실사용 테스트와 주관적 메모 → 규칙 설계 리서치](../superpowers/specs/2026-12-06-usability-test-and-rule-design.md) |
 | 중립 가이드라인 최우선, 비파괴 10× 초장문 EMR, 추론·검증 분리 아키텍처와 단계별 로드맵 | [중립 가이드라인 · 비파괴 초장문 EMR · 추론/검증 분리 아키텍처 설계](../superpowers/specs/2026-12-16-neutral-guideline-long-emr-architecture.md) |
-| 보고서의 칸과 인과성 판단마다 지금 유효한 공식 기준이 무엇이고, 앱의 지시문과 어디가 맞고 어긋나는지 | [공식 지침과 앱의 대조표](guideline-map.md) |
+| 보고서의 칸과 인과성 판단마다 지금 유효한 공식 기준이 무엇이고, 앱의 지시문과 어디가 맞고 어긋나는지 | [공식 지침과 앱의 대조표](guideline-map.md) · `npm run verify -- context review 병용약` |
 | 중단 뒤 기록이 없거나 의심약이 여럿인 경우처럼 판단이 갈리는 이상사례를 WHO-UMC·ICH·EMA 등이 어떻게 다루는지, 사례 118가지 | [애매한 약물이상사례의 판단 기준과 사례 목록](ambiguous-adr-cases.md) |
 | 공공데이터포털 식약처 API 키 발급·등록과 앱 연결 확인 방법 | [data.go.kr 식약처 API 설정 가이드](../guides/data-go-kr-api-guide.md) |
 

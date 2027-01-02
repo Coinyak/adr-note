@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { areaContext, areas, testPathFor } from './areas.mjs';
 import { contextBrief } from './context-brief.mjs';
+import { guidelineBrief, guidelineRows } from './guideline-rows.mjs';
 import { withReplay } from './inspect-prompts.mjs';
 import {
   cases, checkCopy, other, target, term, evaluatePairCondition, evaluatePairObservations, formatPairPolicyReport, recordRequest,
@@ -42,6 +43,33 @@ test('context uses linked entries, including other areas, without claiming execu
     assert.ok(!text.includes('pairs-policy'));
   }
   for (const query of [['Step C'], ['Step', 'C']]) assert.ok(contextBrief('review', query).includes('buildStepCPrompt'));
+});
+
+test('looking up a field also shows its official definition, even when no wiki row matches', () => {
+  const verify = (...args) => execFileSync(process.execPath, ['scripts/verify.mjs', 'context', ...args], { windowsHide: true, encoding: 'utf8' });
+  const rows = guidelineRows();
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+  for (const row of rows) assert.equal(row.cells.length, 3, row.id);
+  for (const field of ['suspectRows', 'concomRows', 'startDate', 'endDate', 'indication', 'action', 'rechallenge',
+    'term', 'outcome', 'sae', 'who', 'korItems', 'naranjoItems', 'reportSplit', 'interval']) {
+    assert.ok(rows.some(row => row.title.includes(field)), field);
+  }
+  assert.match(verify('review', '병용약'), /영역 기본 검사[^]*# 공식 기준[^]*\nD3 병용약/);
+  assert.match(verify('--full', 'proofreading', 'concomRows'), /# 공식 기준[^]*\nD3 /);
+  assert.match(verify('review', '해당사항'), /No review row contains[^]*\nD9 /);
+  assert.match(verify('review', '병용약'), /\nD2 |더 있음:[^\n]*D2 /);
+  assert.throws(() => verify('review', '없는키워드'));
+  assert.throws(() => verify('없는영역', '병용약'));
+  assert.ok(!verify('settings', '업데이트').includes('# 공식 기준'));
+});
+
+test('official definitions put title matches first and name the rows left out', () => {
+  const rows = ['본문', '결과', '결과 단위', '다른 결과', '결과 넷'].map((title, i) => ({ id: `R${i}`, title, cells: ['결과', '', ''] }));
+  const text = guidelineBrief(['결과'], rows);
+  assert.match(text, /^# 공식 기준[^\n]*\n[^\n]*\nR1 결과\n/);
+  assert.match(text, /더 있음: R4 결과 넷, R0 본문$/);
+  assert.equal(guidelineBrief([], rows), '');
+  assert.equal(guidelineBrief(['x'], rows), '');
 });
 
 test('small wiki ranks phrases, separates broken links and keeps Rust out of Vitest', () => {

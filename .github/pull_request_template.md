@@ -25,6 +25,7 @@
 ## 문서 확인
 
 - [ ] 사용자 눈에 보이는 변경이 있으면 README.md와 CHANGELOG.md(Unreleased)를 갱신했거나, 필요 없음을 확인했다
+- [ ] AI 지시문의 칸 뜻이나 임상 판단 기준을 바꿨다면 [대조표](https://github.com/Coinyak/adr-note/blob/main/docs/development-wiki/guideline-map.md)의 해당 행을 갱신했다
 - [ ] `node scripts/check-docs.mjs`를 실행했고 내부 링크가 깨지지 않았다
 
 ## 작업 지표 라벨 검토
