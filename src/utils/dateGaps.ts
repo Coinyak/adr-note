@@ -3,6 +3,7 @@ import type { AdrCase, AdrRow, EditQuestionItem, EditQuestionOption, SuspectRow 
 import { KAERS_OUTCOMES } from '../constants/kaers';
 import { isPlaceholderText } from './casePlaceholder';
 import { continuedActionState } from './continuedAction';
+import { yearQuestion, type DateCell } from '../domain/yearlessDates';
 import {
   getTodayIsoLocal,
   isAfterToday,
@@ -115,7 +116,7 @@ export function resolveDateField(c: AdrCase, kind: DateRowKind, index: number, f
 
 type DateIssue =
   | { kind: 'gap'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
-  | { kind: 'partial_year'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
+  | { kind: 'partial_year'; key: string; cells: DateCell[]; years: string[] }
   | { kind: 'future'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
   | { kind: 'order'; drugKind: 'suspect' | 'concom'; suspectIndex: number; adrIndex: number; suspectStart: string; adrStart: string }
   | { kind: 'death_sae'; adrIndex: number; term: string; sae: string };
@@ -132,6 +133,12 @@ function validAdrRows(c: AdrCase): Array<{ row: AdrRow; index: number }> {
     .filter(({ row }) => !isPlaceholderText(row.term) && !!row.term.trim());
 }
 
+/** 연도를 물을 칸을 세 곳까지 적는다. */
+function cellList(cells: readonly DateCell[]): string {
+  const shown = cells.slice(0, 3).map(({ label, value }) => `${label} ${value}`).join(', ');
+  return cells.length > 3 ? `${shown} 외 ${cells.length - 3}곳` : shown;
+}
+
 function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
   const issues: DateIssue[] = [];
   const inspect = (rowKind: DateRowKind, row: SuspectRow | AdrRow, index: number) => {
@@ -144,25 +151,22 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
         }
         continue;
       }
-      if (isYearlessPartialDate(value)) {
-        const keyPattern = `date-partial:${key}:${field}:`;
-        const resolved = (c.editQuestionItems || []).some(
-          (q) =>
-            (q.key?.startsWith(keyPattern) ||
-              (q.dateField === field && (q.targetRowKey ? q.targetRowKey === key : sameTarget(q, rowKind, rowName(row))))) &&
-            (q.status === 'unknown' || q.status === 'not_applicable' || q.status === 'answered'),
-        );
-        if (!resolved) {
-          issues.push({ kind: 'partial_year', rowKind, index, field, rowKey: key, value: value.trim() });
-        }
-        continue;
-      }
+      if (isYearlessPartialDate(value)) continue;
       const valid = isValidDrugDate(value);
       if (valid && isAfterToday(value, todayIso)) {
         issues.push({ kind: 'future', rowKind, index, field, rowKey: key, value: value.trim() });
       }
     }
   };
+
+  // 같은 기록의 연도이므로 칸마다 묻지 않고 한 번만 묻는다.
+  const asked = yearQuestion(c, todayIso, ({ table, index, name, field }) => {
+    const kind = table === 'adrRows' ? 'adr' : 'suspect';
+    return table !== 'concomRows' && (c.editQuestionItems || []).some((q) => !q.key?.startsWith('date-partial:') && q.dateField === field
+      && (q.targetRowKey ? q.targetRowKey === rowKey(kind, index, name) : sameTarget(q, kind, name))
+      && (q.status === 'unknown' || q.status === 'not_applicable' || q.status === 'answered'));
+  });
+  if (asked) issues.push({ kind: 'partial_year', ...asked });
 
   const suspects = validSuspectRows(c);
   const adrs = validAdrRows(c);
@@ -248,28 +252,24 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
     }
 
     if (issue.kind === 'partial_year') {
-      const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
-      const name = rowName(row);
+      const [first] = issue.cells;
       return {
         id: '',
-        question: `${name}의 ${fieldLabel(issue.rowKind, issue.field)}("${issue.value}")에 연도가 없습니다. 원문 연도를 확인해 주세요.`,
-        reason: '연도 없는 부분 날짜가 기록되어 있어 임의로 연도를 추정하지 않았습니다.',
-        whyItMatters: '투약 시작일·발현일의 연도 확인이 시간관계 및 타임라인 정확도에 영향을 줍니다.',
+        question: `연도가 적히지 않은 날짜가 있습니다: ${cellList(issue.cells)}. 몇 년 기록인가요?`,
+        reason: '앞뒤 기록으로 연도를 한 해로 정할 수 없어 월일만 적었습니다.',
+        whyItMatters: '연도를 고르면 표의 연도 없는 날짜에 함께 적용합니다.',
         options: [
-          { label: '날짜 입력', value: '날짜 입력', focusTargetAriaLabel: ariaLabel(issue.rowKind, issue.field, issue.index) },
-          { label: '원문 표기 유지(연도 미상)', value: '원문 표기 유지(연도 미상)', resolution: 'unknown' },
+          ...issue.years.map((year) => ({ label: `${year}년`, value: `${year}년` })),
+          { label: '원문 표기 유지(연도 미상)', value: '원문 표기 유지(연도 미상)', resolution: 'unknown' as const },
         ],
         status: 'open',
         resolved: false,
-        slot: slotFor(issue.rowKind, issue.field),
-        purpose: '부분 날짜 연도 확인',
+        slot: 'record_gap',
+        purpose: '날짜 연도 확인',
         impact: 'safety',
-        targetDrug: issue.rowKind === 'suspect' ? name : undefined,
-        targetAdr: issue.rowKind === 'adr' ? name : undefined,
-        targetRowKind: issue.rowKind,
-        targetRowKey: issue.rowKey,
-        dateField: issue.field,
-        key: `date-partial:${issue.rowKey}:${issue.field}:${issue.value}`,
+        targetDrug: first.table === 'adrRows' ? undefined : first.name,
+        targetAdr: first.table === 'adrRows' ? first.name : undefined,
+        key: issue.key,
         derived: true,
       };
     }
@@ -374,11 +374,7 @@ export function collectDateGapWarnings(c: AdrCase, todayIso: string = getTodayIs
       const label = rowName(row) || (issue.rowKind === 'suspect' ? `의심약 ${issue.index + 1}행` : `이상반응 ${issue.index + 1}행`);
       return `${label} ${fieldLabel(issue.rowKind, issue.field)}이 비어 있고 확인이 필요합니다.`;
     }
-    if (issue.kind === 'partial_year') {
-      const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
-      const label = rowName(row) || (issue.rowKind === 'suspect' ? `의심약 ${issue.index + 1}행` : `이상반응 ${issue.index + 1}행`);
-      return `${label} ${fieldLabel(issue.rowKind, issue.field)}("${issue.value}")의 연도 확인이 필요합니다.`;
-    }
+    if (issue.kind === 'partial_year') return `연도를 확인해야 하는 날짜가 있습니다: ${cellList(issue.cells)}`;
     if (issue.kind === 'future') {
       const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
       const label = rowName(row) || (issue.rowKind === 'suspect' ? `의심약 ${issue.index + 1}행` : `이상반응 ${issue.index + 1}행`);
