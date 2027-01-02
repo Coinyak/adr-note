@@ -16,8 +16,15 @@ export const DRUG_LIST_FIELD = `"drugRows":[{"drug":"",${ROLE_FIELDS},"dose":"",
 export const REPORTED_DRUG_LIST_RULE = listRule('보고된 의심약인지(reported)와 이번 이상반응의 원인으로 볼 근거(causeBasis)를 먼저 적고 role을 고른다. reported가 예인 약은 원인이 아니라고 판단해도 role은 suspect다. 보고자의 의심은 지우지 않고 인과성 등급으로 답한다.');
 export const REPORTED_ROLE_FIELDS = `"reported":"보고된 의심약이면 예, 아니면 아니오",${ROLE_FIELDS}`;
 
+/** 답 전체를 답 형식 이름(`adr-update`)의 칸 하나에 넣어 보내면 꺼낸다. 그대로 두면 표가 말없이 비워진다. 다른 이름의 칸은 짐작하지 않는다. */
+export function unwrapAnswer(reply: Record<string, unknown>): Record<string, unknown> {
+  const { 'adr-update': inner, ...outer } = reply;
+  return inner && typeof inner === 'object' && !Array.isArray(inner) ? { ...outer, ...inner } : reply;
+}
+
 /** AI가 고른 역할대로 두 표로 나눈다. 앱이 역할을 다시 판정하지 않으며, 역할을 알 수 없는 약은 버리지 않고 병용약에 둔다. */
-export function splitDrugRoles(parsed: Record<string, unknown>): Record<string, unknown> {
+export function splitDrugRoles(reply: Record<string, unknown>): Record<string, unknown> {
+  const parsed = unwrapAnswer(reply);
   if (!Array.isArray(parsed.drugRows)) return parsed;
   const suspectRows: unknown[] = [];
   const concomRows: unknown[] = [];

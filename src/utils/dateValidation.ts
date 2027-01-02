@@ -1,3 +1,4 @@
+import { dateMarkersIn } from '../domain/verification/numericDates';
 export function getTodayIsoLocal(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -86,10 +87,18 @@ export function isValidIsoDate(val: string): boolean {
   );
 }
 
-/** 붙여 쓴 `20261204`를 `2026-12-04`로 바꾼다. 달력에 없는 날짜면 그대로 둔다. */
+/**
+ * 붙여 쓴 `20261204`와 두 자리 연도로 적은 `26.12.04`를 `2026-12-04`로 바꾼다. 원문의 날짜를 읽는 공용 판독기와 같은 뜻으로 읽는다.
+ * 앞의 두 자리가 월일 수도 있는 `03/05/26`, 달력에 없는 날짜, `26년 12월 4일`은 그대로 둔다.
+ */
 export function hyphenateCompactDate(val: string): string {
-  const iso = val.trim().replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
-  return isValidIsoDate(iso) ? iso : val;
+  const text = val.trim();
+  const iso = text.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+  if (isValidIsoDate(iso)) return iso;
+  const [mark] = dateMarkersIn(text);
+  const whole = mark?.date.length === 10 && mark.start === 0 && mark.end === text.length && !text.includes('년');
+  const yearFirst = Number(text.slice(0, 2)) > 12 && Number.isNaN(Number(text[2]));
+  return whole && yearFirst ? mark.date : val;
 }
 
 export function isValidIsoDateTime(val: string): boolean {
