@@ -6,6 +6,7 @@ import { DRUG_LIST_RULE, REPORTED_DRUG_LIST_RULE, splitDrugRoles } from '../util
 import { buildStepAPrompt } from '../utils/promptStages';
 import { normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
 import { attachReplyEvidenceSpans } from '../workspace/ai/reviewReplySpans';
+import { parseReviewMeddraTermsFromReply } from '../workspace/meddraReviewExtraction';
 
 const names = (rows: ReadonlyArray<{ drug: string }>) => rows.map((row) => row.drug);
 
@@ -42,7 +43,7 @@ describe('긴 원문의 약 목록을 AI가 고른 역할대로 두 표로 나�
 });
 
 test('답 전체를 답 형식 이름의 칸에 넣어 보내도 표를 비우지 않는다', () => {
-  const answer = { adrRows: [{ term: '발진' }], drugRows: [
+  const answer = { adrRows: [{ term: '발진' }], meddraTerms: [{ source: '발진' }], drugRows: [
     { drug: 'amoxicillin 500mg', role: 'suspect', startDate: '2026-03-05', evidenceSpans: [{ spanId: 'S0001', quote: 'amoxicillin 복용' }] },
     { drug: 'amlodipine 5mg', role: 'concomitant' },
   ] };
@@ -54,6 +55,7 @@ test('답 전체를 답 형식 이름의 칸에 넣어 보내도 표를 비우�
   attachReplyEvidenceSpans(parsed, reply);
   expect(parsed.data.suspectRows?.[0]).toMatchObject({ evidenceSpans: [{ quote: 'amoxicillin 복용' }] });
   expect(names(normalizeStepAExtraction({ 'adr-update': answer }).suspectRows)).toEqual(['amoxicillin 500mg']);
+  expect(parseReviewMeddraTermsFromReply(reply)).toEqual([{ source: '발진' }]);
   // 다른 이름의 칸은 답이라고 짐작하지 않는다.
   expect(normalizeStepAExtraction({ draft: answer }).suspectRows).toEqual([]);
 });

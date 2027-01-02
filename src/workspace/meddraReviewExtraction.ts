@@ -9,6 +9,7 @@ import type { MeddraStatus } from '../services/tauri/meddra';
 import { dedupeMeddraRows } from '../domain/meddraTable';
 import { meddraConfirmationBlockReason, meddraEvidenceContext, meddraTextMentionsDrug } from '../domain/meddraEvidence';
 import { buildMeddraSourceSegments, buildMeddraReviewSourceInputs } from '../domain/meddraSources';
+import { unwrapAnswer } from '../utils/drugRoleRows';
 import { repairJsonStrings } from '../utils/jsonStringRepair';
 import { extractBalancedJsonObjects } from './meddraAiExpansion';
 import {
@@ -44,7 +45,8 @@ export function parseReviewMeddraTermsFromReply(rawReply: string): unknown[] | n
     try {
       const parsed = JSON.parse(candidate) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      const raw = parsed.meddraTerms ?? parsed.meddra_terms;
+      const answer = unwrapAnswer(parsed);
+      const raw = answer.meddraTerms ?? answer.meddra_terms;
       if (Array.isArray(raw)) return raw;
     } catch {
       /* malformed candidate */

@@ -89,7 +89,7 @@ export function isValidIsoDate(val: string): boolean {
 
 /**
  * 붙여 쓴 `20261204`와 두 자리 연도로 적은 `26.12.04`를 `2026-12-04`로 바꾼다. 원문의 날짜를 읽는 공용 판독기와 같은 뜻으로 읽는다.
- * 달력에 없는 날짜, `12/04/2026`처럼 연도가 뒤에 오는 표기, `26년 12월 4일`은 그대로 둔다.
+ * 앞의 두 자리가 월일 수도 있는 `03/05/26`, 달력에 없는 날짜, `26년 12월 4일`은 그대로 둔다.
  */
 export function hyphenateCompactDate(val: string): string {
   const text = val.trim();
@@ -97,7 +97,8 @@ export function hyphenateCompactDate(val: string): string {
   if (isValidIsoDate(iso)) return iso;
   const [mark] = dateMarkersIn(text);
   const whole = mark?.date.length === 10 && mark.start === 0 && mark.end === text.length && !text.includes('년');
-  return whole && text.startsWith(mark.date.slice(2, 4)) && !text.endsWith(mark.date.slice(0, 4)) ? mark.date : val;
+  const yearFirst = Number(text.slice(0, 2)) > 12 && Number.isNaN(Number(text[2]));
+  return whole && yearFirst ? mark.date : val;
 }
 
 export function isValidIsoDateTime(val: string): boolean {

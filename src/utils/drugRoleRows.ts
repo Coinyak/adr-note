@@ -17,7 +17,7 @@ export const REPORTED_DRUG_LIST_RULE = listRule('보고된 의심약인지(repor
 export const REPORTED_ROLE_FIELDS = `"reported":"보고된 의심약이면 예, 아니면 아니오",${ROLE_FIELDS}`;
 
 /** 답 전체를 답 형식 이름(`adr-update`)의 칸 하나에 넣어 보내면 꺼낸다. 그대로 두면 표가 말없이 비워진다. 다른 이름의 칸은 짐작하지 않는다. */
-function unwrapAnswer(reply: Record<string, unknown>): Record<string, unknown> {
+export function unwrapAnswer(reply: Record<string, unknown>): Record<string, unknown> {
   const { 'adr-update': inner, ...outer } = reply;
   return inner && typeof inner === 'object' && !Array.isArray(inner) ? { ...outer, ...inner } : reply;
 }
