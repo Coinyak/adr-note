@@ -1,12 +1,13 @@
 import { extractWhoKey } from '../../src/domain/evalChecklistOpinion';
 import { extractExplicitOpinionWhoKey, extractWhoMentions } from '../../src/domain/opinionGradeContext';
 import { describeScaleTotal } from '../../src/domain/scaleTotal';
+import { expectedPairsOf, isRecordList, readEvalOutput } from './evalInput';
+import { compareStages, editTargetKeyOf } from './stageComparison';
 import type {
-  CheckStatus,
   ClinicalReviewStatus,
   ExpectedDrugFact,
   ExpectedEventFact,
-  FindingStageTransition,
+  ExpectedPair,
   PartialReviewIntegrityOutput,
   ReviewIntegrityCaseSpec,
   ReviewIntegrityCheck,
@@ -14,11 +15,8 @@ import type {
   ReviewIntegrityFinding,
   ReviewIntegrityFindingCode,
   ReviewIntegrityScoreResult,
-  ReviewIntegrityStageFinding,
   ReviewIntegrityStageResult,
   ScoreScope,
-  StageComparisonMetrics,
-  StageTransitionCounts,
 } from './types';
 
 const SEVERITY_RANK: Record<ReviewIntegrityFinding['severity'], number> = {
@@ -27,16 +25,7 @@ const SEVERITY_RANK: Record<ReviewIntegrityFinding['severity'], number> = {
   minor: 1,
 };
 
-/**
- * 같은 대상·같은 필드의 중복 규칙 실패(현재는 대표 WHO 범위 이탈과 금지 등급)를 하나의 수정 대상으로 묶는다.
- * 서로 다른 약물·이상반응·투여 차수·날짜·척도 문항은 절대 합치지 않는다.
- */
-export function editTargetKeyOf(finding: Pick<ReviewIntegrityFinding, 'code' | 'targetKey'>): string {
-  if (finding.targetKey === 'who:case:range' || finding.targetKey === 'who:case:forbidden') {
-    return 'who:case';
-  }
-  return finding.targetKey;
-}
+export { editTargetKeyOf };
 
 export function dedupeFindingsToEditTargets(findings: readonly ReviewIntegrityFinding[]): ReviewIntegrityEditTarget[] {
   const byTarget = new Map<string, ReviewIntegrityEditTarget>();
@@ -187,16 +176,22 @@ function sortKeyOfRow(entry: MatchedDrugRow): string {
   return `${startIso ?? '9999-99-99'}#${String(entry.index).padStart(3, '0')}`;
 }
 
+function isExpectedPair(
+  spec: ReviewIntegrityCaseSpec,
+  pair: { drug?: unknown; term?: unknown },
+  expected: ExpectedPair,
+): boolean {
+  const drug = spec.expectedDrugs.find((d) => d.name === expected.drug);
+  const event = spec.expectedEvents.find((e) => e.term === expected.event);
+  return matchesName(pair.drug, expected.drug, drug?.aliases) && matchesName(pair.term, expected.event, event?.aliases);
+}
+
 function findEventRow(
   spec: ExpectedEventFact,
   output: PartialReviewIntegrityOutput,
 ): Record<string, unknown> | null {
   const found = (output.adrRows ?? []).find((r) => matchesName(r.term, spec.term, spec.aliases));
   return found ? (found as unknown as Record<string, unknown>) : null;
-}
-
-function checkKey(code: string, targetKey: string): string {
-  return `${code}::${targetKey}`;
 }
 
 /**
@@ -215,9 +210,10 @@ export interface ScoreReviewIntegrityOptions {
 
 export function scoreReviewIntegrity(
   spec: ReviewIntegrityCaseSpec,
-  output: PartialReviewIntegrityOutput,
+  rawOutput: PartialReviewIntegrityOutput,
   options?: ScoreReviewIntegrityOptions,
 ): ReviewIntegrityScoreResult {
+  const { output, malformed } = readEvalOutput(rawOutput);
   const scope: ScoreScope = options?.scope ?? 'full';
   const checkTable = scope === 'full' || scope === 'table_only';
   const checkJudgment = scope === 'full' || scope === 'judgment_only';
@@ -247,6 +243,12 @@ export function scoreReviewIntegrity(
       required: true,
       detail: options.techError,
     });
+  }
+
+  for (const field of malformed) {
+    if (field === 'pairEvals' ? checkJudgment : checkTable) {
+      record('format_error', `format:${field}`, 'fail', 'major', `${field}에 객체 배열이 아닌 값이 있습니다.`);
+    }
   }
 
   const opinionDefined = output.opinion !== undefined;
@@ -608,6 +610,18 @@ export function scoreReviewIntegrity(
       }
     }
 
+    // 기대 (약물, 이상반응) 쌍 누락
+    for (const expected of expectedPairsOf(spec)) {
+      const found = pairEvals?.some((p) => isExpectedPair(spec, p, expected));
+      record(
+        'missing_pair',
+        `pair:${expected.drug}/${expected.event}:presence`,
+        !pairEvalsDefined ? 'unverified' : found ? 'pass' : 'fail',
+        'major',
+        `기대 평가 쌍 ${!pairEvalsDefined ? '확인 불가(pairEvals 미기록)' : found ? '확인' : '누락'}: ${expected.drug}/${expected.event}`,
+      );
+    }
+
     // Scale completeness & invalid score checks via shared describeScaleTotal
     if (spec.expectNoEvent || spec.requireCompleteScales === false) {
       checks.push({
@@ -625,11 +639,19 @@ export function scoreReviewIntegrity(
       record('incomplete_scale', 'scale:all:completeness', 'fail', 'major', '평가 쌍(pairEvals)이 빈 배열이어서 필수 척도를 채점할 수 없습니다.');
     } else {
       for (const pair of pairEvals!) {
+        // 기대 쌍은 표기가 달라져도 단계 비교에서 같은 키가 되도록 spec의 이름을 쓴다.
+        const expected = expectedPairsOf(spec).find((e) => isExpectedPair(spec, pair, e));
+        const pairName = expected ? `${expected.drug}/${expected.event}` : `${pair.drug ?? ''}/${pair.term ?? ''}`;
         for (const [kind, items] of [['kor', pair.korItems], ['naranjo', pair.naranjoItems]] as const) {
-          const scaleKey = `scale:${pair.drug ?? ''}/${pair.term ?? ''}:${kind}`;
+          const scaleKey = `scale:${pairName}:${kind}`;
           if (items === undefined) {
             incompleteScale = true;
             record('incomplete_scale', scaleKey, 'fail', 'major', `${pair.drug ?? ''}/${pair.term ?? ''} ${kind} 척도 필드가 누락되었습니다.`);
+            continue;
+          }
+          if (!isRecordList(items)) {
+            incompleteScale = true;
+            record('incomplete_scale', scaleKey, 'fail', 'major', `${pair.drug ?? ''}/${pair.term ?? ''} ${kind} 척도 형식 오류(객체 배열 아님)`);
             continue;
           }
           if (items.length === 0) {
@@ -657,7 +679,7 @@ export function scoreReviewIntegrity(
   const unverifiedRequired = checks.filter((c) => c.status === 'unverified' && c.required);
   const automatedStatus = criticalCount > 0 || majorCount > 0
     ? 'fail'
-    : unverifiedRequired.length > 0
+    : unverifiedRequired.length > 0 || options?.techError
       ? 'unverified'
       : 'pass';
   const clinicalReviewStatus: ClinicalReviewStatus = (spec.clinicalReviewNotes?.length ?? 0) > 0
@@ -684,56 +706,6 @@ export function scoreReviewIntegrity(
     editTargets,
     distinctEditTargetCount: editTargets.length,
     checks,
-  };
-}
-
-const STATUS_COLLAPSE_RANK: Record<CheckStatus, number> = {
-  tech_error: 5,
-  fail: 4,
-  unverified: 3,
-  pass: 2,
-  not_applicable: 1,
-};
-
-function collapseStatuses(statuses: readonly CheckStatus[]): CheckStatus {
-  return statuses.reduce<CheckStatus>(
-    (best, cur) => (STATUS_COLLAPSE_RANK[cur] > STATUS_COLLAPSE_RANK[best] ? cur : best),
-    'not_applicable',
-  );
-}
-
-function emptyCounts(): StageTransitionCounts {
-  return {
-    failToPass: 0,
-    failToFail: 0,
-    passToFail: 0,
-    passToPass: 0,
-    unverified: 0,
-    notApplicable: 0,
-    techError: 0,
-  };
-}
-
-function buildMetricsFromStatusPairs(pairs: ReadonlyArray<[CheckStatus | undefined, CheckStatus | undefined]>): StageComparisonMetrics {
-  const counts = emptyCounts();
-  for (const [s1, s2] of pairs) {
-    if (s1 === 'tech_error' || s2 === 'tech_error') counts.techError += 1;
-    else if (s1 === 'not_applicable' && s2 === 'not_applicable') counts.notApplicable += 1;
-    else if (!s1 || !s2 || s1 === 'unverified' || s2 === 'unverified' || s1 === 'not_applicable' || s2 === 'not_applicable') {
-      counts.unverified += 1;
-    } else if (s1 === 'fail' && s2 === 'pass') counts.failToPass += 1;
-    else if (s1 === 'fail' && s2 === 'fail') counts.failToFail += 1;
-    else if (s1 === 'pass' && s2 === 'fail') counts.passToFail += 1;
-    else if (s1 === 'pass' && s2 === 'pass') counts.passToPass += 1;
-  }
-  const comparableInitiallyWrong = counts.failToPass + counts.failToFail;
-  const comparableInitiallyCorrect = counts.passToPass + counts.passToFail;
-  return {
-    counts,
-    comparableInitiallyWrong,
-    comparableInitiallyCorrect,
-    improvementRate: comparableInitiallyWrong > 0 ? counts.failToPass / comparableInitiallyWrong : null,
-    degradationRate: comparableInitiallyCorrect > 0 ? counts.passToFail / comparableInitiallyCorrect : null,
   };
 }
 
@@ -768,112 +740,12 @@ export function scoreReviewIntegrityStages(
     };
   }
   const firstScore = scoreReviewIntegrity(spec, outputs.first, options);
-  const firstChecks = new Map(firstScore.checks.map((c) => [checkKey(c.code, c.targetKey), c]));
-  const finalChecks = new Map(finalScore.checks.map((c) => [checkKey(c.code, c.targetKey), c]));
-  const allKeys = new Set([...firstChecks.keys(), ...finalChecks.keys()]);
-  const stageFindings: ReviewIntegrityStageFinding[] = [];
-
-  const isParentMissingOrUnverified = (
-    checksMap: Map<string, ReviewIntegrityCheck>,
-    code: ReviewIntegrityCheck['code'],
-    targetKey: string,
-  ): boolean => {
-    if ((code === 'incomplete_scale' || code === 'invalid_scale_score')
-      && checksMap.get('incomplete_scale::scale:all:completeness')?.status === 'unverified') {
-      return true;
-    }
-    if (targetKey.startsWith('drug:')) {
-      const parts = targetKey.split(':');
-      if (parts.length >= 3 && parts[2] !== 'identity') {
-        const parentStatus = checksMap.get(`missing_drug::${parts[0]}:${parts[1]}:identity`)?.status;
-        if (parentStatus === 'unverified' || parentStatus === 'fail') return true;
-      }
-    }
-    if (targetKey.startsWith('event:')) {
-      const parts = targetKey.split(':');
-      if (parts.length >= 3 && parts[2] !== 'identity') {
-        const parentStatus = checksMap.get(`missing_event::${parts[0]}:${parts[1]}:identity`)?.status;
-        if (parentStatus === 'unverified' || parentStatus === 'fail') return true;
-      }
-    }
-    return false;
-  };
-
-  const effectiveStatus = (
-    checksMap: Map<string, ReviewIntegrityCheck>,
-    code: ReviewIntegrityCheck['code'],
-    targetKey: string,
-  ): CheckStatus | undefined => {
-    const direct = checksMap.get(checkKey(code, targetKey))?.status;
-    if (direct === 'unverified') return 'unverified';
-    if (isParentMissingOrUnverified(checksMap, code, targetKey)) return 'unverified';
-    return direct;
-  };
-
-  const ruleStatusPairs: Array<[CheckStatus | undefined, CheckStatus | undefined]> = [];
-  const firstByTarget = new Map<string, CheckStatus[]>();
-  const finalByTarget = new Map<string, CheckStatus[]>();
-
-  for (const key of allKeys) {
-    const f1 = firstChecks.get(key);
-    const f2 = finalChecks.get(key);
-    const ref = (f2?.status === 'fail' ? f2 : f1 ?? f2)!;
-    if (ref.code === 'format_error') {
-      if (f1?.status === 'tech_error' || f2?.status === 'tech_error') {
-        ruleStatusPairs.push([f1?.status, f2?.status]);
-      }
-      continue;
-    }
-    const s1 = effectiveStatus(firstChecks, ref.code, ref.targetKey);
-    const s2 = effectiveStatus(finalChecks, ref.code, ref.targetKey);
-    ruleStatusPairs.push([s1, s2]);
-
-    const tKey = editTargetKeyOf({ code: ref.code, targetKey: ref.targetKey });
-    if (s1 !== undefined) {
-      const list = firstByTarget.get(tKey) ?? [];
-      list.push(s1);
-      firstByTarget.set(tKey, list);
-    }
-    if (s2 !== undefined) {
-      const list = finalByTarget.get(tKey) ?? [];
-      list.push(s2);
-      finalByTarget.set(tKey, list);
-    }
-
-    const firstFailed = f1?.status === 'fail';
-    const finalFailed = f2?.status === 'fail';
-    if (!firstFailed && !finalFailed) continue;
-    let transition: FindingStageTransition;
-    if (s1 === 'unverified') transition = 'unverified_first';
-    else if (s2 === 'unverified') transition = 'unverified_final';
-    else if (firstFailed && finalFailed) transition = 'persisted';
-    else if (!firstFailed && finalFailed) transition = 'introduced_later';
-    else transition = 'first_only';
-    stageFindings.push({
-      code: ref.code,
-      severity: ref.severity,
-      targetKey: ref.targetKey,
-      transition,
-      detail: ref.detail,
-    });
-  }
-
-  const allTargets = new Set([...firstByTarget.keys(), ...finalByTarget.keys()]);
-  const targetStatusPairs: Array<[CheckStatus | undefined, CheckStatus | undefined]> = [];
-  for (const tKey of allTargets) {
-    const l1 = firstByTarget.get(tKey);
-    const l2 = finalByTarget.get(tKey);
-    targetStatusPairs.push([l1 ? collapseStatuses(l1) : undefined, l2 ? collapseStatuses(l2) : undefined]);
-  }
-
   return {
     caseId: spec.id,
     scope,
     firstStageRecorded: true,
     firstScore,
     finalScore,
-    stageFindings,
-    ruleMetrics: buildMetricsFromStatusPairs(ruleStatusPairs),
-    editTargetMetrics: buildMetricsFromStatusPairs(targetStatusPairs),
+    ...compareStages(spec, { first: outputs.first, final: outputs.final }, firstScore, finalScore),
   };
 }

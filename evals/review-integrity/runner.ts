@@ -60,6 +60,8 @@ export interface RecordedEvalCall {
   parseOk: boolean;
   parseError: string | null;
   adoptedValues: Record<string, unknown>;
+  /** ask가 던진 호출의 오류 메시지. 성공한 호출은 null. */
+  error: string | null;
 }
 
 export interface ReviewIntegrityRunResult {
@@ -315,7 +317,13 @@ export async function runReviewIntegrityEval(
 
   const invokeAndRecord = async (request: RunnerModelRequest, directStage?: PipelineStageKind) => {
     const started = performance.now();
-    const rawReply = await ask(request);
+    let rawReply = '';
+    let failure: { cause: unknown; message: string } | null = null;
+    try {
+      rawReply = await ask(request);
+    } catch (cause) {
+      failure = { cause, message: cause instanceof Error ? cause.message : String(cause) };
+    }
     const durationMs = Math.max(0, Math.round(performance.now() - started));
     const explicitStage = directStage ?? (request.callStage as PipelineStageKind | undefined);
     const stageName = explicitStage ?? classifyCallStage({
@@ -333,14 +341,16 @@ export async function runReviewIntegrityEval(
     if (stageName === 'map' || stageName === 'stepA_extract') sawMapOrExtract = true;
     if (stageName === 'single_primary') sawSinglePrimary = true;
 
-    const checked = validateStageReply(stageName, rawReply);
+    const checked = failure
+      ? { parseOk: false, parseError: null, adoptedValues: {}, parsedObject: null }
+      : validateStageReply(stageName, rawReply);
     if (stageName === 'stepC_opinion') {
       sawStepC = true;
       prevStepCFailed = !checked.parseOk || !String(checked.parsedObject?.opinion ?? '').trim();
     } else if (stageName === 'stepC_retry') {
       prevStepCFailed = !checked.parseOk || !String(checked.parsedObject?.opinion ?? '').trim();
     }
-    if (stageName === 'single_primary') {
+    if (stageName === 'single_primary' && !failure) {
       if (firstRawReply === null) {
         firstRawReply = rawReply;
         firstFormatOk = hasStrictAdrUpdateFormat(rawReply);
@@ -348,7 +358,7 @@ export async function runReviewIntegrityEval(
       }
       if (!checked.parseOk) formatFailedFirstCall = true;
     }
-    if (stageName === 'single_retry' && retryRawReply === null) {
+    if (stageName === 'single_retry' && !failure && retryRawReply === null) {
       retryRawReply = rawReply;
     }
     if (stageName === 'single_primary' || stageName === 'single_retry') {
@@ -382,7 +392,9 @@ export async function runReviewIntegrityEval(
       parseOk: checked.parseOk,
       parseError: checked.parseError,
       adoptedValues: checked.adoptedValues,
+      error: failure?.message ?? null,
     });
+    if (failure) throw failure.cause;
 
     return {
       ok: true as const,
@@ -420,7 +432,14 @@ export async function runReviewIntegrityEval(
     },
   } as unknown as ReviewAiCallOptions;
 
-  const { parsed, verification, live, rewrittenExcluded, opinionError } = await callReviewAi(reviewOpts);
+  let review: Partial<Awaited<ReturnType<typeof callReviewAi>>> = {};
+  try {
+    review = await callReviewAi(reviewOpts);
+  } catch (cause) {
+    // ask 실패가 아닌 예외는 실행 오류로 위장하지 않는다.
+    if (!calls.some((c) => c.error !== null)) throw cause;
+  }
+  const { parsed, verification, live, rewrittenExcluded, opinionError } = review;
   const fallbackUsed = calls.some((c) => c.stageName === 'single_fallback');
   const anyInstructionApplied = snippet ? calls.some((c) => c.instructionApplied === true) : null;
 
@@ -451,7 +470,9 @@ export async function runReviewIntegrityEval(
       conflicts: [],
       held: [],
       violations: verification?.violations ?? [],
-      techError: (!live.ok && 'error' in live ? live.error : null) || '최종 응답 파싱 실패',
+      techError: (live && !live.ok && 'error' in live ? live.error : null)
+        || [...calls].reverse().find((c) => c.error !== null)?.error
+        || '최종 응답 파싱 실패',
     };
   }
 

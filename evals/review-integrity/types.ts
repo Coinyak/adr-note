@@ -26,6 +26,13 @@ export interface ExpectedEventFact {
   expectedSae?: 'serious' | 'non-serious' | 'unknown';
 }
 
+export interface ExpectedPair {
+  /** expectedDrugs의 name */
+  drug: string;
+  /** expectedEvents의 term */
+  event: string;
+}
+
 export interface ReviewIntegrityCaseSpec {
   id: string;
   pairGroup: string;
@@ -38,6 +45,8 @@ export interface ReviewIntegrityCaseSpec {
   requireOpinion?: boolean;
   expectedDrugs: ExpectedDrugFact[];
   expectedEvents: ExpectedEventFact[];
+  /** 평가해야 하는 쌍. 생략하면 기대 약물 × 기대 이상반응 전부이며, 무관·미확인 조합은 빼고 적는다. */
+  expectedPairs?: ExpectedPair[];
   allowedWho?: string[];
   forbiddenWho?: string[];
   /** 자동 채점에 사용하지 않는 약사 검토용 임상 유의점(정규식 확정 금지). */
@@ -64,7 +73,8 @@ export type ReviewIntegrityFindingCode =
   | 'table_opinion_who_mismatch'
   | 'incomplete_scale'
   | 'invalid_scale_score'
-  | 'missing_pair';
+  | 'missing_pair'
+  | 'format_error';
 
 export type CheckStatus = 'pass' | 'fail' | 'unverified' | 'not_applicable' | 'tech_error';
 export type AutomatedVerdict = 'pass' | 'fail' | 'unverified';
@@ -93,7 +103,7 @@ export interface ReviewIntegrityFinding {
 }
 
 export interface ReviewIntegrityCheck {
-  code: ReviewIntegrityFindingCode | 'format_error';
+  code: ReviewIntegrityFindingCode;
   targetKey: string;
   status: CheckStatus;
   severity: 'critical' | 'major' | 'minor';

@@ -376,7 +376,7 @@ describe('범용 리뷰 정합성 채점기 대조군 5종', () => {
         ],
         concomRows: [],
         adrRows: [{ term: '발진' } as never],
-        evalSummary: { who: 'Possible', pairEvals: [] },
+        evalSummary: { who: 'Possible', pairEvals: ['합성약 A', '합성약 B'].map((drug) => ({ drug, term: '발진' })) },
       },
       final: {
         opinion: 'WHO-UMC Possible',
@@ -386,7 +386,7 @@ describe('범용 리뷰 정합성 채점기 대조군 5종', () => {
         ],
         concomRows: [],
         adrRows: [{ term: '발진' } as never],
-        evalSummary: { who: 'Possible', pairEvals: [] },
+        evalSummary: { who: 'Possible', pairEvals: ['합성약 A', '합성약 B'].map((drug) => ({ drug, term: '발진' })) },
       },
     });
     expect(stageDiff.stageFindings).toEqual(expect.arrayContaining([
