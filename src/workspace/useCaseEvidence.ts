@@ -22,14 +22,6 @@ interface CaseEvidenceOptions {
   showToast: (message: string) => void;
 }
 
-/**
- * 병용금기를 함께 찾아볼 상대약. 상호작용한 약은 모두 의심약에 적으므로(대조표 D2) 비고에 적힌 병용약이 없으면 둘째 의심약을 본다.
- * 식약처가 병용금기로 정한 조합일 때만 안내가 나온다.
- */
-export function findInteractionPartner({ concomRows, suspectRows }: Pick<AdrCase, 'concomRows' | 'suspectRows'>) {
-  return concomRows.find((row) => /상호작용|interact/i.test(row.note)) ?? suspectRows[1];
-}
-
 export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCaseById, showToast }: CaseEvidenceOptions) {
   const evidenceRequestSeq = useRef(0);
   const latestEvidenceRequestByCase = useRef(new Map<string, number>());
@@ -73,7 +65,7 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
           const reactionHint = target.adrRows[hintIdx]?.term || target.adrRows[0]?.term || '';
           const partnerRow =
             idx === 0 && !excludeKeys?.size
-              ? findInteractionPartner(target)
+              ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
               : undefined;
           const partner = partnerRow
             ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
