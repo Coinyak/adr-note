@@ -11,15 +11,17 @@ import {
   evaluateFactsLocalFallback,
   extractWhoKey,
   inferObjectiveCtcaeFromCase,
+  mergeLockedChecklistItems,
   reconcileAdrSeverity,
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
 import {
   hasLockedItems,
   lockedItemsOf,
+  pairSetKey,
   stripChecklistLocks,
 } from './checklistOwnership';
-import { keptWho } from './whoChoice';
+import { keptAiReview, keptWho } from './whoChoice';
 import { resolveConditionsForDisplay } from '../domain/conditionDisplay';
 import type {
   AdrCase,
@@ -183,8 +185,11 @@ export function selectRepresentativeCausalitySummary(params: {
     if (caseLocks.length > 0) {
       const keepPreviousCase = Boolean(caseItems?.length)
         && (hasAiPairs || Boolean(caseItems?.some((item) => item.unanswered)));
-      const unfilled = aiReview ? caseLocks : (computed[itemsKey] ?? caseItems);
-      const items = keepPreviousCase && (!aiReview || hasAiPairs) ? caseItems : unfilled;
+      // AI 리뷰 사례의 잠기지 않은 문항은 대표 쌍에 AI가 적은 것만 쓴다. 예전 계산 문항은 잇지 않는다.
+      const aiItems = representative[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems']?.length
+        ? stripChecklistLocks(representative[itemsKey]) : undefined;
+      const items = aiReview ? mergeLockedChecklistItems(aiItems ?? [], caseLocks, kind)
+        : keepPreviousCase ? caseItems : (computed[itemsKey] ?? caseItems);
       const showCase = !uniqueRep || isOffTablePair(uniqueRep) || !hasLockedItems(uniqueRep[itemsKey]);
       const summary = showCase
         ? resolveEffectiveScaleSummary(format(items ?? []), items, kind)
@@ -257,11 +262,12 @@ export async function applyCaseCausalityFromFacts(
   // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
   const reconciled: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
   const validAiCaseWho = opts?.newAiReview ? validAiWhoGrade(opts.aiCaseWho) : undefined;
-  // 새 AI 리뷰면 새로 쓰고, AI 값을 비우고 규칙으로 다시 평가하면 지운다. 그 밖의 재계산은 유지한다.
-  const aiReview = opts?.newAiReview
-    ? (validAiCaseWho ? { who: validAiCaseWho } : {})
-    : opts?.recomputePairs ? undefined : reconciled.evalSummary.aiReview;
-  const merged: AdrCase = { ...reconciled, evalSummary: { ...reconciled.evalSummary, aiReview } };
+  // 새 AI 리뷰면 새로 쓰고, AI 값을 비우고 규칙으로 다시 평가하면 지운다. 그 밖의 재계산은 약·이상반응 구성이 같을 때 유지한다.
+  const aiReviewFor = (pairs: readonly PairEval[]): EvalSummary['aiReview'] => {
+    if (opts?.newAiReview) return validAiCaseWho ? { who: validAiCaseWho, whoFor: pairSetKey(pairs) } : {};
+    return opts?.recomputePairs ? undefined : keptAiReview(reconciled.evalSummary.aiReview, pairs);
+  };
+  const merged: AdrCase = { ...reconciled, evalSummary: { ...reconciled.evalSummary, aiReview: aiReviewFor([]) } };
   const caseFactsBundle = deriveCaseFactsWithSources(merged);
   const facts = caseFactsBundle?.facts ?? null;
   if (!facts || !caseFactsBundle) {
@@ -269,7 +275,7 @@ export async function applyCaseCausalityFromFacts(
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
-        who: validAiCaseWho || aiReview?.who || '미평가',
+        who: merged.evalSummary.aiReview?.who || '미평가',
         kor: '미평가',
         naranjo: '미평가',
         pairEvals: [],
@@ -349,6 +355,7 @@ export async function applyCaseCausalityFromFacts(
       : merged.evalSummary.pairEvals,
     { preserveUnmatchedLocked: Boolean(opts?.newAiReview) },
   );
+  const aiReview = aiReviewFor(nextPairEvals);
   const ctcaeSummary: ResolvedCtcaeSummary = opts?.preserveCtcaeSae
     ? {
         ctcae: merged.evalSummary.ctcae,
@@ -381,7 +388,7 @@ export async function applyCaseCausalityFromFacts(
   const panelSummary = selectRepresentativeCausalitySummary({
     computed,
     existingLocked,
-    previousSummary: merged.evalSummary,
+    previousSummary: { ...merged.evalSummary, aiReview },
     nextPairEvals,
     ctcaeSummary,
   });
@@ -398,6 +405,7 @@ export async function applyCaseCausalityFromFacts(
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
+        aiReview,
         ...panelSummary,
         ...lockedCaseWho,
         who,

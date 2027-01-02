@@ -173,8 +173,8 @@ export interface EvalSummary {
   who: string;
   /** 평가자가 대표 등급을 고른 때의 쌍 구성. 구성이 달라지면 고른 등급을 이어 쓰지 않는다. */
   whoLockedFor?: string;
-  /** 있으면 AI 리뷰가 반영된 사례다. who는 AI가 보고서 전체에 적은 유효한 등급이다. */
-  aiReview?: { who?: string };
+  /** 있으면 AI 리뷰가 반영된 사례다. who는 AI가 보고서 전체에 적은 유효한 등급이고, whoFor는 그때의 쌍 구성이다(whoLockedFor와 같은 방식). */
+  aiReview?: { who?: string; whoFor?: string };
   kor: string;
   naranjo: string;
   ctcae: string;

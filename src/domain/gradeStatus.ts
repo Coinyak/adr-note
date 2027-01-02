@@ -63,8 +63,8 @@ function candidates(pairs: readonly PairEval[]): PairEval[] {
   if (onTable.length > 0) return onTable;
   if (judged.length > 0) return judged;
   const graded = pairs.filter((pe) => extractWhoKey(pe.who) !== null);
-  // 등급이 하나도 없어도 AI가 매긴 척도나 평가자가 잠근 문항은 그 약의 쌍에서 보여 준다.
-  return graded.length > 0 ? graded : pairs.filter((pe) => pe.drug && (pe.source === 'ai'
+  // 등급이 하나도 없어도 AI가 매긴 척도나 평가자가 잠근 문항은 표에 있는 그 약의 쌍에서 보여 준다.
+  return graded.length > 0 ? graded : pairs.filter((pe) => pe.drug && !isOffTablePair(pe) && (pe.source === 'ai'
     || [...(pe.korItems ?? []), ...(pe.naranjoItems ?? [])].some((item) => item.locked)));
 }
 

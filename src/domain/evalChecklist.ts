@@ -352,6 +352,7 @@ export function getCaseKorItems(curCase: AdrCase): CausalityChecklistItem[] {
   if (curCase.evalSummary.korItems && curCase.evalSummary.korItems.length > 0) {
     return enrichChecklistItems(curCase.evalSummary.korItems, 'kor');
   }
+  if (curCase.evalSummary.aiReview) return buildUnansweredChecklistItems('kor');
   return buildDefaultKorItems(deriveClinicalFacts(curCase), curCase);
 }
 
@@ -359,6 +360,7 @@ export function getCaseNaranjoItems(curCase: AdrCase): CausalityChecklistItem[] 
   if (curCase.evalSummary.naranjoItems && curCase.evalSummary.naranjoItems.length > 0) {
     return enrichChecklistItems(curCase.evalSummary.naranjoItems, 'naranjo');
   }
+  if (curCase.evalSummary.aiReview) return buildUnansweredChecklistItems('naranjo');
   return buildDefaultNaranjoItems(deriveClinicalFacts(curCase), curCase);
 }
 

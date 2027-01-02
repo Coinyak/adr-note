@@ -9,7 +9,7 @@ import { ALL_EVAL_TOOLS } from '../utils/evalToolSelection';
 import { applyCaseCausalityFromFacts, type ApplyCaseCausalityOptions } from '../workspace/caseCausality';
 import { buildKaersReportText } from '../workspace/kaersReportText';
 import { applyReviewResponse, formatReviewOutcomeSummary } from '../workspace/reviewResult';
-import { applyEvalSummaryPatch, choosePairWho } from '../workspace/whoChoice';
+import { applyEvalSummaryPatch, choosePairWho, resolveChecklistPresentation } from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 
 beforeEach(() => {
@@ -53,6 +53,10 @@ async function review(causality: Record<string, unknown>, start = tableCase()) {
   });
 }
 
+const outcome = (finalCase: AdrCase, changedCount: number) => formatReviewOutcomeSummary({
+  finalCase, reportConfig: DEFAULT_REPORT_CONFIG, changedCount, failedTargets: [],
+  skipLiterature: false, guardrailWarnings: new Set(), truncationNotice: null,
+});
 const grades = (c: AdrCase) => (c.evalSummary.pairEvals ?? []).map((pair) => [pair.drug, pair.who]);
 const kaers = (c: AdrCase) => buildKaersReportText(c).allText;
 
@@ -143,7 +147,7 @@ describe('AI 리뷰에서 아무도 매기지 않은 등급', () => {
   test('저장 후 다시 열고 재계산해도 표시와 전체 등급이 남는다', async () => {
     const c = await review({ who: 'Probable' });
     const [reopened] = parseSavedCases([JSON.stringify(c)], DEFAULT_REPORT_CONFIG);
-    expect(reopened.evalSummary.aiReview).toEqual({ who: 'Probable' });
+    expect(reopened.evalSummary.aiReview?.who).toBe('Probable');
     const again = await recalculate(reopened);
     expect(again.evalSummary.who).toBe('Probable');
     expect(grades(again)).toEqual([[DRUG, '미평가']]);
@@ -156,11 +160,11 @@ describe('AI 리뷰에서 아무도 매기지 않은 등급', () => {
     expect(pairLine).toMatch(/^- pregabalin 150mg — 어지러움: 등급 미확인( \/ CTCAE .+)?$/);
     expect(text).toContain('WHO-UMC: 등급 미확인');
     expect(text).not.toContain('미평가 /');
-    const summary = formatReviewOutcomeSummary({
-      finalCase: c, reportConfig: DEFAULT_REPORT_CONFIG, changedCount: 1, failedTargets: [],
-      skipLiterature: false, guardrailWarnings: new Set(), truncationNotice: null,
-    });
-    expect(JSON.stringify(summary)).toContain('WHO-UMC 등급 미확인');
+    const { summary, toastMessage, reviewSummary } = outcome(c, 1);
+    expect(summary).toMatch(/^리뷰 완료: 등급 미확인(, CTCAE .+)? \(총 1개 항목 반영\)$/);
+    expect(toastMessage).toBe(summary);
+    expect(reviewSummary).toContain(`${DRUG} — ${TERM}: WHO-UMC 등급 미확인`);
+    expect(outcome(c, 0).summary).toBe('리뷰 완료: 등급 미확인 (변경 사항 없음)');
 
     const rule = await recalculate(tableCase());
     expect(kaers(rule)).not.toContain('등급 미확인');
@@ -192,5 +196,63 @@ describe('AI 리뷰에서 아무도 매기지 않은 등급', () => {
     expect(grades(chosen)[0]).toEqual([DRUG, 'Possible (가능함)']);
     expect(chosen.evalSummary.pairEvals![0].whoLocked).toBe(true);
     expect(grades(choosePairWho(chosen, pairId, null))[0]).toEqual([DRUG, '미평가']);
+  });
+
+  test('전체 등급은 리뷰 당시의 약·이상반응에만 쓰고, 구성이 바뀌면 이어 쓰지 않는다', async () => {
+    const c = await review({ who: 'Probable' });
+    const changed = await recalculate({
+      ...c,
+      adrRows: [{ ...c.adrRows[0], term: '발진' }],
+      suspectRows: [{ ...c.suspectRows[0], drug: 'gabapentin 100mg' }],
+    });
+    expect(changed.evalSummary.who).toBe('미평가');
+    expect(kaers(changed)).not.toContain('Probable');
+    expect(changed.evalSummary.aiReview).toEqual({});
+
+    const emptied = await recalculate({ ...c, adrRows: [], suspectRows: [] });
+    expect(emptied.evalSummary.who).toBe('미평가');
+  });
+
+  test('사례 문항을 잠근 뒤 AI가 WHO만 적어도 예전 계산 문항이 대표 점수에 남지 않는다', async () => {
+    const rule = await recalculate(tableCase());
+    const locked = applyEvalSummaryPatch(rule, {}, {
+      target: { kind: 'case' }, action: { kind: 'badge', scale: 'kor', slot: 1, state: 'ok', score: 3 },
+    });
+    expect(locked.evalSummary.korItems!.length).toBe(8);
+    const c = await review({ pairs: [{ drug: DRUG, term: TERM, who: 'Probable' }] }, locked);
+    expect(c.evalSummary.pairEvals![0].kor).toBe('미평가');
+    expect(c.evalSummary.korItems!.filter((item) => !item.locked && !item.unanswered)).toEqual([]);
+    expect(c.evalSummary.korItems!.filter((item) => item.locked)).toHaveLength(1);
+    const again = await recalculate(c);
+    expect(again.evalSummary.kor).toBe(c.evalSummary.kor);
+    expect(c.evalSummary.kor).toBe('미완성 (1/8문항)');
+
+    const korItems = [3, 3, 1, 2, 1, 3, 0, 0].map((score, i) => ({ label: `${i + 1}.`, state: score ? 'ok' : 'na', score, note: 'AI 근거' }));
+    const withItems = await review({ pairs: [{ drug: DRUG, term: TERM, who: 'Probable', korItems }] }, locked);
+    expect(withItems.evalSummary.korItems!.filter((item) => item.note === 'AI 근거').length).toBeGreaterThanOrEqual(7);
+  });
+
+  test('평가 창은 아무도 매기지 않은 문항을 계산값 대신 미응답으로 보여 준다', async () => {
+    const c = await review({ pairs: [{ drug: DRUG, term: TERM, who: 'Probable' }] });
+    for (const target of [undefined, { kind: 'case' } as const]) {
+      const { items } = resolveChecklistPresentation(c, 'naranjo', target);
+      expect(items).toHaveLength(10);
+      expect(items.every((item) => item.unanswered)).toBe(true);
+    }
+    const edited = applyEvalSummaryPatch(c, {}, {
+      target: { kind: 'case' }, action: { kind: 'badge', scale: 'naranjo', slot: 1, state: 'ok', score: 1 },
+    });
+    expect(edited.evalSummary.naranjoItems!.filter((item) => !item.unanswered)).toHaveLength(1);
+
+    const rule = resolveChecklistPresentation({ ...tableCase() }, 'naranjo');
+    expect(rule.items.some((item) => !item.unanswered)).toBe(true);
+  });
+
+  test('표시가 없는 예전 문서에서는 척도만 있는 표 밖 쌍이 대표가 되지 않는다', async () => {
+    const start = { ...tableCase(), suspectRows: [] };
+    const reviewed = await review({ pairs: [{ drug: DRUG, term: TERM, naranjo: '5점 (Probable)' }] }, start);
+    const { aiReview: _mark, ...legacySummary } = reviewed.evalSummary;
+    const legacy = await recalculate({ ...reviewed, evalSummary: legacySummary });
+    expect(legacy.evalSummary.who).not.toBe('미평가');
   });
 });

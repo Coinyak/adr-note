@@ -61,6 +61,10 @@ export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Part
     : { whoLockedFor: undefined };
 }
 
+/** AI가 보고서 전체에 적은 등급도 리뷰 당시의 약·이상반응 구성에만 쓴다. 구성이 바뀌면 AI 리뷰 표시만 남긴다. */
+export const keptAiReview = (aiReview: EvalSummary['aiReview'], pairs: readonly PairEval[]): EvalSummary['aiReview'] =>
+  aiReview?.who && aiReview.whoFor !== pairSetKey(pairs) ? {} : aiReview;
+
 /** 쌍별 등급이 바뀐 뒤 상단 요약을 대표 쌍에 맞춘다. 사례 잠금과 쌍 잠금은 서로 침범하지 않는다. */
 function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho: boolean): EvalSummary {
   const prev = representativePair(summary.pairEvals);
