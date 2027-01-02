@@ -8,7 +8,7 @@ import {
   normalizeClarificationQuestions,
   setClarificationAnswer,
 } from './clarification';
-import { applyYearAnswer } from '../domain/yearlessDates';
+import { applyYearAnswer, isUnreadYearAnswer } from '../domain/yearlessDates';
 import { applyClarificationPreview } from './clarificationApply';
 import { evaluationSnapshot, evaluationSnapshotMatches } from './evaluationHistory';
 import { applyEvalSummaryPatch, applyEvalSummaryPatchWithStatus, type ChecklistItemEditMeta } from './whoChoice';
@@ -148,6 +148,10 @@ export function useClarificationAnswerActions({
       || answeredQuestion?.slot === 'rechallenge'
       || answeredQuestion?.slot === 'alternative_cause',
     );
+    if (!option && isUnreadYearAnswer(answeredQuestion, rawAnswer)) {
+      showToast('연도를 읽지 못했습니다. 2021년처럼 적거나 선택지를 골라 주세요.');
+      return;
+    }
     const nextForCalc = buildNext(currentBase);
     const datesChanged = nextForCalc.adrRows !== currentBase.adrRows;
     updateCurCase(buildNext, true);

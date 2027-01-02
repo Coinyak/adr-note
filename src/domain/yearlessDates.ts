@@ -65,7 +65,8 @@ export function createYearReader(source: string, reportDate: string, todayIso: s
     return beside.flatMap(({ date }) => [-1, 0, 1].map((shift) => `${Number(date.slice(0, 4)) + shift}-${monthDay}`)
       .filter((found) => isValidIsoDate(found) && found <= todayIso && Math.abs(dayNumber(found) - dayNumber(date)) <= MONTH));
   }))];
-  const isYearWritten = (year: string) => new RegExp(`(?<!\\d)(?:${year}|['’]${year.slice(2)})(?!\\d)`).test(source);
+  /** `2021`, `'21`, `21년 3월`. 뒤에 월이 없는 `21년`은 기간일 수 있어 읽지 않는다. */
+  const isYearWritten = (year: string) => new RegExp(`(?<!\\d)(?:(?:${year}|['’]${year.slice(2)})(?!\\d)|${year.slice(2)}[ \\t]*년[ \\t]*\\d{1,2}[ \\t]*월)`).test(source);
 
   const read = (raw: string): DatedValue => {
     const match = raw.match(MONTH_DAY_RE);
@@ -84,7 +85,8 @@ export function createYearReader(source: string, reportDate: string, todayIso: s
     const only = found.length === 1 ? found[0] : undefined;
     const fromRecord = beside.length === 1 ? beside[0] : only && only.recordGap <= HALF_YEAR ? only.date : undefined;
     const unknown: DatedValue = { value: `${Number(month)}/${Number(day)}`, basis: 'unknown' };
-    if (date && recorded.length > 0) {
+    // 전체 날짜가 하나도 없어도 `2021년 복용. 3/2 발진`처럼 적힌 해를 AI가 읽었으면 그 해를 지킨다.
+    if (date && (recorded.length > 0 || (date <= todayIso && isYearWritten(given)))) {
       // AI가 '작년' 같은 말을 읽고 적은 해일 수 있다. 계산과 어긋나도 다른 해로 바꾸지 않고, 기록에 없는 해면 묻는다.
       if (date === fromRecord) return { value: date, basis: 'settled' };
       const grounded = date <= todayIso && (isYearWritten(given) || found.some((item) => item.date === date));
@@ -168,13 +170,25 @@ function withYear(value: string, year: number): string {
   return parseKoreanDateValue(value) ? `${year}년 ${value}` : `${year}-${parseMonthDay(value)}`;
 }
 
+/** 연도 질문에 쓴 답의 해. `2021`, `2021년`, `21년`, `'21`을 읽고, 읽지 못하면 null이다. */
+function answeredYear(answer: string): number | null {
+  const match = answer.trim().match(/^(?:(\d{4})(?!\d)|['’](\d{2})(?!\d)|(\d{2})[ \t]*년)/);
+  if (!match) return null;
+  return match[1] ? Number(match[1]) : expandTwoDigitYear(Number(match[2] ?? match[3]));
+}
+
+/** 연도 질문인데 답에서 해를 읽지 못했는지. 이때 질문을 닫으면 빈 연도가 남은 채 다시 묻지 않게 된다. */
+export const isUnreadYearAnswer = (question: EditQuestionItem | undefined, answer: string): boolean =>
+  Boolean(question?.key?.startsWith(KEY)) && answeredYear(answer) === null;
+
 /**
  * 연도 질문의 답을 그 질문이 다룬 모든 칸에 넣는다. 첫 칸이 그 해이고 나머지는 첫 칸과 가장 가까운 해다.
  * 그사이 직접 고친 칸과 달력에 없는 날짜가 되는 칸은 건드리지 않는다.
  */
 export function applyYearAnswer(c: AdrCase, question: EditQuestionItem | undefined, answer: string): AdrCase {
-  const year = Number(answer.trim().match(/^(\d{4})(?!\d)/)?.[1]);
-  const cells = question && year ? dateCells(c).filter((cell) => askedValue(question, cell) === cell.value) : [];
+  const year = answeredYear(answer);
+  if (!question || !year) return c;
+  const cells = dateCells(c).filter((cell) => askedValue(question, cell) === cell.value);
   if (cells.length === 0) return c;
   const next = { ...c, adrRows: [...c.adrRows], suspectRows: [...c.suspectRows], concomRows: [...c.concomRows] };
   let base: number | undefined;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { buildStructuredProposals, collectCaseDateAndFieldWarnings } from '../domain/adrUpdate';
-import { applyYearAnswer, withYearNotice } from '../domain/yearlessDates';
+import { applyYearAnswer, isUnreadYearAnswer, withYearNotice } from '../domain/yearlessDates';
 import type { AdrCase } from '../types/adr';
 import { deriveDateGapQuestions } from '../utils/dateGaps';
 
@@ -82,6 +82,15 @@ describe('연도가 없는 날짜', () => {
     expect(tableDates(caseOf('2026-04-03 입원\n5/2 외래 예정'), ['5/2', ''], '2026-04-20')[0]).toBe('5/2');
   });
 
+  test('전체 날짜 없이 연도만 적혀 있어도 AI가 읽은 그 해를 올해로 바꾸지 않는다', () => {
+    for (const source of ['2021년 amoxicillin 복용. 3/2 발진.', '2021년 3월 amoxicillin 시작. 3/2 발진.', "'21.3월 amoxicillin 시작. 3/2 발진.", '21년 3월 amoxicillin 시작. 3/2 발진.']) {
+      expect(tableDates(caseOf(source), ['2021-03-02', ''])[0]).toBe('2021-03-02');
+    }
+    // 기간은 연도가 아니고, 적힌 해라도 아직 오지 않은 날짜는 쓰지 않는다.
+    expect(tableDates(caseOf('amlodipine 21년간 복용. 3/2 발진.'), ['2021-03-02', ''])[0]).toBe('2026-03-02');
+    expect(tableDates(caseOf('2027년 1월 내원. 11/20 발진.'), ['2027-11-20', ''])[0]).toBe('2026-11-20');
+  });
+
   test('과거력 옆에 적힌 이번 일을 과거의 해로 정하지 않는다', () => {
     const c = caseOf('과거력: 2024-05-10 조영제 두드러기. 금번 입원 중 5/12 항생제 투여 후 발진.', { dateSort: '2026-05-13' });
     expect(tableDates(c, ['5/12', ''], '2026-05-15')[0]).toBe('5/12');
@@ -134,6 +143,16 @@ describe('연도 질문', () => {
     const filled = applyYearAnswer(edited, question, '2021년');
     expect([filled.adrRows[0].startDate, filled.suspectRows[0].startDate]).toEqual(['2021-01-01', '2018-12-28']);
     expect(applyYearAnswer(open, question, '잘 모르겠음')).toBe(open);
+  });
+
+  test('두 자리 연도 답을 읽고, 해를 읽지 못한 답으로는 질문을 닫지 않는다', () => {
+    const [question] = yearQuestions(open);
+    for (const answer of ['21년', "'21", '2021']) {
+      expect(isUnreadYearAnswer(question, answer)).toBe(false);
+      expect(applyYearAnswer(open, question, answer).adrRows[0].startDate).toBe('2021-01-01');
+    }
+    for (const answer of ['잘 모르겠음', '21', '작년']) expect(isUnreadYearAnswer(question, answer)).toBe(true);
+    expect(isUnreadYearAnswer({ ...question, key: 'other' }, '잘 모르겠음')).toBe(false);
   });
 
   test('날짜 칸이 없는 예전 저장 문서에서도 멈추지 않는다', () => {
