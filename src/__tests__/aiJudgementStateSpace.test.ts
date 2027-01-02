@@ -78,10 +78,10 @@ describe('AI 판단 보존: 상태 전수 확인', () => {
         for (const row of TABLE) {
           const answer = evaluator === 'yes' || evaluator === 'no' || evaluator === 'unknown' ? evaluator : undefined;
           const [pair] = await buildPairEvalsForCase(caseOf(row, answer), 'clinical', incoming);
-          // 평가자의 예·아니오 답은 표의 조치 칸과 관계없이 그 문항을 정하고, 모름은 아무것도 정하지 않는다.
+          // 평가자의 예·아니오 답은 한국형 2번을 정한다. Naranjo 3번은 특이 길항제 근거가 독립이므로 부정 답변만으로 AI +1을 지우지 않는다.
           const decided = evaluator === 'yes' || evaluator === 'no';
           const kor = KOR.map((score, i) => (decided && i === 1 ? (evaluator === 'yes' ? 3 : -2) : score));
-          const naranjo = NARANJO.map((score, i) => (decided && i === 2 ? (evaluator === 'yes' ? 1 : 0) : score));
+          const naranjo = NARANJO.map((score, i) => (evaluator === 'yes' && i === 2 ? 1 : score));
           const shown = evaluator === 'lock' ? LOCKED : grade || pair.ruleWho;
           const ok = pair.who === shown
             && (pair.aiWho ?? '') === grade

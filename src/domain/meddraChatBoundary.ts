@@ -96,8 +96,26 @@ const MEDDRA_FOLLOWUP_RECHECK_RE =
 const LIST_ITEM_PREFIX_RE =
   /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])(?:\s*\.)*\s*|\d{1,2}[.)](?:\s*\.)*\s*|[①-⑳]\s*|[-•*]\s+)/;
 
+// Separate a trailing instruction from its operands before stripping particles.
+// Keep an inline clinical term (e.g. "약물 금단 증상") before the explicit MedDRA cue.
+export function splitMeddraInstruction(line: string) {
+  const words = line.trim().split(/\s+/);
+  let topicIdx = -1;
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    if (MEDDRA_DIRECT_TOPIC_RE.test(words[i])) {
+      topicIdx = i;
+      break;
+    }
+  }
+  if (topicIdx < 0) return { hasDirective: false, content: line };
+  const tailIsInstructionOnly = words.slice(topicIdx).every(isMeddraInstructionOnly);
+  if (!tailIsInstructionOnly) return { hasDirective: false, content: line };
+  return { hasDirective: true, content: words.slice(0, topicIdx).join(' ') };
+}
+
 export function stripMeddraBoilerplate(line: string): string {
-  return line
+  const { content } = splitMeddraInstruction(line);
+  return content
     .replace(LIST_ITEM_PREFIX_RE, '')
     .replace(
       /^(?:기타|과거력|기저\s*질환|병력|진단명?|주호소|현병력|Past\s+Medical\s+History|Past\s+History|PMHx?|Medical\s+History|History|Other|Etc)\s*[:：-]?\s+(?=\S)/i,
@@ -136,10 +154,12 @@ export function stripMeddraBoilerplate(line: string): string {
 export function extractMeddraFollowupTerms(text: string): string[] {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return [];
-  const stripped = stripMeddraBoilerplate(normalized)
-    .replace(MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE, '')
-    .replace(/[?？!.]+\s*$/, '')
-    .trim();
+  const content = stripMeddraBoilerplate(normalized);
+  const stem = content.replace(MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE, '').trim();
+  // A lone final syllable can be part of an unmarked dictionary entry.
+  // Strip a particle only with a request or question to attach it to.
+  const stripped = content === normalized && content.length === stem.length + 1 &&
+    !/[?？!.]$/.test(content) ? content : stem;
   const terms = stripped
     .split(/[,;·]+|\s+\/\s+/)
     .map((part) => part.replace(/^(?:그리고|또|그럼|그러면)\s+/, '').trim())

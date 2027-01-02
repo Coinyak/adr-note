@@ -11,6 +11,8 @@ import { rowVerdict, type RowResult } from './score';
 export interface SeriousnessCase {
   id: string;
   category: string;
+  /** 가상의 AI(scriptedModel)가 표에 적는 약. */
+  drug?: string;
   source: string;
   rows: Array<{ match: string[]; expected: 'serious' | 'non-serious' }>;
   basis: string;
@@ -41,7 +43,7 @@ function routineVisit(index: number, year: number): string {
     'S) 특별한 불편 없음. 식사와 수면 양호함. 규칙적으로 걷기 운동 중.',
     `O) BP ${118 + (index % 5)}/${72 + (index % 4)} HR ${70 + (index % 8)} BT 36.${4 + (index % 4)} 체중 변화 없음.`,
     'A) 고혈압 조절 양호.',
-    'P) 합성약 K 5mg 1일 1회 유지. 저염식과 운동 지속하도록 설명함. 다음 정기 방문 안내함.',
+    'P) 암로디핀 5mg 1일 1회 유지. 저염식과 운동 지속하도록 설명함. 다음 정기 방문 안내함.',
   ].join('\n');
 }
 
@@ -109,6 +111,6 @@ export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant
 /** 정해 둔 중대성으로 답하는 가상의 AI. 앱의 후처리가 결과를 구하거나 망치는지 따로 볼 때 쓴다. */
 export function scriptedModel(item: SeriousnessCase, saeOf: (expected: 'serious' | 'non-serious') => string): AskModel {
   const adrRows = item.rows.map((row) => ({ term: row.match[0], startDate: '', endDate: '', outcome: '회복됨', sae: saeOf(row.expected), action: '' }));
-  const data = { adrRows, suspectRows: [{ drug: '합성약 A' }], concomRows: [], opinion: '합성약 A 투여 후 발생한 이상반응으로 평가하였다.' };
+  const data = { adrRows, suspectRows: [{ drug: item.drug ?? '' }], concomRows: [], opinion: `${item.drug} 투여 후 발생한 이상반응으로 평가하였다.` };
   return async () => `\`\`\`adr-update\n${JSON.stringify(data)}\n\`\`\``;
 }

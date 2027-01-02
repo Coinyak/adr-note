@@ -1,3 +1,4 @@
+import { answerWithReadTools } from './chatReadTools';
 import { useEffect, useRef, useState } from 'react';
 import { auditCitationsSafe, fetchLiteratureSafe } from '../../services/tauri/literature';
 import type { LlmAttemptInfo, sendLlmChatSafe } from '../../services/tauri/ai';
@@ -19,14 +20,10 @@ import type {
 import type { WritingDraftResult } from '../../utils/a4Writing';
 import {
   buildAmbiguousChatChoice,
-  isMeddraLookupRequest,
-  looksLikeLongClinicalPaste,
   parseInProgressScopeNarrow,
-  resolveLocalChatAction,
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
-  classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
 import { verifyAnswerCitations } from '../../utils/medicalSources';
@@ -41,17 +38,17 @@ import {
 import { formatChatReviewReply } from '../reviewResult';
 import { verifyChatMeddraReply } from '../meddraVerification';
 import { runChatMeddraBranch } from './chatMeddraBranch';
-import { hasRemainingAnalysisRequest } from '../../domain/meddraRequest';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
-import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
+import { assembleChatPrompt } from './chatPromptAssembly';
 import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
 import { createThreadReplyAppender } from './chatThreadReply';
 import { cancelExplicitRuleConfirm, handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
 import { resolveRuleRemainingScope } from './chatRuleCommand';
-import { buildPassiveRagBlocks } from './chatPassiveRag';
+import { analyzeChatWriteScope } from '../../domain/chatRequest';
+import { planChatRequest } from './chatRequestPlan';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
 import type { MascotWork } from './useMascotWorkState';
@@ -343,6 +340,12 @@ export function useChatSendWorkflow({
       return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
+    const { detailOnly } = analyzeChatWriteScope(text);
+    const permitted = (reply: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>) => {
+      if (!detailOnly) return reply;
+      return { ...reply, data: { detail: reply.data.detail } };
+    };
+    parsed = permitted(parsed);
     let cleanReply = parsed.cleanReply;
     let latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
     let report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);
@@ -371,7 +374,7 @@ export function useChatSendWorkflow({
       }
       if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
         live = retry.live;
-        parsed = retry.parsed;
+        parsed = permitted(retry.parsed);
         cleanReply = retry.parsed.cleanReply;
         latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
         report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);
@@ -421,7 +424,7 @@ export function useChatSendWorkflow({
     const targetCaseSnap = curCase;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const { historyPlan, intent: requestIntent, structuredContext } = prepareChatRequestContext({
+    const contextArgs = {
       text,
       options,
       chatScope,
@@ -429,9 +432,10 @@ export function useChatSendWorkflow({
       activeThreadId: threadId,
       selectedThread,
       fallbackAppliedChange: lastAppliedChange,
-    });
+    };
+    const { historyPlan, intent: requestIntent } = prepareChatRequestContext(contextArgs);
     let effectiveScope = options?.approvedRuleConfig ? resolveRuleRemainingScope(text, requestIntent.effectiveScope) : requestIntent.effectiveScope;
-    const { isAskScope, medicalTerms, medicalQuestion, refersToCase, forceLongPasteWrite, readOnlyRequest, contextPlan } = requestIntent;
+    const { isAskScope } = requestIntent;
 
     if (options?.editedMessageId) {
       if (historyPlan.kind === 'invalid-edit') {
@@ -500,7 +504,7 @@ export function useChatSendWorkflow({
       return;
     }
 
-    if (!isAskScope && !options?.choiceMessageId) {
+    if (!requestIntent.readOnlyRequest && !options?.choiceMessageId) {
       const choicePrompt = buildAmbiguousChatChoice(text, attachments);
       if (choicePrompt) {
         const choiceMessageId = `choice_${crypto.randomUUID()}`;
@@ -536,75 +540,12 @@ export function useChatSendWorkflow({
       return;
     }
 
-    const meddraFollowUp = resolveChatMeddraFollowUp({
-      text, messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
-      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
-      hasAttachments: attachments.length > 0 || imagesBase64.length > 0,
-    });
-    if (meddraFollowUp?.kind === 'explain') {
-      appendReplyToThread(threadId, afterUser, {
-        id: `meddra_explain_${crypto.randomUUID()}`,
-        sender: 'ai',
-        text: meddraFollowUp.reply,
-        meta: meddraFollowUp.meta,
-        // 설명 메시지도 원래 실행 결과를 함께 보관해야 다음 질문이 성공 기록으로 오해하지 않는다.
-        ...(meddraFollowUp.record ? { meddraLookup: meddraFollowUp.record } : {}),
-      });
-      return;
-    }
-
-    // 복합 규칙 명령은 같은 호출 안에서 저장한 규칙을 남은 요청에도 즉시 적용한다.
-    let activeReportConfig = options?.approvedRuleConfig ?? reportConfig;
-    let activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
-    // Questions about app-owned data are answered before rule-save or AI
-    // routing. They must not change settings or send the report to a model.
-    const meddraLookupActive =
-      attachments.length === 0 &&
-      imagesBase64.length === 0 &&
-      (isMeddraLookupRequest(text) || meddraFollowUp?.kind === 'lookup');
-    const localAction =
-      !options?.clarificationJudgment && attachments.length === 0 && imagesBase64.length === 0
-        ? resolveLocalChatAction(text, activeReportConfig.customRules, targetCaseSnap, activeCaseReportRules)
-        : null;
-    const localActionIsDateOrBlank =
-      Boolean(localAction) &&
-      ['날짜 확인', '빈칸 확인', '빈칸 · 날짜 확인'].some((label) => localAction!.meta.includes(label));
-    const deferLocalAction =
-      Boolean(localAction) && localActionIsDateOrBlank && hasRemainingAnalysisRequest(text);
-    if (localAction && !deferLocalAction && !meddraLookupActive) {
-      appendReplyToThread(threadId, afterUser, {
-        id: `read_${crypto.randomUUID()}`,
-        sender: 'ai',
-        text: localAction.reply,
-        meta: localAction.meta,
-        ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
-      });
-      return;
-    }
-
-    if (meddraLookupActive) {
-      await runChatMeddraBranch({
-        text,
-        targetCaseSnap,
-        targetCaseId,
-        threadId,
-        afterUser,
-        meddraFollowUp,
-        localAction: localActionIsDateOrBlank ? localAction : null,
-        appendReplyToThread,
-        showToast,
-        startMascotWork,
-        updateMascotWorkBanner,
-        showReviewProgress,
-        sendChatRequest,
-      });
-      return;
-    }
-
+    const activeReportConfig = options?.approvedRuleConfig ?? reportConfig;
+    const activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     // EMR 원문 붙여넣기처럼 긴 문서와 확인 질문의 판단 요청은 규칙으로 오인하지 않는다.
     const ruleRoute = routeChatRuleCommand({
       text,
-      allowParse: !isAskScope && !readOnlyRequest && !options?.clarificationJudgment &&
+      allowParse: !requestIntent.readOnlyRequest && !options?.approvedRuleConfig && !options?.clarificationJudgment &&
         !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0,
       lastReportRule: activeCaseReportRules[activeCaseReportRules.length - 1],
       targetCaseSnap, targetCaseId, activeReportConfig, activeCaseReportRules, reportScopedRulesRef,
@@ -612,34 +553,42 @@ export function useChatSendWorkflow({
       chatThreadsRef, commitMessagesToThread, showToast, currentScope: effectiveScope,
     });
     if (ruleRoute.handled) return;
-    activeReportConfig = ruleRoute.activeReportConfig;
-    activeCaseReportRules = ruleRoute.activeCaseReportRules;
     if (ruleRoute.remainingRequest) {
       requestText = ruleRoute.remainingRequest;
       effectiveScope = ruleRoute.effectiveScope;
     }
 
+    const request = ruleRoute.remainingRequest
+      ? prepareChatRequestContext({ ...contextArgs, text: requestText, chatScope: effectiveScope }).intent
+      : requestIntent;
+    const { medicalTerms, forceLongPasteWrite, contextPlan, structuredContext } = request;
+    const plan = planChatRequest({
+      text: requestText, request, options, report: targetCaseSnap,
+      config: ruleRoute.activeReportConfig, caseRules: ruleRoute.activeCaseReportRules,
+      messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
+      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
+      hasAttachments: attachments.length > 0 || imagesBase64.length > 0 || attachedTexts.length > 0,
+    });
+    if (plan.kind === 'local' || plan.kind === 'explain') {
+      const { reply, meta } = plan.kind === 'local' ? plan.action : plan;
+      appendReplyToThread(threadId, afterUser, {
+        id: `read_${crypto.randomUUID()}`,
+        sender: 'ai', text: reply, meta,
+        ...(plan.kind === 'local' && plan.action.fieldJumps?.length ? { fieldJumps: plan.action.fieldJumps } : {}),
+        ...(plan.kind === 'explain' && plan.record ? { meddraLookup: plan.record } : {}),
+      });
+      return;
+    }
+    if (plan.kind === 'meddra') {
+      const outcome = await runChatMeddraBranch({
+        text: requestText, targetCaseSnap, targetCaseId, threadId, afterUser,
+        meddraFollowUp: plan.followUp, localAction: plan.action,
+        appendReplyToThread, showToast, startMascotWork, updateMascotWorkBanner, showReviewProgress, sendChatRequest,
+      });
+      if (outcome !== 'unresolved' || curCaseIdRef.current !== targetCaseId || activeThreadIdRef.current !== threadId) return;
+    }
+    const { intent, readOnlyRequest, caseContextQuestion, passiveRagBlocks } = plan.kind === 'meddra' ? plan.fallback : plan;
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const askNeedsReportContext =
-      isAskScope &&
-      (refersToCase ||
-        looksLikeLongClinicalPaste(requestText) ||
-        attachments.length > 0 ||
-        attachedTexts.length > 0 ||
-        imagesBase64.length > 0);
-    const intent = forceLongPasteWrite
-      ? 'report'
-      : isAskScope
-        ? (medicalQuestion && !askNeedsReportContext
-          ? 'question'
-          : askNeedsReportContext
-            ? 'report'
-            : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 }))
-        : medicalQuestion
-          ? 'question'
-          : readOnlyRequest
-            ? 'report'
-            : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 });
     // 빈 A4에 채팅 write·.txt 첨부·adopt_emr_write로 보낸 EMR 원문 후보를 보존한다.
     const chatEmrSource = resolveChatEmrSource({
       targetCaseId, targetCaseSnap, requestText, attachedTexts, options,
@@ -651,8 +600,6 @@ export function useChatSendWorkflow({
       ? prepareEmptyA4EditProofread({ targetCaseId, targetCaseSnap, requestText, attachedTexts, attachments, imagesBase64, options, pendingChoicePayloadsRef, threadId, afterUser, commitMeta, commitMessagesToThread, getCaseById, updateCaseById, appendReplyToThread, showToast })
       : { handled: false as const };
     if (emptyA4.handled) return;
-    // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
-    const caseContextQuestion = intent === 'question' && refersToCase;
     const activity: MascotActivity =
       intent !== 'report' || readOnlyRequest
         ? 'answer'
@@ -675,8 +622,9 @@ export function useChatSendWorkflow({
     try {
       const candidateBlock = options?.emrCandidateText?.trim() && options.choiceId !== 'adopt_emr_edit' ? `\n\n${options.emrCandidateText.trim()}` : '';
       const fullUserPrompt = `${requestText}${attachedBlock}${candidateBlock}`;
-      const { contextPrompt, contextualUserPrompt } = buildStructuredContextPrompts({ fullUserPrompt, structuredContext, contextPlan, intent, medicalTerms, refersToCase, readOnlyRequest, caseContextQuestion });
-      const passiveRagBlocks = buildPassiveRagBlocks(requestText, activeReportConfig, targetCaseSnap, activeCaseReportRules);
+      const { contextPrompt, contextualUserPrompt } = buildStructuredContextPrompts({
+        fullUserPrompt, structuredContext, contextPlan, intent, caseContextQuestion,
+      });
       if (controller.signal.aborted) return;
       const isStillScoped = () => isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef, threadId, activeThreadIdRef });
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
@@ -720,7 +668,7 @@ export function useChatSendWorkflow({
         effectiveScope,
         reportConfig: activeReportConfig,
         policy: latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical',
-        caseReportRules: activeCaseReportRules,
+        caseReportRules: ruleRoute.activeCaseReportRules,
         targetCaseSnap,
         currentMessages,
         medicalTerms,
@@ -743,6 +691,7 @@ export function useChatSendWorkflow({
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
+      let readResult: Awaited<ReturnType<typeof answerWithReadTools>> | undefined;
       let cleanReply = '';
       const appliedFields: string[] = [];
       const conflictedFields: string[] = [];
@@ -817,7 +766,14 @@ export function useChatSendWorkflow({
           if (conflictOutcome.toast) showToast(conflictOutcome.toast);
         }
       } else {
-        const sent = await sendChatRequest({
+        readResult = await answerWithReadTools({
+          report: targetCaseSnap,
+          config: ruleRoute.activeReportConfig,
+          caseRules: ruleRoute.activeCaseReportRules,
+          input: requestText,
+          active: isStillScoped,
+          send: sendChatRequest,
+        }, {
           actionLabel: '채팅 요청',
           caseId: targetCaseId,
           systemPrompt,
@@ -833,6 +789,7 @@ export function useChatSendWorkflow({
           onProgress: (message) => showReviewProgress(controller, message),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
+        const sent = readResult.live;
         if (!sent) {
           showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
           return;
@@ -876,13 +833,17 @@ export function useChatSendWorkflow({
           : undefined;
         if (readOnlyRequest || caseContextQuestion) {
           const readOnlyReply = await verifyChatMeddraReply(parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.', controller.signal);
+          const table = readResult?.extras?.meddraTable;
+          const notes = table && !readResult?.display ? [readOnlyReply, ...(table.notes ?? [])] : undefined;
           appendReplyToThread(threadId, afterUser, withRepullHits({
             id: `a_${crypto.randomUUID()}`,
             sender: 'ai',
             text: readOnlyReply,
+            ...readResult?.extras,
+            ...(table && notes ? { meddraTable: { ...table, notes } } : {}),
             ...(medicalSources ? { medicalSources } : {}),
             ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
-            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
+            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}${readResult?.sources ? ' · 참고 ' + readResult.sources : ''}`,
           }, repullHits));
           return;
         }

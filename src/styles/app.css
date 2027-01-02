@@ -253,7 +253,8 @@
     flex: 1; min-height: 0;
     display: grid;
     grid-template-columns: var(--chat-track) minmax(0, 1fr) var(--analysis-width);
-    overflow: hidden;
+    /* Only the panes scroll. A focused chat control must not pan the whole grid. */
+    overflow: clip;
   }
   .workspace.chat-hidden { --chat-track: 0px; }
   .workspace.right-hidden { --analysis-width: 0px; }

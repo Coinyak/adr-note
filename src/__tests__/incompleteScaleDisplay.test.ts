@@ -10,7 +10,11 @@ import { describeScaleTotal, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED, sca
 import { buildWhoChecksFromKorItems } from '../domain/whoEvidence';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
-import { applyEvalSummaryPatch } from '../workspace/whoChoice';
+import {
+  applyEvalSummaryPatch,
+  resolveChecklistPresentation,
+  type ChecklistItemEditMeta,
+} from '../workspace/whoChoice';
 import { parseSavedCases } from '../workspace/workspaceBootstrap';
 import { resolvePairScale } from '../workspace/pairScale';
 import type { AdrCase, CausalityChecklistItem } from '../types/adr';
@@ -220,8 +224,8 @@ describe('불완전 척도 vs 명시적 0점 vs 범위 밖 값', () => {
         korItems: initialKor,
       },
     };
-    const onUpdate = (patch: Partial<AdrCase['evalSummary']>) => {
-      stateCase = applyEvalSummaryPatch(stateCase, patch);
+    const onUpdate = (patch: Partial<AdrCase['evalSummary']>, _silent?: boolean, meta?: ChecklistItemEditMeta) => {
+      stateCase = applyEvalSummaryPatch(stateCase, patch, meta);
     };
     const { rerender } = render(React.createElement(EvaluationModal, {
       curCase: stateCase,
@@ -393,12 +397,71 @@ describe('불완전 척도 vs 명시적 0점 vs 범위 밖 값', () => {
       const result = await applyCaseCausalityFromFacts(sourceCase, 'clinical', DEFAULT_REPORT_CONFIG);
       expect(spy).toHaveBeenCalled();
       expect(result.evalSummary.kor).toBe(`${SCALE_TOTAL_INCOMPLETE} (7/8문항)`);
+      // 구버전에서 사례 요약과 쌍에 동일한 locked 값이 이미 저장된 경우 원본을 임의로 삭제하지 않는다.
       expect(result.evalSummary.korItems?.[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
       expect(result.evalSummary.pairEvals?.[0]?.kor).toBe(`${SCALE_TOTAL_INCOMPLETE} (7/8문항)`);
       expect(result.evalSummary.pairEvals?.[0]?.korItems?.[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
+      expect(resolveChecklistPresentation(result, 'kor').items[1]).toMatchObject({ locked: true, unanswered: true, note: '보류 메모' });
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test('새로 만든 쌍 잠금은 상단 요약 복사본에 locked를 남기지 않아 쌍을 지워도 사례 잠금으로 되살아나지 않는다', async () => {
+    const baseKor = KOR_CHECKLIST_LABELS.map((label, idx) => ({
+      label,
+      state: idx === 0 ? 'ok' as const : 'na' as const,
+      score: idx === 0 ? 3 : 0,
+      note: idx === 1 ? 'AI 미응답' : '근거',
+      ...(idx === 1 ? { unanswered: true } : {}),
+    }));
+    const sourceCase: AdrCase = {
+      ...createBlankCase(),
+      id: 'new_pair_lock_no_resurrect',
+      isBlank: false,
+      detail: '2026-01-01 합성약 X 투여 후 2026-01-03 발진 발생.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-01-03', endDate: '', timeNote: '', outcome: '', sae: '', action: '' }],
+      suspectRows: [{ drug: '합성약 X', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '2026-01-01', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '' }],
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        kor: formatKorSummary(baseKor),
+        korItems: baseKor,
+        pairEvals: [{
+          id: 'p_ai',
+          drug: '합성약 X',
+          term: '발진',
+          who: 'Possible (가능함)',
+          kor: formatKorSummary(baseKor),
+          korItems: baseKor,
+          naranjo: '미평가',
+          ctcae: '미평가',
+          sae: '',
+          outcome: '',
+          source: 'ai' as const,
+        }],
+      },
+    };
+    const edited = applyEvalSummaryPatch(
+      sourceCase,
+      {},
+      {
+        caseId: sourceCase.id,
+        target: { kind: 'pair', pairKey: '발진::합성약 x' },
+        editedSlots: [2],
+        action: { kind: 'note', scale: 'kor', slot: 2, note: '쌍 보류 메모' },
+      },
+    );
+    const afterCalc = await applyCaseCausalityFromFacts(edited, 'clinical', DEFAULT_REPORT_CONFIG);
+    expect(afterCalc.evalSummary.pairEvals?.[0]?.korItems?.[1]).toMatchObject({ locked: true, unanswered: true, note: '쌍 보류 메모' });
+    expect(afterCalc.evalSummary.korItems?.[1].locked).toBeFalsy();
+
+    const removedPair: AdrCase = {
+      ...afterCalc,
+      suspectRows: [],
+      evalSummary: { ...afterCalc.evalSummary, pairEvals: [] },
+    };
+    const afterRemove = await applyCaseCausalityFromFacts(removedPair, 'clinical', DEFAULT_REPORT_CONFIG);
+    expect(afterRemove.evalSummary.korItems?.[1]?.locked).toBeFalsy();
   });
 
   test('0.1.45 호환: 0점 완결·3문항 부분 배열·범위 밖 비잠금 점수가 저장·재열기·수정 후에도 올바르게 유지된다', () => {

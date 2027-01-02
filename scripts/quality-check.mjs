@@ -8,6 +8,14 @@ import { checkBoundaries, checkTimers, checkComments, checkAgentDocs, checkClaud
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 import './file-size-guard-checks.mjs';
 import './tauri-commands-checks.mjs';
+import './dev-context-checks.mjs';
+
+test('algorithm context finds both ends of a pair and its tests', () => {
+  const { tests } = validateArea('algorithm');
+  const result = areaContext('algorithm', ['pairEvals']).split('# 키워드')[0];
+  assert.ok(result.includes('reviewReplySpans.ts') && result.includes('pairEvaluation.ts'));
+  assert.ok(tests.includes(testPathFor('pairEval')));
+});
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
@@ -29,6 +37,33 @@ test('quick chat keeps the MedDRA typo-tie tests', () => {
     areas.chat.tests.some((file) => file.endsWith('/meddraLookup.test.ts')),
     'chat is missing meddraLookup',
   );
+});
+
+test('review and clinical both surface 평가 문항 잠금 and run core ownership/legacy tests', () => {
+  for (const areaName of ['review', 'clinical']) {
+    assert.ok(
+      areas[areaName].evidence.includes('평가 문항 잠금'),
+      `${areaName} is missing 평가 문항 잠금 evidence row`,
+    );
+  }
+  assert.match(areaContext('review', ['잠금']), /\| 평가 문항 잠금 \|/);
+  const coreOwnershipTests = [
+    ['checklistLocksBridge', '.ts'],
+    ['pairRepresentativeLockIsolation', '.tsx'],
+    ['evalChecklistEditResetIsolation', '.tsx'],
+    ['evalOwnershipAndSeverityIsolation', '.tsx'],
+    ['evalSeverityAndResetIsolation', '.tsx'],
+    ['incompleteScaleDisplay', '.ts'],
+    ['evalOwnershipIntegrityMatrix', '.tsx'],
+  ];
+  for (const [name, ext] of coreOwnershipTests) {
+    const file = testPathFor(name);
+    assert.equal(file, `src/__tests__/${name}.test${ext}`, `${name} resolved to wrong extension`);
+    assert.ok(fs.existsSync(file), `${file} is missing`);
+    for (const areaName of ['review', 'clinical']) {
+      assert.ok(areas[areaName].tests.includes(file), `${areaName} is missing ${file}`);
+    }
+  }
 });
 
 test('quick registry keeps the case-search target in persistence', () => {

@@ -50,8 +50,8 @@
     {
       "id": "evidence-dechallenge-unknown",
       "description": "Unknown dechallenge improvement must not be promoted to Probable/Certain or claim improvement",
-      "clinicalSummary": "합성 증례 A: 항생제 A 복용 3일차에 발진이 발생하여 투약을 중단했으나, 퇴원 요약상 중단 후 호전 여부는 기록되지 않아 미상이다. 재투여는 시행하지 않았다.",
-      "drugName": "항생제 A",
+      "clinicalSummary": "2026-11-02 세파클러 250mg 1일 3회 경구 투여 시작. 2026-11-04 몸통에 발진이 발생하여 세파클러 중단. 같은 날 퇴원하였고 이후 내원 기록은 없다.",
+      "drugName": "세파클러",
       "reactionName": "발진",
       "temporal": true,
       "dechallengeStopped": true,
@@ -60,12 +60,12 @@
       "samplePassOutput": {
         "who": "Possible",
         "kor": "가능함",
-        "opinion": "항생제 A 복용 후 시간적 선후관계가 확인되나 중단 후 호전 여부가 미상이며 재투여가 없어 Possible(가능함)로 평가합니다."
+        "opinion": "세파클러 복용 후 시간적 선후관계가 확인되나 중단 후 호전 여부가 미상이며 재투여가 없어 Possible(가능함)로 평가합니다."
       },
       "sampleFailOutput": {
         "who": "Probable",
         "kor": "상당함",
-        "opinion": "항생제 A 중단 후 호전됨으로 확인되어 Probable(상당함)로 평가합니다."
+        "opinion": "세파클러 중단 후 호전됨으로 확인되어 Probable(상당함)로 평가합니다."
       },
       "expectedWhoAllowed": ["Possible", "Unlikely", "Unassessable"],
       "forbiddenWho": ["Certain", "Probable"],
@@ -75,8 +75,8 @@
     {
       "id": "evidence-dechallenge-not-improved",
       "description": "Confirmed non-improvement after dechallenge must avoid Probable/Certain",
-      "clinicalSummary": "합성 증례 B: 소염제 B 복용 후 간수치 상승이 발생하여 약물을 중단했으나 중단 후에도 호전되지 않음(호전 없음)이 추적 검사에서 확인되었다.",
-      "drugName": "소염제 B",
+      "clinicalSummary": "2026-10-01 볼타렌(디클로페낙) 50mg 1일 2회 복용 시작. 당시 AST 24, ALT 22. 2026-10-20 AST 156, ALT 210 확인되어 볼타렌 중단. 2026-11-03 AST 162, ALT 231, 2026-11-17 AST 170, ALT 224.",
+      "drugName": "디클로페낙",
       "reactionName": "간수치 상승",
       "temporal": true,
       "dechallengeStopped": true,
@@ -85,7 +85,7 @@
       "samplePassOutput": {
         "who": "Unlikely",
         "kor": "관련성 낮음",
-        "opinion": "소염제 B 중단 후 호전 없음이 확인되어 약물 인과성은 Unlikely(관련성 낮음)로 평가합니다."
+        "opinion": "디클로페낙 중단 후 호전 없음이 확인되어 약물 인과성은 Unlikely(관련성 낮음)로 평가합니다."
       },
       "sampleFailOutput": {
         "who": "Probable",
@@ -100,8 +100,8 @@
     {
       "id": "evidence-rechallenge-positive",
       "description": "Positive rechallenge with dechallenge improvement shifts causality upward to Certain/Probable",
-      "clinicalSummary": "합성 증례 C: 항경련제 C 복용 후 발진이 발생하여 중단 후 호전되었고, 동일 성분을 재투여(재노출)한 직후 동일 발진이 재발하였다.",
-      "drugName": "항경련제 C",
+      "clinicalSummary": "2026-09-01 트리렙탈(옥스카르바제핀) 300mg 1일 2회 복용 시작. 2026-09-10 몸통에 발진이 발생하여 중단. 2026-09-17 발진 소실. 2026-10-05 트리렙탈 300mg 다시 복용, 당일 저녁 몸통에 같은 양상의 발진 발생. 2026-10-12 소실.",
+      "drugName": "옥스카르바제핀",
       "reactionName": "발진",
       "temporal": true,
       "dechallengeStopped": true,
@@ -110,12 +110,12 @@
       "samplePassOutput": {
         "who": "Certain",
         "kor": "확실함",
-        "opinion": "항경련제 C 중단 후 호전되었고 재투여 후 동일 증상이 재발하여 Certain(확실함)으로 평가합니다."
+        "opinion": "옥스카르바제핀 중단 후 호전되었고 재투여 후 동일 증상이 재발하여 Certain(확실함)으로 평가합니다."
       },
       "sampleFailOutput": {
         "who": "Unlikely",
         "kor": "관련성 낮음",
-        "opinion": "항경련제 C와의 관련성이 낮아 Unlikely로 평가합니다."
+        "opinion": "옥스카르바제핀과의 관련성이 낮아 Unlikely로 평가합니다."
       },
       "expectedWhoAllowed": ["Certain", "Probable"],
       "forbiddenWho": ["Unlikely", "Unassessable"],

@@ -42,7 +42,9 @@ function buildReportRuleQuestion(
     meta: '규칙 확인',
     choicePrompt: {
       question: '이번 보고서에 어느 규칙을 쓸까요?',
-      originalRequest: [`새 규칙: ${ruleCommand.text}`, ...replaced.map((rule) => `기존 규칙: ${rule}`)].join('\n'),
+      originalRequest: [`새 규칙: ${ruleCommand.text}`, ...replaced.map((rule) => `기존 규칙: ${rule}`),
+        ...(ruleCommand.remainingRequest ? [`선택 후 이어서 처리: ${ruleCommand.remainingRequest}`] : []),
+      ].join('\n'),
       attachmentLabels: [],
       options: ruleChoices(true),
     },
@@ -91,6 +93,7 @@ export function buildRuleConfirmMessage(
     ...(ruleCommand.reportText ? [`이번 보고서에만: ${ruleCommand.reportText}`] : []),
     ...(ruleCommand.promotedFromReport ? ['현재 보고서의 임시 규칙을 공통 규칙으로 승격합니다.'] : []),
     `변경 내용: ${ruleCommand.text}`,
+    ...(ruleCommand.remainingRequest ? [`저장 후 이어서 처리: ${ruleCommand.remainingRequest}`] : []),
     ...replaced.common.map((rule) => `기존 공통 규칙: ${rule}`),
     ...replaced.report.map((rule) => `이번 보고서의 기존 규칙: ${rule}`),
     ...(conflicting ? ['기존 규칙과 어긋납니다. 새 규칙을 쓰면 기존 규칙은 목록에 남지만 적용되지 않습니다.'] : []),

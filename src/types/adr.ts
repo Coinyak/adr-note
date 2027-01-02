@@ -180,6 +180,7 @@ export interface ChatThread {
 }
 
 export interface ChatSendOptions {
+  includeReport?: boolean;
   clarificationJudgment?: boolean;
   editedMessageId?: string;
   choiceMessageId?: string;

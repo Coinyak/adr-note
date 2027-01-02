@@ -7,7 +7,19 @@ import {
   isSinglePairCase,
 } from '../../domain/causalityScoring';
 import { UNKNOWN_FACT_SOURCES, type ClinicalFactSources } from '../../domain/clinicalFactAuthority';
-import { drugNameMatches, normalizePairPart, resolveRepresentativePairFacts, strengthsCompatible } from '../pairEvaluation';
+import {
+  compareDrugStrengths,
+  matchDrugPairs,
+  preferMoreSpecificDrug,
+} from '../../utils/drugNameMatch';
+import { createDrugStructureScope } from '../../utils/drugStructure';
+import {
+  canMergeStepCPair,
+  hasStepCPairContent,
+  mergeCompatibleStepCPair,
+  stepCPairCovers,
+} from '../pairRecordIdentity';
+import { normalizePairPart, resolveRepresentativePairFacts } from '../pairEvaluation';
 import { deriveCaseFactsWithSources, EMPTY_AUTHORITATIVE_FACTS } from '../scopedFactAuthority';
 import { splitDrugRoles } from '../../utils/drugRoleRows';
 import { normalizeModelText, readRowCells, parseChecklistItems, repairJsonStrings } from '../../utils/adrResponseParser';
@@ -334,41 +346,118 @@ export function stripInternalSpanMarkers(text: string): string {
     .trim();
 }
 
-function stepCPairKey(pair: Pick<StepCAiPair, 'term' | 'drug'>): string {
-  return `${normalizePairPart(pair.term)}::${normalizePairPart(pair.drug)}`;
-}
-
-/** 부분 수리 응답도 정규화된 (term, drug) 키로 기존 쌍·생략 필드를 보존하며 병합한다. */
+/**
+ * 한 응답 안에서는 exact 버킷별 순서 독립 병합을 수행해 빈 껍데기/부분 조각이
+ * 유효 판단을 덮거나 첫 소유자에게 임의로 붙지 않게 하고, 앞 응답 보완은 유일 대응만 병합한다.
+ */
 function mergeStepCPairs(
   previousPairs: readonly StepCAiPair[],
   aiPairs: readonly StepCAiPair[],
 ): StepCAiPair[] {
   if (aiPairs.length === 0) return [...previousPairs];
-  const merged = new Map<string, StepCAiPair>();
-  for (const pair of previousPairs) merged.set(stepCPairKey(pair), { ...pair });
+  const scope = createDrugStructureScope();
+  const buckets = new Map<string, StepCAiPair[]>();
+  const bucketOrder: string[] = [];
   for (const pair of aiPairs) {
-    const key = stepCPairKey(pair);
-    const previous = merged.get(key);
-    if (previous) {
-      merged.set(key, { ...previous, ...pair });
+    const key = `${normalizePairPart(pair.term)}::${scope.key(pair.drug)}`;
+    const list = buckets.get(key);
+    if (list) list.push({ ...pair });
+    else {
+      buckets.set(key, [{ ...pair }]);
+      bucketOrder.push(key);
+    }
+  }
+  const incoming: StepCAiPair[] = [];
+  for (const key of bucketOrder) {
+    const group = buckets.get(key)!;
+    const hasContent = group.some(hasStepCPairContent);
+    const active = hasContent ? group.filter(hasStepCPairContent) : [group[0]];
+    const unique: StepCAiPair[] = [];
+    for (const pair of active) {
+      const sameIdx = unique.findIndex((existing) =>
+        stepCPairCovers(existing, pair)
+        && stepCPairCovers(pair, existing)
+        && (scope.read(existing.drug).canonical === scope.read(pair.drug).canonical
+          || active.every((other) => canMergeStepCPair(pair, other))));
+      if (sameIdx < 0) unique.push(pair);
+    }
+    const allCompatible = unique.every((a, i) => unique.every((b, j) => i >= j || canMergeStepCPair(a, b)));
+    if (allCompatible) {
+      incoming.push(unique.reduce((acc, item) => mergeCompatibleStepCPair(acc, item)));
       continue;
     }
-    const termKey = normalizePairPart(pair.term);
-    const matches = previousPairs.filter((prev) =>
-      normalizePairPart(prev.term) === termKey
-      && strengthsCompatible(prev.drug, pair.drug)
-      && (drugNameMatches(prev.drug, pair.drug) || drugNameMatches(pair.drug, prev.drug)));
-    if (matches.length === 1) {
-      const targetKey = stepCPairKey(matches[0]);
-      const existing = merged.get(targetKey);
-      if (existing) {
-        merged.set(targetKey, { ...existing, ...pair, term: existing.term, drug: existing.drug });
+    const owners: number[] = [];
+    const fragments: number[] = [];
+    for (let i = 0; i < unique.length; i += 1) {
+      const conflicts = unique.some((other, j) => i !== j && !canMergeStepCPair(unique[i], other));
+      if (conflicts) owners.push(i);
+      else fragments.push(i);
+    }
+    const ownerPairs = owners.map((idx) => ({ ...unique[idx] }));
+    const ownerTargets = new Map<number, number[]>();
+    const unattached: StepCAiPair[] = [];
+    for (const fragIdx of fragments) {
+      const fragment = unique[fragIdx];
+      const compatible = owners
+        .map((ownerIdx, pos) => ({ ownerIdx, pos, owner: unique[ownerIdx] }))
+        .filter(({ owner }) => canMergeStepCPair(owner, fragment));
+      let targetPos = compatible.length === 1 ? compatible[0].pos : -1;
+      if (compatible.length > 1) {
+        const fragCanon = scope.read(fragment.drug).canonical;
+        const literal = compatible.filter(({ owner }) => scope.read(owner.drug).canonical === fragCanon);
+        targetPos = literal.length === 1 ? literal[0].pos : -1;
+      }
+      if (targetPos < 0) {
+        unattached.push(fragment);
         continue;
       }
+      const list = ownerTargets.get(targetPos);
+      if (list) list.push(fragIdx);
+      else ownerTargets.set(targetPos, [fragIdx]);
     }
-    merged.set(key, { ...pair });
+    const emittedOwners: StepCAiPair[] = [];
+    for (let pos = 0; pos < ownerPairs.length; pos += 1) {
+      const assigned = (ownerTargets.get(pos) ?? []).map((idx) => unique[idx]);
+      const mutuallyCompatible = assigned.every((a, i) => assigned.every((b, j) => i >= j || canMergeStepCPair(a, b)));
+      if (assigned.length > 0 && mutuallyCompatible) {
+        emittedOwners.push(assigned.reduce((acc, item) => mergeCompatibleStepCPair(acc, item), ownerPairs[pos]));
+      } else {
+        emittedOwners.push(ownerPairs[pos]);
+        unattached.push(...assigned);
+      }
+    }
+    incoming.push(...emittedOwners, ...unattached);
   }
-  return Array.from(merged.values());
+  if (previousPairs.length === 0) return incoming;
+  const merged: StepCAiPair[] = previousPairs.map((pair) => ({ ...pair }));
+  const matches = matchDrugPairs(incoming, previousPairs, normalizePairPart, { scope });
+  incoming.forEach((pair, incIdx) => {
+    const prevIdx = matches.get(incIdx);
+    if (prevIdx === undefined) {
+      merged.push({ ...pair });
+      return;
+    }
+    const existing = merged[prevIdx];
+    const drug = scope.classify(existing.drug, pair.drug) === 'exact'
+      ? pair.drug
+      : compareDrugStrengths(existing.drug, pair.drug) === 'only_b'
+        ? pair.drug
+        : preferMoreSpecificDrug(existing.drug, pair.drug);
+    const keepValue = (next?: string, prev?: string) => (next && next.trim() && next.trim() !== '미평가' ? next : prev);
+    merged[prevIdx] = {
+      ...existing,
+      ...pair,
+      term: existing.term,
+      drug,
+      ...(keepValue(pair.who, existing.who) !== undefined ? { who: keepValue(pair.who, existing.who) } : {}),
+      ...(keepValue(pair.kor, existing.kor) !== undefined ? { kor: keepValue(pair.kor, existing.kor) } : {}),
+      ...(keepValue(pair.naranjo, existing.naranjo) !== undefined ? { naranjo: keepValue(pair.naranjo, existing.naranjo) } : {}),
+      ...(keepValue(pair.ctcae, existing.ctcae) !== undefined ? { ctcae: keepValue(pair.ctcae, existing.ctcae) } : {}),
+      ...(pair.korItems?.length ? { korItems: pair.korItems } : existing.korItems?.length ? { korItems: existing.korItems } : {}),
+      ...(pair.naranjoItems?.length ? { naranjoItems: pair.naranjoItems } : existing.naranjoItems?.length ? { naranjoItems: existing.naranjoItems } : {}),
+    };
+  });
+  return merged;
 }
 
 /** Step C 응답에서 검토의견·상세내용·AI WHO/CTCAE 등급·쌍별 체크리스트를 파싱한다. 생략 시 이전 값을 유지한다. */

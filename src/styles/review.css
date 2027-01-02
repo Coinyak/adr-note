@@ -499,11 +499,12 @@
 .composer-context-summary p { margin: 4px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 채팅 입력창: 1줄 맥락 요약 */
 .composer-context-summary { display: block; padding: 4px 10px 6px; border-bottom: 0; }
-.composer-context-summary > span.composer-context-line {
-  display: block; max-width: 100%; padding: 0; border: 0; border-radius: 0;
-  background: transparent; cursor: default;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.chat-plan-line { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.chat-plan-line button {
+  color: var(--accent); font: inherit; font-weight: 600; border: 1px solid var(--border);
+  padding: 3px 7px; border-radius: 5px; background: var(--surface); cursor: pointer;
 }
+.chat-plan-line button:hover { background: var(--surface-sub); }
 .composer-context-summary details { margin-top: 3px; }
 
 /* QUIET ASSUMPTION / EXCEPTION CHIPS */

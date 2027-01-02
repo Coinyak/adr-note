@@ -4,6 +4,7 @@ import {
   formatCtcaeSummary,
 } from '../constants/ctcaeGuideline';
 import { formatKorSummary, formatNaranjoSummary, isAutoEmrLabelAdvice } from '../domain/causalityRules';
+import { isLegacySummaryNoteOnlyOverlay, resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import {
   buildDynamicConditions,
   deriveClinicalFacts,
@@ -14,18 +15,26 @@ import {
   reconcileAdrSeverity,
 } from '../domain/evalChecklist';
 import { evaluateCausalitySafe, type CausalityEvaluationResult } from '../services/tauri/clinical';
-import { keptWho } from './whoChoice';
+import {
+  hasLockedItems,
+  lockedItemsOf,
+  pairSetKey,
+  stripChecklistLocks,
+} from './checklistOwnership';
+import { keptAiReview, keptWho } from './whoChoice';
 import { resolveConditionsForDisplay } from '../domain/conditionDisplay';
 import type {
   AdrCase,
   CausalityChecklistItem,
+  EvalSummary,
   ExistingLockedItems,
   PairEval,
   PolicyMode,
   ReportConfig,
 } from '../types/adr';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
-import { representativePair } from '../domain/gradeStatus';
+import { isOffTablePair, representativePair, representativeWho, uniqueRepresentativePair } from '../domain/gradeStatus';
+import { buildScaleOmittedFallback } from '../domain/causalityScoring';
 import { buildPairEvalsForCase } from './pairEvaluation';
 import { resolveRemoteCausalityScale } from './pairScale';
 import { deriveCaseFactsWithSources } from './scopedFactAuthority';
@@ -130,10 +139,11 @@ export function resolveCtcaeSummary(params: {
 export function selectRepresentativeCausalitySummary(params: {
   computed: ComputedCaseCausality;
   existingLocked: ExistingLockedItems;
+  previousSummary?: Pick<EvalSummary, 'korItems' | 'naranjoItems' | 'aiReview'>;
   nextPairEvals: PairEval[];
   ctcaeSummary: ResolvedCtcaeSummary;
 }): CasePanelCausalitySummary {
-  const { computed, existingLocked, nextPairEvals, ctcaeSummary } = params;
+  const { computed, existingLocked, previousSummary = {}, nextPairEvals, ctcaeSummary } = params;
   // 상단 판정 카드는 가장 높은 쌍의 값을 보여 준다. AI 쌍은 본문 전언 기반 평가불가로 덮지 않는다.
   const computedWhoKey = extractWhoKey(computed.who);
   const rawRepresentative = computedWhoKey !== null ? representativePair(nextPairEvals) : null;
@@ -146,34 +156,71 @@ export function selectRepresentativeCausalitySummary(params: {
       ? rawRepresentative
       : null;
 
+  // AI 리뷰가 반영된 사례에서는 AI나 평가자가 매기지 않은 값을 계산값으로 채우지 않는다.
+  const { aiReview } = previousSummary;
   if (!representative) {
+    if (!aiReview) return { ...computed, ...ctcaeSummary };
+    const kor = buildScaleOmittedFallback('kor', existingLocked.korItems);
+    const naranjo = buildScaleOmittedFallback('naranjo', existingLocked.naranjoItems);
     return {
-      ...computed,
       ...ctcaeSummary,
+      emrBox: computed.emrBox,
+      who: representativeWho(nextPairEvals, aiReview),
+      kor: kor.summary,
+      naranjo: naranjo.summary,
+      korItems: kor.items,
+      naranjoItems: naranjo.items,
     };
   }
 
-  // 사례 요약에서 잠근 문항은 그 문항만 대표 쌍 문항에 덮는다. 나머지는 쌍의 값을 유지한다.
+  // 사례 잠금과 쌍 잠금은 출처를 추정해 합치지 않고 각자 소유 위치에 보존한다.
+  const uniqueRep = uniqueRepresentativePair(nextPairEvals);
+  const hasAiPairs = nextPairEvals.some((pair) => pair.source === 'ai');
   const scale = (kind: 'kor' | 'naranjo') => {
-    const own = kind === 'kor' ? representative.korItems : representative.naranjoItems;
-    const locked = (kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems)?.filter((item) => item.locked);
-    if (locked?.length) {
-      const base = own?.length ? own : (representative.source !== 'ai' ? (computed[kind === 'kor' ? 'korItems' : 'naranjoItems'] ?? locked) : locked);
-      const items = mergeLockedChecklistItems(base, locked);
-      return { summary: kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items), items };
+    const itemsKey = kind === 'kor' ? 'korItems' : 'naranjoItems';
+    const format = kind === 'kor' ? formatKorSummary : formatNaranjoSummary;
+    const caseItems = previousSummary[itemsKey];
+    const caseLocks = lockedItemsOf(existingLocked[itemsKey]);
+
+    if (caseLocks.length > 0) {
+      const keepPreviousCase = Boolean(caseItems?.length)
+        && (hasAiPairs || Boolean(caseItems?.some((item) => item.unanswered)));
+      // AI 리뷰 사례의 잠기지 않은 문항은 대표 쌍에 AI가 적은 것만 쓴다. 예전 계산 문항은 잇지 않는다.
+      const aiItems = representative[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems']?.length
+        ? stripChecklistLocks(representative[itemsKey]) : undefined;
+      const items = aiReview ? mergeLockedChecklistItems(aiItems ?? [], caseLocks, kind)
+        : keepPreviousCase ? caseItems : (computed[itemsKey] ?? caseItems);
+      const showCase = !uniqueRep || isOffTablePair(uniqueRep) || !hasLockedItems(uniqueRep[itemsKey]);
+      const summary = showCase
+        ? resolveEffectiveScaleSummary(format(items ?? []), items, kind)
+        : resolveEffectiveScaleSummary(uniqueRep[kind], uniqueRep[itemsKey], kind, uniqueRep[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems']);
+      return { summary, items };
     }
-    // AI 요약만 있는 쌍 아래에는 규칙 문항을 만들어 붙이지 않는다.
-    const computedItems = kind === 'kor' ? computed.korItems : computed.naranjoItems;
-    return {
-      summary: representative[kind],
-      items: own?.length ? own : representative.source !== 'ai' ? computedItems : undefined,
-    };
+
+    const displaySource = uniqueRep && !isOffTablePair(uniqueRep) ? uniqueRep : representative;
+    const rawItems = displaySource[itemsKey]?.length
+      ? displaySource[itemsKey]
+      : (!aiReview && displaySource.source !== 'ai' ? computed[itemsKey] : undefined);
+    const summary = resolveEffectiveScaleSummary(
+      displaySource[kind],
+      displaySource[itemsKey],
+      kind,
+      displaySource[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems'],
+    );
+    const isLegacyOverlay = isLegacySummaryNoteOnlyOverlay(
+      summary,
+      rawItems,
+      kind,
+      displaySource[kind === 'kor' ? 'aiKorItems' : 'aiNaranjoItems'],
+    );
+    const items = isLegacyOverlay ? undefined : stripChecklistLocks(rawItems);
+    return { summary, items };
   };
   const kor = scale('kor');
   const naranjo = scale('naranjo');
 
   return {
-    who: representative.who,
+    who: aiReview ? representativeWho(nextPairEvals, aiReview) : representative.who,
     kor: kor.summary,
     naranjo: naranjo.summary,
     ...ctcaeSummary,
@@ -193,6 +240,8 @@ export interface ApplyCaseCausalityOptions {
   recomputePairs?: boolean;
   /** newAiReview: AI가 새로 검토한 결과일 때만 WHO 기준표의 표시를 비운다. */
   newAiReview?: boolean;
+  /** preserveCtcaeSae: 타 척도 편집·복원 재계산에서는 CTCAE/SAE 값과 수동 근거 메모를 그대로 둔다. */
+  preserveCtcaeSae?: boolean;
   /** 유효 평가쌍 없이 새 AI가 명시적으로 반환한 사례 단위 WHO 등급(저장 형식 무변경). */
   aiCaseWho?: string;
   onProgress?: (message: string) => void;
@@ -211,8 +260,14 @@ export async function applyCaseCausalityFromFacts(
 ): Promise<AdrCase> {
   // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
   // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
-  const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
+  const reconciled: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
   const validAiCaseWho = opts?.newAiReview ? validAiWhoGrade(opts.aiCaseWho) : undefined;
+  // 새 AI 리뷰면 새로 쓰고, AI 값을 비우고 규칙으로 다시 평가하면 지운다. 그 밖의 재계산은 약·이상반응 구성이 같을 때 유지한다.
+  const aiReviewFor = (pairs: readonly PairEval[]): EvalSummary['aiReview'] => {
+    if (opts?.newAiReview) return validAiCaseWho ? { who: validAiCaseWho, whoFor: pairSetKey(pairs) } : {};
+    return opts?.recomputePairs ? undefined : keptAiReview(reconciled.evalSummary.aiReview, pairs);
+  };
+  const merged: AdrCase = { ...reconciled, evalSummary: { ...reconciled.evalSummary, aiReview: aiReviewFor([]) } };
   const caseFactsBundle = deriveCaseFactsWithSources(merged);
   const facts = caseFactsBundle?.facts ?? null;
   if (!facts || !caseFactsBundle) {
@@ -220,7 +275,7 @@ export async function applyCaseCausalityFromFacts(
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
-        who: validAiCaseWho || '미평가',
+        who: merged.evalSummary.aiReview?.who || '미평가',
         kor: '미평가',
         naranjo: '미평가',
         pairEvals: [],
@@ -229,16 +284,19 @@ export async function applyCaseCausalityFromFacts(
   }
   if (opts?.onProgress) {
     const describe = (value: boolean | null) => (value === null ? '미상' : value ? '있음' : '없음');
+    const dechLabel = facts.discontinuationImproved !== true && facts.doseDependent === true
+      ? '감량 후 호전'
+      : '감량·중단 후 호전';
     const checks = [
       `시간관계 ${describe(facts.temporalOk)}`,
-      `중단 후 호전 ${describe(facts.dechallengeImproved)}`,
+      `${dechLabel} ${describe(facts.dechallengeImproved)}`,
       `대체 원인 ${describe(facts.nonDrugExplain)}`,
     ];
     opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
   }
   const existingLocked: ExistingLockedItems = {
-    korItems: merged.evalSummary.korItems,
-    naranjoItems: merged.evalSummary.naranjoItems,
+    korItems: lockedItemsOf(merged.evalSummary.korItems),
+    naranjoItems: lockedItemsOf(merged.evalSummary.naranjoItems),
   };
   const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
   const remoteKor = remoteEval
@@ -273,7 +331,7 @@ export async function applyCaseCausalityFromFacts(
         korItems: remoteKor!.items,
         naranjoItems: remoteNar!.items,
       }
-    : evaluateFactsLocalFallback(facts, targetPolicy, merged);
+    : evaluateFactsLocalFallback(facts, targetPolicy, merged, existingLocked);
   const nextPairEvals = await buildPairEvalsForCase(
     merged,
     targetPolicy,
@@ -295,17 +353,42 @@ export async function applyCaseCausalityFromFacts(
           naranjoItems: pair.naranjoItems?.filter((item) => item.locked),
         }))
       : merged.evalSummary.pairEvals,
+    { preserveUnmatchedLocked: Boolean(opts?.newAiReview) },
   );
-  const ctcaeSummary = resolveCtcaeSummary({
-    merged,
-    facts,
-    remoteEval,
-    computed,
-    nextPairEvals,
-  });
+  const aiReview = aiReviewFor(nextPairEvals);
+  const ctcaeSummary: ResolvedCtcaeSummary = opts?.preserveCtcaeSae
+    ? {
+        ctcae: merged.evalSummary.ctcae,
+        ctcaeReason: merged.evalSummary.ctcaeReason,
+        ctcaeSource: merged.evalSummary.ctcaeSource,
+      }
+    : resolveCtcaeSummary({
+        merged,
+        facts,
+        remoteEval,
+        computed,
+        nextPairEvals,
+      });
+  const severityInputChanged = merged.adrRows !== targetCase.adrRows
+    || Boolean(extraPatch && ('adrRows' in extraPatch || 'detail' in extraPatch));
+  const prevGrade = extractCtcaeGradeNumber(merged.evalSummary.ctcae);
+  const nextGrade = extractCtcaeGradeNumber(ctcaeSummary.ctcae);
+  const hasSeriousSummary = (value: string | undefined) => (value ?? '').includes('중대성(SAE)');
+  const prevSerious = hasSeriousSummary(merged.evalSummary.ctcae);
+  const nextSerious = hasSeriousSummary(ctcaeSummary.ctcae);
+  const autoReasonChanged = merged.evalSummary.ctcaeSource === 'auto'
+    && (merged.evalSummary.ctcaeReason ?? '') !== (ctcaeSummary.ctcaeReason ?? '');
+  const shouldResetSeverityChecklists = !opts?.preserveCtcaeSae && Boolean(
+    opts?.newAiReview
+    || severityInputChanged
+    || prevGrade !== nextGrade
+    || prevSerious !== nextSerious
+    || autoReasonChanged,
+  );
   const panelSummary = selectRepresentativeCausalitySummary({
     computed,
     existingLocked,
+    previousSummary: { ...merged.evalSummary, aiReview },
     nextPairEvals,
     ctcaeSummary,
   });
@@ -322,14 +405,15 @@ export async function applyCaseCausalityFromFacts(
       ...merged,
       evalSummary: {
         ...merged.evalSummary,
+        aiReview,
         ...panelSummary,
         ...lockedCaseWho,
         who,
         conditions: nextConditions,
         pairEvals: nextPairEvals,
         ...(opts?.newAiReview ? { whoChecks: undefined } : {}),
-        ctcaeGrades: undefined,
-        saeItems: undefined,
+        ctcaeGrades: shouldResetSeverityChecklists ? undefined : merged.evalSummary.ctcaeGrades,
+        saeItems: shouldResetSeverityChecklists ? undefined : merged.evalSummary.saeItems,
       },
     },
     reportConfig,

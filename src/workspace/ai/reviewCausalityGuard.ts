@@ -5,7 +5,8 @@ import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion
 import type { GradeRecheckEvent } from './gradeRecheck';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { validAiWhoGrade } from '../caseCausality';
-import { drugNameMatches, pairKey } from '../pairEvaluation';
+import { matchDrugPairs } from '../../utils/drugNameMatch';
+import { normalizePairPart, pairKey } from '../pairEvaluation';
 
 type PairEval = NonNullable<AdrCase['evalSummary']['pairEvals']>[number];
 
@@ -14,7 +15,7 @@ export const MISSING_AI_OPINION_NOTICE =
 export const KEPT_EXISTING_OPINION_NOTICE =
   '새 AI 응답에 검토의견이 빠져 기존 의견을 유지했습니다. 다시 리뷰하거나 직접 수정해 주세요.';
 export const CASE_LEVEL_AI_WHO_NOTICE =
-  '사례 단위 판정이며 약물·이상반응별 AI 등급이 없어 쌍별 규칙 판정과 다를 수 있습니다.';
+  '사례 단위 판정이며 약물·이상반응별 AI 등급은 없습니다.';
 
 /**
  * 성공한 새 AI 응답이 검토의견을 누락하면 기존 의견(수동·자동 모두)을 유지하고 안내만 남기며,
@@ -85,7 +86,7 @@ function isCoveredByRecheckEvent(
   if (conflict.field !== 'who' || !recheckEvents?.length) return false;
   const targetKey = conflict.pairKey === 'case' ? null : pairKey(conflict.term, conflict.drug);
   return recheckEvents.some((event) => {
-    if (event.kind !== 'opinion_fix_incomplete' && event.kind !== 'user_opinion_preserved') return false;
+    if (event.kind !== 'opinion_fix_incomplete') return false;
     if (targetKey === null) return event.changed.length > 0;
     return event.changed.some((item) => pairKey(item.term, item.drug) === targetKey);
   });
@@ -100,20 +101,17 @@ export function applyReviewCausalityGuardrails(
 ): ReviewCausalityGuardResult {
       severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       const pairEvals = working.evalSummary.pairEvals || [];
-      for (const pair of pairEvals) {
-        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
-        const candidates = aiPairsBeforeRules.filter(
-          (item) =>
-            item.term === pair.term &&
-            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
-        );
-        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
+      const matchedAi = matchDrugPairs(pairEvals, aiPairsBeforeRules, normalizePairPart);
+      pairEvals.forEach((pair, index) => {
+        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 충돌 없이 전체 집합에서 유일할 때만 같은 쌍으로 본다.
+        const aiIdx = matchedAi.get(index);
+        const aiPair = aiIdx !== undefined ? aiPairsBeforeRules[aiIdx] : undefined;
         if (aiPair?.who && validAiWhoGrade(aiPair.who) && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
           guardrailWarnings.add(
             `${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`,
           );
         }
-      }
+      });
       const validCaseWho = validAiWhoGrade(opts?.aiCaseWho);
       if (validCaseWho) {
         const hasRealAiPairWho = pairEvals.some((pair) => Boolean(validAiWhoGrade(pair.aiWho)));

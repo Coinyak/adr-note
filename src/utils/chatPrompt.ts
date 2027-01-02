@@ -1,3 +1,4 @@
+import { requestsDocumentAction } from '../domain/chatRequest';
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from '../domain/chatActions';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
@@ -60,16 +61,6 @@ export type ChatIntent = 'casual' | 'question' | 'report';
 const CASUAL_RE =
   /^(안녕|하이|헬로|hi|hello|hey|ㅎㅇ|ㅎㅎ|ㅋㅋ|고마워|고맙|감사|ㄱㅅ|수고|굿|좋아|좋네|오케이|ok|okay|ㅇㅋ|넵|네|응|테스트|test|뭐해|누구야|너 누구|반가워)/i;
 
-const REPORT_ACTION_RE =
-  /(보고서|상세내용|검토의견|초안|첨삭|리뷰|검토해|교정|다듬|고쳐|수정|반영|작성|정리|요약|평가해|판정|인과성\s*평가|이\s*(사례|케이스|환자|보고서)|EMR|경과기록)/i;
-
-/**
- * 문서를 실제로 만들거나 고치라는 요청. `정리·요약·설명`처럼 채팅 답변으로도
- * 끝날 수 있는 표현과 구분해, 단순 질문이 A4 작성이나 전체 리뷰로 새지 않게 한다.
- */
-const DOCUMENT_WRITE_ACTION_RE =
-  /(?:(?:본문|보고서|문서|상세내용|검토의견)(?:에|으로)(?:(?!적힌|쓰인|작성된|기록된|있는|담긴|나온)[^.\n]){0,20}(?:요약|정리|써|쓰|작성|반영|넣|적용|수정|다듬|고쳐|채워|만들|추가)|(?:본문|보고서|상세내용|검토의견|문서|(?:^|[^가-힣])표)(?:에서|으로|에|의|를|을|로)?(?![가-힣])[^.\n]{0,24}(?:반영|작성|써|쓰|넣|적용|수정|고쳐|다듬|채워|만들|추가)|(?:초안|보고서)[^.\n]{0,12}(?:작성|만들|써|쓰)|(?:(?:반영|적용|수정|작성)(?:해|하)|고쳐|채워|다듬어|만들어)\s*(?:줘|주세요|주십시오)|(?:첨삭|리뷰|검토|평가|판정)(?:를|을)?\s*(?:해|진행|실행|시작|돌려))/;
-
 /** 채팅 답변을 기대하는 질문·요약 요청. 긴 임상 붙여넣기는 별도 경로를 유지한다. */
 const CHAT_QUESTION_RE =
   /(?:\?|？)\s*$|(?:뭐야|뭔가요|무엇|뭐지|알려|보여\s*줘|보여줄래|설명|어떻게|왜|언제|어때|어떤|인가요|나요|는지|까요|줄래|줄\s*수\s*있|요약|정리해|확인해|체크|짚어)/;
@@ -91,13 +82,12 @@ export function classifyChatIntent(
   if (attachments.length > 0) return 'report';
   if (!t) return 'casual';
   // 문서를 고치라는 명시적 요청은 질문 표현보다 우선한다.
-  if (DOCUMENT_WRITE_ACTION_RE.test(t)) return 'report';
+  if (requestsDocumentAction(t)) return 'report';
   if (isMeddraLookupRequest(t) || hasExplicitEdgeQuestion(t)) return 'question';
   // "지금까지 대화 내용 요약해줘"처럼 채팅 답변을 기대하는 요청은 문서 작업으로 보내지 않는다.
   if (!looksLikeLongClinicalPaste(t) && CHAT_QUESTION_RE.test(t)) return 'question';
   if (looksLikeLongClinicalPaste(t)) return 'report';
-  if (t.length > 160) return 'report';
-  if (REPORT_ACTION_RE.test(t)) return 'report';
+  if (t.length > 160) return 'question';
   if (CLINICAL_TOPIC_RE.test(t)) return 'question';
   if (t.length <= 20 && CASUAL_RE.test(t)) return 'casual';
   // "그거 두 번째로 해줘"처럼 30자 이하 후속 지시를 인사말로 오인해
@@ -253,9 +243,12 @@ export function buildReportSystemPrompt(params: {
   // 각 규칙·평가 기준·슬롯 값은 RuleCompiler 출력에 한 번만 담긴다.
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
   const refsBlock = buildUserRefsPromptBlock(userRefs);
-  const examples = pathBCases
-    .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
-    .join('\n');
+  // 리뷰에서는 과거 사례(pathBCases)의 원문·상세내용·평가·등급·수치가 신규 환자 판단에 섞이지 않도록 제외한다.
+  const examples = scope === 'review'
+    ? ''
+    : pathBCases
+        .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
+        .join('\n');
   const meddraReviewSources = scope === 'review' && !readOnly
     ? buildMeddraSourceSegments(buildMeddraReviewSourceInputs(curCase))
     : [];
@@ -370,11 +363,14 @@ export function buildReportSystemPrompt(params: {
   });
   const evalSettings = resolveEvaluationPromptSettings(reportConfig);
   const hasDetailText = Boolean(curCase.detail.trim());
+  const distilledDetailNote = scope === 'review' && !readOnly && curCase.detailDistilledOnce && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()
+    ? '- 아래 상세내용은 이전 정리본 또는 사용자가 수정한 본문입니다. 이전 요약·결론을 별도 독립 근거로 중복 계산하지 말고 EMR 원문과 대조하되, 사용자가 추가·정정한 사실은 보존하세요.'
+    : '';
   const reportStateBlock = isEmpty
     ? '[현재 보고서 상태]\n상세내용이 아직 비어 있습니다.'
     : !hasDetailText
       ? '[현재 보고서 상태]\n상세내용 본문은 아직 비어 있으며 표 또는 EMR 원문만 기록되어 있습니다.'
-      : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
+      : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.${distilledDetailNote ? `\n${distilledDetailNote}` : ''}`;
   const meddraReviewRules = scope === 'review' && !readOnly
     ? [
         '- adr-update JSON에 "meddraTerms" 배열을 추가해 MedDRA 표준 용어 후보를 담아라. 각 항목은 {"spanId":"S0001","quote":"근거 구절","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"llt":["영문 LLT명"],"targetDrug":"","note":""} 형식이다.',

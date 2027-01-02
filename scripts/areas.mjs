@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 export const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['aiTableValuesKept', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'chatRuleConfirm', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict']);
+const tsxTests = new Set(['aiTableValuesKept', 'ungradedPair', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'chatRuleConfirm', 'chatWriteScope', 'whoChoice', 'ruleDelivery', 'ruleSoundness', 'sameListRuleConflict', 'sameListRuleOrder', 'opinionStyleRuleFile', 'settingsReload', 'referencePersistence', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'customApiSection', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersTab', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'meddraReviewCollapse', 'userRuleGovernance', 'userRuleSettingsIsolation', 'askOnRuleConflict', 'pairRepresentativeLockIsolation', 'evalChecklistEditResetIsolation', 'evalOwnershipAndSeverityIsolation', 'evalSeverityAndResetIsolation', 'evalOwnershipIntegrityMatrix', 'evalEditPreservation']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -22,6 +22,22 @@ export function testPathFor(name) {
 
 /** 영역마다 지켜야 할 workspace.md의 행과 먼저 실행할 테스트. 첫 행이 그 영역의 중심이다. */
 export const areas = Object.fromEntries(Object.entries({
+  algorithm: [[
+    '요청 범위와 작성 규칙',
+    '원문과 전송 경계',
+    '단문과 장문 분기',
+    '사건 시각과 인용',
+    '약물 함량과 쌍 연결',
+    '정규화와 기록 동일성',
+    '척도 문항과 WHO 등급',
+    '의견과 확인 답변',
+    '표시와 저장 및 복사',
+  ], [
+    'chatPrompt', 'phiGateIntegration', 'neutralGuidelineLongEmr', 'issue240ConditionsAndLongEmr',
+    'gradeRecheckPaths', 'gradeRecheckSignals', 'reviewCaseWhoPipeline', 'pairEval',
+    'checklistOfficialScores', 'workspace.persistence', 'kaersTab', 'pairRecordPreservation', 'normalizationMap',
+    'clarification', 'opinionWhoAttribution',
+  ]],
   writing: [[
     '쓰기 원문과 첨삭본',
     'A4 쓰기 설정과 AI 작성',
@@ -51,6 +67,8 @@ export const areas = Object.fromEntries(Object.entries({
   review: [[
     '평가 방식과 근거',
     'WHO-UMC 기준표',
+    '의견의 약물 귀속',
+    '평가 문항 잠금',
     '중립 거버넌스 · 비파괴 초장문 EMR',
     '리뷰 진행 · 재시도',
     '리뷰 실행 순서와 문헌 전달',
@@ -72,7 +90,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
     'MedDRA 코드 표기와 공용 확정 규칙',
     '표의 한글 LLT명과 코드',
-  ], ['workspace.review', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'labelQuote', 'labelQuotePick', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes', 'gradeRecheck', 'gradeRecheckSignals', 'gradeRecheckPaths']],
+  ], ['workspace.review', 'ungradedPair', 'noHarm', 'noHarmMetrics', 'reversedOnset', 'whoChoice', 'kaersTab', 'evalChecklist', 'pairEval', 'pairAttributionIntegrity', 'pairMatchingAndEdits', 'pairOwnershipIntegrity', 'pairRecordPreservation', 'compoundDrugIdentity', 'opinionWhoAttribution', 'whoRecheckAttribution', 'checklistLocksBridge', 'pairRepresentativeLockIsolation', 'evalChecklistEditResetIsolation', 'evalOwnershipAndSeverityIsolation', 'evalSeverityAndResetIsolation', 'incompleteScaleDisplay', 'evalOwnershipIntegrityMatrix', 'evalEditPreservation', 'checklistOfficialScores', 'caseCausality', 'workflowBoundaries', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewCollapse', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression', 'labelQuote', 'labelQuotePick', 'labelQuoteReviewFlow', 'labelQuoteView', 'paperAndLiverTox', 'lltTableNames', 'numericGuardAutoApply', 'numericGuardBoundaryFixes', 'numericGuardTableValues', 'numericTableRows', 'numericDosing', 'numericLabTableDates', 'numericLabTableEdgeCases', 'opinionTimeline', 'realAnswerReplay', 'evidencePreservation', 'aiResultPreserved', 'aiTableValuesKept', 'stepCOpinionRecovery', 'drugIdentityAndDoseAttribution', 'reviewGuardrailsPrecision', 'pr219ReviewFixes', 'pr219AdditionalReview', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes', 'gradeRecheck', 'gradeRecheckSignals', 'gradeRecheckPaths', 'clarification']],
   chat: [[
     '채팅 입력',
     '채팅 선택 카드와 메시지 편집',
@@ -90,7 +108,7 @@ export const areas = Object.fromEntries(Object.entries({
     'MedDRA 후속 질문과 코드 조회',
     'MedDRA LLT 표 · 복사 · 문맥 해석 · 리뷰 표준 용어',
     'MedDRA 확정 기준 · 자동 매핑 · 근거 재검증',
-  ], ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatRuleEntry', 'chatRuleAnswer', 'chatRuleConfirm', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
+  ], ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatRequestPlan', 'chatWriteScope', 'chatRuleEntry', 'chatRuleAnswer', 'chatRuleConfirm', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
   privacy: [[
     '오프라인 PHI 비식별화 · 전송 전 확인',
     '등록번호와 이름의 마스킹 범위',
@@ -127,6 +145,7 @@ export const areas = Object.fromEntries(Object.entries({
   clinical: [[
     '평가 방식과 근거',
     'WHO-UMC 기준표',
+    '의견의 약물 귀속',
     '평가 문항 잠금',
     '중단 후 호전 계산',
     '인과성 동기화와 평가 불가 처리',
@@ -143,7 +162,7 @@ export const areas = Object.fromEntries(Object.entries({
     '보고서 분리 · 증상 묶기 제안',
     'KAERS / ICH E2B(R3) 보고 완성도 감사',
     'MedDRA 코드 표기와 공용 확정 규칙',
-  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
+  ], ['clinicalGolden', 'stopDate', 'evalChecklist', 'pairEval', 'pairAttributionIntegrity', 'pairMatchingAndEdits', 'pairOwnershipIntegrity', 'pairRecordPreservation', 'compoundDrugIdentity', 'opinionWhoAttribution', 'checklistLocksBridge', 'pairRepresentativeLockIsolation', 'evalChecklistEditResetIsolation', 'evalOwnershipAndSeverityIsolation', 'evalSeverityAndResetIsolation', 'incompleteScaleDisplay', 'evalOwnershipIntegrityMatrix', 'evalEditPreservation', 'caseCausality', 'ruleEngine', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra', 'aiFactAuthority', 'aiPolicyAcceptance', 'aiPolicyFollowupFixes']],
   timeline: [[
     '타임라인과 문헌',
     '동시 투여 묶음과 문헌 매칭',

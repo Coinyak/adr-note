@@ -198,20 +198,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     onCancel?.();
   };
 
-  const submit = () => {
+  const submit = (includeReport = false): boolean => {
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
-    if (activity && !editingMessageId && !(attachments.length === 0 && parseInProgressScopeNarrow(raw))) return;
-    if (!raw && attachments.length === 0) return;
+    if (activity && !editingMessageId && !(attachments.length === 0 && parseInProgressScopeNarrow(raw))) return false;
+    if (!raw && attachments.length === 0) return false;
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
     const texts = attachments.map((a) => a.textContent).filter((x): x is string => Boolean(x));
     onSend(raw, labels, images, texts, {
+      ...(includeReport ? { includeReport } : {}),
       ...(editingMessageId ? { editedMessageId: editingMessageId } : {}),
       ...(structuredContextRef?.current ? { structuredContext: structuredContextRef.current } : {}),
     });
     if (composerRef.current) composerRef.current.innerHTML = '';
     setAttachments([]);
     setEditingMessageId(null);
+    return true;
   };
 
   const pastThreads = threads.filter((t) => t.messages.length > 0);

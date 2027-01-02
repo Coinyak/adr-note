@@ -1,7 +1,7 @@
 {
   "name": "adr-note",
   "private": true,
-  "version": "0.1.45",
+  "version": "0.1.46",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,8 @@
     "test:coverage": "vitest run --coverage",
     "tauri": "tauri",
     "verify": "node scripts/verify.mjs",
+    "inspect:prompts": "node scripts/inspect-prompts.mjs",
+    "normalization": "node scripts/normalization-map.mjs",
     "test:browser": "playwright test",
     "metrics": "node scripts/pr-metrics.mjs"
   },

@@ -1,4 +1,5 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { applyProtectedDetail } from '../utils/detailDistill';
 import { saeKind, seriousText } from '../utils/kaersValues';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
@@ -750,15 +751,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   let next: AdrCase = { ...prev };
   if (isNumericTableHoldAck(proposal)) return acknowledgeNumericHoldProposal(prev, proposal);
   if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
-    const nextDetail = proposal.payload.revisedDetail;
-    next.originalDetail = prev.originalDetail ?? prev.detail;
-    next.detail = nextDetail;
-    next.customDetailEdited = true;
-    next.isBlank = false;
-    next.fixes = prev.fixes.filter((fx) => {
-      if (fx.applied || fx.dictAdded) return true;
-      return Boolean(fx.orig && nextDetail.includes(fx.orig));
-    });
+    next = applyProtectedDetail(next, prev, proposal.payload.revisedDetail);
   } else if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
     next.isBlank = false;
@@ -852,7 +845,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
       const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
       const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
-      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
+      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, aiReview: next.evalSummary.aiReview && {}, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
     } else {
       // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
       next.pendingProposals = (next.pendingProposals || []).map((p) =>
