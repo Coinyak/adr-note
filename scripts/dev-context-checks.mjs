@@ -51,7 +51,7 @@ test('looking up a field also shows its official definition, even when no wiki r
   assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
   for (const row of rows) assert.equal(row.cells.length, 3, row.id);
   for (const field of ['suspectRows', 'concomRows', 'startDate', 'endDate', 'indication', 'action', 'rechallenge',
-    'term', 'outcome', 'sae', 'who', 'korItems', 'naranjoItems']) {
+    'term', 'outcome', 'sae', 'who', 'korItems', 'naranjoItems', 'reportSplit', 'interval']) {
     assert.ok(rows.some(row => row.title.includes(field)), field);
   }
   assert.match(verify('review', '병용약'), /영역 기본 검사[^]*# 공식 기준[^]*\nD3 병용약/);
