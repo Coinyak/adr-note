@@ -26,7 +26,7 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
   return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day;
 }
 
-function expandTwoDigitYear(yy: number): number {
+export function expandTwoDigitYear(yy: number): number {
   return yy <= 49 ? 2000 + yy : 1900 + yy;
 }
 
@@ -86,7 +86,7 @@ export interface SourceDates {
   monthDays: Set<string>;
 }
 
-const dayNumber = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
+export const dayNumber = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
 
 function offsetsIn(text: string): Set<number> {
   const dates = dateMarkersIn(text);

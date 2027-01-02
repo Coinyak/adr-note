@@ -711,7 +711,7 @@ test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자�
     dateSort: '2026-12-01',
     detail: '합성약A를 25년간 복용 중. 5/10 발진 발생.',
   };
-  const durationRows = buildStructuredProposals(durationParsed.data, durationReport)
+  const durationRows = buildStructuredProposals(durationParsed.data, durationReport, [], { todayIso: '2026-12-01' })
     .find((p) => p.kind === 'adr')?.payload.adrRows as Array<{ startDate: string }>;
   expect(durationRows[0].startDate).toBe('2026-05-10');
 
