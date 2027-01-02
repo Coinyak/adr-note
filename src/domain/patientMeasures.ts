@@ -3,7 +3,8 @@ import type { ParsedPatientPatch } from '../utils/adrResponseParser';
 
 const FIELDS = [['체중', 'weight'], ['키', 'height']] as const;
 const TEXT_FIELDS = [['병동', 'ward'], ['보고일', 'reportDate'], ['보고자', 'reporter']] as const;
-const compact = (value = '') => value.replaceAll(' ', '').toLowerCase();
+/** 띄어쓰기와 끝의 `병동`만 다르면 같은 값이다. */
+const compact = (value = '') => { const text = value.replaceAll(' ', '').toLowerCase(); return text.endsWith('병동') ? text.slice(0, -2) : text; };
 
 const read = (value = '') => ({
   amount: value.match(/\d+(?:\.\d+)?/)?.[0],
@@ -26,8 +27,7 @@ export function keepMeasures(existing: readonly MetaField[], patch: ParsedPatien
     const value = existing.find((item) => item.k === label)?.v;
     const [mine, incoming] = [compact(value), compact(patch[field])];
     if (!mine || !incoming) continue;
-    // `72병동`과 `72`처럼 한쪽이 다른 쪽을 품으면 같은 값이므로 적은 그대로 둔다.
-    if (!mine.includes(incoming) && !incoming.includes(mine)) kept.push(`${label} ${value}(AI 값 ${patch[field]?.trim()})`);
+    if (mine !== incoming) kept.push(`${label} ${value}(AI 값 ${patch[field]?.trim()})`);
     delete rest[field];
   }
   return kept.length > 0

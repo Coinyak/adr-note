@@ -743,7 +743,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     next.title = proposal.payload.title;
     next.isBlank = false;
   } else if (proposal.kind === 'patient' && proposal.payload.patient) {
-    const p = proposal.payload.patient as ParsedPatientPatch;
+    const p = keepMeasures(prev.meta, proposal.payload.patient as ParsedPatientPatch).rest;
     next.showMeta = true;
     next.isBlank = false;
     next.meta = upsertMetaList(next.meta, p);
