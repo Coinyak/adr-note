@@ -34,7 +34,7 @@ export const KAERS_RECHALLENGE_OPTS = [
   '모름',
 ];
 
-/** AI에게 보여 주는 선택지. 표의 선택 목록·응답 변환과 같은 상수에서 만들어 서로 어긋나지 않게 한다. */
+/** AI에게 보여 주는 선택지. 표의 선택 목록·응답 변환과 같은 상수에서 만들어 서로 어긋나지 않게 한다. 공식 기준은 docs/development-wiki/guideline-map.md에 있다. */
 export const KAERS_CHOICES = {
   outcome: KAERS_OUTCOMES.join('|'),
   sae: KAERS_SAE_OPTS.join('|'),

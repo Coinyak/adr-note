@@ -17,6 +17,7 @@ function checkDocs() {
   const docs = [
     'README.md', 'README.en.md', 'CHANGELOG.md', 'CONTRIBUTING.md',
     'docs/development-wiki/index.md', 'docs/development-wiki/algorithm.md', 'docs/development-wiki/workspace.md',
+    'docs/development-wiki/guideline-map.md',
   ];
   const failures = [];
 

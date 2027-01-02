@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { areaContext, areas, evidenceTitles, validateArea, wikiPath } from './areas.mjs';
 import { contextBrief } from './context-brief.mjs';
+import { guidelineBrief } from './guideline-rows.mjs';
 import { reportToJobSummary } from './normalization-map.mjs';
 import { scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
@@ -69,13 +70,19 @@ try {
   const [scope, area, ...extra] = process.argv.slice(2);
   if ((extra.length && scope !== 'context') || !scope || (!['quick', 'context'].includes(scope) && area)) throw new Error(usage);
   if (scope === 'help') {
-    console.log(`${usage}\ncontext prints a short first screen (SHA, working tree, linked entries and tests).\ncontext --full prints the verbatim wiki rows and full test list; quick runs them.\nWith keywords, context ranks phrase/title/multi-keyword matches first and distinguishes related candidates.\nAreas: ${Object.keys(areas).join(', ')}`);
+    console.log(`${usage}\ncontext prints a short first screen (SHA, working tree, linked entries and tests).\ncontext --full prints the verbatim wiki rows and full test list; quick runs them.\nWith keywords, context also prints the matching official definitions from the guideline map.\nWith keywords, context ranks phrase/title/multi-keyword matches first and distinguishes related candidates.\nAreas: ${Object.keys(areas).join(', ')}`);
   } else if (scope === 'context') {
     const args = process.argv.slice(3);
     const [target, ...keywords] = args.filter(arg => arg !== '--full' && arg !== '--brief');
     if (!target) throw new Error(usage);
     const render = args.lastIndexOf('--full') > args.lastIndexOf('--brief') ? areaContext : contextBrief;
-    console.log(render(target, keywords));
+    const official = guidelineBrief(keywords);
+    let brief;
+    try { brief = render(target, keywords); } catch (error) {
+      if (!official || !areas[target]) throw error;
+      brief = error.message;
+    }
+    console.log([brief, official].filter(Boolean).join('\n\n'));
   } else if (scope === 'quick') {
     const selected = validateArea(area);
     console.log(`Area: ${area}\nEvidence: ${wikiPath} rows "${evidenceTitles(selected).join('", "')}"\nTests: ${selected.tests.join(', ')}`);
