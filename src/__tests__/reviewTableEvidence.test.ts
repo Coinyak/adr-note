@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
+import { keepMeasures } from '../domain/patientMeasures';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
-import { REVIEW_PATIENT_RULE } from '../utils/patientFields';
+import { EXTRACT_PATIENT_RULE, REVIEW_PATIENT_RULE } from '../utils/patientFields';
 import { buildStepAPrompt } from '../utils/promptStages';
 import { normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
@@ -16,14 +17,14 @@ const shortPrompt = () => buildReportSystemPrompt({
 
 describe('리뷰의 환자 항목과 표 전달', () => {
   test.each([
-    ['단문', shortPrompt()],
-    ['장문 추출', buildStepAPrompt({ spans: [] })],
-  ])('%s에서 키·체중·병동까지 같은 환자 항목을 한 번씩 요청한다', (_, prompt) => {
+    ['단문', shortPrompt(), REVIEW_PATIENT_RULE],
+    ['장문 추출', buildStepAPrompt({ spans: [] }), EXTRACT_PATIENT_RULE],
+  ])('%s에서 키·체중·병동까지 같은 환자 항목을 한 번씩 요청한다', (_, prompt, rule) => {
     const example = prompt.slice(prompt.lastIndexOf('"patient"')).split('}')[0];
-    for (const field of ['height', 'weight', 'ward', 'dept', 'reportDate', 'reporter']) {
+    for (const field of ['height', 'weight', 'ward', 'dept']) {
       expect(example).toContain('"' + field + '"');
     }
-    expect(prompt.split(REVIEW_PATIENT_RULE)).toHaveLength(2);
+    expect(prompt.split(rule)).toHaveLength(2);
   });
 
   test('키와 체중의 정수·소수 JSON 값도 단문과 장문에서 동일하게 읽는다', () => {
@@ -35,6 +36,18 @@ describe('리뷰의 환자 항목과 표 전달', () => {
     expect(parsed.data.patient?.regNo).toBeFalsy();
     expect(parsed.data.patient?.ward).toBeFalsy();
     expect(normalizeStepAExtraction({ patient }).patient).toEqual(expected);
+  });
+
+  test('장문 추출은 보고일과 보고자를 요청하지 않고, 적어 둔 병동·보고일·보고자는 AI 값으로 바꾸지 않는다', () => {
+    const stepA = buildStepAPrompt({ spans: [] });
+    for (const field of ['reportDate', 'reporter']) expect(stepA).not.toContain(field);
+
+    const mine = [{ k: '병동', v: '72병동' }, { k: '보고일', v: '2026-12-01' }, { k: '보고자', v: '약사 B' }];
+    const { rest, warning } = keepMeasures(mine, { ward: '11병동', reportDate: '2025-11-22', reporter: '간호사 A', dept: '내과' });
+    expect(rest).toEqual({ dept: '내과' });
+    expect(warning).toContain('병동 72병동(AI 값 11병동), 보고일 2026-12-01(AI 값 2025-11-22), 보고자 약사 B(AI 값 간호사 A)');
+    expect(keepMeasures(mine, { ward: '72', reporter: '약사B' })).toEqual({ rest: {} });
+    expect(keepMeasures([], { ward: '11병동' })).toEqual({ rest: { ward: '11병동' } });
   });
 
   test('검증할 수 없는 숫자와 구조화되지 않은 값은 측정치로 사용하지 않는다', () => {
