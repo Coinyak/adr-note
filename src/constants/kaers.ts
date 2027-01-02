@@ -45,8 +45,6 @@ export const KAERS_CHOICES = {
 /** 짧은 기록과 긴 기록의 리뷰가 함께 쓰는 조치 칸의 뜻. */
 export const SUSPECT_ACTION_MEANING = '의심약 조치는 이상반응이 생긴 뒤 그 약을 어떻게 했는지다. 같은 용량으로 계속 썼으면 용량변경없음, 어떻게 했는지 기록이 없을 때만 알 수 없음이다.';
 
-export const RECHALLENGE_RULE = '- rechallenge는 이상반응 뒤 같은 약을 실제로 다시 썼는지 본다. 전처치 후 다시 투여한 경우도 포함하며 전처치는 note에 남긴다. 재발이 명시되면 "재투여함 - 이상사례 재발", 무재발이 명시되면 "재투여함 - 재발 안됨", 재발 여부가 기록되지 않으면 "재투여함 - 결과 모름"이다. 처방만 있거나 투여하지 않은 건은 재투여로 세지 않는다. 다시 쓰지 않았음이 확인되면 "재투여하지 않음", 확인할 수 없으면 "모름"이다.';
-
 /** 긴 원문의 표 추출과 재작성 요청이 함께 쓰는 선택값 규칙. */
 export const KAERS_VALUE_RULE = [
   '- 아래 칸에는 선택지 하나만 글자 그대로 쓴다. 이유나 경과 설명은 이 칸에 섞지 않고 note나 clinicalReasoning에 적는다.',
@@ -56,8 +54,7 @@ export const KAERS_VALUE_RULE = [
   `    ${SUSPECT_ACTION_MEANING}`,
   `  · suspectRows.rechallenge: ${KAERS_CHOICES.rechallenge}`,
   '- adrRows.action은 이상반응에 한 처치(투여한 치료약 등)를 원문대로 적는 서술 칸이므로 위 선택지를 쓰지 않는다. 의심약 중단은 suspectRows.action에 적는다.',
-  '- 원문에서 확인되지 않으면 outcome과 action은 "알 수 없음", sae는 빈 문자열로 둔다.',
-  RECHALLENGE_RULE,
+  '- 원문에서 확인되지 않으면 outcome과 action은 "알 수 없음", rechallenge는 "모름", sae는 빈 문자열로 둔다. 재투여했지만 재발 여부가 기록되지 않았으면 "재투여함 - 결과 모름"으로 쓴다.',
 ].join('\n');
 
 export const QUICK_RULE_CHIPS = [

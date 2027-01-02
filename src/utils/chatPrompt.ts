@@ -10,7 +10,7 @@ import { SERIOUSNESS_CRITERIA_RULE } from '../constants/ctcaeGuideline';
 import { DRUG_TABLE_RULES, REVIEW_DRUG_TABLE_RULES } from '../constants/drugTableRules';
 import { LLT_NAME_RULE } from '../constants/meddraTermRules';
 import { REVIEW_PATIENT_FIELD, REVIEW_PATIENT_RULE } from './patientFields';
-import { KAERS_CHOICES, RECHALLENGE_RULE, SUSPECT_ACTION_MEANING } from '../constants/kaers';
+import { KAERS_CHOICES, SUSPECT_ACTION_MEANING } from '../constants/kaers';
 import { CHAT_STYLE_RULES, REPORT_REPLY_STYLE_RULES } from './chatPromptHelpers';
 import { CLEARED_CELLS_RULE } from './clearedCells';
 import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
@@ -396,7 +396,6 @@ export function buildReportSystemPrompt(params: {
           REVIEW_DRUG_TABLE_RULES,
           REPORTED_DRUG_LIST_RULE,
           `- ${SUSPECT_ACTION_MEANING}`,
-          RECHALLENGE_RULE,
           CLEARED_CELLS_RULE,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
@@ -420,7 +419,7 @@ export function buildReportSystemPrompt(params: {
     ...(scope !== 'write' ? [CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE] : []),
     'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
     REVIEW_PATIENT_RULE,
-    '새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
+    '새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
     '- 이상반응이 여러 건이면 각 이상반응을 원문에 근거한 약물 각각과 짝지어 인과성을 매기고, 관련 병용약도 별도 쌍으로 포함하며, 근거가 없는 약물은 추측하지 않고, 한 등급으로 합치지 않는다. adrRows의 sae·outcome과 causality.pairs의 sae·outcome은 반드시 같은 값으로 쓴다.',
     '- 서로 다른 진단의 이상반응을 한 보고서에 여러 건 두는 것도 정상 흐름이다. 이때도 인과성·중대성은 의심약×이상반응 쌍마다 평가한다(ICH E2B(R3)). 사건별 보고서로 나누는 것이 실무상 유리하다고 판단될 때만 reportSplit으로 분리를 제안하며, 제안은 어디까지나 선택이다.',
     '- 반대로 하나의 진단이 여러 증상·징후를 설명하면(MedDRA Points to Consider, 예: 발열·오한·저혈압 → 주입관련반응, 두드러기·호흡곤란 → 아나필락시스) 진단명으로 묶어 보고하는 것이 맞으므로 symptomGroups로 묶음을 제안한다. reportSplit과 symptomGroups는 어느 쪽이든 제안일 뿐, 스스로 분리·병합하지 않고 앱이 사용자 수락 후에만 반영한다. 한쪽을 제안하면 다른 쪽은 제안하지 않는다.',

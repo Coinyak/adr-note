@@ -3,39 +3,27 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
+import { REVIEW_PATIENT_RULE } from '../utils/patientFields';
 import { buildStepAPrompt } from '../utils/promptStages';
 import { normalizeStepAExtraction } from '../workspace/ai/longEmrPipelineSupport';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
 import { applyParsedReview } from '../workspace/reviewResult';
 
-const shortPrompt = (scope: 'review' | 'edit' | 'write') => buildReportSystemPrompt({
-  scope, history: '', reportConfig: DEFAULT_REPORT_CONFIG,
+const shortPrompt = () => buildReportSystemPrompt({
+  scope: 'review', history: '', reportConfig: DEFAULT_REPORT_CONFIG,
   userRefs: [], pathBCases: [], curCase: createBlankCase(),
 });
 
-describe('리뷰 표의 근거와 입력 필드', () => {
+describe('리뷰의 환자 항목과 표 전달', () => {
   test.each([
-    ['단문', shortPrompt('review')],
+    ['단문', shortPrompt()],
     ['장문 추출', buildStepAPrompt({ spans: [] })],
-  ])('%s에서 환자 필드와 약물별 기록 기준을 한 번씩 제시한다', (_, prompt) => {
+  ])('%s에서 키·체중·병동까지 같은 환자 항목을 한 번씩 요청한다', (_, prompt) => {
     const example = prompt.slice(prompt.lastIndexOf('"patient"')).split('}')[0];
     for (const field of ['height', 'weight', 'ward', 'dept', 'reportDate', 'reporter']) {
       expect(example).toContain('"' + field + '"');
     }
-    for (const rule of [
-      '실제 투여·복용 시작일', '입원일이나 처방일로 대신하지 않는다',
-      '재투여 뒤 최종 종료일', '전처치 후 다시 투여', '재발 여부가 기록되지 않으면',
-      '처방만 있거나 미투여', '보류한 기저 복용약', '투여 중이던 수액',
-      '목적이 여러 개로 해석되면', '약 이름만으로',
-    ]) {
-      expect(prompt.split(rule), rule).toHaveLength(2);
-    }
-  });
-
-  test('첨삭과 쓰기에는 리뷰 전용 지시를 붙이지 않는다', () => {
-    for (const scope of ['edit', 'write'] as const) {
-      expect(shortPrompt(scope)).not.toContain('재투여 뒤 최종 종료일');
-    }
+    expect(prompt.split(REVIEW_PATIENT_RULE)).toHaveLength(2);
   });
 
   test('키와 체중의 정수·소수 JSON 값도 단문과 장문에서 동일하게 읽는다', () => {
