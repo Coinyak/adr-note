@@ -15,7 +15,7 @@ export const MISSING_AI_OPINION_NOTICE =
 export const KEPT_EXISTING_OPINION_NOTICE =
   '새 AI 응답에 검토의견이 빠져 기존 의견을 유지했습니다. 다시 리뷰하거나 직접 수정해 주세요.';
 export const CASE_LEVEL_AI_WHO_NOTICE =
-  '사례 단위 판정이며 약물·이상반응별 AI 등급이 없어 쌍별 규칙 판정과 다를 수 있습니다.';
+  '사례 단위 판정이며 약물·이상반응별 AI 등급은 없습니다.';
 
 /**
  * 성공한 새 AI 응답이 검토의견을 누락하면 기존 의견(수동·자동 모두)을 유지하고 안내만 남기며,

@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AdrCase, PairEval } from '../../types/adr';
 import { reconcileOpinionCausality } from '../../domain/evalChecklist';
-import { representativeNote } from '../../domain/gradeStatus';
+import { gradeText, representativeNote } from '../../domain/gradeStatus';
 import type { EvalToolSelection } from '../../utils/evalToolSelection';
 import { CASE_GRADE } from '../../workspace/whoChoice';
 import { PairEvalListItem } from '../PairEvalListItem';
@@ -34,7 +34,7 @@ export const PairEvalGroups: React.FC<PairEvalGroupsProps> = ({ curCase, tools, 
       <div className="pair-eval-list-title">의심약–이상반응 쌍별 평가 ({pairEvals.length}건)</div>
       {caseGradeChosen ? (
         <p className="pair-who-note">
-          대표 등급은 평가자가 고른 {evalSummary.who}입니다. 쌍별 등급을 바꿔도 그대로입니다.
+          대표 등급은 평가자가 고른 {gradeText(evalSummary.who, evalSummary.aiReview)}입니다. 쌍별 등급을 바꿔도 그대로입니다.
           {onSelectWho && <button type="button" className="btn-xs" onClick={() => onSelectWho(CASE_GRADE, null)}>자동 판정으로</button>}
         </p>
       ) : tools.who && note && <p className="pair-who-note">위의 대표 등급은 {note}입니다.</p>}
@@ -59,6 +59,7 @@ export const PairEvalGroups: React.FC<PairEvalGroupsProps> = ({ curCase, tools, 
                 tools={tools}
                 onToggle={(index) => setExpanded(expanded === index ? null : index)}
                 onSelectWho={onSelectWho}
+                aiReview={evalSummary.aiReview}
               />
             ))}
           </div>

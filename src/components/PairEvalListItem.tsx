@@ -1,8 +1,8 @@
 import React from 'react';
-import type { PairEval } from '../types/adr';
+import type { EvalSummary, PairEval } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { resolveEffectiveScaleSummary } from '../domain/scaleTotal';
-import { gradeStatusLabel, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
+import { gradeStatusLabel, gradeText, needsGradeCheck, showsRuleGrade } from '../domain/gradeStatus';
 import type { EvalToolSelection } from '../utils/evalToolSelection';
 import { saeKind } from '../utils/kaersValues';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
@@ -15,7 +15,8 @@ export const PairEvalListItem: React.FC<{
   tools: EvalToolSelection;
   onToggle: (index: number) => void;
   onSelectWho?: (pairId: string, who: string | null) => void;
-}> = ({ pe, origIdx, isOpen, tools, onToggle, onSelectWho }) => {
+  aiReview?: EvalSummary['aiReview'];
+}> = ({ pe, origIdx, isOpen, tools, onToggle, onSelectWho, aiReview }) => {
   const isSerious = saeKind(pe.sae) === 'serious';
   return (
     <div className={`pair-eval-item ${isOpen ? 'open' : ''}`}>
@@ -28,9 +29,9 @@ export const PairEvalListItem: React.FC<{
         <span className="pair-eval-main">
           <span className="pair-eval-title">{pe.term?.trim() || '이상반응'}</span>
           <span className="pair-eval-grades">
-            {tools.who && <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>}
-            {tools.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems))}</span>}
-            {tools.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems))}</span>}
+            {tools.who && <span className="pair-grade-chip">{gradeText(shortWhoLabel(pe.who), aiReview)}</span>}
+            {tools.naranjo && <span className="pair-grade-chip">Naranjo {gradeText(shortNaranjoScore(resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)), aiReview)}</span>}
+            {tools.kor && <span className="pair-grade-chip">한국형 {gradeText(shortNaranjoScore(resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)), aiReview)}</span>}
             <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{pe.sae?.trim() || '-'}</span>
             {gradeStatusLabel(pe) && (
               <span className={`pair-grade-chip ${!needsGradeCheck(pe) ? '' : showsRuleGrade(pe) ? 'warn' : 'note'}`} title={pe.gradeConflict}>{gradeStatusLabel(pe)}</span>
@@ -44,7 +45,7 @@ export const PairEvalListItem: React.FC<{
       </button>
       {isOpen && (
         <div className="pair-eval-body">
-          <PairEvalGrid pe={pe} tools={tools} onSelectWho={onSelectWho} />
+          <PairEvalGrid pe={pe} tools={tools} onSelectWho={onSelectWho} aiReview={aiReview} />
           <PairChecklistLists pe={pe} tools={tools} />
         </div>
       )}

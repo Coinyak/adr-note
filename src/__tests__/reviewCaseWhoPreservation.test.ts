@@ -164,7 +164,7 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
     }
   });
 
-  test('공란/미평가는 규칙 등급을 사용하고, 일반 재계산/규칙 모드에서는 이전 사례 등급을 규칙으로 재계산한다', async () => {
+  test('AI 리뷰의 공란/미평가는 계산값으로 채우지 않고, 규칙 모드에서는 이전 사례 등급을 규칙으로 재계산한다', async () => {
     vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     const base = makeSyntheticCase();
 
@@ -178,8 +178,7 @@ describe('새 AI의 유효 평가쌍 없는 사례 단위 causality.who 보존',
       undefined,
       { recomputePairs: true, newAiReview: true, aiCaseWho: appliedBlank.aiCaseWho },
     );
-    expect(afterBlank.evalSummary.who).not.toBe('미평가');
-    expect(afterBlank.evalSummary.who).not.toBe('Unassessable (평가불가)');
+    expect(afterBlank.evalSummary.who).toBe('미평가');
 
     // 이후 일반 재계산(newAiReview 미지정)은 규칙 모드로 다시 계산한다.
     const carried = {

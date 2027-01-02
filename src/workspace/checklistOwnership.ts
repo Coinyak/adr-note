@@ -174,7 +174,7 @@ export function resolveChecklistPresentation(
     const rawSummary = targetPair[summaryKey];
     const items = own?.length
       ? enrichChecklistItems(ensureAllChecklistSlots(own, kind), kind)
-      : hasLegacySummaryText(rawSummary, kind)
+      : curCase.evalSummary.aiReview || hasLegacySummaryText(rawSummary, kind)
         ? buildUnansweredChecklistItems(kind)
         : defaultUnlockedRuleItems(curCase, kind);
     const summary = resolveEffectiveScaleSummary(

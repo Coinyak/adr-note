@@ -1,6 +1,6 @@
 import type { AdrCase, CausalityChecklistItem, EvalSummary, PairEval } from '../types/adr';
 import { getCaseKorItems, getCaseNaranjoItems } from '../domain/evalChecklist';
-import { isOffTablePair, representativePair, uniqueRepresentativePair } from '../domain/gradeStatus';
+import { isOffTablePair, representativePair, representativeWho, uniqueRepresentativePair } from '../domain/gradeStatus';
 import { isLegacySummaryNoteOnlyOverlay, resolveEffectiveScaleSummary } from '../domain/scaleTotal';
 import {
   detectEditedSlots,
@@ -51,7 +51,8 @@ const samePair = (a?: PairEval | null, b?: PairEval | null) => {
 /** choosePairWho에서 특정 쌍이 아니라 평가 창에서 고른 대표 등급을 가리킨다. */
 export const CASE_GRADE = 'case';
 
-const automaticWho = (pair: PairEval) => pair.aiWho || pair.ruleWho || pair.who;
+const automaticWho = (pair: PairEval, { aiReview }: EvalSummary) =>
+  pair.aiWho || (aiReview ? '미평가' : pair.ruleWho || pair.who);
 
 /** 다시 계산해도 평가자가 고른 대표 등급을 지킨다. 약이나 이상반응이 바뀌면 이어 쓰지 않는다. */
 export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Partial<EvalSummary> {
@@ -59,6 +60,10 @@ export function keptWho(previous: EvalSummary, pairs: readonly PairEval[]): Part
     ? { who: previous.who, whoLockedFor: previous.whoLockedFor }
     : { whoLockedFor: undefined };
 }
+
+/** AI가 보고서 전체에 적은 등급도 리뷰 당시의 약·이상반응 구성에만 쓴다. 구성이 바뀌면 AI 리뷰 표시만 남긴다. */
+export const keptAiReview = (aiReview: EvalSummary['aiReview'], pairs: readonly PairEval[]): EvalSummary['aiReview'] =>
+  aiReview?.who && aiReview.whoFor !== pairSetKey(pairs) ? {} : aiReview;
 
 /** 쌍별 등급이 바뀐 뒤 상단 요약을 대표 쌍에 맞춘다. 사례 잠금과 쌍 잠금은 서로 침범하지 않는다. */
 function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho: boolean): EvalSummary {
@@ -89,7 +94,7 @@ function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho
   return {
     ...summary,
     pairEvals,
-    ...(keepWho ? {} : { who: next?.who ?? '미평가' }),
+    ...(keepWho ? {} : { who: representativeWho(pairEvals, summary.aiReview) }),
     ...scalePatch,
   };
 }
@@ -100,7 +105,7 @@ function withRepresentative(summary: EvalSummary, pairEvals: PairEval[], keepWho
  */
 export function choosePairWho(c: AdrCase, pairId: string, who: string | null): AdrCase {
   const pairEvals = (c.evalSummary.pairEvals ?? []).map((pair) => (pair.id !== pairId ? pair
-    : who === null ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : { ...pair, who, whoLocked: true }));
+    : who === null ? { ...pair, who: automaticWho(pair, c.evalSummary), whoLocked: undefined } : { ...pair, who, whoLocked: true }));
   const only = pairEvals.length === 1 ? pairEvals[0] : null;
   const whoLockedFor = only ? (only.whoLocked ? pairSetKey(pairEvals) : undefined) : pairId === CASE_GRADE ? undefined : c.evalSummary.whoLockedFor;
   return { ...c, evalSummary: { ...withRepresentative(c.evalSummary, pairEvals, Boolean(whoLockedFor && !only)), whoLockedFor } };
@@ -344,7 +349,7 @@ export function applyEvalSummaryPatchWithStatus(
     const hasWhoToReset = Boolean(c.evalSummary.whoLockedFor)
       || ('whoChecks' in patch && c.evalSummary.whoChecks !== undefined)
       || pairs.some((pair) => pair.whoLocked);
-    const resetPairs = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair), whoLocked: undefined } : pair));
+    const resetPairs = pairs.map((pair) => (pair.whoLocked ? { ...pair, who: automaticWho(pair, c.evalSummary), whoLocked: undefined } : pair));
     const { pairEvals, summaryPatch, touchedChecklist } = meta?.action
       ? applyChecklistSlotAction(c, c.evalSummary, resetPairs, meta.action, resolvedTarget)
       : applyChecklistPatch(c.evalSummary, resetPairs, patch, resolvedTarget, meta);
