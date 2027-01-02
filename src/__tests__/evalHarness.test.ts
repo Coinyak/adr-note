@@ -406,7 +406,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
 
     // edit과 review에 공유 상수로 한 번씩만 들어간다.
     const count = (text: string, needle: string) => text.split(needle).length - 1;
-    expect(count(edit, 'switch drug')).toBe(1);
+    expect(count(edit, 'concomRows는 의심약을 쓰는 동안')).toBe(1);
     expect(count(review, 'switch drug')).toBe(1);
     expect(count(edit, '과거력(P])')).toBe(1);
     expect(count(review, '과거력(P])')).toBe(1);
