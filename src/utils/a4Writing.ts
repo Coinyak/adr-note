@@ -153,6 +153,7 @@ export function applyA4WritingDraft(current: AdrCase, text: string): AdrCase {
     ...(preservedRawEmr.trim() ? { rawEmrLocked: true } : {}),
     detail: text,
     originalDetail: text,
+    detailDistilledOnce: true,
     customDetailEdited: true,
     isBlank: false,
     fixes: [],

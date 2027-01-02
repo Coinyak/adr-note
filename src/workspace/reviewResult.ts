@@ -1,6 +1,6 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, ChatLiteratureRetry, ChatMessage, FailedLiteratureTarget, ReportConfig, StructuredProposal } from '../types/adr';
-import { gradeStatusLabel } from '../domain/gradeStatus';
+import { gradeStatusLabel, gradeText } from '../domain/gradeStatus';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { resolveEvalToolSelection, selectedPairGradeParts } from '../utils/evalToolSelection';
 import { mergeClarificationQuestions } from './clarification';
@@ -27,10 +27,13 @@ import { clearedCellLabels, keepTableValues } from '../domain/verification/previ
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
-import { pairKey, replaceAiPairEvals } from './pairEvaluation';
+import { isPlaceholderText } from '../utils/casePlaceholder';
+import { withYearNotice } from '../domain/yearlessDates';
+import { isLockedPair } from './offTablePairs';
+import { classifyDrugMatch, normalizePairPart, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { proposalCandidateKey } from '../domain/proposalConfirmation';
-import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
+import { decideDetailDistillAction, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 interface IncomingPairLike {
   term?: string;
@@ -76,6 +79,7 @@ export function applyReviewResponse(
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;
   }
+  working = withYearNotice(working, source, getTodayIsoLocal());
 
   if (!parsed.data.patient && parsed.data.detail) {
     const extracted = parsePatientMetaFromText(parsed.data.detail, working.meta);
@@ -94,12 +98,12 @@ export function applyReviewResponse(
   const hasNewAiPairWho = incomingPairs.some(hasPairWhoGrade);
   const links = incomingPairs.filter((pair) => pair.term?.trim() && pair.drug?.trim());
   const previous = source.evalSummary.pairEvals ?? [];
-  const protectedLinks = source.evalSummary.whoLockedFor || previous.some((pair) =>
-    pair.whoLocked || pair.korItems?.some((item) => item.locked) || pair.naranjoItems?.some((item) => item.locked),
-  );
+  const protectedLinks = source.evalSummary.whoLockedFor || previous.some(isLockedPair);
   const shouldReplacePairs = hasNewAiPairs || (links.length > 0 && !protectedLinks);
   const linkNotices = shouldReplacePairs ? [] : links
-    .filter((link) => !previous.some((old) => pairKey(old.term, old.drug) === pairKey(link.term, link.drug)))
+    .filter((link) => !previous.some((old) =>
+      normalizePairPart(old.term) === normalizePairPart(link.term)
+      && classifyDrugMatch(old.drug, link.drug) === 'exact'))
     .map((link) => link.drug + ' — ' + link.term + ' 연결을 AI가 제안했습니다. 직접 선택한 평가를 유지했으니 연결을 확인하세요.');
   const aiCaseWho = !hasNewAiPairWho && !isCaseWhoFromRule(parsed)
     ? validAiWhoGrade(causality?.who)
@@ -126,11 +130,14 @@ export function applyReviewResponse(
     };
   }
   if (shouldReplacePairs && incomingPairs.length > 0) {
+    const tableDrugs = [...working.suspectRows, ...working.concomRows]
+      .map((row) => row.drug)
+      .filter((drug) => !isPlaceholderText(drug));
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals),
+        pairEvals: replaceAiPairEvals(incomingPairs, source.evalSummary.pairEvals, tableDrugs),
       },
     };
   }
@@ -237,6 +244,8 @@ export function applyParsedReview(args: {
   parsed: Extract<ParseAdrUpdateResult, { ok: true }>;
   sourceDetail: string;
   sourceRawEmr: string;
+  /** 상세내용 자동 교체/제안 권한을 판정할 리뷰 시작 시점 문서 스냅샷. */
+  detailSourceCase?: AdrCase;
   reportProgress: (message: string) => void;
   preserveOpinion?: boolean;
 }) {
@@ -269,15 +278,17 @@ export function applyParsedReview(args: {
   };
   const review = applyReviewResponse(working, preservedParsed, { preserveOpinion: args.preserveOpinion });
   const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
-  const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
+  const detailDecision = args.preserveOpinion
+    ? { mode: 'preserve' as const, detail: '' as const }
+    : decideDetailDistillAction(args.detailSourceCase ?? working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
-  if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
+  if (detailDecision.mode === 'propose_only') {
     confirmProposals.push({
       id: `sp_detail_${Date.now()}`,
       kind: 'detail',
       label: '본문 정리 제안 (EMR → ADR 보고서)',
-      summary: detailCandidate,
-      payload: { revisedDetail: detailCandidate },
+      summary: detailDecision.detail,
+      payload: { revisedDetail: detailDecision.detail },
       applied: false,
     });
   }
@@ -321,6 +332,7 @@ export function applyParsedReview(args: {
     hasIncomingOpinion: review.hasIncomingOpinion,
     aiCaseWho: review.aiCaseWho,
     detailCandidate,
+    detailDecision,
     recheckEvents: recheckEventsOf(args.parsed) ?? [],
   };
 }
@@ -373,18 +385,30 @@ export function formatReviewOutcomeSummary(args: {
   const pairEvals = args.finalCase.evalSummary.pairEvals || [];
   const toolSelection = resolveEvalToolSelection(args.reportConfig);
   const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
+  const { aiReview } = args.finalCase.evalSummary;
   const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
-    selectedPairGradeParts(pair, toolSelection, toolFormat);
+    selectedPairGradeParts({
+      ...pair,
+      who: gradeText(pair.who, aiReview),
+      kor: gradeText(pair.kor, aiReview),
+      naranjo: gradeText(pair.naranjo, aiReview),
+    }, toolSelection, toolFormat);
   const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
     gradePartsOf(pair)[0] ?? '평가 결과';
   const pairLines = pairEvals.map((p, i) => {
     const gradeParts = gradePartsOf(p);
     return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
   });
-  const summaryParts = [
+  const gradedParts = [
     toolSelection.who && args.finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${args.finalCase.evalSummary.who}` : '',
     toolSelection.kor && args.finalCase.evalSummary.kor !== '미평가' ? `한국형 ${args.finalCase.evalSummary.kor}` : '',
     toolSelection.naranjo && args.finalCase.evalSummary.naranjo !== '미평가' ? `Naranjo ${args.finalCase.evalSummary.naranjo}` : '',
+  ].filter(Boolean);
+  const scaleSelected = toolSelection.who || toolSelection.kor || toolSelection.naranjo;
+  const ungraded = aiReview && scaleSelected && pairEvals.length > 0 && gradedParts.length === 0 ? gradeText('미평가', aiReview) : '';
+  const summaryParts = [
+    ...gradedParts,
+    ungraded,
     toolSelection.ctcae && args.finalCase.evalSummary.ctcae !== '미평가' ? `CTCAE ${args.finalCase.evalSummary.ctcae}` : '',
   ].filter(Boolean);
   const summary =
@@ -394,6 +418,7 @@ export function formatReviewOutcomeSummary(args: {
         : summaryParts.length > 0
           ? `리뷰 완료: ${summaryParts.join(', ')} (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
           : `리뷰 완료 (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
+      : ungraded ? `리뷰 완료: ${ungraded} (변경 사항 없음)`
       : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
   const partialFailureNote =
     args.failedTargets.length > 0

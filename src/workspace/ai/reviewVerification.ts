@@ -65,9 +65,7 @@ export function resolveDisplayedCausalityConflicts(
   rawConflicts: readonly OpinionCausalityConflict[],
   curCase?: Pick<AdrCase, 'opinion' | 'evalSummary'>,
 ): OpinionCausalityConflict[] {
-  if (!curCase?.opinion.trim() || !rawConflicts.some((item) => item.applied)) {
-    return [...rawConflicts];
-  }
+  if (!curCase || !rawConflicts.length) return [...rawConflicts];
   const live = reconcileOpinionCausality(curCase.opinion, curCase.evalSummary, { apply: false }).conflicts;
   const used = new Set<number>();
   const consume = (predicate: (candidate: OpinionCausalityConflict) => boolean): OpinionCausalityConflict | undefined => {
@@ -76,15 +74,40 @@ export function resolveDisplayedCausalityConflicts(
     used.add(idx);
     return live[idx];
   };
-  return rawConflicts.map((item) => {
-    if (!item.applied) return item;
-    const itemSig = conflictTargetSignature(item);
-    const reintroduced =
-      consume((candidate) => conflictTargetSignature(candidate) === itemSig)
-      ?? consume((candidate) => candidate.pairKey === item.pairKey && candidate.field === item.field && candidate.sentence === item.sentence)
-      ?? consume((candidate) => candidate.pairKey === item.pairKey && candidate.field === item.field);
-    return reintroduced ? { ...reintroduced, applied: false } : item;
-  });
+  const sameSentence = (candidate: OpinionCausalityConflict, item: OpinionCausalityConflict) =>
+    candidate.pairKey === item.pairKey
+    && candidate.field === item.field
+    && candidate.sentence === item.sentence
+    && candidate.found === item.found
+    && candidate.expected === item.expected;
+
+  const resolved: Array<OpinionCausalityConflict | undefined> = new Array(rawConflicts.length);
+  // Pass 1a: Exact signature matches reserve their own live slots first (both unresolved and applied).
+  for (let i = 0; i < rawConflicts.length; i += 1) {
+    const item = rawConflicts[i];
+    const sig = conflictTargetSignature(item);
+    const match = consume((candidate) => conflictTargetSignature(candidate) === sig);
+    if (match) resolved[i] = { ...match, applied: false };
+  }
+  // Pass 1b: Remaining unresolved items claim matching sentences whose offsets shifted.
+  for (let i = 0; i < rawConflicts.length; i += 1) {
+    if (resolved[i] || rawConflicts[i].applied) continue;
+    const item = rawConflicts[i];
+    const match = consume((candidate) => sameSentence(candidate, item));
+    if (match) resolved[i] = { ...match, applied: false };
+  }
+  // Pass 2: Remaining applied items only reopen when an unclaimed live conflict matches the exact sentence.
+  // Never steal an unrelated sentence that happens to share only pairKey and field.
+  for (let i = 0; i < rawConflicts.length; i += 1) {
+    if (resolved[i] || !rawConflicts[i].applied) continue;
+    const item = rawConflicts[i];
+    const match = consume((candidate) => sameSentence(candidate, item));
+    resolved[i] = match ? { ...match, applied: false } : item;
+  }
+  return [
+    ...resolved.filter((entry): entry is OpinionCausalityConflict => Boolean(entry)),
+    ...live.filter((_, i) => !used.has(i)),
+  ];
 }
 
 export function withReviewCausalityConflicts(

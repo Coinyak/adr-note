@@ -88,10 +88,13 @@ describe('AI의 인과성 판단을 그대로 둔다', () => {
 
   test('의심약 두 개의 조치가 다르면 규칙 문항이 서로의 근거를 쓰지 않는다', async () => {
     const two = [suspect(), suspect({ drug: '합성약 B', action: '용량변경없음', endDate: '' })];
-    const { pairs } = await review(
+    const reviewed = await review(
       answer([{ term: '발진', drug: '합성약 A' }, { term: '발진', drug: '합성약 B' }], { suspectRows: two }),
       {}, `${SOURCE} 합성약 B 는 2026-03-01 50mg 시작 후 계속 투여함.`,
     );
+    expect(reviewed.pairs.map((p) => p.korItems)).toEqual([undefined, undefined]);
+    const rule = await applyCaseCausalityFromFacts(reviewed.final, 'clinical', DEFAULT_REPORT_CONFIG, undefined, { recomputePairs: true });
+    const pairs = rule.evalSummary.pairEvals!;
     const b = pairs.find((p) => p.drug === '합성약 B')!;
     expect(b.korItems?.[1]).toMatchObject({ score: 0 });
     expect(b.korItems?.[1].note).not.toContain('투여중지');
@@ -119,7 +122,7 @@ describe('AI의 인과성 판단을 그대로 둔다', () => {
     };
     const { pairs } = await review(answer([pair()]), { editQuestionItems: [question] } as unknown as Partial<AdrCase>);
     expect(pairs[0].who).toBe(PROBABLE);
-    expect(pairs[0].korItems?.[1]).toMatchObject({ score: -2, note: '평가자 답변 반영' });
+    expect(pairs[0].korItems?.[1]).toMatchObject({ score: -2, note: '평가자 답변 반영 (중단 후 호전 없음)' });
     expect(scoresOf(pairs[0].korItems)).toEqual(KOR.map((score, i) => (i === 1 ? -2 : score)));
     expect(pairs[0].aiKorItems?.[1].score).toBe(3);
     expect(pairs[0].gradeConflict).toContain('평가자 답변');

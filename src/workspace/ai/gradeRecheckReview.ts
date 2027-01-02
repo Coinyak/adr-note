@@ -26,7 +26,6 @@ export async function recheckSingleReview(
     pairs: causality.pairs,
     who: causality.who,
     opinion,
-    opinionOrigin: 'ai',
     rows: {
       adrRows: (rows.adrRows ?? working.adrRows) as AdrCase['adrRows'],
       suspectRows: (rows.suspectRows ?? working.suspectRows) as AdrCase['suspectRows'],

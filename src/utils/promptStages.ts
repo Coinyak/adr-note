@@ -127,7 +127,9 @@ export function buildStepAPrompt(params: {
       ? ['[PageIndex 목차 경로]', ...params.pageIndexPaths.map((line) => `- ${line}`)]
       : []),
     params.confirmedAnswers ? `[사용자 확인 완료]\n${params.confirmedAnswers}` : '',
-    params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
+    params.reviewInstruction?.trim()
+      ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}\n- [사용자 리뷰 지시]의 검토 범위·표 항목·제외 요청은 충실히 따르되, 검토의견이나 상세내용의 문체·분량·표기 요청으로 표 추출 범위를 축소하지 않는다.`
+      : '',
     '[추론 원칙]',
     '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
     '- 부정된 증상, 과거력·가족력, 예정이거나 실제로 쓰지 않은 약은 활성 이상반응·실제 투약으로 올리지 않는다. 같은 문단에 여러 약과 증상이 섞여 있으므로 각각의 문맥으로 판단한다.',
@@ -185,6 +187,7 @@ export function buildStepCPrompt(params: {
   sourceText?: string;
   timeline?: string;
   clinicalReasoning?: Record<string, unknown>;
+  confirmedAnswers?: string;
   opinionPartsOverride?: string;
   reviewInstruction?: string;
   detailDistill?: boolean;
@@ -220,6 +223,7 @@ export function buildStepCPrompt(params: {
       ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
       : '',
     reasoningLines.length ? `[Step A 임상 근거 메모 — 참고용, 원문·사건표와 다르면 원문 우선]\n${reasoningLines.join('\n')}` : '',
+    params.confirmedAnswers?.trim() ? `[사용자 확인 완료]\n${params.confirmedAnswers.trim()}` : '',
     params.officialContext,
     params.repullContext && !params.sourceText ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
     compiled.promptBlock,

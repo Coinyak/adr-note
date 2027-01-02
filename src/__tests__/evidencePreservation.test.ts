@@ -229,12 +229,12 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     const korDechallenge = pair.korItems?.find((item) => item.label.startsWith('2.'));
     expect(korDechallenge).toMatchObject({ state: 'no', score: -2 });
     expect(korDechallenge?.note).not.toContain('모순');
+    // Naranjo 3번은 특이 길항제 근거가 공존할 수 있으므로 중단 후 호전 없음 답변만으로 AI +1을 지우지 않는다.
     const naranjoDechallenge = pair.naranjoItems?.find((item) => item.label.startsWith('3.'));
-    expect(naranjoDechallenge).toMatchObject({ score: 0 });
+    expect(naranjoDechallenge).toMatchObject({ score: 1 });
     expect(pair.kor).toBe('1점 (Unlikely)');
-    expect(pair.naranjo).toBe('2점 (Possible)');
+    expect(pair.naranjo).toBe('3점 (Possible)');
     expect(pair.kor).not.toContain('6점');
-    expect(pair.naranjo).not.toContain('3점');
   });
 
   test('모순 문항만 제외하고 독립적으로 유효한 AI 문항·사용자 잠금은 보존한다', async () => {
@@ -266,13 +266,13 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       state: 'ok', score: 1, note: 'AI 독립 문항 보존',
     });
     expect(pair.korItems?.some((item) => item.note.includes('모순'))).toBe(false);
-    expect(pair.naranjoItems?.find((item) => item.label.startsWith('3.'))).toMatchObject({ score: 0 });
+    // Naranjo 3번은 특이 길항제 근거와 독립이므로 AI +1을 유지한다.
+    expect(pair.naranjoItems?.find((item) => item.label.startsWith('3.'))).toMatchObject({ score: 1 });
     expect(pair.naranjoItems?.find((item) => item.label.startsWith('4.'))).toMatchObject({
       state: 'no', score: -1, note: 'AI 독립 재투여 음성 문항',
     });
-    expect(pair.naranjoItems?.some((item) => item.note.includes('모순'))).toBe(false);
     expect(pair.kor).toBe('2점 (Possible)');
-    expect(pair.naranjo).toBe('1점 (Possible)');
+    expect(pair.naranjo).toBe('2점 (Possible)');
 
     // 사용자가 직접 잠근 문항은 확인된 사실과 달라도 그대로 보존한다.
     const lockedKor = korItems.map((item, index) =>
@@ -388,7 +388,8 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     const pairB = result.find((pair) => pair.term === '두통' && pair.drug === '합성약 B');
     expect(pairA?.korItems?.some((item) => item.note === 'A 모순 중단 호전')).toBe(false);
     expect(pairA?.korItems?.find((item) => item.label.startsWith('2.'))).toMatchObject({ score: -2 });
-    expect(pairA?.naranjoItems?.some((item) => item.note === 'A 모순 중단 호전')).toBe(false);
+    // Naranjo 3번은 특이 길항제 근거가 독립이므로 중단 후 호전 없음 답변으로 AI +1을 지우지 않는다.
+    expect(pairA?.naranjoItems?.find((item) => item.label.startsWith('3.'))).toMatchObject({ score: 1 });
     expect(pairA?.who).toBe('Probable (상당히 확실함)');
     expect(pairB?.korItems?.some((item) => item.note === 'B 정상 중단 호전')).toBe(true);
     expect(pairB?.naranjoItems?.some((item) => item.note === 'B 정상 중단 호전')).toBe(true);

@@ -23,7 +23,7 @@ import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatLlmSelectionHint } from '../../utils/llmModels';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { DEFAULT_REVIEW_REQUEST } from '../../utils/clearedCells';
-import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
+import { type DetailDistillDecision, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { carryCaseReactionQuotes } from './labelQuotePick';
 import { useLabelQuoteWork } from './useLabelQuoteWork';
@@ -232,7 +232,7 @@ export function useReviewWorkflow({
       let aiOpinionMissing = false;
       let aiCaseWho: string | undefined;
       let recheckEvents: GradeRecheckEvent[] = [];
-      let reviewDetailCandidate = '';
+      let detailDecision: DetailDistillDecision = { mode: 'preserve', detail: '' };
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
       let verificationSummary: ReviewVerificationSummary | undefined;
       const guardrailWarnings = new Set<string>();
@@ -341,7 +341,7 @@ export function useReviewWorkflow({
               setReviewError(`표 추출·검증은 완료했지만 검토의견 생성에 실패했습니다(${aiOpinionError}). 기존 의견과 평가표는 유지했습니다.`);
             }
             const applied = applyParsedReview({
-              working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
+              working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, detailSourceCase: snap, reportProgress,
               preserveOpinion: Boolean(reviewAiResult.opinionError),
             });
             working = applied.working;
@@ -350,7 +350,7 @@ export function useReviewWorkflow({
             // 검증 카드는 앱을 다시 열면 사라진다. 표에 남긴 행의 확인 안내는 저장되는 리뷰 대화에도 적는다.
             collectReviewVerificationWarnings({ verification, rewrittenExcluded: reviewAiResult.rewrittenExcluded, opinionError: aiOpinionError }).forEach((warning) => guardrailWarnings.add(warning));
             changedCount += applied.changedCount;
-            reviewDetailCandidate = applied.detailCandidate;
+            detailDecision = applied.detailDecision;
             confirmProposals = applied.confirmProposals;
             hasNewAiPairs = applied.hasNewAiPairs;
             aiOpinionMissing = !applied.hasIncomingOpinion;
@@ -463,7 +463,7 @@ export function useReviewWorkflow({
       working = await applyReviewMeddraExtraction({ working, extraction: reviewMeddraExtraction, signal });
       if (signal.aborted) return abortedResult();
       if (!isLatestReviewRequest()) return supersededResult();
-      const autoDetail = resolveAutoDistilledDetail(snap, reviewDetailCandidate);
+      const autoDetail = detailDecision.mode === 'auto_replace' ? detailDecision.detail : '';
       const willDistillDetail = Boolean(autoDetail) && autoDetail !== working.detail.trim();
       const checkpointReady = !willDistillDetail || !createCheckpoint
         || Boolean(createCheckpoint(snap.id, 'ai_detail_apply', '상세내용 자동 정리 전'));

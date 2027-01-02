@@ -1,4 +1,5 @@
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { applyProtectedDetail } from '../utils/detailDistill';
 import { saeKind, seriousText } from '../utils/kaersValues';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
@@ -26,6 +27,7 @@ import {
 import { buildTimelineFromCase } from './timeline';
 import { collectDateGapWarnings } from '../utils/dateGaps';
 import { keepMeasures } from './patientMeasures';
+import { createDateNormalizer } from './yearlessDates';
 export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate, isYearlessPartialDate } from '../utils/dateValidation';
 export { buildTimelineFromCase, groupTimelineEvents, parseTimelineTime, timelineForDisplay } from './timeline';
 
@@ -37,8 +39,8 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
-    appendDateIssueWarning(warns, label, '발현일', r.startDate, true);
-    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
+    appendDateIssueWarning(warns, label, '발현일', r.startDate);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 발현일(${r.startDate})보다 빠릅니다.`);
     }
@@ -48,8 +50,8 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   });
   c.suspectRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `의심약 ${idx + 1}행`;
-    appendDateIssueWarning(warns, label, '시작일', r.startDate, true);
-    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
+    appendDateIssueWarning(warns, label, '시작일', r.startDate);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }
@@ -572,36 +574,22 @@ export function buildStructuredProposals(
   data: ParsedAdrUpdate,
   curCase: AdrCase,
   warnings: string[] = [],
-  opts?: { includeDetailProposal?: boolean }
+  opts?: { includeDetailProposal?: boolean; todayIso?: string }
 ): StructuredProposal[] {
-  const reportYear = curCase.meta.find(m => m.k === '보고일')?.v.match(/^\d{4}/)?.[0] || curCase.dateSort.slice(0, 4);
-  const source = [curCase.rawEmr, curCase.detail].join('\n');
+  const withYear = createDateNormalizer(curCase, opts?.todayIso ?? getTodayIsoLocal());
   const normalizeDate = (value: string) => {
     const raw = value.trim();
     // "YYYY-MM-DD" 등을 문자 그대로 채워 넣은 자리표시는 빈 값으로 둔다.
     if (isDatePlaceholderValue(raw)) return '';
     if (/^0{2,4}[-/.]0{1,2}[-/.]0{1,2}$/.test(raw)) return '';
     if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(raw)) return '';
-    if (/^\d{4}$/.test(raw)) return raw;
     const monthOnly = raw.match(/^(\d{4})[-/.](\d{1,2})$/);
     if (monthOnly) {
       const mNum = Number(monthOnly[2]);
       if (mNum >= 1 && mNum <= 12) return `${monthOnly[1]}-${String(mNum).padStart(2, '0')}`;
       return raw;
     }
-    const match = raw.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
-    if (!match) return raw;
-    const [, year, month, day] = match;
-    const md = new RegExp(`(?<![\\d./-])0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`);
-    const hasTwoDigitSourceYear = year
-      ? new RegExp(
-          `(?:^|[^\\d])${year.slice(2)}(?:\\s*년(?!간|\\s*동안|\\s*째|\\s*전|\\s*후|\\s*넘게|\\s*이상)|['’])?\\s*[./-]?\\s*0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`,
-        ).test(source) ||
-        new RegExp(`(?:^|[^\\d])['’]${year.slice(2)}(?!\\d)`).test(source)
-      : false;
-    const hasExplicitYearInSource = Boolean(year && (source.includes(year) || hasTwoDigitSourceYear));
-    const inferred = !year || (!hasExplicitYearInSource && md.test(source));
-    return `${inferred ? reportYear : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    return withYear(raw);
   };
   const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
     rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
@@ -750,15 +738,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   let next: AdrCase = { ...prev };
   if (isNumericTableHoldAck(proposal)) return acknowledgeNumericHoldProposal(prev, proposal);
   if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
-    const nextDetail = proposal.payload.revisedDetail;
-    next.originalDetail = prev.originalDetail ?? prev.detail;
-    next.detail = nextDetail;
-    next.customDetailEdited = true;
-    next.isBlank = false;
-    next.fixes = prev.fixes.filter((fx) => {
-      if (fx.applied || fx.dictAdded) return true;
-      return Boolean(fx.orig && nextDetail.includes(fx.orig));
-    });
+    next = applyProtectedDetail(next, prev, proposal.payload.revisedDetail);
   } else if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
     next.isBlank = false;
@@ -852,7 +832,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
       const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
       const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
-      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
+      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, aiReview: next.evalSummary.aiReview && {}, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
     } else {
       // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
       next.pendingProposals = (next.pendingProposals || []).map((p) =>

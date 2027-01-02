@@ -21,7 +21,7 @@ const FIELD_LABELS: Record<string, string> = {
 export interface VerificationSummaryCardProps {
   summary: ReviewVerificationSummary | null;
   curCase?: AdrCase;
-  onApplyCausalityFix?: (caseId: string) => void;
+  onApplyCausalityFix?: (caseId: string, displayed: ReviewVerificationSummary['causalityConflicts']) => void;
   onOpenSpan?: (spanId: string) => void;
   onRerunReview?: () => void;
   reviewBusy?: boolean;
@@ -223,7 +223,12 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
         )}
         {pairConflicts.map((pair) => (
           <li key={`pc_${pair.id}`}>
-            {[pair.drug, pair.term].filter(Boolean).join(' — ')}: {pair.whoLocked && pair.scaleConflict ? pair.scaleConflict : pair.gradeConflict}
+            {[pair.drug, pair.term].filter(Boolean).join(' — ')}:{' '}
+            {pair.whoLocked && pair.scaleConflict
+              ? pair.scaleConflict
+              : pair.gradeConflict && pair.scaleConflict && pair.gradeConflict !== pair.scaleConflict
+                ? `${pair.gradeConflict} · ${pair.scaleConflict}`
+                : pair.gradeConflict || pair.scaleConflict}
           </li>
         ))}
         {causalityConflicts.length > 0 && (
@@ -291,7 +296,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                     type="button"
                     className="btn-xs"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => onApplyCausalityFix(summary!.caseId)}
+                    onClick={() => onApplyCausalityFix(summary!.caseId, causalityConflicts)}
                   >
                     평가표 등급으로 검토의견 동기화
                   </button>

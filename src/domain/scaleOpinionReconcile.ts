@@ -12,7 +12,7 @@ import {
   type ScaleMention,
 } from './opinionGradeParser';
 import {
-  describeScaleTotal,
+  resolveEffectiveScaleSummary,
   KOR_ALLOWED_SCORES,
   NARANJO_ALLOWED_SCORES,
   SCALE_TOTAL_INCOMPLETE,
@@ -79,19 +79,6 @@ const OFFICIAL_SCORE_RANGES: Record<'kor' | 'naranjo', { min: number; max: numbe
   naranjo: computeOfficialRange(NARANJO_ALLOWED_SCORES),
 };
 
-function incompleteOrUncomputedLabel(
-  expected: string,
-  field: 'kor' | 'naranjo',
-  items?: readonly CausalityChecklistItem[],
-): string | null {
-  if (items?.length) {
-    const assessment = describeScaleTotal(items, field);
-    if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
-    if (assessment.status === 'incomplete') return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
-  }
-  return expected.startsWith(SCALE_TOTAL_INCOMPLETE) || expected.startsWith(SCALE_TOTAL_UNCOMPUTED) ? expected : null;
-}
-
 function reconcileScaleGradeOnly(
   text: string,
   field: 'kor' | 'naranjo',
@@ -122,11 +109,12 @@ function reconcileScaleGradeOnly(
 export function reconcileScaleText(
   text: string,
   field: 'kor' | 'naranjo',
-  expectedRaw: string,
+  storedSummary: string,
   items?: readonly CausalityChecklistItem[],
   preExtracted?: { scores: readonly ScaleMention[]; gradeOnly: readonly ScaleGradeOnlyMention[] },
   targetPair?: SyncPairTarget,
 ): FieldOutcome {
+  const expectedRaw = resolveEffectiveScaleSummary(storedSummary, items, field);
   const expected = expectedRaw.trim();
   if (!expected || expected === '미평가') return {};
   const scaleLabel = SCALE_LABELS[field];
@@ -138,7 +126,7 @@ export function reconcileScaleText(
     };
   })();
   const scoreMentions = parsed.scores;
-  const nonFinalLabel = incompleteOrUncomputedLabel(expected, field, items);
+  const nonFinalLabel = expected.startsWith(SCALE_TOTAL_INCOMPLETE) || expected.startsWith(SCALE_TOTAL_UNCOMPUTED) ? expected : null;
   if (nonFinalLabel) {
     const lastScore = scoreMentions[scoreMentions.length - 1];
     const lastGrade = lastScore ? undefined : parsed.gradeOnly[parsed.gradeOnly.length - 1];

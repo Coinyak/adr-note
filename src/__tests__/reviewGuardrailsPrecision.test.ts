@@ -318,7 +318,7 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
     const onlyRash = multiCase('중단 후 발진 소실');
     expect(onlyRash.adrRows.map((row) => deriveClinicalFactsForPair(onlyRash, row, onlyRash.suspectRows[0]).dechallengeImproved)).toEqual([null, true]);
     const withOwnOutcome = multiCase('중단 후 설사 지속', ['', '회복됨']);
-    expect(withOwnOutcome.adrRows.map((row) => deriveClinicalFactsForPair(withOwnOutcome, row, withOwnOutcome.suspectRows[0]).dechallengeImproved)).toEqual([false, true]);
+    expect(withOwnOutcome.adrRows.map((row) => deriveClinicalFactsForPair(withOwnOutcome, row, withOwnOutcome.suspectRows[0]).dechallengeImproved)).toEqual([false, null]);
     const ambiguousWithOutcome = multiCase('의심약 중단 후 증상 지속', ['회복되지 않음', '회복됨']);
     expect(ambiguousWithOutcome.adrRows.map((row) => deriveClinicalFactsForPair(ambiguousWithOutcome, row, ambiguousWithOutcome.suspectRows[0]).dechallengeImproved)).toEqual([null, null]);
   });
@@ -360,7 +360,8 @@ describe('3. 완전회복 여부와 중단 후 임상적 호전 분리', () => {
     };
     const blocked = await evalWithAi(persistentNo, { who: 'Probable (상당히 확실함)', kor: { 1: 3, 2: 3 }, naranjo: { 2: 2, 3: 1 } });
     expect(blocked.korItems?.[1].score).toBe(-2);
-    expect(blocked.naranjoItems?.[2].score).toBe(0);
+    // Naranjo 3번은 특이 길항제 근거가 독립이므로 중단 후 호전 없음 답변만으로 AI +1을 지우지 않는다.
+    expect(blocked.naranjoItems?.[2].score).toBe(1);
     expect(blocked.who).toBe('Probable (상당히 확실함)');
     expect(blocked.gradeConflict).toContain('중단 후 호전 없음');
   });

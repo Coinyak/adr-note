@@ -73,7 +73,15 @@ EMR section headers such as `Past History` or `과거력` are filtered from sear
 
 ### Chat and reference lookups
 
-The chat input has no manual `로컬 조회` (local lookup) chips and shows only a one-line `AI에 전달할 맥락: …` summary.
+The composer previews the request. General questions omit the current document title, body, tables and raw EMR retrieval. Mention the current report or use **현재 보고서 참고** for one question. Earlier messages remain in the same conversation.
+
+For follow-ups the AI can request a single batch of lookups covering suspect or concomitant drugs, reactions, diagnosis, narrative, opinion, dates, blank fields, writing rules and dictionary terms. The app can show results directly. If an explanation is needed, it sends the results through the same privacy checks and labels the sources in the reply. These lookups cannot open another report, fetch raw EMR text or change saved rules.
+
+Use **실행으로 전환** to change rules. The draft stays in the composer until you send it. The confirmation card separates a shared rule from **저장 후 이어서 처리**, the request that runs once after approval.
+
+Ask for a recorded date, the days between reaction onset and the start of a suspect drug, or a consistency check between the table and the narrative. The app calculates an interval only for two unambiguous calendar dates. Ask about blank fields and active rules together to get both results.
+
+For simple MedDRA lookups, enter a list and put ‘메드라좀’ on the next line. After a lookup you can ask about another term or switch topics.
 When a clinical question or analysis request is mixed in, such as `발현일이 투여 종료 후인데 인과성 확인해줘`, blank, date, and MedDRA lookup results are attached automatically as context so the model answers naturally; pure blank/date/MedDRA lookup requests are still answered locally.
 Questions that ask for both MedDRA and literature use both local results and official literature evidence.
 When a report-only rule and a body request arrive together, such as `이번 보고서만 간결하게 쓰고 초안 만들어줘`, the rule is saved and the remaining draft/proofreading/question request is executed.

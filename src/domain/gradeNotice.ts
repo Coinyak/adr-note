@@ -9,8 +9,8 @@ import { extractWhoKey } from './evalChecklistOpinion';
 export function whoGradeNotice(params: {
   aiWho: string;
   /** 표 날짜·평가자 답변으로 확인한 사실. */
-  facts: Pick<ClinicalFactsPayload, 'temporalOk' | 'temporalState' | 'dechallengeImproved' | 'concomCanExplain' | 'nonDrugExplain'>;
-  overrides: Pick<FactAnswerOverrides, 'rechallenge'>;
+  facts: Pick<ClinicalFactsPayload, 'temporalOk' | 'temporalState' | 'dechallengeImproved' | 'discontinuationImproved' | 'concomCanExplain' | 'nonDrugExplain'>;
+  overrides: Pick<FactAnswerOverrides, 'rechallenge' | 'doseReduction'>;
   continued: boolean;
   hasRecoveryEvidence: boolean;
   /** 표의 결과 칸이 미회복이다. */
@@ -22,7 +22,14 @@ export function whoGradeNotice(params: {
   const line = (reason: string) => `AI 등급 ${grade} 확인: ${reason}`;
   if (facts.temporalOk === false || facts.temporalState === 'contradictory') return line('투약 전에 이상반응이 시작된 기록');
   if (grade === 'Possible') return '';
-  if (facts.dechallengeImproved === false) return line('평가자 답변은 중단 후 호전 없음');
+  if (facts.dechallengeImproved === false) {
+    const reason = facts.discontinuationImproved === false
+      ? '평가자 답변은 중단 후 호전 없음'
+      : overrides.doseReduction === 'no'
+        ? '평가자 답변은 감량 후 호전 없음'
+        : '평가자 답변은 감량·중단 후 호전 없음';
+    return line(reason);
+  }
   if (facts.concomCanExplain === true || facts.nonDrugExplain === true) return line('평가자 답변은 다른 원인 있음');
   if (grade === 'Certain' && overrides.rechallenge === 'no') return line('평가자 답변은 재투여 후 재발 없음');
   if (facts.dechallengeImproved === true) return '';

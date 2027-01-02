@@ -167,7 +167,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     });
     const facts = deriveClinicalFacts(c)!;
 
-    expect(facts.dechallengeImproved).toBe(false);
+    expect(facts.dechallengeImproved).toBeNull();
     expect(facts.ctcaeGrade).toBe(0);
     expect(facts.saeMedicallyImportant).toBe(false);
     expect(computeWhoGrade(facts)).toBe('Possible (가능함)');
@@ -205,7 +205,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     const ruleWho = computeWhoGrade(facts);
 
     expect(facts.nonDrugExplain).toBeNull();
-    expect(facts.dechallengeImproved).toBe(true);
+    expect(facts.dechallengeImproved).toBeNull();
     expect(ruleWho).toBe('Possible (가능함)');
 
     const v5Probable = verifyTier1GuidelineAudit({

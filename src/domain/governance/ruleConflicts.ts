@@ -8,10 +8,11 @@ import {
   classifyLayoutProhibitions,
   classifyLayoutTargets,
   classifyToneDirective,
+  TARGET_RE,
 } from './ruleSlotClassification';
 
 const EXTRACTION_CORE_RE = /(?:핵심만|핵심\s*위주|최소한|필요한\s*부분만|core_adr_focused|간추려|축약)/i;
-const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:원문|범위)|빠짐없이|누락없이|모두\s*보존|comprehensive_raw)/i;
+export const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:원문|범위)|빠짐없이|누락없이|모두\s*보존|comprehensive_raw)/i;
 
 const SECTION_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['opinion', '검토의견'],
@@ -148,8 +149,10 @@ export function classifySlotValues(text: string): SlotRuleMatch {
       : layout.detail ?? layout.opinion;
     if (structure) out.structure = structure;
   }
-  if (EXTRACTION_CORE_RE.test(clean) || EXTRACTION_FULL_RE.test(clean)) {
-    out.extractionScope = EXTRACTION_FULL_RE.test(clean) && !EXTRACTION_CORE_RE.test(clean) ? 'comprehensive_raw' : 'core_adr_focused';
+  if (EXTRACTION_FULL_RE.test(clean)) {
+    out.extractionScope = 'comprehensive_raw';
+  } else if (EXTRACTION_CORE_RE.test(clean) && !new RegExp(TARGET_RE.source, 'i').test(clean)) {
+    out.extractionScope = 'core_adr_focused';
   }
   const toolDirectives = parseToolMentionDirectives(clean);
   const toolValues = Object.values(toolDirectives);

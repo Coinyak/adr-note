@@ -1,5 +1,14 @@
 import { extractWhoKey, WHO_GRADE_ORDER } from './evalChecklistOpinion';
-import { describeScaleTotal, SCALE_TOTAL_INCOMPLETE, SCALE_TOTAL_UNCOMPUTED } from './scaleTotal';
+import {
+  computeKorGrade,
+  computeNaranjoGrade,
+  describeScaleTotal,
+  formatCompleteScaleTotal,
+  SCALE_TOTAL_INCOMPLETE,
+  SCALE_TOTAL_UNCOMPUTED,
+} from './scaleTotal';
+
+export { computeKorGrade, computeNaranjoGrade };
 import type {
   ClinicalFactsPayload,
   DataSufficiency,
@@ -66,28 +75,18 @@ export function computeWhoGrade(facts: ClinicalFactsPayload): string {
   return 'Possible (가능함)';
 }
 
-export function computeKorGrade(score: number): string {
-  return score >= 12 ? 'Certain' : score >= 6 ? 'Probable' : score >= 2 ? 'Possible' : 'Unlikely';
-}
-
-export function computeNaranjoGrade(score: number): string {
-  return score >= 9 ? 'Definite' : score >= 5 ? 'Probable' : score >= 1 ? 'Possible' : 'Doubtful';
-}
-
 export function formatKorSummary(items: CausalityChecklistItem[]): string {
   const assessment = describeScaleTotal(items, 'kor');
   if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
   if (assessment.status === 'incomplete') return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
-  const total = assessment.total ?? 0;
-  return `${total}점 (${computeKorGrade(total)})`;
+  return formatCompleteScaleTotal(assessment.total ?? 0, 'kor');
 }
 
 export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
   const assessment = describeScaleTotal(items, 'naranjo');
   if (assessment.status === 'invalid') return SCALE_TOTAL_UNCOMPUTED;
   if (assessment.status === 'incomplete') return `${SCALE_TOTAL_INCOMPLETE} (${assessment.answeredCount}/${assessment.totalCount}문항)`;
-  const total = assessment.total ?? 0;
-  return `${total}점 (${computeNaranjoGrade(total)})`;
+  return formatCompleteScaleTotal(assessment.total ?? 0, 'naranjo');
 }
 
 /** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */

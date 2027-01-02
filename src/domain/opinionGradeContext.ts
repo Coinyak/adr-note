@@ -1,3 +1,5 @@
+import { matchDrugPrefixInText, preferMoreSpecificDrug } from '../utils/drugNameMatch';
+import { collapseSpaces } from '../utils/drugStructure';
 import {
   ANCHOR_GRADE_CONNECTOR_RE,
   classifyParenContent,
@@ -56,15 +58,10 @@ function isInsideOuterQuoteSpan(sentence: string, start: number, end: number): b
   return false;
 }
 
-function isSpanQuotedInLine(text: string, start: number, end: number): boolean {
-  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
-  const rawLineEnd = text.indexOf('\n', end);
-  const line = text.slice(lineStart, rawLineEnd < 0 ? text.length : rawLineEnd);
-  const relStart = start - lineStart;
-  const relEnd = end - lineStart;
-  if (isInsideOuterQuoteSpan(line, relStart, relEnd)) return true;
-  if (!/\s/.test(line.slice(relStart, relEnd))) return false;
-  return QUOTE_PAIRS.some(([open, close]) => line[relStart - 1] === open && line[relEnd] === close);
+function isSpanQuoted(text: string, start: number, end: number): boolean {
+  if (isInsideOuterQuoteSpan(text, start, end)) return true;
+  if (!/\s/.test(text.slice(start, end))) return false;
+  return QUOTE_PAIRS.some(([open, close]) => text[start - 1] === open && text[end] === close);
 }
 
 function sentenceBounds(text: string, start: number, end: number): { sentStart: number; sentEnd: number } {
@@ -102,29 +99,43 @@ export function hasDetachedLineContext(text: string, pos: number): boolean {
   return false;
 }
 
+const LEADING_BULLET_RE = /^[-•*]\s*/;
+const TOPIC_HEADER_SUFFIX_RE = /(?:\s*[:：]|(?:은|는))$/;
+
 function normalizeHeaderPart(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+  return collapseSpaces(value.toLowerCase());
+}
+
+/** 순수 결론 도입부 허용목록에 해당하는지 확인한다(임의 명사구 제외). */
+export function isAllowedIntroPrefix(prefix: string): boolean {
+  const trimmed = prefix.trim();
+  return !trimmed || ALLOWED_INTRO_PREFIX_RE.test(trimmed);
+}
+
+/** 문장 접두가 콜론 또는 주제 조사(`은`/`는`) 헤더로 끝나는지 판별한다. */
+export function hasTopicHeaderSuffix(text: string): boolean {
+  const withoutBullet = text.trim().replace(LEADING_BULLET_RE, '');
+  return Boolean(withoutBullet) && TOPIC_HEADER_SUFFIX_RE.test(withoutBullet);
 }
 
 function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolean {
   if (!pair?.drug.trim() || !pair?.term.trim()) return false;
-  const withoutBullet = trimmed.replace(/^[-•*]\s*/, '');
-  const withoutTopic = withoutBullet.replace(/(?:\s*[:：]|(?:은|는))$/, '');
+  const withoutBullet = trimmed.replace(LEADING_BULLET_RE, '');
+  const withoutTopic = withoutBullet.replace(TOPIC_HEADER_SUFFIX_RE, '');
   const body = normalizeHeaderPart(withoutTopic);
   if (!body) return false;
-  const term = normalizeHeaderPart(pair.term);
-  const drugFull = normalizeHeaderPart(pair.drug);
-  const drugBase = normalizeHeaderPart(pair.drug.replace(/\s+\d+(?:\.\d+)?\s*(?:mg|g|mcg|ml|iu)\b.*$/i, ''));
-  const drugCandidates = Array.from(new Set([drugFull, drugBase].filter(Boolean)));
-  for (const drug of drugCandidates) {
-    if (!body.startsWith(drug)) continue;
-    const rest = body.slice(drug.length);
-    if (rest.trim() === `(${term})`) return true;
-    if (rest.endsWith(term) && EXACT_PAIR_CONNECTOR_RE.test(rest.slice(0, rest.length - term.length))) {
-      return true;
-    }
+  const term = normalizeHeaderPart(pair.term.normalize('NFKC'));
+  const prefix = matchDrugPrefixInText(body, pair.drug, pair.term);
+  if (
+    !prefix
+    || (prefix.kind !== 'exact'
+      && !(prefix.kind === 'compatible' && preferMoreSpecificDrug(pair.drug, prefix.mention) === pair.drug))
+  ) {
+    return false;
   }
-  return false;
+  const { rest } = prefix;
+  if (rest.trim() === `(${term})`) return true;
+  return rest.endsWith(term) && EXACT_PAIR_CONNECTOR_RE.test(rest.slice(0, rest.length - term.length));
 }
 
 /**
@@ -134,9 +145,8 @@ function isExactPairHeaderPrefix(trimmed: string, pair?: SyncPairTarget): boolea
  * 그 외 임의의 명사구·자유서술은 모두 거부한다.
  */
 function isAllowedSyncPrefix(prefix: string, targetPair?: SyncPairTarget): boolean {
-  const trimmed = prefix.trim();
-  if (!trimmed || ALLOWED_INTRO_PREFIX_RE.test(trimmed)) return true;
-  return isExactPairHeaderPrefix(trimmed, targetPair);
+  if (isAllowedIntroPrefix(prefix)) return true;
+  return isExactPairHeaderPrefix(prefix.trim(), targetPair);
 }
 
 /**
@@ -159,16 +169,16 @@ function isCleanSyncSentence(
   const spans: Array<{ start: number; end: number }> = [];
   for (const m of parsed.who) {
     if (!m.anchored || m.sharedWithOtherScale || m.internalMismatch || m.clinicalParen || !m.canonicalKey) return false;
-    if (isSpanQuotedInLine(text, sentStart + m.unitStart, sentStart + m.unitEnd)) return false;
+    if (isSpanQuoted(text, sentStart + m.unitStart, sentStart + m.unitEnd)) return false;
     spans.push({ start: m.start, end: m.unitEnd });
   }
   for (const m of [...parsed.kor, ...parsed.naranjo]) {
     if (m.paren && m.paren.kind !== 'pure_grade') return false;
-    if (isSpanQuotedInLine(text, sentStart + m.start, sentStart + m.end)) return false;
+    if (isSpanQuoted(text, sentStart + m.start, sentStart + m.end)) return false;
     spans.push({ start: m.start, end: m.end });
   }
   for (const m of [...parsed.korGradeOnly, ...parsed.naranjoGradeOnly]) {
-    if (isSpanQuotedInLine(text, sentStart + m.start, sentStart + m.end)) return false;
+    if (isSpanQuoted(text, sentStart + m.start, sentStart + m.end)) return false;
     const raw = sentence.slice(m.start, m.end);
     const trailing = raw.match(/\(([^()]*)\)$/);
     if (trailing && classifyParenContent(trailing[1], 'scale') !== 'pure_grade') return false;
@@ -253,7 +263,7 @@ export function canSafelySyncScaleMention(
   sameScaleMentions: ReadonlyArray<{ start: number; end: number; score: string }>,
   targetPair?: SyncPairTarget,
 ): boolean {
-  if ((mention.paren && mention.paren.kind !== 'pure_grade') || isSpanQuotedInLine(text, mention.start, mention.end)) return false;
+  if ((mention.paren && mention.paren.kind !== 'pure_grade') || isSpanQuoted(text, mention.start, mention.end)) return false;
   const { sentStart, sentEnd } = sentenceBounds(text, mention.start, mention.end);
   if (sameScaleMentions.some((o) => o.start >= sentStart && o.end <= sentEnd && o.score !== mention.score)) return false;
   return isCleanSyncSentence(text, sentStart, sentEnd, targetPair);
@@ -269,7 +279,7 @@ export function canSafelySyncWhoMention(
   if (!mention.anchored || mention.sharedWithOtherScale || mention.internalMismatch || mention.clinicalParen || !mention.canonicalKey) {
     return false;
   }
-  if (isSpanQuotedInLine(text, mention.unitStart, mention.unitEnd)) return false;
+  if (isSpanQuoted(text, mention.unitStart, mention.unitEnd)) return false;
   const { sentStart, sentEnd } = sentenceBounds(text, mention.start, mention.unitEnd);
   const sameWho = sentenceWhoMentions ?? extractWhoMentions(text.slice(sentStart, sentEnd)).map((m) => ({ ...m, start: m.start + sentStart, end: m.end + sentStart }));
   if (sameWho.some((o) => o.start >= sentStart && o.end <= sentEnd && o.canonicalKey && o.canonicalKey !== mention.canonicalKey)) {

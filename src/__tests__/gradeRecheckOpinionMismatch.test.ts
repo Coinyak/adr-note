@@ -111,19 +111,19 @@ describe('등급 변경 뒤 의견 불일치 처리·경고', () => {
     expect(out.opinionWarnings ?? []).toEqual([]);
   });
 
-  test('사용자가 직접 편집한 의견(customOpinionEdited)은 자동 수정하지 않고 경고만 남긴다', async () => {
+  test('AI 응답이 비어 있으면 기존 직접 편집 의견(customOpinionEdited)을 보존하고 경고만 남긴다', async () => {
     const opinion = '합성약 P 발진은 WHO-UMC Probable로 직접 작성함.';
     const ask = vi.fn(async () => '{"check":"미상","who":"Possible"}');
     const out = await recheckGrades({
       ...base,
-      opinion,
-      evaluator: { ...createBlankCase(), customOpinionEdited: true },
-      opinionOrigin: 'user',
+      opinion: '   ',
+      evaluator: { ...createBlankCase(), opinion, customOpinionEdited: true },
       pairs: [makePair('합성약 P', '발진')],
       ask,
     });
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(out.opinion).toBe(opinion);
+    expect(out.opinion).toBe('   ');
+    expect(out.opinionEvents?.map((e) => e.kind)).toEqual(['kept_existing_opinion_on_grade_change']);
     expect((out.opinionWarnings ?? []).length).toBeGreaterThan(0);
   });
 
@@ -315,7 +315,6 @@ describe('customOpinionEdited 재리뷰 회귀 방지 (단문·장문 전체 경
       opinion: '',
       rows: rows(['합성약 A'], ['설사']),
       evaluator: { ...createBlankCase(), opinion: existing, customOpinionEdited: true },
-      opinionOrigin: 'ai',
       ask: async () => '{"check":"중단 후 경과 미상","who":"Possible"}',
     });
     expect(result.opinion).toBe('');
