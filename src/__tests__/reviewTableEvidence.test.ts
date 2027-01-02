@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import { parseAdrUpdateResponse } from '../domain/adrUpdate';
+import { applyStructuredProposal, parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { keepMeasures } from '../domain/patientMeasures';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
@@ -48,6 +48,15 @@ describe('리뷰의 환자 항목과 표 전달', () => {
     expect(warning).toContain('병동 72병동(AI 값 11병동), 보고일 2026-12-01(AI 값 2025-11-22), 보고자 약사 B(AI 값 간호사 A)');
     expect(keepMeasures(mine, { ward: '72', reporter: '약사B' })).toEqual({ rest: {} });
     expect(keepMeasures([], { ward: '11병동' })).toEqual({ rest: { ward: '11병동' } });
+    expect(keepMeasures([{ k: '병동', v: '172병동' }], { ward: '72' }).warning).toContain('172병동');
+
+    // 실제로 반영한 뒤에도 적어 둔 표기가 그대로다.
+    const before = { ...createBlankCase(), meta: mine };
+    const apply = (patient: Record<string, string>) => applyStructuredProposal(before, {
+      id: 'p', kind: 'patient', label: '', summary: '', payload: { patient }, applied: false,
+    }).meta.map(({ v }) => v);
+    expect(apply({ ward: '72', reporter: '약사B' })).toEqual(['72병동', '2026-12-01', '약사 B']);
+    expect(apply({ ward: '11병동', dept: '내과' })).toEqual(['72병동', '2026-12-01', '약사 B', '내과']);
   });
 
   test('검증할 수 없는 숫자와 구조화되지 않은 값은 측정치로 사용하지 않는다', () => {
