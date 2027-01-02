@@ -5,6 +5,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex';
 import type { AdrCase } from '../types/adr';
+import { hyphenateCompactDate } from '../utils/dateValidation';
 import { FAST_PATH_MAX_CHARS } from '../utils/promptStages';
 import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { excludeSpan } from './support/excludeSpan';
@@ -222,6 +223,9 @@ describe('활력징후나 부정 표현과 한 문단에 적힌 기록', () => {
     expect(parsed.ok && parsed.data.suspectRows).toMatchObject([{ dose: '10', freq: '1', interval: '1' }]);
     expect(parsed.ok && parsed.data.adrRows).toMatchObject([{ startDate: '2026' }]);
     // 붙여 쓴 날짜는 읽을 수 있게 바꾸고, 정확한 값을 알 수 없는 큰 숫자는 넣지 않는다.
+    for (const [written, read] of [['26.03.05', '2026-03-05'], ['26-3-5', '2026-03-05'], ['98/12/01', '1998-12-01'], ['26.13.05', '26.13.05'], ['03/05/2026', '03/05/2026'], ['26년 3월 5일', '26년 3월 5일'], ['3/5', '3/5'], ['26.03.05~26.03.09', '26.03.05~26.03.09']]) {
+      expect(hyphenateCompactDate(written)).toBe(read);
+    }
     const odd = parseAdrUpdateResponse('```adr-update\n{"suspectRows":[{"drug":"합성정","lot":9007199254740993,"startDate":20261204,"endDate":"20261231"},{"drug":"합성약 C","startDate":20261399}]}\n```');
     expect(odd.ok && odd.data.suspectRows).toMatchObject([{ lot: '', startDate: '2026-12-04', endDate: '2026-12-31' }, { startDate: '20261399' }]);
   });
