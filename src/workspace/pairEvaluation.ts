@@ -184,7 +184,7 @@ export function resolveRepresentativeRows(c: AdrCase, activePairs: readonly Pair
     if (realAdrs.length !== 1 || realSuspects.length > 1) return null;
     return { pair: null, adr: realAdrs[0], suspect: realSuspects[0] ?? null };
   }
-  const repPair = uniqueRepresentativePair(activePairs);
+  const repPair = uniqueRepresentativePair(activePairs) ?? (c.evalSummary.aiReview && activePairs.length === 1 ? activePairs[0] : null);
   // 표 밖 쌍이 대표면 표의 어느 행도 그 쌍의 근거가 아니다.
   if (!repPair || isOffTablePair(repPair)) return null;
   const adrKey = normalizePairPart(repPair.term);
@@ -413,9 +413,9 @@ export async function buildPairEvalsForCase(
             aiItems: kind === 'kor' ? savedAiKorItems : savedAiNaranjoItems,
             aiSummary: kind === 'kor' ? inputKorSummary : inputNaranjoSummary,
             currentSummary: candidate?.[kind],
-            locked: kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems,
+            locked: (kind === 'kor' ? existingLocked.korItems : existingLocked.naranjoItems)?.filter((item) => item.locked || hasAiPairResponse || !c.evalSummary.aiReview),
             overrides,
-            hasAiPairResponse,
+            hasAiPairResponse: hasAiPairResponse || Boolean(c.evalSummary.aiReview),
             rule: kind === 'kor'
               ? { summary: computed.kor, items: computed.korItems }
               : { summary: computed.naranjo, items: computed.naranjoItems },
@@ -478,7 +478,7 @@ export async function buildPairEvalsForCase(
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (lockedWho || rawAiWho || computed.who) : '미평가',
+        who: suspect ? (lockedWho || rawAiWho || (c.evalSummary.aiReview ? '미평가' : computed.who)) : '미평가',
         ...(rawAiWho ? { aiWho: rawAiWho } : {}),
         ...(rawAiWho && aiPair?.aiFirstWho ? { aiFirstWho: aiPair.aiFirstWho } : {}),
         ...(savedAiKor ? { aiKor: savedAiKor } : {}),

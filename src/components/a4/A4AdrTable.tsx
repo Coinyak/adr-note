@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AdrCase, PairEval } from '../../types/adr';
-import { needsGradeCheck } from '../../domain/gradeStatus';
+import { gradeText, needsGradeCheck } from '../../domain/gradeStatus';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { blankAdrRow } from '../../workspace/caseBlank';
 import { lltText } from '../../utils/lltNames';
@@ -14,10 +14,10 @@ import { ALL_EVAL_TOOLS } from '../../utils/evalToolSelection';
 import { LltCellInput, WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 /** 칩에는 등급 하나만 적는다. 나머지 척도는 펼친 표와 리뷰 패널에, 중대성은 옆 칸에 있다. */
-const shownGrade = (pair: PairEval, tools: EvalToolSelection) => {
-  if (tools.who) return shortWhoLabel(pair.who);
-  if (tools.kor) return `한국형 ${resolveEffectiveScaleSummary(pair.kor, pair.korItems, 'kor', pair.aiKorItems)}`;
-  return tools.naranjo ? `Naranjo ${shortNaranjoScore(resolveEffectiveScaleSummary(pair.naranjo, pair.naranjoItems, 'naranjo', pair.aiNaranjoItems))}` : '평가 보기';
+const shownGrade = (pair: PairEval, tools: EvalToolSelection, aiReview: AdrCase['evalSummary']['aiReview']) => {
+  if (tools.who) return gradeText(shortWhoLabel(pair.who), aiReview);
+  if (tools.kor) return `한국형 ${gradeText(resolveEffectiveScaleSummary(pair.kor, pair.korItems, 'kor', pair.aiKorItems), aiReview)}`;
+  return tools.naranjo ? `Naranjo ${gradeText(shortNaranjoScore(resolveEffectiveScaleSummary(pair.naranjo, pair.naranjoItems, 'naranjo', pair.aiNaranjoItems)), aiReview)}` : '평가 보기';
 };
 
 interface A4AdrTableProps {
@@ -117,7 +117,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                               title={`이 반응의 쌍별 인과성 평가(${[evalTools.who ? 'WHO-UMC' : '', evalTools.kor ? '한국형' : '', evalTools.naranjo ? 'Naranjo' : '', evalTools.ctcae ? 'CTCAE' : ''].filter(Boolean).join(' · ')})를 펼칩니다`}
                               onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
                             >
-                              <span>{shownGrade(rowPairEval, evalTools)}{needsGradeCheck(rowPairEval) && ' · 등급 확인'}</span>
+                              <span>{shownGrade(rowPairEval, evalTools, curCase.evalSummary.aiReview)}{needsGradeCheck(rowPairEval) && ' · 등급 확인'}</span>
                               <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
                             </button>
                           )}
@@ -219,7 +219,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                       <tr className="adr-pair-eval-row">
                         <td colSpan={7}>
                           <div className="adr-pair-eval-body">
-                            <PairEvalGrid pe={rowPairEval} tools={evalTools} />
+                            <PairEvalGrid pe={rowPairEval} tools={evalTools} aiReview={curCase.evalSummary.aiReview} />
                             <PairChecklistLists pe={rowPairEval} tools={evalTools} />
                           </div>
                         </td>

@@ -1,6 +1,6 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, ChatLiteratureRetry, ChatMessage, FailedLiteratureTarget, ReportConfig, StructuredProposal } from '../types/adr';
-import { gradeStatusLabel } from '../domain/gradeStatus';
+import { gradeStatusLabel, gradeText } from '../domain/gradeStatus';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { resolveEvalToolSelection, selectedPairGradeParts } from '../utils/evalToolSelection';
 import { mergeClarificationQuestions } from './clarification';
@@ -384,7 +384,12 @@ export function formatReviewOutcomeSummary(args: {
   const toolSelection = resolveEvalToolSelection(args.reportConfig);
   const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
   const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
-    selectedPairGradeParts(pair, toolSelection, toolFormat);
+    selectedPairGradeParts({
+      ...pair,
+      who: gradeText(pair.who, args.finalCase.evalSummary.aiReview),
+      kor: gradeText(pair.kor, args.finalCase.evalSummary.aiReview),
+      naranjo: gradeText(pair.naranjo, args.finalCase.evalSummary.aiReview),
+    }, toolSelection, toolFormat);
   const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
     gradePartsOf(pair)[0] ?? '평가 결과';
   const pairLines = pairEvals.map((p, i) => {

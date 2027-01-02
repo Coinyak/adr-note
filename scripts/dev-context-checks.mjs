@@ -211,7 +211,7 @@ test('one synthetic replay checks request, transition, attribution and copy inde
     return failures;
   }
   const control = structuredClone(rows[conflict]);
-  editLines(control, (a, b) => [a.replace('Unlikely (가능성 적음)', 'Possible'), b]);
+  editLines(control, (a, b) => [a.replace('등급 미확인', 'WHO-UMC Possible'), b]);
   assert.notEqual(control.view.복사문, views[conflict].복사문);
   assert.deepEqual(copyFailures(control), []);
   const duplicate = structuredClone(control);

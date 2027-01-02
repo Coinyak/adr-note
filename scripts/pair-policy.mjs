@@ -39,7 +39,7 @@ function compareRows(stage, expected, actual, check) {
 function expectedPairs(drugs) {
   const outside = !drugs.includes(target);
   const pairs = [[target, term, 'Possible', outside]];
-  if (outside) pairs.push([other, term, 'Unlikely (가능성 적음)', false]);
+  if (outside) pairs.push([other, term, '미평가', false]);
   return pairs;
 }
 
@@ -107,7 +107,7 @@ function checkPairs(rows, stage, check, { firstWho, applied, expected } = {}) {
 export function checkCopy(text, expected, check) {
   const [header, ...opinions] = (text ?? '').split('\n\n');
   const [grade, ...lines] = header.split('\n');
-  const pairs = expected.map(([drug, symptom, who]) => '- ' + drug + ' — ' + symptom + ': WHO-UMC ' + who);
+  const pairs = expected.map(([drug, symptom, who]) => '- ' + drug + ' — ' + symptom + (who === '미평가' ? ': 등급 미확인' : ': WHO-UMC ' + who));
   check(grade.split(' / ')[0] === 'WHO-UMC: Possible', 'KAERS 대표 등급');
   compareRows('KAERS 평가', pairs, lines.map(line => line.split(' / ')[0]), check);
   check(same(opinions, [revised]), 'KAERS 의견');

@@ -20,6 +20,7 @@ import {
   type ChecklistItemEditMeta,
   type ChecklistScale,
 } from '../../workspace/whoChoice';
+import { gradeText } from '../../domain/gradeStatus';
 import { EvaluationChecklistTab } from './EvaluationChecklistTab';
 import { EvaluationCtcaeTab } from './EvaluationCtcaeTab';
 import { WrittenTableFacts } from './WrittenTableFacts';
@@ -313,7 +314,7 @@ const [targetOverrides, setTargetOverrides] = React.useState<
                         <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
                           <span style={{ color: 'var(--ink-muted)', marginBottom: 4 }}>현재 판정 상태</span>
                           <span className="lit-role-tag" style={{ alignSelf: 'flex-start' }}>
-                            현재 판정: {curCase.evalSummary.who}
+                            현재 판정: {gradeText(curCase.evalSummary.who, curCase.evalSummary.aiReview)}
                           </span>
                         </div>
                       </div>
