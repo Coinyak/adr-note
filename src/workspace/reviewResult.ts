@@ -28,6 +28,7 @@ import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../d
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { withYearNotice } from '../domain/yearlessDates';
 import { isLockedPair } from './offTablePairs';
 import { classifyDrugMatch, normalizePairPart, replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
@@ -78,6 +79,7 @@ export function applyReviewResponse(
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;
   }
+  working = withYearNotice(working, source, getTodayIsoLocal());
 
   if (!parsed.data.patient && parsed.data.detail) {
     const extracted = parsePatientMetaFromText(parsed.data.detail, working.meta);

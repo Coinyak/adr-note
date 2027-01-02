@@ -63,7 +63,7 @@ export const areas = Object.fromEntries(Object.entries({
     '선택지 밖의 AI 표 값',
     '보류한 제안과 규칙 승인 뒤 처리',
     '검토의견 문장 다듬기와 규칙 저장',
-  ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalInvariants']],
+  ], ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'yearlessDates', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalInvariants']],
   review: [[
     '평가 방식과 근거',
     'WHO-UMC 기준표',
@@ -173,7 +173,7 @@ export const areas = Object.fromEntries(Object.entries({
     '표의 이름 칸',
     '날짜와 약물 표',
     '날짜와 제안 표시의 세부 조건',
-  ], ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
+  ], ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'yearlessDates', 'workspace.review']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
 
 const readWiki = () => fs.readFileSync(wikiPath, 'utf8');

@@ -8,6 +8,7 @@ import {
   normalizeClarificationQuestions,
   setClarificationAnswer,
 } from './clarification';
+import { applyYearAnswer } from '../domain/yearlessDates';
 import { applyClarificationPreview } from './clarificationApply';
 import { evaluationSnapshot, evaluationSnapshotMatches } from './evaluationHistory';
 import { applyEvalSummaryPatch, applyEvalSummaryPatchWithStatus, type ChecklistItemEditMeta } from './whoChoice';
@@ -128,8 +129,10 @@ export function useClarificationAnswerActions({
         : option?.resolution === 'not_applicable'
           ? markClarificationNotApplicable(baseItems, questionId, option.label)
           : setClarificationAnswer(baseItems, questionId, rawAnswer, option?.structuredValue, selectedOptions);
+      // 연도 질문의 답은 표의 연도 없는 날짜에 바로 적용한다.
+      const dated = option?.resolution ? p : applyYearAnswer(p, baseItems.find((item) => item.id === questionId), rawAnswer);
       return {
-        ...p,
+        ...dated,
         editQuestionItems: answered.map((item) => (item.id === questionId
           ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
           : item)),
@@ -146,9 +149,10 @@ export function useClarificationAnswerActions({
       || answeredQuestion?.slot === 'alternative_cause',
     );
     const nextForCalc = buildNext(currentBase);
+    const datesChanged = nextForCalc.adrRows !== currentBase.adrRows;
     updateCurCase(buildNext, true);
     showToast('확인한 답변을 저장했습니다.');
-    if (affectsCausality) {
+    if (affectsCausality || datesChanged) {
       void recomputeCaseCausality(nextForCalc);
     }
   };
