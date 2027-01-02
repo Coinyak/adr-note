@@ -374,11 +374,11 @@ export const App: React.FC = () => {
             kor: pair.kor,
             naranjo: pair.naranjo,
             ctcae: pair.ctcae,
-            pairEvals: eventPairs,
+            pairEvals: eventPairs, aiReview: target.evalSummary.aiReview && {},
             korItems: pair.korItems,
             naranjoItems: pair.naranjoItems,
           }
-        : { ...createBlankCase().evalSummary, pairEvals: [] };
+        : { ...createBlankCase().evalSummary, pairEvals: [], aiReview: target.evalSummary.aiReview && {} };
       const splitCase: AdrCase = {
         ...createBlankCase(),
         id: `split_${target.id}_${Date.now()}_${i}`,

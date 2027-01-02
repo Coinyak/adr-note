@@ -1,6 +1,6 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, ChatLiteratureRetry, ChatMessage, FailedLiteratureTarget, ReportConfig, StructuredProposal } from '../types/adr';
-import { gradeStatusLabel } from '../domain/gradeStatus';
+import { gradeStatusLabel, gradeText } from '../domain/gradeStatus';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { resolveEvalToolSelection, selectedPairGradeParts } from '../utils/evalToolSelection';
 import { mergeClarificationQuestions } from './clarification';
@@ -383,18 +383,30 @@ export function formatReviewOutcomeSummary(args: {
   const pairEvals = args.finalCase.evalSummary.pairEvals || [];
   const toolSelection = resolveEvalToolSelection(args.reportConfig);
   const toolFormat = { who: shortWhoLabel, naranjo: shortNaranjoScore };
+  const { aiReview } = args.finalCase.evalSummary;
   const gradePartsOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
-    selectedPairGradeParts(pair, toolSelection, toolFormat);
+    selectedPairGradeParts({
+      ...pair,
+      who: gradeText(pair.who, aiReview),
+      kor: gradeText(pair.kor, aiReview),
+      naranjo: gradeText(pair.naranjo, aiReview),
+    }, toolSelection, toolFormat);
   const primaryGradeOf = (pair: Parameters<typeof selectedPairGradeParts>[0]) =>
     gradePartsOf(pair)[0] ?? '평가 결과';
   const pairLines = pairEvals.map((p, i) => {
     const gradeParts = gradePartsOf(p);
     return `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: ${gradeParts.length ? `${gradeParts.join(', ')}, ` : ''}${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${gradeStatusLabel(p) && ` · ${gradeStatusLabel(p)}`}`;
   });
-  const summaryParts = [
+  const gradedParts = [
     toolSelection.who && args.finalCase.evalSummary.who !== '미평가' ? `WHO-UMC ${args.finalCase.evalSummary.who}` : '',
     toolSelection.kor && args.finalCase.evalSummary.kor !== '미평가' ? `한국형 ${args.finalCase.evalSummary.kor}` : '',
     toolSelection.naranjo && args.finalCase.evalSummary.naranjo !== '미평가' ? `Naranjo ${args.finalCase.evalSummary.naranjo}` : '',
+  ].filter(Boolean);
+  const scaleSelected = toolSelection.who || toolSelection.kor || toolSelection.naranjo;
+  const ungraded = aiReview && scaleSelected && pairEvals.length > 0 && gradedParts.length === 0 ? gradeText('미평가', aiReview) : '';
+  const summaryParts = [
+    ...gradedParts,
+    ungraded,
     toolSelection.ctcae && args.finalCase.evalSummary.ctcae !== '미평가' ? `CTCAE ${args.finalCase.evalSummary.ctcae}` : '',
   ].filter(Boolean);
   const summary =
@@ -404,6 +416,7 @@ export function formatReviewOutcomeSummary(args: {
         : summaryParts.length > 0
           ? `리뷰 완료: ${summaryParts.join(', ')} (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
           : `리뷰 완료 (총 ${Math.max(1, args.changedCount)}개 항목 반영)`
+      : ungraded ? `리뷰 완료: ${ungraded} (변경 사항 없음)`
       : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
   const partialFailureNote =
     args.failedTargets.length > 0

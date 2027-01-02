@@ -1,6 +1,6 @@
 import type { AdrCase, PairEval, ReportConfig, UserRefItem } from '../types/adr';
 import { extractWhoKey, reconcileOpinionCausality } from '../domain/evalChecklist';
-import { isOffTablePair, needsGradeCheck, representativeNote, representativePair } from '../domain/gradeStatus';
+import { gradeText, isOffTablePair, needsGradeCheck, representativeNote, representativePair } from '../domain/gradeStatus';
 import { citationText } from '../domain/labelQuote';
 import { extractExplicitOpinionWhoKey } from '../domain/opinionGradeContext';
 import { verifyTier1GuidelineAudit } from '../domain/verification/guidelineAudit';
@@ -59,22 +59,27 @@ export function buildKaersReportText(curCase: AdrCase, reportConfig?: Pick<Repor
       .join('\n') || '입력된 이상반응 없음';
   const validPairEvals = listedPairEvals(curCase);
   const ctcaePart = evalTools.ctcae && curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
+  const { aiReview } = curCase.evalSummary;
   const pairLines = validPairEvals
     .map((pe) => {
       const drugLabel = pe.drug?.trim() || '의심약 미지정';
       const ctcaeCell = evalTools.ctcae && pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
-      const grades = [
-        evalTools.who ? `WHO-UMC ${pe.who}` : '',
-        evalTools.kor ? `한국형 ${resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)}` : '',
-        evalTools.naranjo ? `Naranjo ${resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)}` : '',
-      ].filter(Boolean).join(' / ');
+      const values = [
+        evalTools.who ? ['WHO-UMC', pe.who] : null,
+        evalTools.kor ? ['한국형', resolveEffectiveScaleSummary(pe.kor, pe.korItems, 'kor', pe.aiKorItems)] : null,
+        evalTools.naranjo ? ['Naranjo', resolveEffectiveScaleSummary(pe.naranjo, pe.naranjoItems, 'naranjo', pe.aiNaranjoItems)] : null,
+      ].filter((value): value is string[] => value !== null);
+      const ungraded = Boolean(aiReview) && values.length > 0 && values.every(([, value]) => value === '미평가');
+      const grades = ungraded
+        ? gradeText('미평가', aiReview)
+        : values.map(([name, value]) => `${name} ${gradeText(value, aiReview)}`).join(' / ');
       return `- ${drugLabel} — ${pe.term}: ${grades}${ctcaeCell}`;
     })
     .join('\n');
   const evalLines = [
-    evalTools.who ? `WHO-UMC: ${curCase.evalSummary.who}` : '',
-    evalTools.kor ? `한국형: ${resolveDisplayedScaleSummary(curCase, 'kor')}` : '',
-    evalTools.naranjo ? `Naranjo: ${resolveDisplayedScaleSummary(curCase, 'naranjo')}` : '',
+    evalTools.who ? `WHO-UMC: ${gradeText(curCase.evalSummary.who, aiReview)}` : '',
+    evalTools.kor ? `한국형: ${gradeText(resolveDisplayedScaleSummary(curCase, 'kor'), aiReview)}` : '',
+    evalTools.naranjo ? `Naranjo: ${gradeText(resolveDisplayedScaleSummary(curCase, 'naranjo'), aiReview)}` : '',
   ].filter(Boolean).join(' / ');
   const representative = curCase.evalSummary.whoLockedFor ? '' : representativeNote(validPairEvals);
   const evalOpinionTxt = `${evalLines}${ctcaePart}${representative ? ` · ${representative}` : ''}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
